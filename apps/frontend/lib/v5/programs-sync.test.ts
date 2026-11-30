@@ -85,16 +85,20 @@ const statusAt = (iso: string) => {
 
 test('I1: through the file reader, nlnet-open-call closes after Jan 3; arbitrum-open-house-sao-paulo stays upcoming at its start (no requirements) and closes after Mar 1', () => {
   const before = statusAt('2027-01-03T10:59:59Z');
-  assert.deepEqual(before.s, { [NL]: 'upcoming', [AR]: 'upcoming' });
+  // #159: NLnet runs back-to-back calls, so its file is active between deadlines.
+  assert.deepEqual(before.s, { [NL]: 'active', [AR]: 'upcoming' });
   assert.deepEqual(before.r.warnings, []);
   const jan = statusAt('2027-01-04T00:00:00Z');
   assert.deepEqual(jan.s, { [NL]: 'closed', [AR]: 'upcoming' });
-  assert.deepEqual(jan.r.warnings, [`Warning: ${NL}.json is upcoming but ends_at has passed; synced as closed. Set "status": "closed" and remove opens_note.`]);
-  assert.equal(jan.r.programs.find(({ p }) => p.id === NL)!.p.opens_note, undefined);
+  assert.deepEqual(jan.r.warnings, [`Warning: ${NL}.json is active but ends_at has passed; synced as closed. Set "status": "closed".`]);
   const feb = statusAt('2027-02-09T00:00:00Z');
   assert.deepEqual(feb.s, { [NL]: 'closed', [AR]: 'upcoming' });
   assert.ok(feb.r.warnings.includes(`Warning: ${AR}.json is upcoming and starts_at has passed, but it has no submission requirements; synced as upcoming. Add them.`));
-  assert.deepEqual(statusAt('2027-03-02T00:00:00Z').s, { [NL]: 'closed', [AR]: 'closed' });
+  // The upcoming file past its end closes with its opens_note dropped.
+  const mar = statusAt('2027-03-02T00:00:00Z');
+  assert.deepEqual(mar.s, { [NL]: 'closed', [AR]: 'closed' });
+  assert.ok(mar.r.warnings.includes(`Warning: ${AR}.json is upcoming but ends_at has passed; synced as closed. Set "status": "closed" and remove opens_note.`), mar.r.warnings.join('\n'));
+  assert.equal(mar.r.programs.find(({ p }) => p.id === AR)!.p.opens_note, undefined);
 });
 
 test('I1: an upcoming file past starts_at with requirements syncs as active, opens_note dropped', () => {

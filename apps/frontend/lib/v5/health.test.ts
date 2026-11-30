@@ -303,7 +303,8 @@ test('L30-1: nlnet-open-call closes at its deadline (Jan 3, 12:00 CET); arbitrum
   const run = (iso: string) => runHealth(new Date(iso), { link: ok });
 
   assert.deepEqual((await run('2027-01-03T10:59:59Z')).closed, []);
-  assert.equal(await statusOf(nlnet.id), 'upcoming');
+  // #159: back-to-back calls, so it is open until its deadline.
+  assert.equal(await statusOf(nlnet.id), 'active');
   assert.deepEqual((await run('2027-01-03T11:00:00Z')).closed, [nlnet.id]);
   assert.equal(await statusOf(nlnet.id), 'closed');
   assert.ok(!(await listListedPrograms(new Date('2027-01-04T00:00:00Z'))).some((x) => x.id === nlnet.id));
