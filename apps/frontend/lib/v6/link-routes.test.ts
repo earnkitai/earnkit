@@ -22,6 +22,9 @@ after(() => sql().end());
 const SECRET = 'link-test-secret-0123456789abcdef0123';
 const NOW = new Date('2026-11-06T12:00:00Z');
 const MIN = 60_000;
+const HOUR = 60 * MIN;
+/** Just past a sign-in code's 24 hours (G-B J A; it was 15 minutes). */
+const PAST_CODE = 24 * HOUR + MIN;
 const NOT_SET_UP = 'GitHub sign-in is not set up yet.';
 const EXPIRED = 'This link has expired. Ask your agent for a new one.';
 const FAILED = 'Sign-in failed. Ask your agent for a new link.';
@@ -94,7 +97,7 @@ test('createLinkCode stores only the hash and a nonce; a live code is reused; af
   assert.notEqual(stored[0].nonce, code);
   assert.match(stored[0].nonce, /^[A-Za-z0-9_-]{22}$/);
   assert.equal((await linkGet(req(`/link/${again}`), again, { now: new Date(NOW.getTime() + 2 * MIN) })).status, 200);
-  const later = new Date(NOW.getTime() + 16 * MIN);
+  const later = new Date(NOW.getTime() + PAST_CODE);
   const next = await createLinkCode(id, later);
   assert.notEqual(next, code);
   assert.equal((await linkGet(req(`/link/${code}`), code, { now: later })).status, 404);
@@ -198,7 +201,7 @@ test('POST /link sets ek_link and redirects to GitHub with a state whose nonce i
 
 test('an unknown or expired code: the page says so (404 in the data); a post goes back to that page (v6.1.7 S1)', async () => {
   const code = await createLinkCode(await install(), NOW);
-  const later = new Date(NOW.getTime() + 16 * MIN);
+  const later = new Date(NOW.getTime() + PAST_CODE);
   // L21-17 (v6.1.16): a code EarnKit never made, code-shaped or not, is not one of ours; one of ours that ended has expired.
   const cases = [['nope', NOW, 'This link is not one of ours.'], ['x'.repeat(500), NOW, 'This link is not one of ours.'], ['x'.repeat(22), NOW, 'This link is not one of ours.'], [code, later, 'This link has expired.']] as const;
   for (const [c, now, title] of cases) {
@@ -266,7 +269,7 @@ test('consumeLinkCode links once: the code is marked used with the link; a used,
   assert.equal(await builderOf(id), b.id);
   assert.equal(await consumeLinkCode('nope', b.id, NOW), 'dead');
   const stale = await createLinkCode(await install(), NOW);
-  assert.equal(await consumeLinkCode(stale, b.id, new Date(NOW.getTime() + 16 * MIN)), 'dead');
+  assert.equal(await consumeLinkCode(stale, b.id, new Date(NOW.getTime() + PAST_CODE)), 'dead');
   // A used code is gone from /link too: the page says Linked. (L27-4, v6.1.16), with no confirm form.
   const used = await linkGet(req(`/link/${code}`), code, { now: NOW });
   assert.equal(used.status, 404);
@@ -279,7 +282,7 @@ test('a code superseded by a newer one (after it expired) is refused at the call
   const id = await install();
   const old = await createLinkCode(id, NOW);
   const { state, cookie: link } = await start(old);
-  const later = new Date(NOW.getTime() + 16 * MIN);
+  const later = new Date(NOW.getTime() + PAST_CODE);
   assert.notEqual(await createLinkCode(id, later), old);
   toPage(await callback(state, link, undefined, new Date(later.getTime() + 1000)));
   assert.equal((await sql()`SELECT builder_id FROM installations WHERE id = ${id}`)[0].builder_id, null);
@@ -301,6 +304,7 @@ test('callbackGet: a bad or expired state and a GitHub error go to the failed pa
   const { state, cookie } = await start(code);
   for (const r of [
     await callback('garbage', cookie),
+    // A state past its 15 minutes, while the code itself is still live.
     await callback(state, cookie, githubOAuthFetch(USER).fetch, new Date(NOW.getTime() + 16 * MIN)),
     await callback(state, cookie, githubOAuthFetch(USER, { fail: 'user' }).fetch),
     await callback(state, cookie, githubOAuthFetch(USER, { fail: 'token' }).fetch),
@@ -368,7 +372,7 @@ test('codeState (L21-6, L21-17, v6.1.16): live, used, expired, or unknown (malfo
   const { upsertBuilder } = await import('./builders');
   const code = await createLinkCode(await install(), NOW);
   assert.equal(await codeState(code, NOW), 'live');
-  assert.equal(await codeState(code, new Date(NOW.getTime() + 16 * MIN)), 'expired');
+  assert.equal(await codeState(code, new Date(NOW.getTime() + PAST_CODE)), 'expired');
   assert.equal(await codeState('nope', NOW), 'unknown');
   assert.equal(await codeState('Z'.repeat(22), NOW), 'unknown');
   const b = await upsertBuilder({ github_id: 820_901, login: 'codestate', name: null, avatar_url: null }, NOW);
@@ -422,4 +426,59 @@ test('v3.8 E3: the owner (jenil04, jenilt) signs in verified and labelled owner,
   const [p] = await sql()<{ test_reason: string; test_reason_source: string; verified_by: string }[]>`
     SELECT p.* FROM people p JOIN builders b ON b.id = p.builder_id WHERE b.login = 'Jenil04'`;
   assert.deepEqual([p.test_reason, p.test_reason_source, p.verified_by], ['owner', 'OWNER_LOGINS', 'github']);
+});
+
+
+test('G-B J A: a sign-in code lasts 24 hours or until used; the link already shown keeps working, and it links', async () => {
+  const id = await install('gbja Claude Code');
+  const code = await createLinkCode(id, NOW);
+  const [row] = await sql()<{ expires_at: Date }[]>`SELECT expires_at FROM link_codes WHERE installation_id = ${id}`;
+  assert.equal(row.expires_at.getTime() - NOW.getTime(), 24 * HOUR);
+  // Jenil's case: opened about 30 minutes later, the same link is live and the agent's next call shows it again.
+  const late = new Date(NOW.getTime() + 30 * MIN);
+  assert.equal((await linkGet(req(`/link/${code}`), code, { now: late })).s.state, 'live');
+  assert.equal(await createLinkCode(id, late), code);
+  const edge = new Date(NOW.getTime() + 24 * HOUR - MIN);
+  assert.equal(await createLinkCode(id, edge), code);
+  const { state, cookie } = await start(code, edge);
+  const r = await callback(state, cookie, githubOAuthFetch({ ...USER, id: 41_001, login: 'gbja-late' }).fetch, edge);
+  assert.equal(r.headers.get('location'), `/me?link=${code}`);
+  const b = await upsertBuilder({ github_id: 41_001, login: 'gbja-late', name: null, avatar_url: null }, edge);
+  assert.equal(await consumeLinkCode(code, b.id, edge), 'linked');
+  assert.equal(await builderOf(id), b.id);
+  // At 24 hours an unused code has expired, and the next one is new.
+  const other = await install();
+  const old = await createLinkCode(other, NOW);
+  const day = new Date(NOW.getTime() + 24 * HOUR);
+  assert.equal((await linkGet(req(`/link/${old}`), old, { now: day })).s.state, 'expired');
+  assert.notEqual(await createLinkCode(other, day), old);
+});
+
+test('G-B J A (security): a used, denied, expired or replaced code cannot link, at the callback or at consume (POST /me/link)', async () => {
+  const { denyLinkCode } = await import('./link-routes');
+  const owner = await upsertBuilder({ github_id: 41_002, login: 'gbja-owner', name: null, avatar_url: null }, NOW);
+  const thief = await upsertBuilder({ github_id: 41_003, login: 'gbja-thief', name: null, avatar_url: null }, NOW);
+  // Used: a sign-in started before the use, finished after it, fails; a second consume is dead; the link stays.
+  const usedId = await install();
+  const used = await createLinkCode(usedId, NOW);
+  const pending = await start(used);
+  assert.equal(await consumeLinkCode(used, owner.id, NOW), 'linked');
+  toPage(await callback(pending.state, pending.cookie));
+  assert.equal(await consumeLinkCode(used, thief.id, NOW), 'dead');
+  assert.equal(await builderOf(usedId), owner.id);
+  // Denied (Not me): dead at once, though inside its 24 hours.
+  const deniedId = await install();
+  const denied = await createLinkCode(deniedId, NOW);
+  const deniedStart = await start(denied);
+  await denyLinkCode(denied, NOW);
+  toPage(await callback(deniedStart.state, deniedStart.cookie));
+  assert.equal(await consumeLinkCode(denied, thief.id, new Date(NOW.getTime() + MIN)), 'dead');
+  // Expired: past 24 hours.
+  const expiredId = await install();
+  const expired = await createLinkCode(expiredId, NOW);
+  assert.equal(await consumeLinkCode(expired, thief.id, new Date(NOW.getTime() + 24 * HOUR)), 'dead');
+  // After it a new code comes, and the installation has one live code.
+  assert.notEqual(await createLinkCode(expiredId, new Date(NOW.getTime() + 24 * HOUR)), expired);
+  assert.equal((await sql()`SELECT count(*)::int AS n FROM link_codes WHERE installation_id = ${expiredId} AND used_at IS NULL AND expires_at > ${new Date(NOW.getTime() + 24 * HOUR)}`)[0].n, 1);
+  for (const id of [deniedId, expiredId]) assert.equal(await builderOf(id), null);
 });

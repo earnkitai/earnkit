@@ -19,7 +19,10 @@ import { markVerified } from './people';
 import { INSTALL_PAGES, INSTALL_TTL_MS, chooser, installCookie, installPage, installSignInOn, toConsent } from './install-consent';
 import { xSignInOn } from './x-auth';
 
-const TTL_MS = 15 * 60_000;
+/** G-B J A (v3.8): a sign-in code lives 24 hours or until used, whichever is first (it was 15 minutes). */
+const CODE_TTL_MS = 24 * 60 * 60_000;
+/** The GitHub round trip from the /link button (the signed state and the ek_link nonce cookie): 15 minutes. */
+const SIGN_IN_TTL_MS = 15 * 60_000;
 const LINK_COOKIE = 'ek_link';
 export const NOT_SET_UP = 'GitHub sign-in is not set up yet.';
 /** One expired wording everywhere (L21-17, v6.1.16): /me's alert and the /link pages say the same. */
@@ -51,7 +54,7 @@ function secret() {
 const codeOf = (nonce: string) => createHmac('sha256', secret()).update(`link-code:${nonce}`).digest('base64url').slice(0, 22);
 
 /**
- * The installation's sign-in code (15 minutes): its live one when there is one, so a link already
+ * The installation's sign-in code (24 hours, `CODE_TTL_MS`): its live one when there is one, so a link already
  * shown keeps working; otherwise a new one (earlier live codes end). The row keeps the code's hash
  * and the nonce; the code needs the secret too. A row without a nonce counts as expired here.
  */
@@ -68,7 +71,7 @@ export async function createLinkCode(installationId: number, now: Date): Promise
     const code = codeOf(nonce);
     await tx`UPDATE link_codes SET expires_at = ${now} WHERE installation_id = ${installationId} AND used_at IS NULL AND expires_at > ${now}`;
     await tx`INSERT INTO link_codes (code, installation_id, created_at, expires_at, nonce)
-      VALUES (${hash(code)}, ${installationId}, ${now}, ${new Date(now.getTime() + TTL_MS)}, ${nonce})`;
+      VALUES (${hash(code)}, ${installationId}, ${now}, ${new Date(now.getTime() + CODE_TTL_MS)}, ${nonce})`;
     return code;
   }) as Promise<string>;
 }
@@ -188,10 +191,10 @@ export function linkPost(request: Request, code: string, deps: { now?: Date } = 
     if (from && from !== origin) return toPage(FAILED_PATH);
     if (!codeShaped(code) || !(await liveCode(code, now))) return toPage(codeShaped(code) ? `/link/${code}` : FAILED_PATH);
     const nonce = randomBytes(16).toString('base64url');
-    const state = signState({ code, nonce, exp: now.getTime() + TTL_MS }, secret());
+    const state = signState({ code, nonce, exp: now.getTime() + SIGN_IN_TTL_MS }, secret());
     return new Response(null, {
       status: 302,
-      headers: { Location: authorizeUrl(state, origin), 'Set-Cookie': cookieOf(LINK_COOKIE, nonce, TTL_MS / 1000), 'Cache-Control': 'no-store' },
+      headers: { Location: authorizeUrl(state, origin), 'Set-Cookie': cookieOf(LINK_COOKIE, nonce, SIGN_IN_TTL_MS / 1000), 'Cache-Control': 'no-store' },
     });
   });
 }
