@@ -6,6 +6,7 @@
 import { moneyText } from './programs-read';
 import { STYLE_CONTRACT } from '../v6/answer-brief';
 import { answerFor, isUsable, type BuilderRecord } from '../v6/record';
+import { flagOn } from './flags';
 import { chainName } from './chains';
 import { ANSWER_KINDS, TEAM_KINDS, teamKindOf, type SubmissionRequirement, type TeamKind } from './program-file';
 import type { ProgramRow } from './programs';
@@ -330,13 +331,36 @@ function teamFact(kind: TeamKind, r: SubmissionRequirement, record: BuilderRecor
   }
 }
 
+/** v3.8 G-B H: a field asking the builder's own LinkedIn (also a personal page given as "e.g. LinkedIn"), never another
+ *  founder's or the team's (team fields read their own facts, L28-8). Pure. */
+function asksOwnLinkedIn(r: SubmissionRequirement): boolean {
+  const label = `${r.label} ${r.key.replace(/_/g, ' ')}`;
+  return /\blinked ?in\b/i.test(label) && !/\b(2nd|second|3rd|third|other|co-?founders?|team|members?)\b/i.test(label);
+}
+
+/** v3.8 G-B H: a raised field that asks something other than the money raised (why not, burn, runway, cash on hand),
+ *  which the raised amount must never fill. Pure. */
+const RAISED_NOT_AMOUNT = /\b(haven'?t|have not|not) raised\b|\bwhy not\b|\bburn\b|\brunway\b|\bmoney does\b|\bcash\b|\bin the bank\b/i;
+
+/** v3.8 G-B H: a yes/no "have you raised" choice from the record's raised money (0 reads No); null with none. Pure. */
+function raisedChoice(r: SubmissionRequirement, record: BuilderRecord): string | null {
+  const usd = record.company.raised_usd;
+  if (usd === undefined || !isUsable(record, 'company.raised')) return null;
+  return optionFor(r, { yes: usd > 0 });
+}
+
 /** The record's value for a field (step 1 of the order), or null. An answer not usable yet (`isUsable`) is never used. */
 export function recordValue(r: SubmissionRequirement, rec: RecordContext): FromRecord {
   const { record, projectId } = rec;
   // L28-8 (v6.1.16 Task 14): a team question reads its own fact, a choice of count or yes/no included.
   const tk = teamKindFor(r);
   if (tk && tk !== 'team') return r.type === 'file' ? null : (v => (v ? { value: v, prose: false } : null))(teamFact(tk, r, record));
+  // v3.8 G-B H (`form`): facts the record holds are filled, never asked: the builder's own LinkedIn, and whether they
+  // raised (G-B asked both on EF and Arbitrum Mentorship).
+  const form = flagOn('form');
+  if (form && r.kind === 'raised' && r.type === 'choice') return (v => (v ? { value: v, prose: false } : null))(raisedChoice(r, record));
   if (r.type === 'file' || r.type === 'choice' || r.type === 'multi_choice') return null;
+  if (form && (r.kind === 'contact' || r.kind === 'links') && asksOwnLinkedIn(r) && record.person.linkedin) return { value: record.person.linkedin, prose: false };
   // v6.1.19.1 (L47-5): a count or score is never the traction sentence (nor any record answer).
   if (isCountField(r)) return null;
   const project = record.projects.find((p) => p.id === projectId) ?? null;
@@ -352,6 +376,7 @@ export function recordValue(r: SubmissionRequirement, rec: RecordContext): FromR
     case 'demo_video': return fact(record.docs.demo_video_url);
     case 'raised': {
       if (!isUsable(record, 'company.raised')) return null;
+      if (form && RAISED_NOT_AMOUNT.test(r.label)) return null;
       const { raised_usd, raised_from } = record.company;
       return fact([raised_usd !== undefined ? moneyText(raised_usd) : null, raised_from ? `from ${raised_from}` : null].filter(Boolean).join(' ') || null);
     }

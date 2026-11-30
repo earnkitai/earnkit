@@ -2510,3 +2510,11 @@ rank 1 and the rest take the room at `READY_GROW` (5.52), after the applications
 of the Before line and the step rows' growth, so a yes never covers a ready program the builder did not read while the
 10 lines hold it (G-B: 3 of 6 named, 3 step rows shown). Past the room the more line counts them. Off: main's 3 rows.
 Design: `docs/design-docs-and-implementation-plans/v3.8-g-b-h-ready-shown.md`.
+
+## v3.8 G-B H: record facts fill their fields (form)
+
+Behind `form`. `prefill.ts` `recordValue` fills the builder's own LinkedIn field (`asksOwnLinkedIn`: contact or links,
+not another founder's or the team's) from `person.linkedin`, a raised Yes/No choice from `raised_usd` (`raisedChoice`,
+0 reads No, none stays the builder's), and never puts the raised amount in a raised field that asks why not, burn,
+runway or cash on hand (`RAISED_NOT_AMOUNT`). G-B asked EF's LinkedIn and Arbitrum Mentorship's "Have you raised" and
+wrote $2.65M into "why not". Design: `docs/design-docs-and-implementation-plans/v3.8-g-b-h-record-fills.md`.
