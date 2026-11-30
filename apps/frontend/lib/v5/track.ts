@@ -33,7 +33,7 @@ import type { DraftCheck } from '../v6/draft-check';
 import { refileRow } from '../v6/refile';
 import { PRIVATE_LIMIT, PRIVATE_SAVED, PRIVATE_UPDATED, PrivateProgramInput, privateProgramOf, privateSavedNote, savePrivate, trackPrivate, type PrivateProgram } from '../v6/private-programs';
 import { EMPTY_RECORD } from '../v6/record';
-import { AFTER_SEND, BEFORE_SEND, LIST_MAX, ListInput, REASON_NEEDED, UnitField, V2Fields, afterWrite, deadlineZoneUnknown, listTracked, sentAtOf, sentAtProblem, splitV2, stageAfterSend, stageLine, type TrackedItem, type V2 } from '../v6/track-states';
+import { AFTER_SEND, BEFORE_SEND, LIST_MAX, ListInput, UnitField, V2Fields, reasonNeeded, zoneUnstated, afterWrite, deadlineZoneUnknown, listTracked, sentAtOf, sentAtProblem, splitV2, stageAfterSend, stageLine, type TrackedItem, type V2 } from '../v6/track-states';
 
 /** The most field keys a send keeps (v6.1.13, B6); the rest are dropped, never refused. */
 export const FIELDS_KEPT = 200;
@@ -589,10 +589,11 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
    * `deadline_timezone_unknown` (any other hold with none is refused, REASON_NEEDED); a sent_at must fall between the
    * program's start (less SENT_BEFORE_START_DAYS) and now.
    */
-  const settleV2 = async (file: (NonNullable<Parameters<typeof deadlineZoneUnknown>[0]> & { starts_at?: string | null }) | null): Promise<Result | null> => {
+  const settleV2 = async (file: (NonNullable<Parameters<typeof deadlineZoneUnknown>[0]> & { starts_at?: string | null }) | null, o: { private?: boolean } = {}): Promise<Result | null> => {
     if (!v2) return null;
     if (v2.reason_missing) {
-      if (!deadlineZoneUnknown(file)) return { ...inputError(REASON_NEEDED), ledger: await summary(owner, programs, ctx.now) };
+      // v3.8 G-B I E: a private row with no zone takes deadline_timezone_unknown too; a refusal names it first when no zone is known.
+      if (!deadlineZoneUnknown(file, o)) return { ...inputError(reasonNeeded(zoneUnstated(file, o))), ledger: await summary(owner, programs, ctx.now) };
       v2.held_reason = 'deadline_timezone_unknown';
       delete v2.reason_missing;
     }
@@ -602,7 +603,7 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   // v3.8 E8: one of this owner's private rows by its id; by its title further down, when no catalog program fits.
   // Another owner's private id reads as an unknown program, word for word. No catalog id starts with PRIVATE_PREFIX.
   const onPrivate = async (p: PrivateProgram): Promise<Result> => {
-    const unsettled = await settleV2(p);
+    const unsettled = await settleV2(p, { private: true });
     if (unsettled) return unsettled;
     // v3.8 G-B F: a builder's rejection with the send's proof, on a send not tracked here: the send first, then the result.
     if (sendFirst() && !(await sentHere(owner, p.id, '', true))) {

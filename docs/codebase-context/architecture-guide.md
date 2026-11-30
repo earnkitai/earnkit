@@ -2557,3 +2557,10 @@ keeps them in `amounts` under their own code (`won_other`, never `won_usd`). Wit
 records applied first, with the date. Private rows read the win through `readAmount` too. Design:
 `docs/design-docs-and-implementation-plans/v3.8-g-b-i-d-credits-win.md`.
 
+## v3.8 G-B I E: private holds with no zone
+Behind `track_v2` and `private_rows`. `deadlineZoneUnknown(file, { private: true })` reads a private row with neither
+`tz` nor `ends_at` as zoneless: its deadline is date-only or only in the builder's words, like Stellar's row saved
+before `ends_on`. So a hold with no reason takes `deadline_timezone_unknown` itself. A refusal for a missing reason
+names that reason first when no zone is known (`reasonNeeded`, `zoneUnstated`). Design:
+`docs/design-docs-and-implementation-plans/v3.8-g-b-i-e-held-zone.md`.
+

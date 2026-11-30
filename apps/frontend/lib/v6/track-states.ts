@@ -89,18 +89,38 @@ export function sentAtProblem(at: Date, now: Date, startsAt: string | null | und
 /**
  * v3.8 G-B D: whether a program gives its deadline with no time zone, so the close moment is a guess: a catalog
  * deadline with no `tz` and no zone suffix in its summary, or a private row's date-only deadline (`ends_on`) with no
- * `tz`. No deadline at all is not this. Pure.
+ * `tz`. No deadline at all is not this for a catalog row. v3.8 G-B I E (`private`): a private row with neither `tz` nor
+ * an `ends_at` (which carries its offset) is: its deadline is date-only, or only the builder's own words (G-B: Stellar's
+ * "2026-11-09"), so no zone is known. Pure.
  */
-export function deadlineZoneUnknown(file: { ends_at?: string | null; ends_on?: string; tz?: string | null; summary?: string } | null): boolean {
+export function deadlineZoneUnknown(file: { ends_at?: string | null; ends_on?: string; tz?: string | null; summary?: string } | null, o: { private?: boolean } = {}): boolean {
   if (!file || file.tz) return false;
+  if (o.private) return !file.ends_at;
   // A private row's ends_at carries the offset its writer gave; a catalog row's zone is its tz or summary suffix (programZone).
-  if (file.ends_at) return file.summary !== undefined && !file.summary.split(' · ').slice(1).some((part) => /\b(ET|PT|CT|UTC|GMT)$/.test(part.trim()));
+  if (file.ends_at) return file.summary !== undefined && !summaryZoned(file.summary);
   return Boolean(file.ends_on);
 }
+
+/** A catalog summary's close part ends in a zone (programZone). Pure. */
+const summaryZoned = (summary: string): boolean => summary.split(' · ').slice(1).some((part) => /\b(ET|PT|CT|UTC|GMT)$/.test(part.trim()));
+
+/**
+ * v3.8 G-B I E: whether no zone is known for the program's deadline, for the refusal's order: the program unknown here,
+ * or no `tz`, no offset (a private row's ends_at) and no zone in a catalog summary. Pure.
+ */
+export const zoneUnstated = (file: Parameters<typeof deadlineZoneUnknown>[0], o: { private?: boolean } = {}): boolean =>
+  !file || (!file.tz && !(o.private && file.ends_at) && !(file.summary !== undefined && summaryZoned(file.summary)));
 
 export const PROOF_NEEDED =
   'Nothing was recorded. applied needs proof: proof.url (the confirmation page or the submitted entry link) or proof.confirmation (the confirmation message reference). Submit first, then track it with the proof.';
 export const REASON_NEEDED = `Nothing was recorded. held needs held_reason: one of ${HELD_REASONS.join(', ')}.`;
+/**
+ * v3.8 G-B I E: the refusal of a hold with no reason; `zoneless` (the program states no IANA time zone, or is not known
+ * here) names deadline_timezone_unknown first, the one reason EarnKit could not tell itself. Pure.
+ */
+export const reasonNeeded = (zoneless: boolean): string => zoneless
+  ? `Nothing was recorded. held needs held_reason: one of deadline_timezone_unknown (its deadline has no time zone), ${HELD_REASONS.filter((r) => r !== 'deadline_timezone_unknown').join(', ')}.`
+  : REASON_NEEDED;
 
 /**
  * Splits track's arguments (`track_v2` on): the v2 fields out, and a parked status (found, registered, needs_build)
