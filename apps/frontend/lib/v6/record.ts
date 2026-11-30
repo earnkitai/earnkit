@@ -70,8 +70,17 @@ function isTimeZone(tz: string): boolean {
   }
 }
 
+/**
+ * #159: a Telegram handle as typed ("@jenil04", "jenil04", "https://t.me/jenil04", telegram.me too) made bare: no
+ * scheme, host, @, trailing slash or query. Anything else is left as given, for the schema to refuse. Pure.
+ */
+export const telegramHandle = (s: string): string =>
+  s.trim().replace(/^(?:https?:\/\/)?(?:www\.)?(?:t|telegram)\.me\//i, '').replace(/[?#].*$/, '').replace(/\/$/, '').replace(/^@/, '');
+// Telegram's own rule: 5 to 32 letters, digits or underscores.
+const telegram = z.string().overwrite(cleanLine).overwrite(telegramHandle).regex(/^[A-Za-z0-9_]{5,32}$/, 'a Telegram handle, like @name or https://t.me/name');
+
 const Person = z.object({
-  name: line(80), email, x: line(40), linkedin: https, location: line(80),
+  name: line(80), email, x: line(40), linkedin: https, telegram, location: line(80),
   timezone: line(64).refine(isTimeZone, 'must be an IANA time zone'), phone: line(30), bio: prose(280),
   technical: z.boolean(), based_country: line(2).regex(/^[A-Z]{2}$/, 'two capital letters, like US'),
 }).partial().strip();

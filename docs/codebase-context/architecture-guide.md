@@ -2651,3 +2651,12 @@ member and each saved answer; policy, meta, consent and EarnKit's read stamps ar
 (`recordValue` in prefill.ts), so a one-liner the project holds is never asked and fills a `one_liner` field. Only the
 one-liner maps; a description is not one line. Design:
 `docs/design-docs-and-implementation-plans/v3.8-g-b-m3-project-one-liner.md`.
+
+## v3.8: person.telegram (#159)
+`person.telegram` holds a bare Telegram handle: `telegramHandle` (record.ts) strips @, a t.me or telegram.me link, a
+query and a trailing slash; the schema requires 5 to 32 letters, digits or underscores. It is in the record tool's
+`set.person`, /me's About you (`PERSON`, `ME_LABELS` "Telegram") and the draft check's `ownHandles`, so a t.me link of it
+is the builder's own. `recordValue` (prefill.ts, not flagged) fills the builder's own Telegram or TG handle field
+(`asksOwnTelegram`, never a co-founder's, the team's or a group's) as the form takes it (`telegramAs`: a t.me link for a url or
+link field, the bare handle for a username, else `@handle`), so it leaves `need_you` and record's `missing`. No team
+Telegram. Design: `docs/design-docs-and-implementation-plans/v3.8-person-telegram.md`.

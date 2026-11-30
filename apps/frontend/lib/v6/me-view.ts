@@ -133,7 +133,7 @@ export const approvalPathOf = (path: string): string => (path === 'company.raise
 type Spec = { key: string; kind: FieldKind; options?: readonly string[] };
 const PERSON: Spec[] = [
   { key: 'name', kind: 'text' }, { key: 'email', kind: 'text' }, { key: 'x', kind: 'text' }, { key: 'linkedin', kind: 'url' },
-  { key: 'location', kind: 'text' }, { key: 'timezone', kind: 'text' }, { key: 'phone', kind: 'text' }, { key: 'bio', kind: 'long' },
+  { key: 'telegram', kind: 'text' }, { key: 'location', kind: 'text' }, { key: 'timezone', kind: 'text' }, { key: 'phone', kind: 'text' }, { key: 'bio', kind: 'long' },
   { key: 'technical', kind: 'bool' }, { key: 'based_country', kind: 'text' },
 ];
 const PROJECT: Spec[] = [
