@@ -16,7 +16,8 @@ import { track, trackAdvertised, trackDescription } from './track';
 import { withCatalog } from './catalog-page';
 import { RecordAdvertised, recordTool } from '../v6/record-tool';
 import { ScreenInput, screenTool } from '../v6/screen-tool';
-import { SERVER_INSTRUCTIONS, FIND_DESCRIPTION, RECORD_DESCRIPTION, SCREEN_DESCRIPTION } from './tool-text';
+import { SERVER_INSTRUCTIONS, RECORD_DESCRIPTION } from './tool-text';
+import { findDescription, screenDescription } from './proof-copy';
 import { errorReply, replyFieldsOn, withReplyFields, type ToolName } from './reply-fields';
 
 /** `builderId`: the installation's linked builder, or null. `ip`: the caller's address as a rate-limit key, when the route knows it. */
@@ -113,7 +114,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
       // L25-5 (v6.1.16): a title for each tool; find only reads.
       title: 'Find what you can earn',
       annotations: { readOnlyHint: true },
-      description: FIND_DESCRIPTION,
+      description: findDescription(),
       // L13-4 (v6.1.14): registered leniently like the others; find reads its arguments itself (findInputOf).
       inputSchema: lenient(withCatalog(FindArgs)),
     },
@@ -131,7 +132,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
   );
   server.registerTool(
     'screen',
-    { title: 'Screen applicants', description: SCREEN_DESCRIPTION, inputSchema: lenient(ScreenInput) },
+    { title: 'Screen applicants', description: screenDescription(), inputSchema: lenient(ScreenInput) },
     (args) => run(ctx, 'screen', args, () => screenTool({ installationId: ctx.installationId, builderId: ctx.builderId, now: now() }, args)),
   );
   return server;

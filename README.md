@@ -8,15 +8,20 @@ deadline, rules, the form's fields) and matches the repo, pre-fills each form an
 change would unlock. The agent drafts the personal parts, submits in its own browser when the
 builder says yes, and reports back. EarnKit never submits.
 
-EarnKit also screens a program's applicants. `pnpm screen <csv> --program <id>` reads each applicant's
-public evidence (whether the site loads, the public repo's activity and ownership, mainnet contracts and the
-wallets that use them) and sorts the list into five named tiers: used, live, building, flagged and unverified,
-each with the rows that decided it. The pilot is described in [docs/screening-pilot.md](docs/screening-pilot.md).
+EarnKit also screens a program's applicants: it sorts applicants by verifiable traction and team, with the
+evidence linked. `pnpm screen <csv> --program <id>` reads each applicant's public evidence (whether the site
+loads, the public repo's activity, contributors and ownership, and, only for onchain projects, mainnet contracts
+and the wallets that use them) and sorts the list into five named tiers: used, live, building, flagged and
+unverified, each with the rows that decided it. The program's reviewers decide who wins. The pilot is described in [docs/screening-pilot.md](docs/screening-pilot.md).
 A program's reviewer can do the same from their agent with the `screen` tool.
 
 A builder who signs in once with GitHub (a link the agent shows) gets one private record that every agent of
 theirs shares: facts, links, documents, answers and standing approval. They read, edit, approve and delete it at
 [earnkit.com/me](https://earnkit.com/me). An answer the agent wrote is never sent until the builder approves it.
+
+EarnKit is not an analytics tool. The proof comes from the builder's own agent, which passes what it can read
+from the repo and its environment, and from cheap public sources EarnKit reads: GitHub, the live site, and onchain
+explorers when there are contracts. Onchain is one optional source; nothing needs crypto.
 
 ## Connect an agent
 
@@ -45,7 +50,7 @@ Then ask: "What can I earn?"
 - `find`: what this repo can earn: the programs it fits with every field pre-filled (from the record first, then the repo), the ones one change away, and the ledger; with `program_id`, one program's details and form.
 - `track`: what the builder did (started, applied, won, rejected, no result, skipped, unskip, a gap closed), before filling and after every submission and every answer about a result.
 - `record`: the builder's record: `get`, `set` (never approved), `brief` (the question and facts behind one answer).
-- `screen`: for a program's reviewer: queue an applicant list, read the tiers by `job_id`, record `outcomes`.
+- `screen`: for a program's reviewer: queue an applicant list, read the tiers (sorted by verifiable traction and team, with the evidence linked) by `job_id`, record `outcomes`.
 
 ## Layout
 

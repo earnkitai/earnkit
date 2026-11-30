@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { CARD_BLUE, CARD_LIGHT, CARD_NAVY, CARD_PANEL, CARD_RUST, PAGE_COL } from '../components/site/ui';
-import { DOCS_CHECKED, DOCS_DELETE, DOCS_READER, DOCS_NEXT, DOCS_SEES, DOCS_INSTALL_TITLE, DOCS_NAV, DOCS_PROGRAMS, DOCS_RECORD, DOCS_SCREEN, DOCS_SESSION, DOCS_STEPS, DOCS_TERMS, PROJECT_NAME_LIMIT, SIGN_IN_EXPIRED, SIGN_IN_FROM_LINK } from '../../lib/v5/site-copy';
+import { DOCS_CHECKED, DOCS_DELETE, DOCS_READER, DOCS_NEXT, DOCS_INSTALL_TITLE, DOCS_NAV, DOCS_PROGRAMS, DOCS_RECORD, DOCS_SESSION, DOCS_STEPS, DOCS_TERMS, PROJECT_NAME_LIMIT, SIGN_IN_EXPIRED, SIGN_IN_FROM_LINK } from '../../lib/v5/site-copy';
+import { docsScreen, docsSees } from '../../lib/v5/proof-copy';
 import DocsNav from './DocsNav';
 import ExpiredNote from './ExpiredNote';
 import InstallCard from './InstallCard';
@@ -25,6 +26,8 @@ function InfoCard({ id, card, soft, title, text, lead, children }: { id: string;
 
 /** The docs: the side nav (a wrapping row above the article on a phone), the install card, then six cards (the program owners' one full width). */
 export default function DocsView() {
+  const sees = docsSees();
+  const screen = docsScreen();
   return (
     <div className={`${PAGE_COL} flex flex-col gap-4 pb-6 pt-2 lg:flex-row lg:items-start`}>
       <DocsNav items={DOCS_NAV} className={`${r32(CARD_PANEL)} flex flex-wrap gap-1 p-3 text-[15px] lg:w-[260px] lg:shrink-0 lg:flex-col lg:p-[22px]`} />
@@ -53,9 +56,9 @@ export default function DocsView() {
               </ol>
             </div>
             <div>
-              <h2 className="text-[17px] font-semibold text-s-ink">{DOCS_SEES.title}</h2>
-              <p>{DOCS_SEES.can}</p>
-              <p>{DOCS_SEES.cannot}</p>
+              <h2 className="text-[17px] font-semibold text-s-ink">{sees.title}</h2>
+              <p>{sees.can}</p>
+              <p>{sees.cannot}</p>
             </div>
             <div>
               <h2 className="text-[17px] font-semibold text-s-ink">{DOCS_DELETE.title}</h2>
@@ -70,7 +73,7 @@ export default function DocsView() {
           <InfoCard id="record" card={CARD_BLUE.replace('bg-s-blue', 'bg-s-blue-top')} soft="text-s-on-blue" title={DOCS_RECORD.title} text={DOCS_RECORD.text} lead={<ExpiredNote text={SIGN_IN_EXPIRED} signin={SIGN_IN_FROM_LINK} />}>
             <p className="text-[15px] leading-[1.6] text-s-on-blue">{PROJECT_NAME_LIMIT}</p>
           </InfoCard>
-          <InfoCard id="screening" card={CARD_PANEL} soft="text-s-muted" title={DOCS_SCREEN.title} text={DOCS_SCREEN.text} />
+          <InfoCard id="screening" card={CARD_PANEL} soft="text-s-muted" title={screen.title} text={screen.text} />
           <section id="programs" aria-labelledby="programs-title" className={`${r32(CARD_PANEL)} col-span-full flex scroll-mt-24 flex-col gap-2.5 p-7`}>
             <h2 id="programs-title" className={CARD_TITLE}>
               {DOCS_PROGRAMS.title}

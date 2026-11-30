@@ -16,6 +16,8 @@ export const FLAGS = [
   'auto_live', 'x_signin', 'private_rows', 'track_v2', 'draft_check', 'form', 'reply_fields', 'copy_v38', 'screen_v2',
   // v3.8 E4: GitHub sign-in and the consent page on the install path (lib/v6/install-consent.ts).
   'install_signin',
+  // v3.9 proof-first (#159): proof in the record, the check and the brief; the pitch copy.
+  'proof_first',
 ] as const;
 export type Flag = (typeof FLAGS)[number];
 
@@ -24,7 +26,7 @@ export type Flag = (typeof FLAGS)[number];
  * caller's program adds through the automated check; normal callers keep main's approval path. `private_rows` (E8r)
  * lets an owner/test caller save and track private program rows.
  */
-export const PREVIEW_FLAGS: readonly Flag[] = ['auto_live', 'private_rows', 'install_signin', 'x_signin', 'track_v2', 'draft_check', 'form', 'reply_fields', 'copy_v38', 'screen_v2'];
+export const PREVIEW_FLAGS: readonly Flag[] = ['auto_live', 'private_rows', 'install_signin', 'x_signin', 'track_v2', 'draft_check', 'form', 'reply_fields', 'copy_v38', 'screen_v2', 'proof_first'];
 
 const preview = new AsyncLocalStorage<boolean>();
 /** Runs `fn` with the preview on or off for everything it awaits (the request's flag context). */

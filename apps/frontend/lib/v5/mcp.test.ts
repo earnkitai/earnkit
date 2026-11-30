@@ -8,6 +8,7 @@ import { PROJECT_DESCRIPTION } from './project-input';
 import { clientIp, windowStart } from './rate-limit';
 import { flagOn } from './flags';
 import { DRAFT_TRACK_TEXT, PRIVATE_TRACK_TEXT, V2_TRACK_TEXT } from './track';
+import { findDescription, screenDescription } from './proof-copy';
 
 // v3.8 flags-on suite: with reply_fields on (E13) a busy or limit line is the JSON of a tool reply, status and state last.
 const busyText = (line: string) =>
@@ -39,7 +40,8 @@ test('four tools, their descriptions and the server instructions, verbatim', asy
     TRACK_DESCRIPTION,
     "What the builder did, on program_id (the id, the name, or the number from the last find list): started (a claim before filling), applied (with submitted_by, agent when left out, and fields_used: the field keys from find's fields), rejected, no_result, held (the builder said stop: send nothing until they say go), skipped (for good), unskip (a skipped program may come back), gap_done (item: the gap's item from find, copied exactly as given; project: the same object you passed to find), or won (with amount_usd as dollars, 5000 or 1234.56, converting 5k to 5000; or amount with currency): amount_usd may carry cents, amount reads 5k, $2,500.50, 2000 EUR or €2000, and with no currency a win keeps its own; a further payment of a win already recorded is won again with that payment's amount and payment: { key } naming it, a key of your own that a retry repeats; it adds to the total once; won again without payment corrects the amount. A win with no application here is recorded as the builder's own send. A program that has not opened takes a win only with outside true, for a win from outside EarnKit such as an earlier round. Call started before filling and applied after every submission. The started reply's application_id is the application's id at EarnKit: put it in the form's reference field when there is one, and give it when the program asks for an EarnKit id.",
   );
-  assert.equal(tools[0].description, FIND_DESCRIPTION);
+  // v3.9 proof_first (PR4): find and screen add the flag's words (proof-copy.ts).
+  assert.equal(tools[0].description, findDescription());
   // v3.8 flags-on suite: each track flag appends its own words, in this order (trackDescription, E8, E9, E11).
   assert.equal(tools[1].description, TRACK_DESCRIPTION + (flagOn('private_rows') ? PRIVATE_TRACK_TEXT : '') + (flagOn('track_v2') ? V2_TRACK_TEXT : '') + (flagOn('draft_check') ? DRAFT_TRACK_TEXT : ''));
   const props = (i: number) => (tools[i].inputSchema as { properties: Record<string, { enum?: string[] }> }).properties;
@@ -57,7 +59,7 @@ test('four tools, their descriptions and the server instructions, verbatim', asy
     SCREEN_DESCRIPTION,
     "For a program's reviewer: hand EarnKit the applicant list, each { ref (your id for them, required), name, repo_url, live_url, contracts: [{ chain, address }], pitch, application_id (the EarnKit id the applicant gave you, if any), requeue ({ job_id, ref } of the earlier row this one replaces, when you queue an applicant again; that row must be in this program's screens with the same application_id) }, and get it back in named tiers with public evidence; with job_id, progress and results, 10 applicants a page (page, from 1; next_page names the next, null on the last); with outcomes, who won (amount_usd, or amount with a three-letter currency code; cents allowed; a further payment of one win: won again with that payment's amount and payment: { key }, a key of your own that a retry repeats; it adds once; won again without payment corrects the amount). Every reviewer of the program reads and continues its screens, for 180 days.",
   );
-  assert.equal(tools[3].description, SCREEN_DESCRIPTION);
+  assert.equal(tools[3].description, screenDescription());
   assert.equal(
     SERVER_INSTRUCTIONS,
     "Call find first in every session with the project you are in, unless the builder is only screening applicants. Call record with get after that, and only when find's reply has linked true. Show find's reply as given, in the builder's language when they write in another (names, money and links unchanged); shorten if you must, keep money first and the last action. Draft every form from find's fields: 'earnkit' and 'record' values as given, 'agent' values you draft from the field's sources, 'builder' values you ask the builder for once, all together; approved answers fitted by cutting, never by adding. Anything the builder tells you that a form could ask, save with record before using it. Submit in your own browser only after track started, and only when the builder said yes or their standing approval covers it. After each submission call track applied. When the builder sends a form themselves, ask whether it went and call track applied with submitted_by builder. When find's reply carries a sign-in link, show it once as the reply gives it; until the builder signs in, nothing is saved across agents. Never write a sentence about traction yourself. Never name tools, fields or files. Never invent an amount, a deadline or a rule.",

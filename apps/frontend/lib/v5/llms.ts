@@ -2,6 +2,8 @@
 import { AGENTS, MCP_URL, type Agent } from './agents';
 import { FIND_DESCRIPTION, RECORD_DESCRIPTION, SCREEN_DESCRIPTION, SHOW_REPLY, TRACK_DESCRIPTION } from './tool-text';
 import { APPROVAL_LINE, DOCS_DELETE, DOCS_NEXT, DOCS_READER, DOCS_SEES } from './site-copy';
+import { flagOn } from './flags';
+import { DOCS_SEES_PROOF, FIND_PROOF_TEXT, SCREEN_DESCRIPTION_PROOF, SORT_LINE } from './proof-copy';
 
 /** llms.txt's first session step (L25-7, v6.1.16): find first, record once signed in. */
 export const LLMS_SESSION_FIRST = 'The agent calls find with the project it is in; once signed in, record with get.';
@@ -14,12 +16,15 @@ function connectLines(a: Agent): string {
   return text.includes('\n') ? `- ${a.name}:\n${text.split('\n').map((l) => `    ${l}`).join('\n')}` : `- ${a.name}: ${text}`;
 }
 
-export const LLMS_TEXT = `# EarnKit
+/** The text, main's with `proof` false; v3.9 `proof_first` adds the sort line, where proof comes from, and the flag's tool words. Pure. */
+const textOf = (proof: boolean): string => {
+  const sees = proof ? DOCS_SEES_PROOF : DOCS_SEES;
+  return `# EarnKit
 
 EarnKit finds the grants, hackathons and investments a builder's repo fits, pre-fills every
 application from the repo, and tracks the result. It runs inside the builder's own agent.
 Free. Nothing to sign up for.
-
+${proof ? `\n${SORT_LINE}\n` : ''}
 ## Connect
 
 EarnKit is an MCP server: ${MCP_URL}
@@ -40,8 +45,8 @@ ${DOCS_NEXT.lines.map((l, i) => `${i + 1}. ${l}`).join('\n')}
 
 ## ${DOCS_SEES.title}
 
-${DOCS_SEES.can}
-${DOCS_SEES.cannot}
+${sees.can}
+${sees.cannot}
 
 ## ${DOCS_DELETE.title}
 
@@ -58,10 +63,10 @@ ${DOCS_DELETE.text}
 
 ## The four tools
 
-- find: ${FIND_DESCRIPTION}
+- find: ${FIND_DESCRIPTION}${proof ? FIND_PROOF_TEXT : ''}
 - track: ${TRACK_DESCRIPTION}
 - record: ${RECORD_DESCRIPTION}
-- screen: ${SCREEN_DESCRIPTION}
+- screen: ${proof ? SCREEN_DESCRIPTION_PROOF : SCREEN_DESCRIPTION}
 
 ## The record
 
@@ -72,7 +77,7 @@ everything. Unlinked agents keep working with no sign-in.
 
 ## Screening
 
-A program's reviewer is marked by EarnKit.
+A program's reviewer is marked by EarnKit.${proof ? ` ${SORT_LINE}` : ''}
 Their agent calls screen with the applicant list, as its description above says. Each comes back used, live, building, unverified or flagged, with the public
 evidence behind it: the repo, the chain and the site, 10 applicants a page. A reviewer never sees a
 builder's record, another program's name, screens or results, or another applicant's text. A
@@ -101,3 +106,9 @@ ${DOCS_READER.text}
 It does not submit applications, hold a wallet, sell data or email builders. Rewards come from
 each program's organizer. Terms: https://earnkit.com/terms
 `;
+};
+
+/** /llms.txt as main serves it, every flag off. */
+export const LLMS_TEXT = textOf(false);
+/** /llms.txt by the flags on, read at call time. */
+export const llmsText = (env?: Record<string, string | undefined>): string => textOf(flagOn('proof_first', env));

@@ -9,7 +9,9 @@ import { upsertProgram } from './programs';
 import { gatedGuidePage, guideTextById, listGuideIds } from './guide-page';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CTA_INSTALL, EARN_ALL, EARN_EMPTY, HERO_SUB, HERO_TITLE, ONE_LINE, PROGRAMS_DESCRIPTION, STEPS } from './site-copy';
+import { CTA_INSTALL, EARN_ALL, EARN_EMPTY, HERO_SUB, ONE_LINE, PROGRAMS_DESCRIPTION } from './site-copy';
+// v3.9 proof_first (PR4): the hero and the steps by the flag (proof-copy.ts); off, main's HERO_TITLE and STEPS.
+import { heroTitle, steps } from './proof-copy';
 import SchemaOrg from '../../app/components/ui/SchemaOrg';
 import type { Landing, Tile } from './landing';
 import Home from '../../app/page';
@@ -77,8 +79,8 @@ const LANDING45: Landing = { chip: '$1.7M in grants and prizes open now', tiles:
 test('/ shows the hero, the steps, at most six programs, the link to all of them and the install button', async () => {
   const m = html(await Home());
   const t = textOf(m);
-  assert.ok(t.includes(HERO_TITLE));
-  for (const step of STEPS) assert.ok(t.includes(step), step);
+  assert.ok(t.includes(heroTitle()));
+  for (const step of steps()) assert.ok(t.includes(step), step);
   assert.ok(t.includes('Open now'));
   assert.ok(cardLinks(m).length <= 6, String(cardLinks(m).length));
   assert.ok(t.includes('See all programs.'));
@@ -145,8 +147,8 @@ test('components write no raw hex and no /NN opacity on a token class; s-dim onl
 test('a failed read: the hero and the steps, no programs and no link (v6.2.0)', () => {
   const m = html(React.createElement(HomeView, { landing: null }));
   const t = textOf(m);
-  assert.ok(t.includes(HERO_TITLE));
-  for (const step of STEPS) assert.ok(t.includes(step), step);
+  assert.ok(t.includes(heroTitle()));
+  for (const step of steps()) assert.ok(t.includes(step), step);
   assert.ok(!t.includes('Open now') && !/See all/.test(t));
   assert.deepEqual(cardLinks(m), []);
 });
@@ -159,9 +161,9 @@ test('the steps: one card, an ordered list of the three lines with serif numeral
   assert.equal(items.length, 3);
   items.forEach((li, i) => {
     assert.match(li, new RegExp(`<span[^>]*ek-serif[^>]*>${i + 1}</span>`));
-    assert.equal(textOf(li.replace(/<span[^>]*ek-serif[^>]*>\d<\/span>/, '')), STEPS[i]);
+    assert.equal(textOf(li.replace(/<span[^>]*ek-serif[^>]*>\d<\/span>/, '')), steps()[i]);
   });
-  assert.equal(textOf(m), STEPS.map((s, i) => `${i + 1} ${s}`).join(' '));
+  assert.equal(textOf(m), steps().map((s, i) => `${i + 1} ${s}`).join(' '));
 });
 
 test('#1 (v6.1.15), L25-2 (v6.1.16): the meta description, every share card and SchemaOrg say the one line: it fills the forms, never applies', async () => {
