@@ -17,6 +17,8 @@ export type Applicant = {
   pitch: string | null;
   /** T5-F2 (v6.1.14): the EarnKit application id the applicant gave the program, if any. */
   application_id?: string | null;
+  /** The team's GitHub handles, when the list has a column for them: a fork of a teammate's repo is theirs. */
+  team_logins?: string[];
   problems: string[];
 };
 
@@ -24,7 +26,7 @@ export type Applicant = {
 export class CsvError extends Error {}
 
 /** Header names after `headerKey` (so "GitHub URL" is github_url, "Project Name" is project_name). A "Project URL" is the site, never the name. */
-const COLUMNS: Record<'ref' | 'name' | 'repo' | 'live' | 'contracts' | 'pitch' | 'application_id', string[]> = {
+const COLUMNS: Record<'ref' | 'name' | 'repo' | 'live' | 'contracts' | 'pitch' | 'application_id' | 'team_github', string[]> = {
   ref: ['ref', 'id'],
   name: ['name', 'project', 'project_name', 'team', 'team_name'],
   repo: ['repo', 'repo_url', 'repository', 'repository_url', 'github', 'github_url', 'github_repo', 'source', 'source_url'],
@@ -32,7 +34,14 @@ const COLUMNS: Record<'ref' | 'name' | 'repo' | 'live' | 'contracts' | 'pitch' |
   contracts: ['contract', 'contracts', 'address', 'contract_address', 'contract_addresses'],
   pitch: ['pitch', 'description', 'summary'],
   application_id: ['application_id', 'earnkit_id', 'earnkit_application_id'],
+  team_github: ['team_github', 'team_githubs', 'team_github_handles', 'github_handles', 'members_github'],
 };
+
+/** GitHub logins in free text ("@ana, https://github.com/bo"), lowercased; anything not shaped like a login is left out. Pure. */
+export function githubLogins(text: string): string[] {
+  const out = text.split(/[\s,;]+/).map((t) => t.replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\//i, '').replace(/\/$/, '').replace(/^@/, '').toLowerCase());
+  return [...new Set(out.filter((l) => /^[a-z\d](?:[a-z\d-]{0,38})$/.test(l)))];
+}
 
 /** A header cell as a column key: lowercase, spaces and dashes to underscores. Pure. */
 export function headerKey(h: string): string {
@@ -143,6 +152,7 @@ export function parseApplicants(csv: string, o: { chain?: string } = {}): Applic
       contracts: cs.contracts,
       pitch: get('pitch'),
       application_id: get('application_id')?.slice(0, 40) ?? null,
+      ...(col.team_github >= 0 && { team_logins: githubLogins(get('team_github') ?? '') }),
       problems,
     };
   });

@@ -12,6 +12,7 @@ import type { ProgramRow } from '../v5/programs';
 import type { RepoFacts } from '../v5/repo-facts';
 import { withRecord, readStoredRecord } from './builders';
 import type { Evidence, Subject } from './evidence';
+import { githubLogins } from './applicants';
 import { evidenceSummary, ownEvidence, usageLine } from './own-evidence';
 import { PROJECT_ITEM, hasDoc, recordMissing, type BuilderRecord, type Project } from './record';
 import { ADD_PROJECT, ADD_PROJECT_USED, confirmLine, EVIDENCE_NOT_READ, NO_RECORD_PROJECT, PROOF_READING } from './reply-words';
@@ -103,10 +104,13 @@ export async function recordSide(
     side.verifiedUsage = stored.usage ?? null;
   }
   if (!project.repo_url && !project.live_url) return side;
+  // Base Batches #001 eval: the record's team handles, so a fork of a teammate's repo reads as the team's.
+  const teamLogins = record.team.flatMap((m) => githubLogins(m.github ?? ''));
   const subject: Subject = {
     ...(project.repo_url ? { repo_url: project.repo_url } : {}),
     ...(project.live_url ? { live_url: project.live_url } : {}),
     ...(o.facts.contracts.length > 0 ? { contracts: o.facts.contracts.map((c) => ({ chain: c.chain, address: c.address })) } : {}),
+    ...(teamLogins.length > 0 ? { team_logins: teamLogins } : {}),
   };
   // L23-14 (v6.1.16): the read failed (a `not read` repo note, or the reader threw: fix round 1, M2). Controller ruling:
   // the stored tier stands only within READ_GRACE_DAYS of its read and only for what it was read from (the same repo, or

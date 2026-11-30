@@ -20,7 +20,8 @@ const cases: [string, Parameters<typeof place>[0], typeof X][] = [
   ['building', evidence({ repo: 'a/b', code: codeRows({ last_push_at: daysAgo(3), commits_90d: 2 }) }), X],
   ['unverified', evidence(), X],
   ['flagged', usedE(), { identical_pitch: 3, shared_contributors: 6 }],
-  ['flagged template', evidence({ repo: 'a/b', code: codeRows({ template_overlap: 0.7, own_share: 0.3, template_name: 'create-next-app', files_own: 4 }) }), X],
+  ['flagged fork', evidence({ repo: 'a/b', code: codeRows({ fork_of: 'someone/else', own_share: 0.1 }) }), X],
+  ['built on a starter', evidence({ repo: 'a/b', code: codeRows({ template_overlap: 0.7, own_share: 0.3, template_name: 'create-next-app', files_own: 4 }) }), X],
   ['flagged unfunded', evidence({ live: up, onchain: [contract({ tx_90d: 2_000, senders_90d: 1_500, funded_sample: 50, funded_senders_90d: 3 })] }), X],
   ['null', null, X],
   ['partial nothing', evidence({ partial: true }), X],
@@ -49,8 +50,8 @@ test('reviewer line for a flagged placement names the rule', () => {
   const e = usedE();
   const line = reviewerLine(place(e, { identical_pitch: 3, shared_contributors: 0 }, undefined, NOW), e);
   assert.match(line, /^flagged \(identical pitch\): /);
-  const t = evidence({ repo: 'a/b', code: codeRows({ template_overlap: 0.7, template_name: 'create-next-app', files_own: 4 }) });
-  assert.match(reviewerLine(place(t, X, undefined, NOW), t), /template/);
+  const t = evidence({ repo: 'a/b', code: codeRows({ fork_of: 'someone/else', own_share: 0.1 }) });
+  assert.match(reviewerLine(place(t, X, undefined, NOW), t), /^flagged \(fork\): fork of someone\/else with 10% own work/);
 });
 
 test('builder line for used has no Next', () => {
@@ -88,7 +89,9 @@ test('#15 (v6.1.15): the flag rule reads self-funded users, and a stored unfunde
   // Both ids together are one rule, never "rules".
   const both: Placement = { ...p, flags: [...p.flags, ...legacy.flags] };
   assert.equal(builderLine(both).split(' Next: ')[0], 'Most of your users are wallets your team funded, so programs will not count them.');
-  assert.deepEqual(RULE_WORDS, { self_funded_users: 'self-funded users', unfunded: 'self-funded users' });
+  assert.deepEqual(RULE_WORDS, { self_funded_users: 'self-funded users', unfunded: 'self-funded users', template: 'little own work' });
+  // A stored `template` flag (before the Base Batches #001 fix) reads as the little own work rule, never a copy.
+  assert.match(reviewerLine({ ...p, flags: [{ rule: 'template', detail: 'x' }] }, e), /^flagged \(little own work\): /);
   // Any other id reads with _ as a space.
   assert.match(reviewerLine({ ...p, flags: [{ rule: 'identical_pitch', detail: 'x' }] }, e), /^flagged \(identical pitch\): /);
 });

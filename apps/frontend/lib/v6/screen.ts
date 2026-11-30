@@ -128,7 +128,7 @@ export async function run(argv: string[], d: RunDeps): Promise<RunResult> {
     let evidence: Evidence | null = null;
     try {
       evidence = await readEvidence(
-        { ...(repo && { repo_url: repo }), ...(a.live_url && { live_url: a.live_url }), contracts: a.contracts },
+        { ...(repo && { repo_url: repo }), ...(a.live_url && { live_url: a.live_url }), contracts: a.contracts, ...(a.team_logins?.length && { team_logins: a.team_logins }) },
         { ...o, budget, now: d.now, cache, packages: flagOn('screen_v2', env) },
       );
       reads.github += evidence.reads.github;

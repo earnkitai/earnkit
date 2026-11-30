@@ -7,7 +7,8 @@ import type { Evidence } from './evidence';
 import type { Placement, Tier } from './tiers';
 
 /** #15 (v6.1.15): a rule's words; `unfunded` is the id rows stored before v6.1.15 carry. Any other id reads with `_` as a space. */
-export const RULE_WORDS: Record<string, string> = { self_funded_users: 'self-funded users', unfunded: 'self-funded users' };
+// `template` is the id rows stored before the Base Batches #001 fix carry for the little own work rule.
+export const RULE_WORDS: Record<string, string> = { self_funded_users: 'self-funded users', unfunded: 'self-funded users', template: 'little own work' };
 export const ruleWords = (rule: string) => RULE_WORDS[rule] ?? rule.replace(/_/g, ' ');
 /** The distinct words of a placement's flag rules, in order. */
 const ruleList = (p: Placement) => [...new Set(p.flags.map((f) => ruleWords(f.rule)))];

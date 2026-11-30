@@ -26,7 +26,7 @@ const ROWS: ScreenRow[] = [
     repo: 'a/b', code: codeRows({ last_push_at: daysAgo(5), commits_90d: 4, note: 'issues not read: budget' }), team: teamRows(),
     notes: ['not read: budget'],
   })),
-  row(app({ ref: 'f1', name: 'Copy' }), evidence({ repo: 'a/f', code: codeRows({ template_overlap: 0.8, template_name: 'create-next-app', files_own: 2, last_push_at: daysAgo(1), commits_90d: 2 }) })),
+  row(app({ ref: 'f1', name: 'Copy' }), evidence({ repo: 'a/f', code: codeRows({ fork_of: 'someone/else', own_share: 0.1, last_push_at: daysAgo(1), commits_90d: 2 }) })),
   row(app({ ref: 'v1', name: 'Nothing', problems: ['repo link not on GitHub'] }), evidence({ notes: ['repo not on github'] })),
   row(app({ ref: 'v2', name: 'Private', problems: ['no repo found'] }), evidence({ notes: ['not read: budget'] })),
 ];
@@ -41,7 +41,7 @@ test('markdown: one heading per tier present in order, totals that add up, probl
   assert.equal(sum, ROWS.length);
   assert.equal(totals.find((m) => m[1] === 'all')?.[2], String(ROWS.length));
   assert.match(md, /### `Used, Inc\.` \(`u1`\)\n\nused: /);
-  assert.match(md, /- flag: template, 80% of files match the create-next-app starter/);
+  assert.match(md, /- flag: fork, fork of someone\/else with 10% own work/);
   // M1 (v6.1.15 fix round 1): the flag line reads the rule's words, the same as the tier head.
   const self = row(app({ ref: 's1', name: 'Self' }), evidence({ live: liveRows({ url: 'https://s.example', url_ok: true }), onchain: [contract({ tx_90d: 900, senders_90d: 150, funded_sample: 50, funded_senders_90d: 5 })] }));
   const smd = markdownReport('p', [self], NOW);
@@ -78,7 +78,7 @@ test('csv: the header and one line per applicant, commas and quotes quoted, no p
   assert.ok(lines[1].startsWith('u1,"Used, Inc.",used,,,,40,90,base,'), lines[1]);
   assert.ok(!csv.includes('funded_senders_90d'));
   assert.ok(lines[2].startsWith('l1,"Live ""One""",live,'));
-  assert.ok(lines[4].startsWith('f1,Copy,flagged,,,template,'));
+  assert.ok(lines[4].startsWith('f1,Copy,flagged,,,fork,'));
   assert.ok(!csv.includes('SECRET PITCH'));
   assert.ok(!/—/.test(csv));
 });
