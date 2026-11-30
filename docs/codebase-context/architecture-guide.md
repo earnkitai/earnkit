@@ -2610,3 +2610,14 @@ Behind `track_v2`. `track { action: "report_date", program_id, field, date, quot
 date, the date has a time, and the summary names no day. Anything else, including every curated file row, is kept,
 and the daily digest's Programs to fix names it. Design:
 `docs/design-docs-and-implementation-plans/v3.8-g-b-i-f2-report-date.md`.
+
+## v3.8 G-B M1: a chain named in a test or a fixture is no deploy
+
+The repo read's chain signals come only from the project's own code. `TEST_PATH` (github.ts: `test/`, `tests/`,
+`__tests__/`, `spec/`, `fixtures/`, `mocks/`, `testdata/`, `*.test.*`, `*.spec.*`, `*.t.sol`) is never picked by
+`pickFiles` and never read by `detectCode`, so find's facts, the evidence read and depth agree. EarnKit's own
+`bnb-chain.test.ts` and another repo's recorded read had read as BNB Chain, Base and Arbitrum mainnets, and in
+`evaluate` a `chain` item is met by any mainnet chain, so the Agent ID Hackathon (BNB Chain deploy required) read ready.
+A `chain` item still reads app config (viem/wagmi imports, explorer hosts, chain ids) as being on the chain; a program
+that needs a deployed contract says so with `needs_contract` (the `contract_on` item), which the Agent ID Hackathon's row
+lacks. Design: `docs/design-docs-and-implementation-plans/v3.8-g-b-m1-chain-mentions-not-deploys.md`.
