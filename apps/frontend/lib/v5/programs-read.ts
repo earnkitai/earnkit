@@ -4,7 +4,7 @@
  * the one the owner's Grok Bot and other readers already parse.
  */
 import { revalidatePath, revalidateTag } from 'next/cache';
-import { placesOf, roundIn } from './amount';
+import { CREDITS, placesOf, roundIn } from './amount';
 import { CHAIN_REGISTRY } from './chains';
 import { closeDay, closesWords, programZone } from './deadline';
 import { json } from './http';
@@ -90,6 +90,8 @@ const grouped = (n: number, currency = 'USD'): string => {
  */
 export function moneyText(amount: number, currency = 'USD'): string {
   const code = currency.trim().toUpperCase() || 'USD';
+  // v3.8 G-B I D: credits are a unit, never a currency sign: "5,000 credits".
+  if (code === CREDITS) return `${grouped(amount, code)} credits`;
   return code === 'USD' ? `$${grouped(amount)}` : `${code} ${grouped(amount, code)}`;
 }
 

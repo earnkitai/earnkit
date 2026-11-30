@@ -11,6 +11,13 @@ const CODE = /^[A-Za-z]{2,6}$/;
  * since v6.1.16 for its cap rate). Any other code is refused (`UNKNOWN_CURRENCY`), never weighed by its bare number.
  */
 export const KNOWN_CURRENCIES: readonly string[] = ['USD', 'EUR', 'GBP', 'INR', 'JPY', 'CAD', 'AUD', 'CHF', 'SGD', 'BRL', 'ETH', 'BTC', 'SOL', 'USDC', 'USDT'];
+/**
+ * v3.8 G-B I B D: credits (a cloud or API credit grant) are a unit, not money: a win keeps them under this code, never
+ * converted, never weighed against a program's dollar cap, shown as "5,000 credits" apart from every currency.
+ */
+export const CREDITS = 'CREDITS';
+/** A unit or currency as given, upper-cased; "credit" or "credits" in any case is CREDITS. Pure. */
+export const unitCode = (s: string): string => (/^credits?$/i.test(s.trim()) ? CREDITS : s.trim().toUpperCase());
 /** L45-4 (v6.1.19): the builder line for a currency code EarnKit does not know. */
 export const UNKNOWN_CURRENCY = (code: string): string => `${UNKNOWN_CODES([code])} ${SAY_CURRENCY}`;
 /** Fix round 1 (I3, v6.1.19): every unknown code in one sentence, with no Say (the reply ends with SAY_CURRENCY). */
@@ -64,10 +71,10 @@ export const isUnknownCurrency = (a: unknown): a is UnknownCurrency => !!a && ty
  */
 export function readAmount(o: { amount_usd?: number; amount?: number | string; currency?: string }): ReadAmount | null | 'bad' | 'ambiguous' | UnknownCurrency {
   if (o.amount_usd != null && o.amount != null) return 'bad';
-  const given = o.currency?.trim().toUpperCase() || null;
-  if (given && !CODE.test(given)) return 'bad';
+  const given = o.currency?.trim() ? unitCode(o.currency) : null;
+  if (given && given !== CREDITS && !CODE.test(given)) return 'bad';
   // L45-4 (v6.1.19): a code EarnKit does not know is named, never weighed by its number.
-  const known = (a: ReadAmount): ReadAmount | UnknownCurrency => (KNOWN_CURRENCIES.includes(a.currency) ? a : { unknownCurrency: a.currency });
+  const known = (a: ReadAmount): ReadAmount | UnknownCurrency => (KNOWN_CURRENCIES.includes(a.currency) || a.currency === CREDITS ? a : { unknownCurrency: a.currency });
   if (o.amount_usd != null) return given && given !== 'USD' ? 'bad' : o.amount_usd > 0 && Number.isFinite(o.amount_usd) ? { value: o.amount_usd, currency: 'USD' } : 'bad';
   if (o.amount == null) return given ? 'bad' : null;
   let value: number;
@@ -75,6 +82,13 @@ export function readAmount(o: { amount_usd?: number; amount?: number | string; c
   if (typeof o.amount === 'number') value = o.amount;
   else {
     let t = o.amount.trim().toUpperCase();
+    // v3.8 G-B I D: "5000 credits" (or "credits 5000") is the amount in credits.
+    const unit = /^CREDITS?\s+|\s*CREDITS?$/.exec(t);
+    if (unit) {
+      if (code && code !== CREDITS) return 'bad';
+      code = CREDITS;
+      t = t.replace(unit[0], '').trim();
+    }
     const sym = Object.keys(SYMBOLS).find((x) => t.startsWith(x));
     if (sym) {
       if (code && code !== SYMBOLS[sym]) return 'bad';
@@ -138,13 +152,14 @@ export const usdAt = (value: number, currency: string): number | null =>
  * The amount as the cap check weighs it: `usdAt`. Fix round 1 (security, v6.1.19): never 0; every known currency has a
  * cap rate, and a currency with none weighs as infinite, so a win in it is always over the cap (refused). Pure.
  */
-const capWeight = (value: number, currency: string): number => usdAt(value, currency) ?? Infinity;
+// v3.8 G-B I D: credits are no cash, so they never count toward a dollar cap.
+const capWeight = (value: number, currency: string): number => (currency === CREDITS ? 0 : usdAt(value, currency) ?? Infinity);
 /**
  * L45-3 (v6.1.19): a win under one US dollar once converted; an amount with no rate is not judged. A coin is weighed
  * at its FLOOR_RATES low bound (final fix round, M3), every other currency at its CAP_RATES rate. Pure.
  */
 export const underADollar = (value: number, currency: string): boolean =>
-  (Object.hasOwn(FLOOR_RATES, currency) ? value * FLOOR_RATES[currency as keyof typeof FLOOR_RATES] : usdAt(value, currency) ?? Infinity) < 1;
+  currency !== CREDITS && (Object.hasOwn(FLOOR_RATES, currency) ? value * FLOOR_RATES[currency as keyof typeof FLOOR_RATES] : usdAt(value, currency) ?? Infinity) < 1;
 
 /** Whether the amount is over a US dollar cap, compared before any rounding (L22-5: `$10,000.99` is over $10,000). Pure. */
 export const overCap = (value: number, currency: string, capUsd: number): boolean => capWeight(value, currency) > capUsd;

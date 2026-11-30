@@ -13,7 +13,7 @@ import { type Db, sql } from '../v5/db';
 import { LIMITS, hit } from '../v5/rate-limit';
 import { PRIVATE_PREFIX, isTimeZone } from '../v5/program-file';
 import { cleanText } from '../v5/controls';
-import { TELL_AMOUNT } from '../v5/amount';
+import { TELL_AMOUNT, isUnknownCurrency, readAmount } from '../v5/amount';
 import { moneyText } from '../v5/programs-read';
 import { refuse } from '../v5/tool-input';
 
@@ -175,10 +175,11 @@ export async function trackPrivate(ctx: { installationId: number; now: Date }, o
     return refuse({ show_to_builder: PRIVATE_BUILDER_SENDS(p.title), agent_note: `${NOTHING} A private program is never sent by an agent. When the builder has sent it, call track applied with submitted_by builder.` });
   let amount: { value: number; currency: string } | undefined;
   if (status === 'won') {
-    const value = i.amount_usd ?? (typeof i.amount === 'number' ? i.amount : Number.NaN);
-    const currency = i.amount_usd !== undefined ? 'USD' : (i.currency ?? 'USD').trim().toUpperCase();
-    if (!(Number.isFinite(value) && value > 0) || !/^[A-Z]{3}$/.test(currency)) return refuse({ show_to_builder: TELL_AMOUNT, agent_note: `${NOTHING} Pass amount_usd, or amount as a number with currency.` });
-    amount = { value, currency };
+    // v3.8 G-B I D: the one amount reader (text like "5,000 credits" too); credits are a unit kept apart from money.
+    const read = readAmount(i);
+    if (read === null || typeof read !== 'object' || isUnknownCurrency(read))
+      return refuse({ show_to_builder: TELL_AMOUNT, agent_note: `${NOTHING} Pass amount_usd, or amount with currency (or unit credits).` });
+    amount = read;
   }
   const w = await writePrivate(owner, ctx.installationId, p, status, { now: ctx.now, note: i.note, amount });
   if (!w.ok) return refuse({ show_to_builder: w.note, agent_note: NOTHING });
