@@ -94,7 +94,8 @@ test('linked: set saves, get reads it back; before any find nothing is asked (L2
   assert.equal(rec.meta['person.name'].set_by, 'agent');
   // C30: get and set read one list; L29-11: never the whole lack.
   assert.deepEqual(g.reply!.missing, s.reply!.missing);
-  assert.match(g.reply!.show_to_builder as string, /^Your record has \d+ of \d+ items\.$/);
+  // G-B verification M2: what the record holds (name, email, the project's repo), never a share of what programs ask.
+  assert.equal(g.reply!.show_to_builder, 'Your record has 3 items.');
   assert.equal(g.reply!.agent_note, 'Call find with the project; it names what the next application needs.');
 });
 
@@ -318,7 +319,7 @@ test('C50 and B17: a brief counts items, not blocks; an answer the builder rewro
   const c = await linked();
   await mcpCall(c, 'record', { set: { answers: { problem: { text: 'Fees.' } } } });
   const r = await mcpCall(c, 'record', { brief: 'problem' });
-  assert.match(r.reply!.show_to_builder as string, /^Your record has \d+ of \d+ items\. 1 answer waits for your approval\.$/);
+  assert.equal(r.reply!.show_to_builder, 'Your record has 1 item. 1 answer waits for your approval.');
   assert.doesNotMatch(r.reply!.show_to_builder as string, /blocks/);
   assert.match(r.reply!.agent_note as string, /no short form: draft one of at most 280 characters/);
   await mcpCall(c, 'record', { set: { answers: { problem: { short: 'Fees.' } } } });

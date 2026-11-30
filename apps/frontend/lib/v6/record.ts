@@ -533,6 +533,21 @@ const BLOCK_WORDS: [string, (r: BuilderRecord) => boolean][] = [
   ['answers', (r) => filledObj(r.answers) || r.projects.some((p) => filledObj(p.answers))],
 ];
 
+/**
+ * v3.8 G-B verification M2: how many facts and answers the record holds, each filled field one item: about you, the
+ * team (a member each), the company, each project's own fields (never EarnKit's read stamps), documents, traction,
+ * and every saved answer. Settings (policy), stamps (meta) and the onboarding consent are not items. Pure.
+ */
+export function filledItems(record: BuilderRecord): number {
+  const filled = (o: object) => Object.values(o).filter((v) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0)).length;
+  const answers = (a: object) => Object.values(a).filter(Boolean).length;
+  const project = ({ id: _id, answers: a, ...p }: Project) =>
+    filled(Object.fromEntries(Object.entries(p).filter(([k]) => !EARNKIT_ONLY.has(k)))) + answers(a);
+  const { other, ...docs } = record.docs;
+  return filled(record.person) + record.team.length + filled(record.company) + filled(docs) + other.length + filled(record.traction)
+    + answers(record.answers) + record.projects.reduce((n, p) => n + project(p), 0);
+}
+
 /** Which of the six blocks hold anything, in plain words. */
 export function completeness(record: BuilderRecord): { filled: string[]; missing: string[] } {
   const filled: string[] = [];
