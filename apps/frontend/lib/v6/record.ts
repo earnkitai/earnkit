@@ -142,6 +142,11 @@ const ProofEntry = z.object({
   value: z.number().min(0).max(1e12).optional(), unit: line(40).optional(), as_of: isoDate.optional(), source_url: https.optional(),
   how_known: z.enum(HOW_KNOWN), set_at: line(40), checked_at: line(40).optional(),
 }).strip().refine((p) => p.how_known === 'builder_stated' || p.source_url !== undefined, { message: 'needs a source_url (an https link)', path: ['source_url'] });
+/** v3.9 proof-first: `v` as a stored proof item, or null when the record would not read it (EarnKit's own writes check first). Pure. */
+export const parseProofItem = (v: unknown): ProofItem | null => {
+  const r = ProofEntry.safeParse(v);
+  return r.success ? r.data : null;
+};
 const LEAF_BLOCKS: Record<string, z.ZodObject> = { person: Person, company: Company, docs: Docs, traction: Traction, policy: Policy };
 /** The schema of one editable leaf, by its /me path (an answer's is its text's), or null. Pure. */
 export function fieldSchema(path: string): z.ZodType | null {
@@ -560,6 +565,8 @@ const NEED_DOCS: { need: string; has: (r: BuilderRecord) => boolean; words: stri
 /** Whether the record holds the document a program needs (founder_video, deck, ...); unknown needs are held. Pure. */
 export const hasDoc = (record: BuilderRecord, need: string): boolean => NEED_DOCS.find((d) => d.need === need)?.has(record) ?? true;
 
+/** v3.9 proof-first: the proof kinds that are traction. */
+const TRACTION_PROOF: readonly ProofItem['kind'][] = ['revenue', 'users', 'downloads', 'onchain', 'live_site'];
 /** L46-7 (v6.1.20): a traction line typed and not yet approved: where to approve it, once. */
 export const TRACTION_APPROVE = 'your traction line approved';
 /** The record item for a project with a link (lane 8 #10, v6.1.10: never missing on a find that passed a repo). */
@@ -597,7 +604,8 @@ function itemsOf(record: BuilderRecord, o: Asks): [boolean, string][] {
   items.push([record.projects.some((p) => p.repo_url || p.live_url), PROJECT_ITEM]);
   // L46-7 (v6.1.20): asked only for a form that reads traction; once typed it is used, and only its approval is named.
   if (!o.verifiedUsage && o.traction !== false) {
-    const usable = isUsable(record, 'traction.line_pre_launch');
+    // v3.9 proof-first: traction proof is the traction item; it is collected, never asked of the builder.
+    const usable = isUsable(record, 'traction.line_pre_launch') || (flagOn('proof_first') && record.proof.some((p) => TRACTION_PROOF.includes(p.kind)));
     items.push([usable, record.traction.line_pre_launch && !savedIsUsable() ? TRACTION_APPROVE : 'one line on traction']);
   }
   const kinds = [...new Set(o.kinds.map((k) => answerKindOf(k as FieldKind)).filter((k): k is AnswerKind => k !== null && k !== 'traction'))];
