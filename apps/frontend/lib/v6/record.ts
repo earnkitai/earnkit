@@ -447,8 +447,16 @@ export function answerFor(record: BuilderRecord, projectId: string | null, kind:
     const a = valueAt(record, path) as Answer | undefined;
     return a && isUsable(record, path) ? { text: a.text, short: a.short ?? null } : null;
   };
-  return (projectId !== null ? pick(`projects.${projectId}.answers.${k}`) : null) ?? pick(`answers.${k}`);
+  const fact = projectId !== null ? projectFactFor(record.projects.find((p) => p.id === projectId), k) : undefined;
+  return (projectId !== null ? pick(`projects.${projectId}.answers.${k}`) : null) ?? (fact ? { text: fact, short: null } : null) ?? pick(`answers.${k}`);
 }
+
+/**
+ * v3.8 G-B verification M3: the project fact that is the same question as an answer kind, so it is never asked again
+ * and fills the form: the project's own one-liner for the one-liner. A saved answer for the project wins; nothing else
+ * maps (a description is longer than one line). Pure.
+ */
+const projectFactFor = (p: Project | undefined, k: AnswerKind): string | undefined => (k === 'one_liner' ? p?.one_liner : undefined);
 
 export const KIND_WORDS: Record<AnswerKind, string> = {
   one_liner: 'the one-liner', problem: 'the problem', solution: 'the solution', traction: 'traction', team: 'the team', why_you: 'why you',
@@ -511,7 +519,7 @@ function itemsOf(record: BuilderRecord, o: Asks): [boolean, string][] {
   const kinds = [...new Set(o.kinds.map((k) => answerKindOf(k as FieldKind)).filter((k): k is AnswerKind => k !== null && k !== 'traction'))];
   for (const k of ANSWER_KINDS.filter((x) => kinds.includes(x))) {
     const any = o.anyAnswer
-      ? record.answers[k] ?? record.projects.find((p) => p.answers[k])
+      ? record.answers[k] ?? record.projects.find((p) => p.answers[k] || projectFactFor(p, k))
       : answerFor(record, null, k) ?? record.projects.map((p) => answerFor(record, p.id, k)).find(Boolean);
     // v3.8 G-B A: with saved answers usable at once, a missing one is just an answer.
     items.push([Boolean(any), `${o.anyAnswer || savedIsUsable() ? 'an answer' : 'an approved answer'} on ${KIND_WORDS[k]}`]);
