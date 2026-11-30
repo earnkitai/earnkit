@@ -13,6 +13,8 @@ import { getProgram, listRef, programByName, programIdOf } from '../programs';
 import { lastListIds } from '../installations';
 import { track as realTrack, type TrackContext } from '../track';
 import { FINAL_NEEDED, NO_CHECK } from '../../v6/drafts';
+import { getRecord } from '../../v6/builders';
+import { ownNameField } from '../../v6/draft-facts';
 
 /** The proof the flags-on suite sends with an applied. */
 export const TEST_PROOF = { url: 'https://example.com/confirmation' };
@@ -33,7 +35,7 @@ export async function track(c: TrackContext, input: unknown): ReturnType<typeof 
   if (!row) return first;
   // The started takes the program and the project only: the send's own arguments (fields_used and the rest) are not its.
   const rest = Object.fromEntries((['program_id', 'project', 'project_id'] as const).filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
-  const final = draftOf(row);
+  const final = draftOf(row, await ownName(c));
   // v3.8 G-B E: the check names the send's project, since with no row it starts the application on it.
   const check = () => realTrack(c, { ...rest, action: 'check', program_id: row.id, fields: final });
   // The check is stored on the owner's unsent row: one another agent of the builder started holds it already.
@@ -52,14 +54,17 @@ export async function track(c: TrackContext, input: unknown): ReturnType<typeof 
 }
 
 type Row = NonNullable<Awaited<ReturnType<typeof getProgram>>>;
-/** The test draft: the form's required text fields, each naming the program (its title and organizer). */
-const draftOf = (row: Row): Record<string, string> =>
-  Object.fromEntries(row.file.submission_requirements.filter((r) => r.required && r.type !== 'file').map((r) => [r.key, `${row.file.title}, ${row.file.organizer}`.replace(/—/g, '-')]));
+/** The builder's name on record, for the builder's own name field (v3.8 G-B N: another name contradicts the record). */
+const ownName = async (c: TrackContext): Promise<string | undefined> => (c.builderId === null ? undefined : (await getRecord(c.builderId)).person.name);
+/** The test draft: the form's required text fields, each naming the program (its title and organizer); the builder's own name field, their name. */
+const draftOf = (row: Row, name?: string): Record<string, string> =>
+  Object.fromEntries(row.file.submission_requirements.filter((r) => r.required && r.type !== 'file')
+    .map((r) => [r.key, name && ownNameField(r) ? name : `${row.file.title}, ${row.file.organizer}`.replace(/—/g, '-')]));
 
 /** The check `track` runs before a send, alone (`draft_check` on), for a test that takes its rows after it; off, nothing. */
 export async function checkDraft(c: TrackContext, programId: string): Promise<void> {
   const row = await getProgram(programId);
   if (!flagOn('draft_check') || !row) return;
-  const checked = await realTrack(c, { action: 'check', program_id: row.id, fields: draftOf(row) });
+  const checked = await realTrack(c, { action: 'check', program_id: row.id, fields: draftOf(row, await ownName(c)) });
   if (!checked.check?.pass || /Not stored/.test(checked.agent_note)) throw new Error(`fixtures/send: the test draft was not stored as passing: ${checked.agent_note}`);
 }

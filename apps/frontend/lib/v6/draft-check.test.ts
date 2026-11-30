@@ -122,3 +122,103 @@ test("the builder's own send is not gated", async () => {
     delete process.env.EARNKIT_FLAGS;
   }
 });
+
+// v3.8 G-B N: production findings from 30 Nov 2026, against a record shaped like the owner's.
+const owner = BuilderRecord.parse({
+  person: { name: 'Jenil Thakker', x: 'jenilt', linkedin: 'https://www.linkedin.com/in/jenilthakker', location: 'Ahmedabad, Gujarat, India' },
+  company: { name: 'EarnKit', jurisdiction: 'Delaware', incorporated: true, raised_usd: 2_650_000, stage: 'pre_launch' },
+  projects: [{ id: 'earnkit', name: 'EarnKit', repo_url: 'https://github.com/earnkitai/earnkit', live_url: 'https://earnkit.com' }],
+});
+const ownerReqs = [
+  { key: 'pitch', label: 'Pitch', type: 'text', required: false, from: 'project', kind: 'one_liner' },
+  { key: 'full_name', label: 'Full name', type: 'text', required: false, from: 'builder', kind: 'contact' },
+  { key: 'residence', label: 'Country of residence', type: 'text', required: false, from: 'builder', kind: 'contact' },
+  { key: 'company_country', label: 'Country of incorporation', type: 'text', required: false, from: 'builder', kind: 'contact' },
+  { key: 'team_size', label: 'Team Size', type: 'choice', required: false, from: 'builder', kind: 'team_size', options: ['1–10', '11–25', '26+'] },
+  { key: 'team_count', label: 'Team size', type: 'text', required: false, from: 'builder', kind: 'team_size' },
+  { key: 'grant_amount', label: 'Requested grant amount (USDC)', type: 'text', required: false, from: 'builder', kind: 'use_of_funds' },
+] as const;
+const ownerProgram = programFixture({
+  id: 'dc-owner', title: 'Orbit Builder Grants', organizer: 'Orbit Labs', reward: 'Grants from 500-20,000 USDC per project',
+  description: 'Open to teams incorporated after 2019. Applications reviewed by December 15, 2026.', submission_requirements: ownerReqs as never,
+});
+const ownerCheck = (fields: Record<string, string>) => checkDraft(ownerProgram, { pitch: 'EarnKit for Orbit Builder Grants.', ...fields }, owner, { now: NOW });
+const kinds = (c: ReturnType<typeof checkDraft>) => c.problems.map((p) => `${p.kind}:${p.detail}`);
+
+test('G-B N (a): a stated place to live that is not the record\'s country contradicts it; the company\'s Delaware does not', () => {
+  const c = ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. I live in the United States and build full time.' });
+  const p = c.problems.find((x) => x.kind === 'contradicts_record');
+  assert.ok(p, kinds(c).join(' | '));
+  assert.equal(p.field, 'pitch');
+  assert.equal(p.record_field, 'person.location');
+  assert.equal(p.record_fact, 'Ahmedabad, Gujarat, India');
+  assert.equal(c.pass, false);
+  for (const ok of ['I live in Ahmedabad, India.', "I'm based in India.", 'EarnKit is a Delaware company and I live in Gujarat.', 'We are incorporated in Delaware, United States.', 'Our users live in the United States.', 'I live in the Bay Area.'])
+    assert.deepEqual(kinds(ownerCheck({ pitch: `EarnKit for Orbit Builder Grants. ${ok}` })), [], ok);
+  for (const bad of ["I'm based in the US.", 'I am located in Germany.', 'Based in San Francisco, USA, I build EarnKit.'])
+    assert.ok(kinds(ownerCheck({ pitch: `EarnKit for Orbit Builder Grants. ${bad}` })).some((k) => k.startsWith('contradicts_record')), bad);
+  // A field asking where the builder lives, not the company's place.
+  assert.deepEqual(ownerCheck({ residence: 'United States' }).problems.map((p) => [p.kind, p.field, p.record_field]), [['contradicts_record', 'residence', 'person.location']]);
+  assert.deepEqual(kinds(ownerCheck({ residence: 'India', company_country: 'United States' })), []);
+  // No record location: nothing to contradict.
+  const none = checkDraft(ownerProgram, { pitch: 'EarnKit for Orbit Builder Grants. I live in Germany.' }, { ...owner, person: { name: 'Jenil Thakker' } }, { now: NOW });
+  assert.deepEqual(kinds(none), []);
+});
+
+test('G-B N (a): a name, stage, raised amount or team size the record contradicts', () => {
+  const name = ownerCheck({ full_name: 'John Smith' }).problems.find((p) => p.kind === 'contradicts_record');
+  assert.deepEqual([name?.field, name?.record_field, name?.record_fact], ['full_name', 'person.name', 'Jenil Thakker']);
+  assert.ok(kinds(ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. My name is John Smith.' })).some((k) => k.startsWith('contradicts_record')));
+  assert.deepEqual(kinds(ownerCheck({ full_name: 'Jenil Thakker', pitch: 'EarnKit for Orbit Builder Grants. My name is Jenil.' })), []);
+  // Another founder's name field is not the builder's.
+  const founders = programFixture({ ...ownerProgram, id: 'dc-founders', submission_requirements: [
+    { key: 'founder_name', label: 'Founder 1: Name', type: 'text', required: false, from: 'builder', kind: 'contact' },
+    { key: 'founder_2_name', label: 'Founder 2: Name', type: 'text', required: false, from: 'builder', kind: 'contact' },
+  ] as never });
+  const f = checkDraft(founders, { founder_name: 'Ada Lovelace', founder_2_name: 'Grace Hopper' }, owner, { now: NOW });
+  assert.deepEqual(f.problems.filter((p) => p.kind === 'contradicts_record').map((p) => p.field), ['founder_name']);
+
+  const stage = ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. We are at the idea stage.' }).problems.find((p) => p.kind === 'contradicts_record');
+  assert.deepEqual([stage?.record_field, stage?.record_fact], ['company.stage', 'pre_launch']);
+  assert.deepEqual(kinds(ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. We are pre-launch.' })), []);
+  assert.deepEqual(kinds(ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. We launched our private beta.' })), [], 'a beta launch is not the stage');
+
+  const raised = ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. We have raised $500k so far.' }).problems.filter((p) => p.kind === 'contradicts_record');
+  assert.deepEqual(raised.map((p) => [p.record_field, p.record_fact]), [['company.raised_usd', '2650000']]);
+  assert.ok(kinds(ownerCheck({ pitch: "EarnKit for Orbit Builder Grants. We haven't raised any outside funding." })).some((k) => k.startsWith('contradicts_record')));
+  for (const ok of ['We raised $2.65M.', 'We have raised $2,650,000 to date.', 'Coinvise raised $5M before.', 'We raised 20% more signups.'])
+    assert.ok(!kinds(ownerCheck({ pitch: `EarnKit for Orbit Builder Grants. ${ok}` })).some((k) => k.startsWith('contradicts_record')), ok);
+
+  const team = { ...owner, team: [{ name: 'Jenil Thakker', role: 'founder' }] };
+  const t = checkDraft(ownerProgram, { pitch: 'EarnKit for Orbit Builder Grants. We are a team of 4 engineers.' }, team, { now: NOW });
+  assert.ok(t.problems.some((p) => p.kind === 'contradicts_record' && p.record_field === 'team'), kinds(t).join(' | '));
+  assert.ok(!checkDraft(ownerProgram, { pitch: 'EarnKit for Orbit Builder Grants. We are a team of 1.' }, team, { now: NOW }).problems.some((p) => p.kind === 'contradicts_record'));
+});
+
+test('G-B N (b): an X or Telegram link of a record handle or of the project\'s or company\'s own account is supported', () => {
+  for (const link of ['https://x.com/jenilt', 'https://twitter.com/JenilT/', 'https://x.com/EarnKitAI', 'https://x.com/earnkit', 'https://t.me/jenilt', 'https://t.me/earnkit_ai'])
+    assert.deepEqual(kinds(ownerCheck({ pitch: `EarnKit for Orbit Builder Grants. ${link}` })), [], link);
+  for (const link of ['https://x.com/someoneelse', 'https://x.com/jenilt/status/123', 'https://t.me/randomgroup', 'https://x.com/notearnkitfan'])
+    assert.ok(kinds(ownerCheck({ pitch: `EarnKit for Orbit Builder Grants. ${link}` })).includes(`unsupported_link:${link}`), link);
+});
+
+test('G-B N (b): a form option or a team-size range, a year the record or program holds, an ask inside the stated range', () => {
+  assert.deepEqual(kinds(ownerCheck({ team_size: '1–10' })), []);
+  assert.deepEqual(kinds(ownerCheck({ team_size: '1-10' })), []);
+  assert.deepEqual(kinds(ownerCheck({ team_count: '1-10' })), []);
+  assert.ok(kinds(ownerCheck({ team_count: '50-100' })).some((k) => k.startsWith('unsupported_number')));
+
+  const withYear = { ...owner, company: { ...owner.company, raised_from: 'Incorporated in Delaware in 2021, seed from angels.' } };
+  const y = checkDraft(ownerProgram, { pitch: 'EarnKit for Orbit Builder Grants. EarnKit was incorporated on March 10, 2021.' }, withYear, { now: NOW });
+  assert.deepEqual(kinds(y), []);
+  assert.deepEqual(y.traction, [], 'a year is not traction');
+  assert.deepEqual(kinds(ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. Incorporated after 2019, we ship by 2026.' })), []);
+  assert.deepEqual(kinds(ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. Incorporated in 2017.' })), ['unsupported_number:2017']);
+
+  assert.deepEqual(kinds(ownerCheck({ grant_amount: '10000' })), []);
+  assert.deepEqual(kinds(ownerCheck({ grant_amount: '$20,000 USDC' })), []);
+  assert.deepEqual(kinds(ownerCheck({ grant_amount: '50000' })), ['unsupported_number:50000']);
+  assert.deepEqual(kinds(ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants: 10000 users.' })), ['unsupported_number:10000']);
+  const capped = { ...owner, policy: { ...owner.policy, max_ask_usd: 5000 } };
+  assert.deepEqual(kinds(checkDraft(ownerProgram, { pitch: 'Orbit Labs', grant_amount: '10000' }, capped, { now: NOW })), ['unsupported_number:10000']);
+});

@@ -11,18 +11,26 @@
  * - Traction labels: each supported number is `verified` when EarnKit's own usage line (`last_tier.usage`, read from
  *   public evidence) holds it, else `builder_stated`.
  * - `policy.never_claim`: a phrase the builder never claims, found in the draft.
+ * - v3.8 G-B N: a claim a record fact contradicts (`contradicts_record`: where the builder lives, their name, the stage,
+ *   the amount raised, the team's size; draft-facts.ts). Supported without being traction: an X or Telegram link of a
+ *   record handle or of the project's or company's own account, a number in the field's own options, the team count in
+ *   a team-size field, a year a record fact or the program's text holds, and an ask inside the program's stated range.
  *
- * Honest limit: it catches unsupported numbers and links, length and the listed phrases. It cannot tell whether a
- * sentence of prose is true.
+ * Honest limit: it catches unsupported numbers and links, length, the listed phrases and the contradictions it can
+ * place. It cannot tell whether a sentence of prose is true.
  */
 import { createHash } from 'node:crypto';
 import type { Program } from '../v5/program-file';
 import type { BuilderRecord } from './record';
+import { contradictions, isAskField, ownHandles, ownLink, statedRanges } from './draft-facts';
 
 export type DraftProblem = {
-  kind: 'missing' | 'too_long' | 'too_many_words' | 'unknown_field' | 'unsupported_number' | 'unsupported_link' | 'filler' | 'program_not_named' | 'never_claim';
+  kind: 'missing' | 'too_long' | 'too_many_words' | 'unknown_field' | 'unsupported_number' | 'unsupported_link' | 'filler' | 'program_not_named' | 'never_claim' | 'contradicts_record';
   field?: string;
   detail: string;
+  /** v3.8 G-B N, `contradicts_record` only: the record's path and its value the claim contradicts. */
+  record_field?: string;
+  record_fact?: string;
 };
 export type TractionLabel = { field: string; value: string; label: 'verified' | 'builder_stated' };
 export type DraftCheck = { pass: boolean; problems: DraftProblem[]; traction: TractionLabel[]; hash: string; checked_at: string };
@@ -41,8 +49,19 @@ export function draftHash(fields: Record<string, string>): string {
 }
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"')\]]+/gi;
-/** A number as written: optional $, digits with commas, decimals, a k/m/b or % suffix. */
-const NUM_RE = /\$?\b\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|b|K|M|B)\b|%)?/g;
+/**
+ * A number as written: optional $, digits with commas, decimals, a k/m/b or % suffix. v3.8 G-B N: it ends on a digit,
+ * so "2021," reads 2021 (it read "2021," and did not parse, so a number before a comma was never read).
+ */
+const NUM_RE = /\$?\b\d(?:[\d,]*\d)?(?:\.\d+)?(?:\s?(?:k|m|b|K|M|B)\b|%)?/g;
+/** A plain year as written: four digits, 1900 to 2100, no $ or suffix. */
+const isYear = (s: string) => /^(?:19\d\d|20\d\d|2100)$/.test(s);
+const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?`;
+/** The day in a written date ("March 10", "10 March", "10th of March"): not a number to support. */
+const DAY_RE = new RegExp(String.raw`\b(${MONTH})\s+\d{1,2}(?:st|nd|rd|th)?\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(${MONTH})(?=\W|$)`, 'gi');
+const dropDays = (text: string) => text.replace(DAY_RE, (_m, a?: string, b?: string) => ` ${a ?? b} `);
+/** Dashes compared as one ("1–10" and "1-10"). */
+const dashes = (s: string) => s.replace(/[‐-―−]/g, '-');
 
 /** A link compared without scheme case, a trailing slash, query or fragment. Pure. */
 export const normLink = (u: string): string => u.trim().replace(/[.,;:!?]+$/, '').replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase().replace(/^http:/, 'https:');
@@ -104,6 +123,13 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
   // v3.8 G-B G: the program's own figures (its name's edition, its reward, its summary) are supported but are not the
   // builder's traction, and a number inside the program's name ("soonami Venturethon 11") is never read at all.
   const programFigures = new Set(numbersIn([program.reward, program.summary].join(' ')));
+  // v3.8 G-B N: a year is supported when a record fact or the program's own text holds it; never traction.
+  const programText = [program.title, program.description, program.reward, program.summary,
+    ...program.submission_requirements.flatMap((r) => [r.label, r.description, r.guidance?.pattern])].filter((x): x is string => !!x).join(' ');
+  const years = new Set([...recordLeaves, programText].flatMap((s) => [...s.matchAll(/\b(?:19|20)\d\d\b|\b2100\b/g)].map((m) => Number(m[0]))));
+  const own = ownHandles(record);
+  const teamCount = record.team.length > 0 ? record.team.length : 1;
+  const askCap = record.policy.max_ask_usd ?? Number.POSITIVE_INFINITY;
   const names = [program.title, program.short_title].filter((x): x is string => !!x && /\d/.test(x)).sort((a, b) => b.length - a.length);
   const nameRe = names.length > 0 ? new RegExp(names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi') : null;
   const links = new Set([
@@ -115,11 +141,17 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
   const never = (record.policy.never_claim ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean);
   for (const [key, text] of Object.entries(fields)) {
     for (const m of text.matchAll(URL_RE))
-      if (!links.has(normLink(m[0]))) problems.push({ kind: 'unsupported_link', field: key, detail: m[0] });
-    const plain = text.replace(URL_RE, ' ');
+      if (!links.has(normLink(m[0])) && !ownLink(normLink(m[0]), own)) problems.push({ kind: 'unsupported_link', field: key, detail: m[0] });
+    const plain = dropDays(text.replace(URL_RE, ' '));
+    const r = form.get(key);
+    const fieldOk = fieldNumbers(r, plain, teamCount);
+    // An ask is the builder's choice: inside a range the program states (at least 100, an amount), and their own cap.
+    const ranges = r && isAskField(r) ? statedRanges(dashes(programText)).filter(([, hi]) => hi >= 100) : [];
     for (const m of (nameRe ? plain.replace(nameRe, ' ') : plain).matchAll(NUM_RE)) {
       const v = numberValue(m[0]);
       if (!Number.isFinite(v)) continue;
+      if (fieldOk.has(v) || (isYear(m[0].trim()) && years.has(v))) continue;
+      if (ranges.some(([lo, hi]) => v >= lo && v <= hi) && v <= askCap) continue;
       if (known.has(v)) traction.push({ field: key, value: m[0].trim(), label: verified.has(v) ? 'verified' : 'builder_stated' });
       else if (!programFigures.has(v)) problems.push({ kind: 'unsupported_number', field: key, detail: m[0].trim() });
     }
@@ -128,8 +160,29 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
     if (text.includes('—')) problems.push({ kind: 'filler', field: key, detail: 'em dash' });
     for (const n of never) if (lower.includes(n)) problems.push({ kind: 'never_claim', field: key, detail: n });
   }
+  for (const c of contradictions(fields, form, record))
+    problems.push({ kind: 'contradicts_record', field: c.field, detail: `${c.detail}, the record says ${c.record_fact}`, record_field: c.record_field, record_fact: c.record_fact });
   const all = Object.values(fields).join(' ').toLowerCase();
   if (Object.keys(fields).length > 0 && !programTerms(program).some((t) => all.includes(t)))
     problems.push({ kind: 'program_not_named', detail: `name ${program.title}, ${program.organizer} or what it asks for` });
   return { pass: problems.length === 0, problems, traction, hash: draftHash(fields), checked_at: o.now.toISOString() };
+}
+
+/**
+ * v3.8 G-B N: the numbers a field's answer may hold because the form itself offers them: any number in the field's own
+ * options (dashes compared as one), and in a team-size field the team's count (the team listed, else 1, the builder)
+ * and both ends of a range in the answer that holds it ("1-10"). Pure.
+ */
+function fieldNumbers(r: Program['submission_requirements'][number] | undefined, text: string, teamCount: number): Set<number> {
+  const ok = new Set<number>();
+  if (!r) return ok;
+  for (const o of r.options ?? []) for (const n of numbersIn(dashes(o))) ok.add(n);
+  if (r.kind === 'team_size') {
+    ok.add(teamCount);
+    for (const m of dashes(text).matchAll(/\b(\d+)\s*(?:-|to)\s*(\d+)\b/g)) {
+      const [lo, hi] = [Number(m[1]), Number(m[2])];
+      if (lo <= teamCount && teamCount <= hi) ok.add(lo).add(hi);
+    }
+  }
+  return ok;
 }

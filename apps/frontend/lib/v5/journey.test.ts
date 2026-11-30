@@ -16,6 +16,7 @@ import { approvePath, mergeRecord, savedIsUsable } from '../v6/record';
 import { evidence, liveRows } from '../v6/fixtures/evidence-builder';
 import { flagOn } from './flags';
 import { TEST_PROOF } from './fixtures/send';
+import { ownNameField } from '../v6/draft-facts';
 /** L29-7 (v6.1.16 Task 15): every ready program of a find reply: what the agent may send, in person and the builder's to send. */
 const allReady = (r: Record<string, unknown>): unknown[] => [...((r.ready as unknown[]) ?? []), ...((r.in_person as unknown[]) ?? []), ...((r.you_send as unknown[]) ?? [])];
 
@@ -212,7 +213,9 @@ test('the owner, linked: record set, approved on /me, find fills from it, starte
   // v3.8 flags-on suite: the send as an agent makes it with the shipping flags: proof (E9) and a passing check of the
   // required answers sent as final (E11); the subject is the standing approval.
   const form = (await getProgram(top))!.file;
-  const sent = Object.fromEntries(form.submission_requirements.filter((r) => r.required && r.type !== 'file').map((r) => [r.key, form.title.replace(/—/g, '-')]));
+  // v3.8 G-B N: the builder's own name field holds the record's name (another name contradicts the record).
+  const sent = Object.fromEntries(form.submission_requirements.filter((r) => r.required && r.type !== 'file')
+    .map((r) => [r.key, ownNameField(r) ? 'Jenil Thakker' : form.title.replace(/—/g, '-')]));
   if (flagOn('draft_check')) await call(new Date(t1.getTime() + 90_000), 'track', { action: 'check', program_id: top, fields: sent });
   const applied = await call(new Date(t1.getTime() + 120_000), 'track', {
     program_id: top, status: 'applied', submitted_by: 'agent', fields_used: [...new Set(['email', 'problem', ...required])], project_id: 'earnkit',
