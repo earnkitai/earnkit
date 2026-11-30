@@ -2629,3 +2629,11 @@ member and each saved answer; policy, meta, consent and EarnKit's read stamps ar
 {total}" over what open programs ask (`recordItems` with every open form's kinds), so a full record with no answers read
 "3 of 20". What is missing is only the reply's `missing` (the next application's needs). Design:
 `docs/design-docs-and-implementation-plans/v3.8-g-b-m2-record-count.md`.
+
+## v3.8 G-B M3: the project's one-liner is its one-liner answer
+`answerFor` (record.ts) reads a project's one-liner answer in this order: the project's saved answer, the project's own
+`one_liner` fact (`projectFactFor`), the record's saved answer. Every reader goes through it: find's `record_missing`
+(`missingFor` via `recordMissing`), record's `missing` and /me's About you (`heldWords`), and a form's fill
+(`recordValue` in prefill.ts), so a one-liner the project holds is never asked and fills a `one_liner` field. Only the
+one-liner maps; a description is not one line. Design:
+`docs/design-docs-and-implementation-plans/v3.8-g-b-m3-project-one-liner.md`.
