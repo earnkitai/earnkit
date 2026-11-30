@@ -182,7 +182,7 @@ const LEGAL = /\b(inc|llc|ltd|limited|corp|corporation|gmbh|co)\.?$/i;
 /** The record's handles and own names an X or Telegram profile link may carry. Pure. */
 export function ownHandles(record: BuilderRecord): { handles: Set<string>; names: string[] } {
   const handles = new Set(
-    [record.person.x, ...record.team.flatMap((m) => [m.x, m.github])].filter((x): x is string => !!x).map((h) => h.trim().replace(/^@/, '').toLowerCase()),
+    [record.person.x, record.person.telegram, ...record.team.flatMap((m) => [m.x, m.github])].filter((x): x is string => !!x).map((h) => h.trim().replace(/^@/, '').toLowerCase()),
   );
   const raw = [record.company.name, record.company.name?.replace(LEGAL, ''), ...record.projects.flatMap((p) => [p.name, p.id])];
   const names = [...new Set(raw.filter((x): x is string => !!x).map(squash).filter((x) => x.length >= 4))];

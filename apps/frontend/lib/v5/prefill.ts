@@ -338,6 +338,20 @@ function asksOwnLinkedIn(r: SubmissionRequirement): boolean {
   return /\blinked ?in\b/i.test(label) && !/\b(2nd|second|3rd|third|other|co-?founders?|team|members?)\b/i.test(label);
 }
 
+/** #159: a field asking the builder's own Telegram (or TG handle), never another founder's or the team's. Pure. */
+function asksOwnTelegram(r: SubmissionRequirement): boolean {
+  const label = `${r.label} ${r.key.replace(/_/g, ' ')}`;
+  return /\b(telegram|tg)\b/i.test(label) && !/\b(2nd|second|3rd|third|other|co-?founders?|team|members?|founder [2-9])\b/i.test(label);
+}
+
+/** #159: the record's bare Telegram handle as the field takes it: a t.me link for a url field or one asking a link
+ *  (never where the form allows an @ handle), the bare handle for a username, else "@handle". Pure. */
+function telegramAs(r: SubmissionRequirement, handle: string): string {
+  const asked = `${r.label} ${r.description ?? ''}`;
+  if (r.type === 'url' || (/t\.me|\blink\b/i.test(asked) && !asked.includes('@'))) return `https://t.me/${handle}`;
+  return /user ?name/i.test(r.label) ? handle : `@${handle}`;
+}
+
 /** v3.8 G-B H: a raised field that asks something other than the money raised (why not, burn, runway, cash on hand),
  *  which the raised amount must never fill. Pure. */
 const RAISED_NOT_AMOUNT = /\b(haven'?t|have not|not) raised\b|\bwhy not\b|\bburn\b|\brunway\b|\bmoney does\b|\bcash\b|\bin the bank\b/i;
@@ -361,6 +375,8 @@ export function recordValue(r: SubmissionRequirement, rec: RecordContext): FromR
   if (form && r.kind === 'raised' && r.type === 'choice') return (v => (v ? { value: v, prose: false } : null))(raisedChoice(r, record));
   if (r.type === 'file' || r.type === 'choice' || r.type === 'multi_choice') return null;
   if (form && (r.kind === 'contact' || r.kind === 'links') && asksOwnLinkedIn(r) && record.person.linkedin) return { value: record.person.linkedin, prose: false };
+  // #159: the builder's own Telegram, in the shape the form asks; a Telegram field is never asked when the record holds it.
+  if ((r.kind === 'contact' || r.kind === 'links') && asksOwnTelegram(r) && record.person.telegram) return { value: telegramAs(r, record.person.telegram), prose: false };
   // v6.1.19.1 (L47-5): a count or score is never the traction sentence (nor any record answer).
   if (isCountField(r)) return null;
   const project = record.projects.find((p) => p.id === projectId) ?? null;
