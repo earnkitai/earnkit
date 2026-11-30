@@ -2264,6 +2264,18 @@ carries the sign-in. `builderRulesV2` (fixtures) is the check for new copy. Desi
 installs from llms.txt alone. `LIMITS.installConsent` (30 an hour per IP) guards the install consent Connect press;
 over it is `INSTALL_PAGES.limited`. Design: `docs/design-docs-and-implementation-plans/v3.8-e16-limits-install-docs.md`.
 
+## v3.9 proof-first PR4: the pitch copy (`proof_first`)
+
+The pitch says EarnKit sorts applicants by verifiable traction and team, with the evidence linked (`SORT_LINE`), never
+that it picks winners, and that proof comes from the builder's own agent and cheap public sources, onchain optional.
+`lib/v5/proof-copy.ts` holds the flag-on strings and a selector per string (`heroTitle`, `heroSub`, `steps`,
+`docsDescription`, `docsSees`, `docsScreen`, `findDescription`, `screenDescription`); `llms.ts` has `llmsText()`
+(`LLMS_TEXT` stays main's). Off, each returns main's constant (`site-copy.ts`, `tool-text.ts` unchanged). The site is
+cached (landing ISR, /docs and /llms.txt static), so there the flag follows `EARNKIT_FLAGS` at render, never the
+owner/test preview; the MCP find and screen descriptions are built per request. `proof-copy.test.ts` bans winner,
+volume, token and em dash wording in the pitch, llms.txt, the README and the docs files. Design:
+`docs/design-docs-and-implementation-plans/v3.9-proof-first-copy.md`.
+
 ## v3.8 E17: the backtest
 
 `scripts/backtest.mts` (lib/v6/backtest.ts) scores a past round from public data on evidence cut at its deadline:
