@@ -1,11 +1,12 @@
 import { promises as dns } from 'node:dns';
 import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
+import { sameSite as sameRegistrableSite } from './submit-hosts';
 
 /**
  * SSRF-safe GETs and link probes on hosts someone else named (program pages): https on 443, every
- * resolved address public, the connection pinned to the vetted address, no redirects but one
- * same-site hop on a probe, 5 s for the whole fetch, a capped body. DNS goes through c-ares with
+ * resolved address public, the connection pinned to the vetted address, no redirects but
+ * same-site hops on a probe (SAME_SITE_MAX_REDIRECTS), 5 s for the whole fetch, a capped body. DNS goes through c-ares with
  * its own timeout. The resolver and transport are injectable, so tests never touch the network.
  */
 
@@ -102,7 +103,7 @@ const FETCH_MAX_BYTES = 4_096;
  * quotes are searched in all of it (Ink Spark's amounts sit past 64 KB, Devpost's past 80 KB).
  */
 export const PAGE_MAX_BYTES = 4 * 1024 * 1024;
-/** v3.8 G-A: the deadline for one page read (one rung of the reader's ladder, its one same-site hop included). */
+/** v3.8 G-A: the deadline for one page read (one rung of the reader's ladder); each same-site redirect it follows gets its own. */
 export const PAGE_TIMEOUT_MS = 10_000;
 /** How much of a non-2xx probe answer is read to tell a bot wall from an error. */
 const WALL_SNIFF_BYTES = 16_384;
@@ -599,17 +600,45 @@ async function safeFetch(
   }
 }
 
-/** Same site for a redirect: the same host, ignoring one leading "www.". Pure. */
+/**
+ * Same site for a redirect: the same host ignoring one leading "www.", or (v3.8 G-A rerun) the same registrable domain
+ * (app.binance.com to www.binance.com) on a domain one owner holds; on a shared or hosting site (github.io, vercel.app)
+ * only the exact host, never another subdomain (submit-hosts sameSite). Pure.
+ */
 const sameSite = (a: string, b: string) =>
-  a.replace(/^www\./, '') === b.replace(/^www\./, '');
+  a.replace(/^www\./, '') === b.replace(/^www\./, '') || sameRegistrableSite(a, b);
+
+/** v3.8 G-A rerun: the most same-site redirects a probe or the page reader follows (Binance's survey link takes two). */
+export const SAME_SITE_MAX_REDIRECTS = 3;
+
+/**
+ * `get(url)`, following its redirects while they stay on `url`'s site (sameSite), at most SAME_SITE_MAX_REDIRECTS, each
+ * hop its own guarded GET. Throws SafeFetchError on a redirect to another site (never requested), and the RedirectError
+ * itself on one redirect too many or a 3xx with no Location.
+ */
+async function followSameSite<T>(url: string, get: (at: string) => Promise<T>): Promise<T> {
+  const host = new URL(url).hostname;
+  let at = url;
+  for (let hop = 0; ; hop++) {
+    try {
+      return await get(at);
+    } catch (err) {
+      if (!(err instanceof RedirectError) || !err.location || hop >= SAME_SITE_MAX_REDIRECTS || !URL.canParse(err.location, at)) throw err;
+      const next = new URL(err.location, at);
+      if (!sameSite(next.hostname, host)) throw new SafeFetchError(`redirects to another site (${next.hostname})`);
+      at = next.href;
+    }
+  }
+}
 
 /** The User-Agent of live-link checks (sites that refuse unnamed clients see who is asking). */
 const LINKCHECK_UA = 'EarnKit-linkcheck/1';
 
 /**
  * Whether a builder's live link loads: any 2xx whose first 64 KB isn't an error page (`ErrorPageError`
- * with the phrase it shows; only an HTML response is scanned). Follows one redirect within the same site
- * (apex↔www, a path change); refuses a redirect elsewhere or a second redirect.
+ * with the phrase it shows; only an HTML response is scanned). Follows redirects within the same site (apex↔www, a
+ * path change, v3.8 G-A rerun: another subdomain of the same registrable domain), at most SAME_SITE_MAX_REDIRECTS;
+ * refuses a redirect elsewhere or one too many.
  */
 export async function safeProbe(
   url: string,
@@ -624,16 +653,7 @@ export async function safeProbePage(
   deps: { resolve?: Resolver; transport?: Transport; timeoutMs?: number } = {},
 ): Promise<string> {
   const opts = { ...deps, probe: true, userAgent: LINKCHECK_UA };
-  let page: string;
-  try {
-    page = await safeFetchText(url, opts);
-  } catch (err) {
-    if (!(err instanceof RedirectError) || !err.location) throw err;
-    const next = new URL(err.location, url);
-    if (!sameSite(next.hostname, new URL(url).hostname))
-      throw new SafeFetchError(`redirects to another site (${next.hostname})`);
-    page = await safeFetchText(next.href, opts);
-  }
+  const page = await followSameSite(url, (at) => safeFetchText(at, opts));
   const phrase = errorPageText(page);
   if (phrase) throw new ErrorPageError(phrase);
   return page;
@@ -642,7 +662,7 @@ export async function safeProbePage(
 /** One answer the official-page reader got: its status, its body as text, and the URL that answered. */
 type PageAnswer = { status: number; text: string; contentType?: string; url: string };
 
-/** One guarded page GET as `userAgent`, following one same-site redirect (as safeProbePage). */
+/** One guarded page GET as `userAgent`, following same-site redirects (as safeProbePage). */
 async function readOnce(url: string, userAgent: string, deps: ReadPageDeps): Promise<PageAnswer> {
   const opts = {
     resolve: deps.resolve,
@@ -657,14 +677,7 @@ async function readOnce(url: string, userAgent: string, deps: ReadPageDeps): Pro
     const { body, contentType, status } = await safeFetch(at, opts);
     return { status, text: body.toString('utf8'), contentType, url: at };
   };
-  try {
-    return await get(url);
-  } catch (err) {
-    if (!(err instanceof RedirectError) || !err.location) throw err;
-    const next = new URL(err.location, url);
-    if (!sameSite(next.hostname, new URL(url).hostname)) throw new SafeFetchError(`redirects to another site (${next.hostname})`);
-    return get(next.href);
-  }
+  return followSameSite(url, get);
 }
 
 export type ReadPageDeps = {
@@ -684,7 +697,7 @@ const wallOf = (a: PageAnswer): string | null =>
 
 /**
  * v3.8 G-A: the official-page reader. A guarded GET (every safeFetch rule: https on 443, a domain name, every resolved
- * address public and the connection pinned to it, one same-site redirect) that reads the whole page up to
+ * address public and the connection pinned to it, same-site redirects only) that reads the whole page up to
  * PAGE_MAX_BYTES within PAGE_TIMEOUT_MS. GET only, never HEAD. The first try is VERIFIER_UA; when it meets a bot wall
  * (403, 405, 429, or a WAF or CAPTCHA challenge page such as AWS WAF's 202) it tries once more as VERIFIER_BROWSER_UA.
  * Returns the page's text (its HTML; any text when `accept` asks for something other than HTML; '' for a non-HTML

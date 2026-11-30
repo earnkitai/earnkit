@@ -259,3 +259,18 @@ test('L47-1 (v6.1.19.1): a coin amount shows its places, up to 8, never rounded 
   assert.equal(moneyText(2500.5), '$2,500.50');
   assert.equal(amountsText({ ETH: 0.001, USD: 10 }), '$10 and ETH 0.001');
 });
+
+test('rerun item 5: GET /api/programs carries official_url when the program has one, and omits it when not', async () => {
+  await upsertProgram(
+    programFixture({ id: 't-read-official', official_url: 'https://docs.example.com/program', verified_at: '2026-11-03', ends_at: '2026-11-20T12:00:00Z' }),
+    'api',
+    NOW,
+  );
+  const rows = await readListedPrograms(NOW);
+  const { body } = await get('', rows);
+  const one = body.programs.find((p) => p.id === 't-read-official')!;
+  assert.equal(one.official_url, 'https://docs.example.com/program');
+  assert.deepEqual(Object.keys(one).filter((k) => k.endsWith('_url')), ['source_url', 'official_url', 'submission_url']);
+  // A program with no official_url has no key at all (the v4.9 shape test above).
+  assert.equal('official_url' in (await get('', ROWS)).body.programs[0]!, false);
+});

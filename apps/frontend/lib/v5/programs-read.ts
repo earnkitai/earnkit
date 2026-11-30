@@ -59,6 +59,8 @@ export type ListedProgram = {
   /** The program's zone, for closes_in; sort and words only, not in the answer. */
   zone: string;
   source_url: string;
+  /** v3.8 G-A rerun: the organizer's official page the write API checks, when the program has one (public, like source_url). */
+  official_url?: string;
   submission_url: string;
   source: 'file' | 'api';
   submit: string;
@@ -211,6 +213,7 @@ export async function readListedPrograms(now = new Date()): Promise<ListedProgra
       closes_in: closesIn(status, closes_at, now, zone),
       zone,
       source_url: p.source_url,
+      ...(p.official_url && { official_url: p.official_url }),
       submission_url: p.submission_url,
       source,
       submit: p.submit,

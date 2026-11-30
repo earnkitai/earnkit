@@ -12,7 +12,8 @@ import { join } from 'node:path';
 import { sql } from './db';
 import { getProgram } from './programs';
 import { BLOCKED_REASON, writePost } from './programs-api';
-import { embeddedText, expandShortLink, pageText, readOfficial, type PageReader } from './official-page';
+import { embeddedText, expandShortLink, pageText, readOfficial } from './official-page';
+import { serve, type Site } from './fixtures/serve-site';
 import {
   HttpStatusError,
   PAGE_MAX_BYTES,
@@ -33,32 +34,6 @@ after(() => sql().end());
 
 const PAGES = join(import.meta.dirname, 'fixtures', 'pages');
 const page = (name: string) => readFileSync(join(PAGES, name), 'utf8');
-
-type Answer = { status: number; body: string; contentType?: string; location?: string };
-/** A site: per URL, the answer to each user agent (`browser` for VERIFIER_BROWSER_UA, else `plain`). */
-type Site = Record<string, { plain: Answer; browser?: Answer }>;
-
-/** A resolver and transport serving `site` in `chunk`-byte pieces, recording each request's URL and user agent. */
-function serve(site: Site, chunk = 4_096) {
-  const requests: { url: string; ua: string | undefined }[] = [];
-  const resolve: Resolver = async () => [{ address: '93.184.216.34', family: 4 }];
-  const transport: Transport = async ({ url, userAgent }) => {
-    requests.push({ url: url.href, ua: userAgent });
-    const entry = site[url.href];
-    const a: Answer = entry ? (userAgent === VERIFIER_BROWSER_UA && entry.browser ? entry.browser : entry.plain) : { status: 404, body: 'Not Found' };
-    const bytes = Buffer.from(a.body);
-    return {
-      status: a.status,
-      contentType: a.contentType ?? 'text/html; charset=utf-8',
-      ...(a.location && { location: a.location }),
-      body: (async function* () {
-        for (let i = 0; i < bytes.byteLength; i += chunk) yield new Uint8Array(bytes.subarray(i, i + chunk));
-      })(),
-    };
-  };
-  const read: PageReader = (url, opts) => safeReadPage(url, { resolve, transport, ...(opts?.json && { accept: 'application/json' }) });
-  return { resolve, transport, requests, read };
-}
 
 const html = (body: string) => ({ status: 200, body });
 /** A page that loads (a form, an overview), for the write's link probe. */

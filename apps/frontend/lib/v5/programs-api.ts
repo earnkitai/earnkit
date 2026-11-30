@@ -25,6 +25,7 @@ import { flagOn } from './flags';
 import {
   FOUND_BY_MAX,
   QUOTE_MAX,
+  blockedNote,
   domainOf,
   expandShortLink,
   handleKey,
@@ -33,7 +34,10 @@ import {
   offSiteUnlinked,
   officialPageOf,
   organizerStatus,
+  ownableDomain,
+  programPlatformHost,
   quoteProblems,
+  quoteSources,
   readOfficial,
   readOfficialPage,
   remarkOrganizer,
@@ -41,7 +45,7 @@ import {
   type PageReader,
   type RedirectReader,
 } from './official-page';
-import { programProblems } from './program-checks';
+import { issueLine, programProblems } from './program-checks';
 import { PRIVATE_SHOWN, ProgramFile, categoryOf, isPrivateId, type Program } from './program-file';
 import { dateStatus, getProgram, isOpenAt, upsertProgram } from './programs';
 import {
@@ -325,8 +329,12 @@ function changedGate(old: Partial<Program>, p: Program): string | null {
   return GATE_FIELDS.find((f) => was[f] !== now[f]) ?? null;
 }
 
-/** An automated-lane write that passed the official-page check: the record as it goes live and why it carries its labels. */
-type Checked = { live: Program; reason: string | null };
+/**
+ * An automated-lane write that passed the official-page check: the record as it goes live and why it carries its
+ * labels; `pages` (v3.8 G-A rerun, item 4), the program-platform pages its official page links when that page is on the
+ * organizer's own site, for the re-mark.
+ */
+type Checked = { live: Program; reason: string | null; pages?: string[] };
 
 /**
  * The write transaction. The program row is locked and its source read again (a sync can't be
@@ -359,8 +367,13 @@ async function applyUpsert(p: Program, deps: Deps, mode: Mode, checked: Checked 
       // v3.8 G-A (item 9): a confirmed write ties its page's domain to its organizer, so that organizer's programs still
       // labelled new organizer on the same domain are re-marked.
       const domain = domainOf(officialPageOf(p));
-      const remarked = checked.live.new_organizer || !domain ? []
-        : await remarkOrganizer(tx, { domain, organizer: p.organizer, why: `${p.id} confirmed ${domain} for ${p.organizer}`, now: deps.now, skip: p.id });
+      const remarked = checked.live.new_organizer || !domain ? [] : [
+        ...(await remarkOrganizer(tx, { domain, organizer: p.organizer, why: `${p.id} confirmed ${domain} for ${p.organizer}`, now: deps.now, skip: p.id })),
+        // v3.8 G-A rerun (item 4): that organizer's programs on the platform pages its confirmed page links.
+        ...(checked.pages?.length
+          ? await remarkOrganizer(tx, { domain, organizer: p.organizer, pages: checked.pages, why: `${p.id}'s official page on ${domain}, tied to ${p.organizer}, links it`, now: deps.now, skip: p.id })
+          : []),
+      ];
       return { kind: 'applied', result, remarked };
     }
     const old = row?.file ?? null;
@@ -434,6 +447,11 @@ async function withExpanded(links: string[], deps: Deps): Promise<string[]> {
  * BLOCKED_REASON, when it is on a program platform (dorahacks.io, devpost.com, …) or on a domain already tied to the
  * organizer; else it is refused. A thin page or a 5xx shell whose quotes are not found is refused with a hint to save
  * it as a private row. A readable page with a wrong quote is refused as before.
+ *
+ * v3.8 G-A rerun: quotes found only in a platform source are labelled with that source in the reason; a walled page
+ * whose partial sources (Devpost's API entry and sub-pages) lack the quotes is still walled, and the reason says they
+ * were searched too; a DoraHacks wall says plainly why it cannot be read (blockedNote). An organizer confirmed by its
+ * own site linking the exact platform page is named in the reason.
  */
 async function officialCheck(p: Program, e: UpsertEnvelope, deps: Deps): Promise<{ problems: string[] } | Checked> {
   const missing = REQUIRED_CHECK_FIELDS
@@ -443,12 +461,13 @@ async function officialCheck(p: Program, e: UpsertEnvelope, deps: Deps): Promise
   const url = officialPageOf(p);
   let page: Awaited<ReturnType<typeof readOfficial>>;
   try {
-    page = await readOfficial(url, deps.readPage);
+    page = await readOfficial(url, deps.readPage, p.title);
   } catch (err) {
     return { problems: [`official page: ${url} doesn't load (${(err instanceof Error ? err.message : 'unknown error').slice(0, 160)})`] };
   }
   const org = () => organizerStatus(sql(), p, { handle: e.handle ?? null, evidenceUrl: e.evidence_url ?? null, read: deps.readPage });
-  if (page.kind === 'blocked') {
+  /** The page stayed behind its wall: live information only on a platform or a tied domain, else refused. */
+  const walled = async (wall: string, missedIn: string[]): Promise<{ problems: string[] } | Checked> => {
     // v3.8 G-A (items 2 and 6): a blocked page vouches for no off-site builder link.
     const unvouched = offSiteUnlinked(offSiteLinks(p), url, []);
     if (unvouched.length > 0) return { problems: unvouched };
@@ -456,13 +475,24 @@ async function officialCheck(p: Program, e: UpsertEnvelope, deps: Deps): Promise
     if (!onProgramPlatform(new URL(url).hostname) && o.status !== 'confirmed')
       return {
         problems: [
-          `official page: ${url} blocked our reader (${page.wall}), and it is neither on a known program platform nor on a domain tied to ${p.organizer}; send an official_url EarnKit can read, record the organizer's handle and domain first, or save it for the builder as a private row (track action add_private)`,
+          `official page: ${url} blocked our reader (${wall}), and it is neither on a known program platform nor on a domain tied to ${p.organizer}; send an official_url EarnKit can read, record the organizer's handle and domain first, or save it for the builder as a private row (track action add_private)`,
         ],
       };
-    const reasons = [...(o.status === 'new' ? [`new organizer: ${o.why}`] : []), `information only: ${BLOCKED_REASON}`];
+    const note = blockedNote(url);
+    const reasons = [
+      ...(o.status === 'new' ? [`new organizer: ${o.why}`] : o.platform ? [`organizer confirmed: ${o.why}`] : []),
+      `information only: ${BLOCKED_REASON}`,
+      ...(missedIn.length > 0 ? [`the quotes are not in ${missedIn.join(' or ')} either`] : []),
+      ...(note ? [note] : []),
+    ];
     return { live: labelled(p, { newOrganizer: o.status === 'new', infoOnly: true }), reason: reasons.join('; ') };
-  }
-  const quotes = quoteProblems(p, { amount_quote: e.amount_quote!, deadline_quote: e.deadline_quote! }, page.text);
+  };
+  if (page.kind === 'blocked') return walled(page.wall, []);
+  const q = { amount_quote: e.amount_quote!, deadline_quote: e.deadline_quote! };
+  const quotes = quoteProblems(p, q, page.text);
+  // v3.8 G-A rerun: a walled page read only through partial sources (Devpost's API entry, its sub-pages) that lack the
+  // quotes is still just walled: those sources hold part of the page, so the quotes are unverified, not wrong.
+  if (quotes.length > 0 && page.blocked && page.sources.every((x) => x.partial)) return walled(page.blocked.wall, page.sources.map((x) => x.name));
   if (quotes.length > 0)
     return {
       problems: page.thin
@@ -475,11 +505,14 @@ async function officialCheck(p: Program, e: UpsertEnvelope, deps: Deps): Promise
   if (unlinked.length > 0) return { problems: unlinked };
   const off = linksOffPage(p, url, links);
   const o = await org();
+  const from = quoteSources(page, q);
   const reasons = [
-    ...(o.status === 'new' ? [`new organizer: ${o.why}`] : []),
+    ...(o.status === 'new' ? [`new organizer: ${o.why}`] : o.platform ? [`organizer confirmed: ${o.why}`] : []),
+    ...(from.length > 0 ? [`quotes read from ${from.join(' and ')} (the official page ${page.thin})`] : []),
     ...(off.length > 0 ? [`information only: ${[...new Set(off)].join(', ')} not on the official page`] : []),
   ];
-  return { live: labelled(p, { newOrganizer: o.status === 'new', infoOnly: off.length > 0 }), reason: reasons.length > 0 ? reasons.join('; ') : null };
+  const pages = ownableDomain(domainOf(url) ?? '') ? [...new Set(links.filter((l) => !ownableDomain(domainOf(l) ?? '')))] : [];
+  return { live: labelled(p, { newOrganizer: o.status === 'new', infoOnly: off.length > 0 }), reason: reasons.length > 0 ? reasons.join('; ') : null, pages };
 }
 
 /**
@@ -583,7 +616,7 @@ async function handleAction(handle: string, domain: string, deps: Deps): Promise
     await tx`INSERT INTO tracked_handles (handle, profile_domain) VALUES (${key}, ${domain})
       ON CONFLICT (handle) DO UPDATE SET profile_domain = EXCLUDED.profile_domain, at = now()`;
     await audit(tx, { program_id: null, action: 'handle', result: 'recorded', reason: `@${key} ${domain}` });
-    return remarkOrganizer(tx, { domain, why: `@${key} ties ${registrableDomain(domain)}`, now: deps.now });
+    return remarkOrganizer(tx, { domain, why: `@${key} ties ${programPlatformHost(domain) ? domain : registrableDomain(domain)}`, now: deps.now });
   });
   console.log(`[programs-api] handle @${key} recorded${confirmed.length > 0 ? `, ${confirmed.length} re-marked confirmed` : ''}`);
   for (const id of confirmed) deps.onChange(id);
@@ -666,7 +699,7 @@ export async function writePost(request: Request, deps: WriteDeps = {}): Promise
   try {
     const envelope = Envelope.safeParse(body);
     if (!envelope.success) {
-      const problems = envelope.error.issues.map((i) => `${i.path.join('.') || '(body)'}: ${i.message}`);
+      const problems = envelope.error.issues.map((i) => issueLine(i, body, '(body)'));
       await auditRefusal((body as { action?: unknown } | null)?.action === 'close' ? 'close' : 'upsert', null, 'refused', problems);
       return refused(400, problems);
     }
