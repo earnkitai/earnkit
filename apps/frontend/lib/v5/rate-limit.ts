@@ -50,6 +50,8 @@ export const LIMITS = {
    *  or sent_at), per owner per UTC day: a ledger import is one call a program, so 20 stopped it midway. Its own
    *  bucket, so an import never spends the 20, with a ceiling against abuse. */
   privateImport: { limit: 200, windowSeconds: 86_400 },
+  /** v3.8 G-B I F2: a builder's reports of a wrong catalog date (each reads one official page), per owner per UTC day. */
+  dateReports: { limit: 10, windowSeconds: 86_400 },
   /** v3.8 E16 (plan L9): Connect presses on the install consent page, per IP an hour (sign-in attempts). */
   installConsent: { limit: 30, windowSeconds: 3_600 },
 } as const;

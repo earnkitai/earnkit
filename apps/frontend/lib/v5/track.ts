@@ -32,6 +32,9 @@ import { CheckInput, DraftFields, draftGate, runCheck, storeDraft, storeFinal } 
 import type { DraftCheck } from '../v6/draft-check';
 import { refileRow } from '../v6/refile';
 import { correctSentAt, type SentAtFix } from '../v6/sent-at-fix';
+import { DATE_FIELDS, DateReportInput, reportDate } from '../v6/date-reports';
+import type { PageReader } from './official-page';
+import type { WriteDeps } from './programs-api';
 import { PRIVATE_LIMIT, PRIVATE_SAVED, PRIVATE_UPDATED, PrivateProgramInput, privateProgramOf, privateSavedNote, savePrivate, trackPrivate, type PrivateProgram } from '../v6/private-programs';
 import { EMPTY_RECORD } from '../v6/record';
 import { AFTER_SEND, BEFORE_SEND, LIST_MAX, ListInput, UnitField, V2Fields, reasonNeeded, zoneUnstated, afterWrite, deadlineZoneUnknown, listTracked, sentAtOf, sentAtProblem, splitV2, stageAfterSend, stageLine, type TrackedItem, type V2 } from '../v6/track-states';
@@ -89,12 +92,13 @@ export function trackAdvertised(env: Record<string, string | undefined> = proces
   const draft = flagOn('draft_check', env);
   const priv = flagOn('private_rows', env);
   if (!v2 && !draft && !priv) return TrackInput;
-  const actions = [...(priv ? ['add_private'] : []), ...(v2 ? ['list', 'refile'] : []), ...(draft ? ['check'] : [])] as [string, ...string[]];
+  const actions = [...(priv ? ['add_private'] : []), ...(v2 ? ['list', 'refile', 'report_date'] : []), ...(draft ? ['check'] : [])] as [string, ...string[]];
   return TrackInput.extend({
     action: z.enum(actions).optional().describe([
       ...(priv ? ['add_private: save a program the catalog cannot list (apply by email, a page EarnKit cannot check), visible to this builder only; pass it in private'] : []),
       ...(v2 ? ['list: every tracked application, limit at a time; pass next_cursor as cursor until it is null',
-        'refile: the application of program_id filed under the wrong project moves to project (or project_id), state, sent_at, proof and history kept; a row already there merges into one (from_project picks which when several)'] : []),
+        'refile: the application of program_id filed under the wrong project moves to project (or project_id), state, sent_at, proof and history kept; a row already there merges into one (from_project picks which when several)',
+        "report_date: the catalog's date for program_id is wrong: field (ends_at or starts_at), date as the page gives it, quote (the official page's own words for it) and source_url; EarnKit checks the official page and corrects it, or keeps it for the operator"] : []),
       ...(draft ? ['check: the draft check on fields (form key to text) for program_id, before an agent sends'] : []),
     ].join('. ')),
     ...(priv ? {
@@ -112,6 +116,10 @@ export function trackAdvertised(env: Record<string, string | undefined> = proces
       ...V2Fields,
       ...UnitField,
       limit: z.number().int().min(1).max(LIST_MAX).optional().describe('list only: rows per page'),
+      field: z.enum(DATE_FIELDS).optional().describe('report_date only: the date that is wrong'),
+      date: z.string().max(40).optional().describe('report_date only: the date the page gives (an ISO date, or a date-time with its offset)'),
+      quote: z.string().max(300).optional().describe("report_date only: the official page's own words stating that date"),
+      source_url: z.string().url().max(500).optional().describe('report_date only: where the builder saw it'),
       from_project: z.string().max(500).optional().describe("refile only: the project key the row is under now (track list's project_id), when the program has several"),
       cursor: z.string().max(400).optional().describe("list only: the last page's next_cursor"),
     } : {}),
@@ -326,7 +334,11 @@ async function rulesLeft(owner: string, programId: string, projectKey: string, n
 }
 
 /** `gh`: tests' GitHub fetch for the repo-tie reads (v3.8 G-B B); the global fetch otherwise. */
-export type TrackContext = { installationId: number; builderId: number | null; now: Date; gh?: typeof fetch };
+export type TrackContext = {
+  installationId: number; builderId: number | null; now: Date; gh?: typeof fetch;
+  /** v3.8 G-B I F2 (tests): the official-page reader and the write's link probe for report_date. */
+  readPage?: PageReader; write?: WriteDeps;
+};
 
 /** The statuses a ledger row may take after its program left the catalog. */
 const RESULT_STATUSES: readonly string[] = ['won', 'rejected', 'no_result'];
@@ -520,6 +532,7 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   if (flagOn('track_v2')) {
     if (loose.args.action === 'list') return listAction(ctx, owner, loose.args, programs);
     if (loose.args.action === 'refile') return refileAction(ctx, owner, loose.args, programs, privateOn);
+    if (loose.args.action === 'report_date') return reportDateAction(ctx, owner, loose.args, programs);
     const split = splitV2(loose.args);
     if (split.error) return { ...inputError(split.error), ledger: await summary(owner, programs, ctx.now) };
     loose.args = split.base;
@@ -806,6 +819,17 @@ async function afterSendAction(ctx: TrackContext, owner: string, args: Record<st
 /** v3.8 G-B I F: the builder lines of a corrected send date. */
 export const SENT_AT_FIXED = (title: string, day: string): string => `Corrected: you sent ${title} on ${day}.`;
 export const SENT_AT_SAME = (title: string, day: string): string => `Already recorded: you sent ${title} on ${day}.`;
+
+/** v3.8 G-B I F2: `action: report_date`: a wrong catalog date, checked against the official page (`reportDate`). */
+async function reportDateAction(ctx: TrackContext, owner: string, args: Record<string, unknown>, programs: Awaited<ReturnType<typeof listOpenPrograms>>): Promise<Result> {
+  const ledger = () => summary(owner, programs, ctx.now);
+  const parsed = DateReportInput.safeParse({ ...args, ...(typeof args.program_id === 'string' ? { program_id: programIdOf(args.program_id) } : {}) });
+  if (!parsed.success) return { ...inputError(`Nothing was reported. ${inputDetail(parsed.error)}`), ledger: await ledger() };
+  const r = await reportDate(owner, parsed.data, { now: ctx.now, ...(ctx.readPage ? { readPage: ctx.readPage } : {}), ...(ctx.write ? { write: ctx.write } : {}) });
+  if ('refused' in r) return refused({ show_to_builder: '', agent_note: r.refused, ledger: await ledger() });
+  const show = r.result === 'applied' ? 'Thanks: the date is corrected from its official page.' : r.result === 'same' ? '' : 'Thanks: EarnKit checks that date with its official page.';
+  return { show_to_builder: show, agent_note: `${r.result}: ${r.note}`, ledger: await ledger() };
+}
 
 /** v3.8 G-B I B: the builder lines of a re-file. */
 export const REFILED = (title: string, project: string): string => `Moved ${title} to ${project}.`;

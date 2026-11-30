@@ -2601,3 +2601,12 @@ with "Your agent asks for these in chat." and no inputs. The existing fields and
 ("Edit these yourself") that opens after a person save or a refusal there. Data: `MeData.about` (`aboutKnown`,
 null with `form` off). No schema, no new fetch. Design:
 `docs/design-docs-and-implementation-plans/v3.8-g-b-i-g-about-you-known.md`.
+
+## v3.8 G-B I F2: a builder reports a wrong catalog date
+Behind `track_v2`. `track { action: "report_date", program_id, field, date, quote, source_url }` stores a
+`date_reports` row (`reportDate` in `lib/v6/date-reports.ts`, 10 a day per owner) and reads the official page with
+`readOfficial`. An API row is written through programs-api's checked path (`writeReportedDate`: `writeRefusal`, then
+`applyUpsert` as checked) only when all of these hold: the page holds the quote word for word, the quote names the
+date, the date has a time, and the summary names no day. Anything else, including every curated file row, is kept,
+and the daily digest's Programs to fix names it. Design:
+`docs/design-docs-and-implementation-plans/v3.8-g-b-i-f2-report-date.md`.
