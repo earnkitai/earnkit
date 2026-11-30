@@ -704,6 +704,12 @@ test('L47-7 (v6.1.22): the record\'s phone and country fill their fields; with n
   const mobile = rowWith([req({ key: 'mobile', label: 'Mobile', type: 'text', kind: 'contact', from: 'builder' }), req({ key: 'tel', label: 'Telephone', type: 'text', kind: 'contact', from: 'builder' })]);
   const m = prefill(mobile, facts, { record, projectId: null, verifiedUsage: null }).fields;
   assert.deepEqual([pick(m, 'mobile'), pick(m, 'tel')], [{ value: '+31 20 555 0100', from: 'record' }, { value: null, from: 'builder' }]);
+  // #159: a builder who works from two countries: a country field fills the default (based_country), never the
+  // location's whole text; a location field stays the builder's.
+  const two = mergeRecord(EMPTY_RECORD, { person: { name: 'Ada Lane', based_country: 'US', location: 'United States; also works from India' } }, 'builder', NOW).record;
+  const placed = rowWith([req({ key: 'res', label: 'Country of residence', type: 'text', kind: 'contact', from: 'builder' }), req({ key: 'loc', label: 'Location', type: 'text', kind: 'contact', from: 'builder' })]);
+  const pl = prefill(placed, facts, { record: two, projectId: null, verifiedUsage: null }).fields;
+  assert.deepEqual([pick(pl, 'res'), pick(pl, 'loc')], [{ value: 'United States', from: 'record' }, { value: null, from: 'builder' }]);
   // Fix round 1 (Minor 6): a company's country is not the person's.
   const org = rowWith(['Country of incorporation', 'Organisation country', 'Company country', 'Registered country'].map((label, n) => req({ key: `c${n}`, label, type: 'text', kind: 'contact', from: 'builder' })));
   assert.deepEqual(prefill(org, facts, { record, projectId: null, verifiedUsage: null }).fields.map((f) => f.value), [null, null, null, null]);

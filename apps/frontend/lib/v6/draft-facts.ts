@@ -72,9 +72,34 @@ function before(text: string, index: number): string {
   return lower(head.slice(start + 1));
 }
 
-/** The record's country: `based_country`, else the country `location` names. */
-function recordCountry(person: BuilderRecord['person']): string | null {
-  return person.based_country ?? (person.location ? countryOf(person.location) : null);
+/** The country names of more than two letters, longest first, as whole phrases. */
+const COUNTRY_RE = new RegExp(
+  `(?<!\\p{L})(${[...COUNTRIES.keys()].filter((k) => k.length > 2).sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}])`,
+  'gu',
+);
+/**
+ * Every country a place names ("United States; also works from India" names US and IN): its `countryOf`, plus each
+ * country name in it as a whole phrase. The two-letter short forms ("us", "uk") count only in capitals, so "ask us" is
+ * no country. Pure.
+ */
+export function countriesOf(place: string): string[] {
+  const found = new Set<string>();
+  const whole = countryOf(place);
+  if (whole) found.add(whole);
+  for (const m of lower(place).matchAll(COUNTRY_RE)) {
+    const c = COUNTRIES.get(m[1]);
+    if (c) found.add(c);
+  }
+  for (const m of place.matchAll(/\b(US|UK)\b/g)) found.add(m[1] === 'US' ? 'US' : 'GB');
+  return [...found];
+}
+
+/**
+ * The record's countries: `based_country` (the default, first) and every country `location` names. A builder who
+ * works from two countries lives in either.
+ */
+function recordCountries(person: BuilderRecord['person']): string[] {
+  return [...new Set([...(person.based_country ? [person.based_country] : []), ...(person.location ? countriesOf(person.location) : [])])];
 }
 
 /** A field asking where the builder lives (country, location, residence), not the company's or an event's place. */
@@ -118,18 +143,19 @@ function raisedAmount(num: string, unit: string | undefined): number {
 export function contradictions(fields: Record<string, string>, form: Map<string, SubmissionRequirement>, record: BuilderRecord): Contradiction[] {
   const out: Contradiction[] = [];
   const { person, company, team } = record;
-  const country = recordCountry(person);
+  const countries = recordCountries(person);
+  const country = countries[0];
   const ours = [company.name, ...record.projects.flatMap((p) => [p.name, p.id])].filter((x): x is string => !!x).map(squash).filter((x) => x.length >= 3);
   for (const [key, text] of Object.entries(fields)) {
     if (country) {
       const where = { field: key, record_field: person.location ? 'person.location' : 'person.based_country', record_fact: person.location ?? country };
       for (const m of text.matchAll(LIVE_RE)) {
         const said = countryOf((m[1] ?? m[2] ?? '').trim());
-        if (said && said !== country) out.push({ ...where, detail: `"${m[0].trim()}"` });
+        if (said && !countries.includes(said)) out.push({ ...where, detail: `"${m[0].trim()}"` });
       }
       const r = form.get(key);
       const said = r && ownPlaceField(r) && text.trim().length <= 80 ? countryOf(text.trim()) : null;
-      if (said && said !== country) out.push({ ...where, detail: `"${text.trim()}"` });
+      if (said && !countries.includes(said)) out.push({ ...where, detail: `"${text.trim()}"` });
     }
     if (person.name) {
       for (const m of text.matchAll(NAME_RE))
