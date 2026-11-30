@@ -69,6 +69,17 @@ export async function readStoredRecord(builderId: number, db: Db = sql()): Promi
   return readRecord(r?.record ?? {}, builderId);
 }
 
+/**
+ * v3.8 G-B B: who a repo tie is read for (lib/v5/repo-public-tie.ts): the builder's GitHub login, their X handle, and
+ * the GitHub logins their record names for the team (used only when the login's GitHub profile names the X handle).
+ */
+export async function tieWhoOf(builderId: number | null): Promise<{ login: string | null; x: string | null; claimed: string[] }> {
+  if (builderId === null) return { login: null, x: null, claimed: [] };
+  const b = await getBuilder(builderId);
+  const claimed = b?.login ? [] : (await getRecord(builderId)).team.flatMap((m) => (m.github ? [m.github.replace(/^@/, '').replace(/^https:\/\/github\.com\//i, '').split('/')[0]] : []));
+  return { login: b?.login ?? null, x: b?.x_handle ?? null, claimed: claimed.filter((l) => /^[a-z\d](?:[a-z\d-]{0,38})$/i.test(l)) };
+}
+
 /** The builder's record; an unreadable row reads as the empty record. */
 export async function getRecord(builderId: number, db?: Db): Promise<BuilderRecord> {
   return (await readStoredRecord(builderId, db)).record;
@@ -240,6 +251,8 @@ export async function deleteBuilder(id: number, now: Date = new Date()): Promise
   const owner = `b:${id}`;
   await sql().begin(async (tx) => {
     await tx`DELETE FROM sessions WHERE builder_id = ${id}`;
+    // v3.8 G-B B: the cached repo ties read for their login or X handle.
+    await tx`DELETE FROM repo_ties WHERE who IN (SELECT lower(login) FROM builders WHERE id = ${id} AND login IS NOT NULL UNION SELECT 'x:' || lower(x_handle) FROM builders WHERE id = ${id} AND x_handle IS NOT NULL)`;
     await tx`DELETE FROM program_reviewers WHERE builder_id = ${id}`;
     await tx`UPDATE screen_jobs SET builder_id = NULL WHERE builder_id = ${id}`;
     await tx`DELETE FROM link_codes WHERE installation_id IN (SELECT id FROM installations WHERE builder_id = ${id})`;

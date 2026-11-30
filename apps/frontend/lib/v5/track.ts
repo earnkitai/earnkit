@@ -4,7 +4,7 @@
  */
 import { COPY_V37, copy } from './copy';
 import { z } from 'zod';
-import { getBuilder, getRecord, ownerKey, takeUnlinkedNotice, unlinkedReason, withRecord } from '../v6/builders';
+import { getRecord, ownerKey, takeUnlinkedNotice, tieWhoOf, unlinkedReason, withRecord } from '../v6/builders';
 import { DELETED_NOTICE, shortTitle } from '../v6/reply-words';
 import { CLAIM_HOURS, UNLINKED_MEANWHILE, UNLINKED_SEND_NOTE, claim, stillLinked } from '../v6/claims';
 import { INFO_ONLY_SEND, NEW_ORGANIZER_SEND } from './official-page';
@@ -165,8 +165,6 @@ async function sentHere(owner: string, programId: string, key: string, anyProjec
   return r !== undefined && r.status !== 'started' && r.status !== 'skipped' && !isEarlierRound(r);
 }
 
-/** L28-3 (v6.1.16 Task 14): the linked builder's GitHub login, or null. */
-const loginOf = async (builderId: number): Promise<string | null> => (await getBuilder(builderId))?.login ?? null;
 
 /**
  * L28-3 (v6.1.16 Task 14): whether a project key is a repo that is not the builder's: no login (unlinked), or no
@@ -180,9 +178,9 @@ async function repoNotMine(ctx: TrackContext, key: string): Promise<boolean> {
 async function tieOf(ctx: TrackContext, key: string): Promise<RepoTie> {
   const repo = repoKeyOf(key);
   if (!repo || ctx.builderId === null) return null;
-  const login = await loginOf(ctx.builderId);
   const facts = (await cachedRepoFacts({ name: '', description: '', repo_url: repo } as Project)) ?? { repo_url: repo };
-  return repoTie(login, facts, { repoUrl: repo });
+  // v3.8 G-B B: the builder's login, X handle and record logins, so the public signals are read before any sign-in ask.
+  return repoTie(await tieWhoOf(ctx.builderId), facts, { repoUrl: repo, ...(ctx.gh ? { gh: ctx.gh } : {}) });
 }
 /** L28-1 (controller ruling): the other builder's login is said only on the caller's strong tie (owner or committer). */
 const strong = (t: RepoTie) => t === 'owner' || t === 'committer';
@@ -191,9 +189,8 @@ const strong = (t: RepoTie) => t === 'owner' || t === 'committer';
 async function evidenceOf(ctx: TrackContext, key: string) {
   const repo = repoKeyOf(key);
   if (!repo) return { tie: null, against: false };
-  const login = ctx.builderId === null ? null : await loginOf(ctx.builderId);
   const facts = (await cachedRepoFacts({ name: '', description: '', repo_url: repo } as Project)) ?? { repo_url: repo };
-  return repoEvidence(login, facts, { repoUrl: repo });
+  return repoEvidence(await tieWhoOf(ctx.builderId), facts, { repoUrl: repo, ...(ctx.gh ? { gh: ctx.gh } : {}) });
 }
 
 /**
@@ -317,7 +314,8 @@ async function rulesLeft(owner: string, programId: string, projectKey: string, n
   return (await openRules(owner, programId, projectKey, now)).length;
 }
 
-export type TrackContext = { installationId: number; builderId: number | null; now: Date };
+/** `gh`: tests' GitHub fetch for the repo-tie reads (v3.8 G-B B); the global fetch otherwise. */
+export type TrackContext = { installationId: number; builderId: number | null; now: Date; gh?: typeof fetch };
 
 /** The statuses a ledger row may take after its program left the catalog. */
 const RESULT_STATUSES: readonly string[] = ['won', 'rejected', 'no_result'];

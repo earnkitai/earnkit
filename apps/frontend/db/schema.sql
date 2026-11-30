@@ -177,6 +177,15 @@ CREATE TABLE IF NOT EXISTS repo_cache (
   fetched_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE repo_cache ADD COLUMN IF NOT EXISTS pushed_at timestamptz;
+-- v3.8 G-B B: the public signal tying a builder (GitHub login, or x:<handle>) to a repo (lib/v5/repo-public-tie.ts):
+-- commits by the login, public org membership, the owner's profile linking them. tie is null when none was found.
+CREATE TABLE IF NOT EXISTS repo_ties (
+  repo       text NOT NULL,                          -- "owner/name", lower-case
+  who        text NOT NULL,
+  tie        text,
+  checked_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (repo, who)
+);
 
 -- The builder's ledger: where each application stands, and every change to it.
 CREATE TABLE IF NOT EXISTS applications (

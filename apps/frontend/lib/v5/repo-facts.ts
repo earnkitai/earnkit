@@ -10,6 +10,7 @@ import { CHAIN_REGISTRY, chainOfId } from './chains';
 import { sql } from './db';
 import { GitHubError, GitHubSlow, RepoPrivateError, gh, isPublicMember, readBudget, readRepo, readRepoObject, type RepoRead } from './github';
 import { LIMITS, hit, uncountHit } from './rate-limit';
+import { publicTie, type TieWho } from './repo-public-tie';
 import { addressKey, canonicalRepoLink, type Project } from './project-input';
 import { cleanText } from './controls';
 import { MANIFEST_PATH, manifestUrl } from './funding-manifest';
@@ -593,8 +594,14 @@ export async function cachedRepoLink(repoUrl: string | null | undefined): Promis
   return row && !isMiss(row.facts) && typeof row.facts.html_url === 'string' ? canonicalRepoLink(row.facts.html_url) : null;
 }
 
-/** L28-3 (v6.1.16 Task 14): how a login is tied to a repo: its owner, a committer, a public org member; null for none. */
-export type RepoTie = 'owner' | 'committer' | 'member' | null;
+/**
+ * L28-3 (v6.1.16 Task 14): how a login is tied to a repo: its owner, a committer, a public org member; null for none.
+ * v3.8 G-B B: `linked`, the owner's public GitHub profile links the builder (repo-public-tie.ts).
+ */
+export type RepoTie = 'owner' | 'committer' | 'member' | 'linked' | null;
+/** v3.8 G-B B: who a tie is read for: a GitHub login, or the builder's login, X handle and record logins. */
+export type TieSubject = string | null | undefined | TieWho;
+const whoOf = (s: TieSubject): TieWho => (typeof s === 'object' && s !== null ? s : { login: s ?? null, x: null, claimed: [] });
 
 /** L28-3: the cached read's row for a github.com repo key, or null (a miss, or none). */
 async function cachedRow(key: string | null): Promise<CodeFacts | null> {
@@ -610,13 +617,24 @@ async function cachedRow(key: string | null): Promise<CodeFacts | null> {
  * public member of the owner organization (GitHub's public_members, 204; kept with the cached row). No login, another
  * host, a private or unread repo, a failed read: null, so no claim or send is made with it. `noFetch`: cache only.
  */
-export async function repoTie(login: string | null | undefined, facts: Pick<RepoFacts, 'repo_url' | 'contributors' | 'owner_type'>, deps: { gh?: Fetch; repoUrl?: string | null; noFetch?: boolean } = {}): Promise<RepoTie> {
-  if (!login) return null;
-  const me = login.toLowerCase();
+export async function repoTie(subject: TieSubject, facts: Pick<RepoFacts, 'repo_url' | 'contributors' | 'owner_type'> & { homepage?: string | null }, deps: { gh?: Fetch; repoUrl?: string | null; noFetch?: boolean } = {}): Promise<RepoTie> {
+  const who = whoOf(subject);
   const key = repoKey(deps.repoUrl ?? facts.repo_url ?? undefined);
   if (!key) return null;
+  // v3.8 G-B B: past the contributor list and a cached org membership, the public signals (commits by the login, org
+  // membership read live, the owner's profile linking them; for an X-only sign-in, a record login whose profile names
+  // the X handle), before any sign-in ask.
+  const tie = await listedTie(who.login, key, facts, deps);
+  if (tie !== null) return tie;
+  return publicTie(key.toLowerCase(), who, { gh: deps.gh, homepage: facts.homepage ?? null, noFetch: deps.noFetch });
+}
+
+/** L28-3: the tie the repo's owner segment, its contributor list and a cached org membership show. */
+async function listedTie(login: string | null, key: string, facts: Pick<RepoFacts, 'contributors' | 'owner_type'>, deps: { gh?: Fetch; noFetch?: boolean }): Promise<RepoTie> {
+  if (!login) return null;
+  const me = login.toLowerCase();
   const owner = key.split('/')[0];
-  if (owner === me) return 'owner';
+  if (owner.toLowerCase() === me) return 'owner';
   const row = await cachedRow(key);
   let contributors: string[] | null = facts.contributors ?? (Array.isArray(row?.contributors) ? row!.contributors! : null);
   if (contributors === null && !deps.noFetch) {
@@ -644,15 +662,15 @@ export async function repoTie(login: string | null | undefined, facts: Pick<Repo
  * was read (cached or now) without their login, and no other tie. No tie with no evidence (another host, a private or
  * unread repo, no login) is "could not confirm", never "not yours".
  */
-export async function repoEvidence(login: string | null | undefined, facts: Pick<RepoFacts, 'repo_url' | 'contributors' | 'owner_type'>, deps: { gh?: Fetch; repoUrl?: string | null; noFetch?: boolean } = {}): Promise<{ tie: RepoTie; against: boolean }> {
-  const tie = await repoTie(login, facts, deps);
-  if (tie !== null || !login) return { tie, against: false };
+export async function repoEvidence(subject: TieSubject, facts: Pick<RepoFacts, 'repo_url' | 'contributors' | 'owner_type'> & { homepage?: string | null }, deps: { gh?: Fetch; repoUrl?: string | null; noFetch?: boolean } = {}): Promise<{ tie: RepoTie; against: boolean }> {
+  const tie = await repoTie(subject, facts, deps);
+  if (tie !== null || !whoOf(subject).login) return { tie, against: false };
   const key = repoKey(deps.repoUrl ?? facts.repo_url ?? undefined);
   const row = await cachedRow(key);
   return { tie, against: key !== null && (Array.isArray(facts.contributors) || Array.isArray(row?.contributors)) };
 }
 
 /** L28-3 (v6.1.16 Task 14): whether the repo counts as this login's (`repoTie`, fails closed). */
-export async function ownsRepo(login: string | null | undefined, facts: Pick<RepoFacts, 'repo_url' | 'contributors' | 'owner_type'>, deps: { gh?: Fetch; repoUrl?: string | null; noFetch?: boolean } = {}): Promise<boolean> {
+export async function ownsRepo(login: TieSubject, facts: Pick<RepoFacts, 'repo_url' | 'contributors' | 'owner_type'>, deps: { gh?: Fetch; repoUrl?: string | null; noFetch?: boolean } = {}): Promise<boolean> {
   return (await repoTie(login, facts, deps)) !== null;
 }
