@@ -3,7 +3,7 @@ import {
   ME_AGENTS_EMPTY, ME_AGENTS_TITLE, ME_APPROVE, ME_APPROVED, ME_BY_AGENT, ME_CHOICES, ME_DELETE, ME_DELETE_HINT,
   ME_ANSWER_OPEN, ME_DELETE_LINE, ME_DELETE_TITLE, ME_HINTS, ME_LABELS, ME_LEDGER_EMPTY, ME_LEDGER_TITLE, ME_LINK_NO, ME_LINK_YES, ME_LINKED, ME_NO, ME_NO_PROJECTS, ME_NOT_SET,
   ME_PENDING_ANSWERS, ME_PENDING_FIRST, ME_PENDING_LINE, ME_PENDING_TITLE, ME_WAITING, ME_POLICY_LINE, ME_SAVE, ME_SAVED, ME_SHORT_LABEL, ME_SIGN_OUT, ME_SIGNED_IN, ME_TEAM, ME_TITLE, ME_UNAPPROVE, ME_UNLINK, ME_YES,
-  ME_NOT_SET_YET, ME_SENT_IT,
+  ME_NOT_SET_YET, ME_SENT_IT, ME_ABOUT,
 } from '../../lib/v5/site-copy';
 import { approvalPathOf, firstLineOf, isAnswerPath, type MeData, type MeField } from '../../lib/v6/me-view';
 
@@ -254,6 +254,51 @@ function SectionForm({ id, section, csrf, saved, problem, open = null, seen = nu
   );
 }
 
+/**
+ * v3.8 G-B I G (`form`): About you as what is known, each with its source, then only what is missing (the record tool's
+ * list; the agent asks for these in chat, so no inputs here). The fields stay behind Edit, closed unless this section
+ * just saved or a refusal is about it.
+ */
+function About({ about, editOpen, children }: { about: NonNullable<MeData['about']>; editOpen: boolean; children: React.ReactNode }) {
+  return (
+    <>
+      <h3 className="text-[15px] text-s-muted">{ME_ABOUT.known}</h3>
+      {about.known.length === 0 ? (
+        <p className="text-[15px] text-s-muted">{ME_ABOUT.none}</p>
+      ) : (
+        <dl data-about-known="">
+          {about.known.map((k) => (
+            <div key={k.label} className="flex flex-col gap-0.5 border-t border-s-line py-3 first:border-t-0 md:grid md:grid-cols-[220px_1fr] md:gap-x-5">
+              <dt className="text-[15px]">{k.label}</dt>
+              <dd className="flex min-w-0 flex-col gap-0.5">
+                <span className="whitespace-pre-wrap break-words text-[15px]">{k.value}</span>
+                <span className={META}>{k.source}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <h3 className="text-[15px] text-s-muted">{ME_ABOUT.missing}</h3>
+      {about.missing.length === 0 ? (
+        <p className="text-[15px]">{ME_ABOUT.nothing}</p>
+      ) : (
+        <>
+          <ul data-about-missing="" className="flex list-disc flex-col gap-1 pl-5 text-[15px]">
+            {about.missing.map((m) => (
+              <li key={m}>{m}</li>
+            ))}
+          </ul>
+          <p className="text-[15px] text-s-muted">{ME_ABOUT.asks}</p>
+        </>
+      )}
+      <details data-about-edit="" open={editOpen} className="border-t border-s-line pt-3">
+        <summary className="inline-flex min-h-11 cursor-pointer items-center text-[15px] underline">{ME_ABOUT.edit}</summary>
+        {children}
+      </details>
+    </>
+  );
+}
+
 function Card({ id, title, card = CARD_PANEL, children }: { id: string; title: React.ReactNode; card?: string; children: React.ReactNode }) {
   return (
     <section id={id} aria-labelledby={`${id}-title`} className={`${card.replace('rounded-[36px]', 'rounded-[28px] md:rounded-[36px]')} flex scroll-mt-24 flex-col gap-3 p-5 md:p-8`}>
@@ -481,6 +526,36 @@ export default function MeView({ data, problem, note = null, saved = null, at = 
         // L43-16 (v6.1.19): Your answers lists the set answers and folds the empty ones into one row (the open one shows).
         const rows = b.key === 'answers' ? b.fields.filter((f) => f.value !== '' || f.path === open) : b.fields;
         const empty = b.key === 'answers' ? b.fields.filter((f) => f.value === '' && f.path !== open) : [];
+        const fields = (
+          <div className={b.key === 'answers' ? ANSWER_ROWS : undefined}>
+            {rows.map((f) => (
+              <Row key={f.path} f={f} csrf={csrf} form={`form-${b.key}`} open={open} placed={inAnswer} />
+            ))}
+            <EmptyAnswers fields={empty} />
+          </div>
+        );
+        const form = b.key !== 'policy' && b.fields.length > 0 && (
+          <SectionForm
+            id={`form-${b.key}`}
+            section={b.key}
+            csrf={csrf}
+            saved={saved === b.key && !(open !== null && at === open)}
+            problem={problemIn(b.key)}
+            note={noteIn(b.key)}
+            open={openHere ? open : null}
+            seen={openHere ? openHere.seen : null}
+          />
+        );
+        if (b.key === 'person' && data.about) {
+          return (
+            <Card key={b.key} id={b.key} title={b.title}>
+              <About about={data.about} editOpen={saved === b.key || at === b.key || (draft !== null && b.fields.some((f) => f.path in draft))}>
+                {fields}
+                {form}
+              </About>
+            </Card>
+          );
+        }
         return (
           <Card key={b.key} id={b.key} title={b.title}>
             {b.key === 'projects' ? (
@@ -488,25 +563,9 @@ export default function MeView({ data, problem, note = null, saved = null, at = 
             ) : b.key === 'policy' ? (
               <Policy fields={b.fields} csrf={csrf} saved={saved === 'policy'} problem={problemIn('policy')} status={data.policy_status ?? []} draft={draft} />
             ) : (
-              <div className={b.key === 'answers' ? ANSWER_ROWS : undefined}>
-                {rows.map((f) => (
-                  <Row key={f.path} f={f} csrf={csrf} form={`form-${b.key}`} open={open} placed={inAnswer} />
-                ))}
-                <EmptyAnswers fields={empty} />
-              </div>
+              fields
             )}
-            {b.key !== 'policy' && b.fields.length > 0 && (
-              <SectionForm
-                id={`form-${b.key}`}
-                section={b.key}
-                csrf={csrf}
-                saved={saved === b.key && !(open !== null && at === open)}
-                problem={problemIn(b.key)}
-                note={noteIn(b.key)}
-                open={openHere ? open : null}
-                seen={openHere ? openHere.seen : null}
-              />
-            )}
+            {form}
           </Card>
         );
       })}

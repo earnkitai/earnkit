@@ -2591,3 +2591,13 @@ went to `/me?note=...`: signed in, the link pending and no banner. Now `/me` red
 `/me/start?e=...&link=<code>` and a save to `/me?note=...&link=<code>`, the confirm. Only a code-shaped value (22
 base64url characters, `startLink`) is carried; anything else is dropped, so it is always a query on EarnKit's own
 path and never a place to go. Design: `docs/design-docs-and-implementation-plans/v3.8-g-b-j-b-link-through-sign-in.md`.
+
+## v3.8 G-B I G: About you shows what is known
+Behind `form`. On /me the About you card (`person` block) shows what EarnKit knows first, each fact with its source:
+the GitHub account signed in with, the X handle signed in with (for an empty `person.x`), and each filled field by its
+`record.meta[path].set_by` ("From your agent", "You added this", "On your record" with no meta). Then only what is
+missing, which is `record`'s own `missing` (`missingOf` in `lib/v6/record-tool.ts`, now shared) over each linked agent,
+with "Your agent asks for these in chat." and no inputs. The existing fields and Save sit in a closed `<details>`
+("Edit these yourself") that opens after a person save or a refusal there. Data: `MeData.about` (`aboutKnown`,
+null with `form` off). No schema, no new fetch. Design:
+`docs/design-docs-and-implementation-plans/v3.8-g-b-i-g-about-you-known.md`.

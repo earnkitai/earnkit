@@ -444,6 +444,19 @@ async function stillNeeded(needs: NextNeed[], record: BuilderRecord): Promise<st
   return out;
 }
 
+/**
+ * The `missing` of record get and set for one installation (v3.8 G-B I G: /me's About you lists the same).
+ * L29-11 (v6.1.16 Task 15): what the next send needs (the last find's first ready program, at most two), never the
+ * whole list; before any linked project find, nothing is asked yet (`needs` null).
+ * L45-1 (v6.1.19): and never one the record holds now (a fact or an answer just saved), so the list drops it at once.
+ */
+export async function missingOf(installationId: number, record: BuilderRecord): Promise<{ stored: NextNeed[] | null; needs: string[] | null }> {
+  const answered = new Set(answersOf(record).map((a) => KIND_WORDS[a.kind]));
+  const stored = await nextNeedsOf(installationId);
+  const needs = stored === null ? null : (await stillNeeded(stored, record)).filter((n) => !answered.has(n));
+  return { stored, needs };
+}
+
 async function recordReply(ctx: { installationId: number; builderId: number | null; now: Date }, input: unknown): Promise<RecordReply> {
   // The MCP layer passes anything through (tool-input.ts): this is the only check, with the detail for the agent.
   const parsed = RecordInput.safeParse(input);
@@ -482,13 +495,8 @@ async function recordReply(ctx: { installationId: number; builderId: number | nu
 
   // L26-7: an answer saved and waiting for approval counts as there; only a kind with no answer at all is missing.
   const items = recordItems(record, { ...asks, anyAnswer: true });
-  const answered = new Set(answersOf(record).map((a) => KIND_WORDS[a.kind]));
   const waiting = waitingAnswers(record);
-  // L29-11 (v6.1.16 Task 15): what the next send needs (the last find's first ready program, at most two), never the
-  // whole list; before any linked project find, nothing is asked yet.
-  // L45-1 (v6.1.19): and never one the record holds now (a fact or an answer just saved), so the list drops it at once.
-  const stored = await nextNeedsOf(ctx.installationId);
-  const needs = stored === null ? null : (await stillNeeded(stored, record)).filter((n) => !answered.has(n));
+  const { stored, needs } = await missingOf(ctx.installationId, record);
   const missing = needs ?? [];
   /** L45-1: the next application asked for something and the record now holds all of it. */
   const allMet = stored !== null && stored.length > 0 && missing.length === 0;

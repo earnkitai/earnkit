@@ -13,8 +13,10 @@ import { cleanClientName, displayName } from '../v5/installations';
 import { cleanText } from '../v5/controls';
 import {
   LINK_ASK_PARTS, LINK_FIRST_SEEN, ME_AN_AGENT, ME_BLOCKS, ME_HELD_ROW, ME_LABELS, ME_LINK_NOT, ME_PROJECT_SEEN, ME_REVIEWS, ME_STATUS,
-  ME_CHOICES, ME_TEAM, dayWords, mePolicyStatus,
+  ME_ABOUT, ME_BY_AGENT, ME_CHOICES, ME_NO, ME_TEAM, ME_YES, dayWords, mePolicyStatus,
 } from '../v5/site-copy';
+import { flagOn } from '../v5/flags';
+import { missingOf } from './record-tool';
 import { SENT_ASK_AFTER_HOURS } from '../v5/ledger';
 import { CLAIM_HOURS } from './claims';
 import { type Builder, getRecord, handleOf } from './builders';
@@ -75,6 +77,11 @@ export type MeData = {
   draft: Draft | null;
   /** L24-14 (v6.1.16 Task 11): the standing approval's state in words, then what was sent under it. */
   policy_status: string[];
+  /**
+   * v3.8 G-B I G (`form`; null off): About you as what is known, each with its source (the sign-in accounts, else the
+   * field's `meta.set_by`), then `missing`, the record tool's list over each linked agent, each item once.
+   */
+  about?: { known: { label: string; value: string; source: string }[]; missing: string[] } | null;
 };
 
 const DAY = 86_400_000;
@@ -347,6 +354,28 @@ export function projectsSeen(record: BuilderRecord, rows: { project_id: string; 
     });
 }
 
+/**
+ * v3.8 G-B I G: About you's known facts, in display order: the GitHub account, then each filled person field with its
+ * source; the X handle signed in with stands in for an empty `person.x`. Only stored sources, nothing fetched. Pure.
+ */
+export function aboutKnown(builder: Pick<Builder, 'login' | 'x_handle'>, person: MeField[]): NonNullable<MeData['about']>['known'] {
+  const A = ME_ABOUT;
+  const sourceOf = (f: MeField) => (f.set_by === 'agent' ? ME_BY_AGENT : f.set_by === 'builder' ? A.byYou : A.onRecord);
+  const out: NonNullable<MeData['about']>['known'] = builder.login ? [{ label: A.github, value: builder.login, source: A.fromGithub }] : [];
+  for (const f of person) {
+    if (f.value !== '') out.push({ label: f.label, value: f.kind === 'bool' ? (f.value === 'true' ? ME_YES : ME_NO) : f.value, source: sourceOf(f) });
+    else if (f.path === 'person.x' && builder.x_handle) out.push({ label: f.label, value: `@${builder.x_handle}`, source: A.fromX });
+  }
+  return out;
+}
+
+/** v3.8 G-B I G: the record tool's `missing` for each linked agent, each item once, in order. */
+async function aboutMissing(installations: { id: number }[], record: BuilderRecord): Promise<string[]> {
+  const out = new Set<string>();
+  for (const i of installations) for (const n of (await missingOf(i.id, record)).needs ?? []) out.add(n);
+  return [...out];
+}
+
 /** The page's data for this builder only; `session` is the request's session cookie value (the csrf binds to it); `link` is the ?link= code, if any. */
 export async function meData(builder: Builder, now: Date, session: string, link?: string | null, draft: Draft | null = null): Promise<MeData> {
   const record = await getRecord(builder.id);
@@ -375,11 +404,13 @@ export async function meData(builder: Builder, now: Date, session: string, link?
     const label = many && key ? projectLabel(key, names) : null;
     return label ? cleanText(label, 60) || null : null;
   };
+  const installations = await agentList(builder.id, now);
+  const blocks = recordBlocks(record, now);
   return {
     login: handleOf(builder),
     name: builder.name,
     csrf: csrfToken(builder.id, utcDay(now), authSecret(), session),
-    blocks: recordBlocks(record, now),
+    blocks,
     pending_approvals: pendingApprovals(record),
     ledger: ledger.map((r) => {
       const started = (r.claimed_at ?? r.at).getTime();
@@ -408,7 +439,7 @@ export async function meData(builder: Builder, now: Date, session: string, link?
       };
     }),
     ledger_line: counts.applied > 0 ? ledgerCounts(counts) : null,
-    installations: await agentList(builder.id, now),
+    installations,
     reviews: reviews.map((id) => ME_REVIEWS(titleOf.get(id) ?? id)),
     projects_seen: projectsSeen(record, seen, names),
     link: await linkBanner(link, builder.id, now),
@@ -421,5 +452,8 @@ export async function meData(builder: Builder, now: Date, session: string, link?
       },
       (await sql()<{ n: number }[]>`SELECT count(*)::int AS n FROM applications WHERE owner = ${owner} AND auto_applied`)[0].n,
     ),
+    about: flagOn('form')
+      ? { known: aboutKnown(builder, blocks.find((b) => b.key === 'person')?.fields ?? []), missing: await aboutMissing(installations, record) }
+      : null,
   };
 }
