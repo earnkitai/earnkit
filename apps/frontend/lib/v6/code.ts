@@ -6,6 +6,7 @@
  */
 import { GitHubError, ghPage, ghResponse, rateRemaining, type RepoRead } from '../v5/github';
 import BOILERPLATES from './boilerplates.json';
+import STARTER_REPOS from './starters.json';
 
 export type CodeRows = {
   fork_of: string | null;
@@ -16,6 +17,12 @@ export type CodeRows = {
   commits_own: number | null;
   /** Non-generic files outside the matched starter; null when no starter matched. */
   files_own: number | null;
+  /**
+   * A fork's parent is the team's own (Base Batches #001 eval): the login tying it to the team, the parent's owner or
+   * one of its contributors; null when none does or the check was not read. Absent on a repo that is not a fork, on a
+   * starter's fork and on rows cached before.
+   */
+  fork_team?: string | null;
   first_commit_at: string | null;
   last_push_at: string | null;
   commits_90d: number | null;
@@ -37,9 +44,23 @@ export type Budget = { remaining: number | null; stopped: boolean };
 export type Boilerplate = { name: string; repo: string; recorded_at: string; paths: string[]; maintainers?: string[] };
 const STARTERS = BOILERPLATES as Boilerplate[];
 
-/** Whether `full` (owner/name) is a recorded starter's repo. Pure. */
+/** Starters known by repo alone (starters.json): forked to build on. `owner/*` names every repo of an owner. */
+export type StarterRepos = { name: string; repos: string[] };
+const STARTER_REPO_LIST = STARTER_REPOS as StarterRepos[];
+
+/** The starter `full` (owner/name) is: a recorded starter's name, else a known starter repo's; null for any other repo. Pure. */
+export function starterOf(full: string | null): string | null {
+  if (!full) return null;
+  const k = full.toLowerCase();
+  const owner = k.split('/')[0];
+  const recorded = STARTERS.find((b) => b.repo.toLowerCase() === k);
+  if (recorded) return recorded.name;
+  const known = STARTER_REPO_LIST.find((s) => s.repos.some((r) => r.toLowerCase() === k || r.toLowerCase() === `${owner}/*`));
+  return known?.name ?? null;
+}
+/** Whether `full` (owner/name) is a known starter's repo. Pure. */
 export function isStarterRepo(full: string | null): boolean {
-  return !!full && STARTERS.some((b) => b.repo.toLowerCase() === full.toLowerCase());
+  return starterOf(full) !== null;
 }
 /** The recorded maintainers of the starter named `name`, lowercased; none when unknown. Pure. */
 export function starterMaintainers(name: string | null): string[] {
@@ -235,6 +256,29 @@ const loginOf = (c: CommitRow) => {
   const login = c.author?.login;
   return login && c.author?.type !== 'Bot' && !login.endsWith('[bot]') ? login : null;
 };
+
+const upstreams = new WeakMap<Budget, Map<string, Promise<Got<string[]>>>>();
+/** The parent's first 100 contributors' logins, lowercased: one request per parent per Budget. Never throws. */
+function parentContributors(parent: string, o: GhRead): Promise<Got<string[]>> {
+  return memo(upstreams, o.budget, parent.toLowerCase(), async () => {
+    const p = await ghList<{ login?: string }>(`/repos/${parent}/contributors?per_page=100`, o);
+    return p.ok ? { ok: true, value: p.value.rows.flatMap((r) => (r.login ? [r.login.toLowerCase()] : [])) } : p;
+  });
+}
+
+/**
+ * Base Batches #001 eval: whether a fork's `parent` is the team's own. `ties` are the logins on the team's side (the
+ * fork's owner, the team's GitHub handles, the fork's authors after the fork). The parent's owner among them settles it
+ * without a request; else one cached read of the parent's contributors does. The tying login, else null (also when
+ * the read fails: the fork is then judged as before). Never throws.
+ */
+export async function forkTeammate(parent: string, ties: string[], o: GhRead): Promise<string | null> {
+  const team = new Set(ties.map((t) => t.trim().replace(/^@/, '').toLowerCase()).filter(Boolean));
+  const owner = parent.split('/')[0].toLowerCase();
+  if (team.has(owner)) return owner;
+  const people = await parentContributors(parent, o);
+  return people.ok ? (people.value.find((l) => team.has(l)) ?? null) : null;
+}
 
 /**
  * The repo's commits in 90 days, read once per Budget: up to 3 pages of 100, or for a fork only the

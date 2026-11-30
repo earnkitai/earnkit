@@ -10,7 +10,7 @@ import { GitHubError, rateRemaining, readRepo, readRepoObject, type RepoRead, Re
 import { canonicalRepoLink, isCodeHost } from '../v5/project-input';
 import { detectCode, repoKey } from '../v5/repo-facts';
 import { safeProbePage } from '../v5/safe-fetch';
-import { type Budget, type CodeRows, forkRef, noteBudget, readCode, starterMaintainers } from './code';
+import { type Budget, type CodeRows, forkRef, forkTeammate, isStarterRepo, noteBudget, readCode, starterMaintainers } from './code';
 import { type DepthRows, readDepth } from './depth';
 import { type Explorer, explorerFor } from './explorers';
 import { type LiveRows, type Rdap, rdapOrg, readLive } from './live';
@@ -46,7 +46,8 @@ export type Evidence = {
   /** v3.8 E18: the repo's own npm and PyPI packages and their downloads; only when read with `packages` (screen_v2). */
   packages?: PackageRows;
 };
-export type Subject = { repo_url?: string; live_url?: string; contracts?: { chain: string; address: string }[] };
+/** `team_logins`: the team's GitHub handles (an applicant list's column, the record's team), so a fork of a teammate's repo reads as theirs. */
+export type Subject = { repo_url?: string; live_url?: string; contracts?: { chain: string; address: string }[]; team_logins?: string[] };
 export type EvidenceDeps = {
   gh?: typeof fetch;
   /** A chain's explorer reader over `f` (requests through `f` are counted). Default explorerFor. */
@@ -450,6 +451,13 @@ export async function readEvidence(s: Subject, o: EvidenceDeps): Promise<Evidenc
     }
   }
 
+  // ---- a fork of the team's own repo (Base Batches #001 eval): read per subject, never cached with the block ----
+  let code = block?.code ?? null;
+  if (key && code?.fork_of && !isStarterRepo(code.fork_of)) {
+    const ties = [key.split('/')[0], ...(Array.isArray(s.team_logins) ? s.team_logins.filter((l) => typeof l === 'string') : []), ...(block?.team.logins ?? [])];
+    code = { ...code, fork_team: await forkTeammate(code.fork_of, ties, { gh, token, now, budget }) };
+  }
+
   // ---- v3.8 E18: the repo's own packages (screen_v2 only; the registries have no history, so never with a cutoff) ----
   const packages = o.packages && !until && key && block?.package_names
     ? await readPackages(key, block.package_names, { gh, f: counted(o.pkgFetch ?? fetch, () => reads.site++) })
@@ -515,7 +523,7 @@ export async function readEvidence(s: Subject, o: EvidenceDeps): Promise<Evidenc
     repo: key,
     live,
     onchain,
-    code: b?.code ?? null,
+    code,
     team: b?.team ?? null,
     depth: b?.depth ?? null,
     rows: [],

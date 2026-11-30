@@ -5,7 +5,7 @@
  * their reason). Tier is null until something was read. Pure.
  */
 import { chainName } from '../v5/chains';
-import { isStarterRepo } from './code';
+import { starterOf } from './code';
 import { CONTRIBUTOR_PAGES } from './team';
 import type { Evidence } from './evidence';
 import type { OnchainRows } from './onchain';
@@ -20,9 +20,7 @@ export const REVIEW_ORDER: readonly Tier[] = ['used', 'live', 'building', 'flagg
 export type Thresholds = {
   used_funded_senders: number;
   push_within_days: number;
-  flag_template_max_own_files: number;
   flag_own_share: number;
-  flag_fork_min_commits: number;
   flag_identical_pitch: number;
   flag_shared_contributors: number;
   flag_unfunded_ratio: number;
@@ -33,12 +31,8 @@ export const DEFAULT_THRESHOLDS: Thresholds = {
   used_funded_senders: 25,
   /** Two months without a push is a project nobody is working on. */
   push_within_days: 60,
-  /** Under 10 files beyond a matched starter: the starter is the project. A large share alone is a starter built on. */
-  flag_template_max_own_files: 10,
-  /** Under a fifth of a fork's work its own: someone else's project resubmitted (forks of non-starters). */
+  /** Under a fifth of a fork's work its own: someone else's project resubmitted (never a starter's or a teammate's fork). */
   flag_own_share: 0.2,
-  /** Under 20 commits after forking a known starter: the starter, not a project. Starters are forked to build on. */
-  flag_fork_min_commits: 20,
   /** Three others sending the same pitch is a copied application, not chance. */
   flag_identical_pitch: 3,
   /** Five other applicants sharing contributors is one team applying many times. */
@@ -98,26 +92,25 @@ function noRepoWords(e: Evidence): string {
 const others = (v: number) => `${plural(v, 'other applicant')} ${v === 1 ? 'shares' : 'share'}`;
 const most = <T>(xs: T[], by: (x: T) => number): T | undefined => xs.reduce<T | undefined>((a, x) => (a === undefined || by(x) > by(a) ? x : a), undefined);
 
+/**
+ * What a repo is built on, in reviewer words (Base Batches #001 eval): the starter it forked or matches, with the work
+ * beyond it, and a fork of the team's own repo. Never a flag. Pure.
+ */
+function builtOn(c: NonNullable<Evidence['code']>): string[] {
+  const forked = starterOf(c.fork_of);
+  if (forked) return [`built on ${forked} (fork of ${c.fork_of}${c.commits_own != null ? `, ${plural(c.commits_own, 'commit')} after the fork` : ''})`];
+  return [
+    ...(c.fork_of && c.fork_team ? [`fork of a teammate's repo (${c.fork_of})`] : []),
+    ...(c.template_name ? [`built on ${c.template_name}${c.files_own != null ? ` (${plural(c.files_own, 'file')} beyond it)` : ''}`] : []),
+  ];
+}
+
 function flagsOf(e: Evidence, counted: OnchainRows[], x: Counts, t: Thresholds) {
   const out: (Flag & { next: string; builder_next?: string })[] = [];
   const c = e.code;
-  if (c?.template_name && c.template_overlap != null && c.files_own != null && c.files_own < t.flag_template_max_own_files) {
-    out.push({
-      rule: 'template',
-      detail: `${pct(c.template_overlap)} of files match the ${c.template_name} starter, ${plural(c.files_own, 'file')} beyond it`,
-      next: `At least ${plural(t.flag_template_max_own_files, 'file')} of your own beyond the starter; yours has ${n(c.files_own)}.`,
-    });
-  }
-  if (c?.fork_of && isStarterRepo(c.fork_of)) {
-    // A starter is forked to build on: judged by the commits after the fork, not their share of its history.
-    if (c.commits_own != null && c.commits_own < t.flag_fork_min_commits) {
-      out.push({
-        rule: 'fork',
-        detail: `fork of the ${c.fork_of} starter with ${plural(c.commits_own, 'commit')} after the fork`,
-        next: `At least ${plural(t.flag_fork_min_commits, 'commit')} of your own after the fork; yours has ${n(c.commits_own)}.`,
-      });
-    }
-  } else if (c?.fork_of && c.own_share != null && c.own_share < t.flag_own_share) {
+  // Base Batches #001 eval: a starter is forked (or matched) to build on and a teammate's repo is the team's own; neither
+  // is a copy, so both are rows (builtOn), never a flag. A fork of anyone else's project is judged by its own share.
+  if (c?.fork_of && !starterOf(c.fork_of) && !c.fork_team && c.own_share != null && c.own_share < t.flag_own_share) {
     out.push({
       rule: 'fork',
       detail: `fork of ${c.fork_of} with ${pctDown(c.own_share)} own work`,
@@ -194,7 +187,7 @@ function placed(e: Evidence | null, x: Counts, t: Thresholds, now: Date): Placed
   const topCount = topFunded?.funded_senders_90d ?? 0;
   const topActive = most(active, (c) => c.tx_90d!);
 
-  const context: string[] = [];
+  const context: string[] = e.code ? builtOn(e.code) : [];
   // L15-19 (v6.1.14): everyone who committed (a row cached before reads the window's count); never 0 shown.
   const people = e.team ? e.team.contributors ?? e.team.contributors_90d : null;
   if (people != null && people > 0) context.push(e.team?.contributors_more ? `${n(CONTRIBUTOR_PAGES * 100)}+ contributors` : plural(people, 'contributor'));

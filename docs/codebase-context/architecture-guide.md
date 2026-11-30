@@ -826,13 +826,21 @@ private repo` (a plain 404 stays `private or missing`); a link on another code h
 (Bitbucket, Codeberg), an account link `repo link is an account, not a repo`; an empty repo (GitHub size 0) reads
 `code.empty` with no tree, commit, team or issue reads and is not partial.
 
+**Starters and teammates' forks (Base Batches #001 eval, Nov 30 2026).** A starter is built on, never a copy: a fork of
+a known starter (`starterOf`: `boilerplates.json`, then the repo list in `starters.json`, `owner/*` for an examples
+owner) or a starter match reads as a row (`built on <starter> (...)`), never a flag. A fork of a non-starter is the
+team's own when `forkTeammate` ties its parent to the team: the parent's owner is the fork's owner, a listed team
+handle (`Subject.team_logins`: the applicant list's `team_github` column, the record's `team[].github`) or an author
+after the fork, else one of the parent's first 100 contributors (one read, memoized per Budget). `evidence.ts` sets
+`code.fork_team` after the repo block (never cached with it); the row reads `fork of a teammate's repo (owner/name)`.
+
 **The cache.** `evidence_cache` keeps a repo block 7 days while the repo's `pushed_at` holds (one repo object read
 checks it) and a contract block 7 days. A partial block (a budget stop, a failed read) and the live rows are never
 cached. `--no-cache` on the script skips the table both ways.
 
 **The tiers.** `tiers.ts` `place(evidence, counts, thresholds?, now?)` is pure and names one of five tiers, flags
-first: flagged (a starter match with under 10 own files, a starter fork with under 20 commits after the fork or
-another fork under 20% own work, an identical pitch, shared contributors, self-funded users), used (site loads, 25
+first: flagged (a fork of someone else's project under 20% own work, an identical pitch, shared contributors,
+self-funded users), used (site loads, 25
 or more wallets the deployer did not fund on one mainnet contract in 90 days, pushed within 60 days), live (site
 loads or a mainnet contract with transactions), building (commits in 60 days, nothing live), unverified (nothing
 recent EarnKit could check). L15-6, L15-7, L15-8 (v6.1.14): the usage row reads "{n} senders the deployer did not

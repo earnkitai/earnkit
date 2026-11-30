@@ -1,0 +1,22 @@
+[
+ { "name": "Uniswap v4 template", "repos": ["Uniswap/v4-template"] },
+ { "name": "Next.js examples", "repos": ["vercel/next.js", "vercel/examples", "vercel/next-learn", "vercel/nextjs-subscription-payments"] },
+ { "name": "Vite templates", "repos": ["vitejs/vite"] },
+ { "name": "create-react-app", "repos": ["facebook/create-react-app", "react/create-react-app"] },
+ { "name": "scaffold-eth", "repos": ["scaffold-eth/scaffold-eth-2", "scaffold-eth/scaffold-eth"] },
+ { "name": "Foundry template", "repos": ["foundry-rs/forge-template", "PaulRBerg/foundry-template"] },
+ { "name": "Hardhat template", "repos": ["NomicFoundation/hardhat-boilerplate", "PaulRBerg/hardhat-template"] },
+ { "name": "thirdweb templates", "repos": ["thirdweb-example/*"] },
+ { "name": "OnchainKit app template", "repos": ["coinbase/onchain-app-template", "coinbase/onchainkit", "coinbase/build-onchain-apps"] },
+ { "name": "wagmi examples", "repos": ["wevm/wagmi"] },
+ { "name": "RainbowKit examples", "repos": ["rainbow-me/rainbowkit"] },
+ { "name": "Anchor", "repos": ["solana-foundation/anchor", "coral-xyz/anchor", "otter-sec/anchor"] },
+ { "name": "Solana templates", "repos": ["solana-foundation/templates", "solana-foundation/program-examples", "solana-developers/program-examples", "solana-labs/dapp-scaffold"] },
+ { "name": "create-t3-app", "repos": ["t3-oss/create-t3-app"] },
+ { "name": "Remix templates", "repos": ["remix-run/remix", "remix-run/examples", "remix-run/indie-stack", "remix-run/blues-stack", "remix-run/grunge-stack"] },
+ { "name": "Astro starters", "repos": ["withastro/astro"] },
+ { "name": "SvelteKit starters", "repos": ["sveltejs/kit", "sveltejs/template"] },
+ { "name": "Cloudflare Workers templates", "repos": ["cloudflare/templates", "cloudflare/workers-sdk", "cloudflare/worker-template"] },
+ { "name": "Supabase examples", "repos": ["supabase/supabase"] },
+ { "name": "Farcaster mini app starters", "repos": ["neynarxyz/create-farcaster-mini-app", "farcasterxyz/miniapps", "farcasterxyz/frames-v2-demo"] }
+]

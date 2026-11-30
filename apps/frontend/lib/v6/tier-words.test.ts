@@ -20,7 +20,8 @@ const cases: [string, Parameters<typeof place>[0], typeof X][] = [
   ['building', evidence({ repo: 'a/b', code: codeRows({ last_push_at: daysAgo(3), commits_90d: 2 }) }), X],
   ['unverified', evidence(), X],
   ['flagged', usedE(), { identical_pitch: 3, shared_contributors: 6 }],
-  ['flagged template', evidence({ repo: 'a/b', code: codeRows({ template_overlap: 0.7, own_share: 0.3, template_name: 'create-next-app', files_own: 4 }) }), X],
+  ['flagged fork', evidence({ repo: 'a/b', code: codeRows({ fork_of: 'someone/else', own_share: 0.1 }) }), X],
+  ['built on a starter', evidence({ repo: 'a/b', code: codeRows({ template_overlap: 0.7, own_share: 0.3, template_name: 'create-next-app', files_own: 4 }) }), X],
   ['flagged unfunded', evidence({ live: up, onchain: [contract({ tx_90d: 2_000, senders_90d: 1_500, funded_sample: 50, funded_senders_90d: 3 })] }), X],
   ['null', null, X],
   ['partial nothing', evidence({ partial: true }), X],
@@ -49,8 +50,8 @@ test('reviewer line for a flagged placement names the rule', () => {
   const e = usedE();
   const line = reviewerLine(place(e, { identical_pitch: 3, shared_contributors: 0 }, undefined, NOW), e);
   assert.match(line, /^flagged \(identical pitch\): /);
-  const t = evidence({ repo: 'a/b', code: codeRows({ template_overlap: 0.7, template_name: 'create-next-app', files_own: 4 }) });
-  assert.match(reviewerLine(place(t, X, undefined, NOW), t), /template/);
+  const t = evidence({ repo: 'a/b', code: codeRows({ fork_of: 'someone/else', own_share: 0.1 }) });
+  assert.match(reviewerLine(place(t, X, undefined, NOW), t), /^flagged \(fork\): fork of someone\/else with 10% own work/);
 });
 
 test('builder line for used has no Next', () => {

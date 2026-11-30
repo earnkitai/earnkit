@@ -202,24 +202,30 @@ const withCode = (o: Parameters<typeof codeRows>[0]) => {
   return e;
 };
 
-test('template: under 10 files beyond the starter fires; 10 does not; overlap alone never does', () => {
-  const p = flagged('template', withCode({ template_overlap: 0.9, own_share: 0.1, template_name: 'create-next-app', files_own: 9 }));
-  assert.ok(p.because.some((b) => b.includes('90%') && b.includes('create-next-app') && b.includes('9 files beyond it')), p.because.join(' | '));
-  assert.equal(p.next, 'At least 10 files of your own beyond the starter; yours has 9.');
-  assert.equal(at(withCode({ template_overlap: 0.9, own_share: 0.1, template_name: 'create-next-app', files_own: 10 })).tier, 'used');
-  assert.equal(at(withCode({ template_overlap: 0.95, own_share: 0.05, template_name: 'create-next-app', files_own: null })).tier, 'used');
+test('template: a matched starter is built on, never a flag, however few files are added (Base Batches #001 eval)', () => {
+  for (const files_own of [9, 10, null]) {
+    const p = at(withCode({ template_overlap: 0.9, own_share: 0.1, template_name: 'create-next-app', files_own }));
+    assert.equal(p.tier, 'used');
+    assert.ok(p.because.includes(files_own == null ? 'built on create-next-app' : `built on create-next-app (${files_own} files beyond it)`), p.because.join(' | '));
+  }
 });
 
 test('fork of a non-starter: own share 0.1 still fires', () => {
   flagged('fork', withCode({ fork_of: 'someone/else', own_share: 0.1, commits_own: 400 }));
 });
 
-test('fork of a known starter: under 20 own commits fires, 25 does not, whatever the share', () => {
-  const p = flagged('fork', withCode({ fork_of: 'scaffold-eth/scaffold-eth-2', own_share: 0.9, commits_own: 5 }));
-  assert.ok(p.because.includes('fork of the scaffold-eth/scaffold-eth-2 starter with 5 commits after the fork'), p.because.join(' | '));
-  assert.equal(p.next, 'At least 20 commits of your own after the fork; yours has 5.');
-  assert.equal(at(withCode({ fork_of: 'scaffold-eth/scaffold-eth-2', own_share: 0.01, commits_own: 25 })).tier, 'used');
-  assert.equal(at(withCode({ fork_of: 'Scaffold-ETH/Scaffold-ETH-2', own_share: 0.01, commits_own: 19 })).tier, 'flagged');
+test('fork of a known starter: built on it, never a flag, whatever the commits or share (Base Batches #001 eval)', () => {
+  const p = at(withCode({ fork_of: 'scaffold-eth/scaffold-eth-2', own_share: 0.01, commits_own: 5 }));
+  assert.equal(p.tier, 'used');
+  assert.ok(p.because.includes('built on scaffold-eth-2 (fork of scaffold-eth/scaffold-eth-2, 5 commits after the fork)'), p.because.join(' | '));
+  assert.equal(at(withCode({ fork_of: 'Scaffold-ETH/Scaffold-ETH-2', own_share: 0.01, commits_own: 0 })).tier, 'used');
+});
+
+test('fork of a teammate\'s repo: never a flag, whatever the share', () => {
+  const p = at(withCode({ fork_of: 'ana/thing', own_share: 0.01, commits_own: 1, fork_team: 'ana' }));
+  assert.equal(p.tier, 'used');
+  assert.ok(p.because.includes("fork of a teammate's repo (ana/thing)"), p.because.join(' | '));
+  flagged('fork', withCode({ fork_of: 'ana/thing', own_share: 0.01, commits_own: 1, fork_team: null }));
 });
 
 const replay = (slug: string) => replayFetch(`../../../v6/fixtures/repos/${slug}`);
@@ -233,7 +239,7 @@ const starterCode = async (tree: string[], fork?: { full_name: string; default_b
   return readCode(read, { gh: f, now: NOW, budget: { remaining: null, stopped: false } });
 };
 
-test('starters, read for real: astral-logbook (213 own commits) is not flagged; a scaffold-eth-2 clone with 40 own files is not, with 3 is', async () => {
+test('starters, read for real: astral-logbook (213 own commits) is not flagged; a scaffold-eth-2 clone with 40 own files or 3 is built on it', async () => {
   const rec = replay('astral-logbook');
   const read = await readRepo(rec.repo, { fetch: rec.fetch, token: 'test' });
   const astral = await readCode(read, { gh: rec.fetch, now: NOW, budget: { remaining: null, stopped: false } });
@@ -250,10 +256,11 @@ test('starters, read for real: astral-logbook (213 own commits) is not flagged; 
   assert.equal(at(forty).tier, 'used');
   const three = used();
   three.code = await starterCode([...se2.paths, ...own(3)]);
-  flagged('template', three);
+  assert.equal(at(three).tier, 'used');
+  assert.ok(at(three).because.includes('built on scaffold-eth-2 (3 files beyond it)'), at(three).because.join(' | '));
 });
 
-test('starter forks, read for real: 5 commits ahead of scaffold-eth-2 is flagged, 25 is not', async () => {
+test('starter forks, read for real: 5 or 25 commits ahead of scaffold-eth-2 is built on it, never flagged', async () => {
   const fork = { full_name: 'scaffold-eth/scaffold-eth-2', default_branch: 'main' };
   const ahead = async (n: number) => {
     const f = (async (input: RequestInfo | URL) => {
@@ -272,7 +279,7 @@ test('starter forks, read for real: 5 commits ahead of scaffold-eth-2 is flagged
   };
   const five = await ahead(5);
   assert.equal(five.code!.commits_own, 5);
-  flagged('fork', five);
+  assert.equal(at(five).tier, 'used');
   assert.equal(at(await ahead(25)).tier, 'used');
 });
 
