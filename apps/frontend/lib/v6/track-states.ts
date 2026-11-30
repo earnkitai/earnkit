@@ -114,23 +114,26 @@ const NEEDS: Record<(typeof AFTER_SEND)[number], string> = { interview: 'applied
  * interview (on a sent application) or delivered (on a won one): the stage on the one row it names. The row is
  * `application_id`'s, else the program's only such row; none, or several with no id, is refused with what to send.
  */
-export async function stageAfterSend(owner: string, programId: string, title: string, stage: (typeof AFTER_SEND)[number], v2: V2): Promise<{ ok: true } | { ok: false; show: string; note: string }> {
+export async function stageAfterSend(owner: string, programId: string, title: string, stage: (typeof AFTER_SEND)[number], v2: V2, projectKey?: string): Promise<{ ok: true } | { ok: false; show: string; note: string }> {
   const db = sql();
   const need = NEEDS[stage];
-  const rows = await db<{ application_id: string | null; status: string }[]>`
-    SELECT application_id, status FROM applications WHERE owner = ${owner} AND program_id = ${programId}
-      ${v2.application_id ? db`AND application_id = ${v2.application_id}` : db``}`;
+  // v3.8 G-B C: a project named picks its row; the row's own key then pins the update.
+  const rows = await db<{ application_id: string | null; status: string; project_id: string | null }[]>`
+    SELECT application_id, status, project_id FROM applications WHERE owner = ${owner} AND program_id = ${programId}
+      ${v2.application_id ? db`AND application_id = ${v2.application_id}` : db``}
+      ${projectKey !== undefined ? db`AND COALESCE(project_id, '') = ${projectKey}` : db``}`;
   const fits = rows.filter((r) => r.status === need);
   if (fits.length === 0)
     return { ok: false, show: stage === 'interview' ? `${title} isn't sent yet. Tell me once it's in.` : `${title} has no win recorded yet.`, note: `Nothing was recorded. ${stage} needs an application at ${need}.` };
   if (fits.length > 1)
     return { ok: false, show: '', note: `Nothing was recorded. Several applications to this program are ${need}: pass application_id (${fits.map((r) => r.application_id).join(', ')}).` };
+  const pin = projectKey !== undefined ? db`AND COALESCE(project_id, '') = ${fits[0].project_id ?? ''}` : db``;
   await db`UPDATE applications SET stage = ${stage}, round = COALESCE(${v2.round ?? null}, round)
     WHERE owner = ${owner} AND program_id = ${programId} AND status = ${need}
-      ${fits[0].application_id ? db`AND application_id = ${fits[0].application_id}` : db``}`;
+      ${fits[0].application_id ? db`AND application_id = ${fits[0].application_id}` : db``} ${pin}`;
   await db`INSERT INTO application_history (owner, installation_id, program_id, status, at, source)
     SELECT owner, installation_id, program_id, ${stage}, now(), 'builder' FROM applications
-    WHERE owner = ${owner} AND program_id = ${programId} AND status = ${need} ${fits[0].application_id ? db`AND application_id = ${fits[0].application_id}` : db``} LIMIT 1`;
+    WHERE owner = ${owner} AND program_id = ${programId} AND status = ${need} ${fits[0].application_id ? db`AND application_id = ${fits[0].application_id}` : db``} ${pin} LIMIT 1`;
   return { ok: true };
 }
 

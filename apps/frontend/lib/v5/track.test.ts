@@ -243,7 +243,8 @@ test('started on an application already sent says it was sent, for any installat
   for (const who of [a, c]) {
     const r = await track({ ...who, now: new Date(NOW.getTime() + 3_600_000) }, { program_id: 't6-sent', status: 'started' });
     assert.equal(r.already_started, true);
-    assert.equal(r.show_to_builder, 'Sent Grant was already sent.');
+    // v3.8 G-B C (track_v2): a call that names no project takes the program's one row, so its project is named.
+    assert.equal(r.show_to_builder, flagOn('track_v2') ? 'Sent Grant was already sent for "app".' : 'Sent Grant was already sent.');
     assert.equal(r.agent_note, 'Do not submit this one; it was already sent.');
   }
 });
