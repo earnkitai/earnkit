@@ -48,17 +48,20 @@ type Row = { owner: string; id: string; file: PrivateProgramIn };
 const toProgram = (r: Row): PrivateProgram => ({ ...r.file, id: r.id, owner: r.owner });
 
 /**
- * Saves (or, for the same title, updates) a private row for `owner`, counted against `LIMITS.privateRows` per owner a
+ * Saves (or, for the same title, updates) a private row for `owner`, counted against `LIMITS.privateRows` (with
+ * `importing`, a builder's own record of a past send: `LIMITS.privateImport`) per owner a
  * day. A new title whose slug another of the owner's rows already uses gets `-2`, `-3` and so on. `limited` with the
  * seconds to wait when over the limit; nothing is written then.
  */
-export async function savePrivate(owner: string, input: PrivateProgramIn, now: Date): Promise<{ program: PrivateProgram; created: boolean } | { limited: number }> {
+export async function savePrivate(owner: string, input: PrivateProgramIn, now: Date, o: { importing?: boolean } = {}): Promise<{ program: PrivateProgram; created: boolean } | { limited: number }> {
   const db = sql();
   const mine = await db<Row[]>`SELECT owner, id, file FROM private_programs WHERE owner = ${owner}`;
   const same = mine.find((r) => sameTitle(r.file.title, input.title));
   if (!same) {
-    const { limit, windowSeconds } = LIMITS.privateRows;
-    const h = await hit(`privateRows:${owner}`, limit, windowSeconds, now);
+    // v3.8 G-B I C: the builder's own past send (`importing`) counts against the import bucket, not the 20.
+    const bucket = o.importing ? 'privateImport' : 'privateRows';
+    const { limit, windowSeconds } = LIMITS[bucket];
+    const h = await hit(`${bucket}:${owner}`, limit, windowSeconds, now);
     if (!h.allowed) return { limited: h.retryAfter };
   }
   const taken = new Set(mine.map((r) => r.id));
