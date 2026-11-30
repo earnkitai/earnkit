@@ -1,0 +1,68 @@
+{
+  "action": "upsert",
+  "amount_quote": "$35,000 in prizes",
+  "deadline_quote": "Deadline: Dec 8, 2026 @ 6:00pm PST",
+  "found_by_query": "Reddit Game of the Day Hackathon official Devpost page",
+  "found_by_source": "https://redditgameofday2026.devpost.com/ first listed in the 2026-11-23 application run, official page re-read 2026-11-30",
+  "program": {
+    "id": "reddit-game-of-the-day-2026",
+    "organizer": "Reddit",
+    "title": "Reddit Game of the Day Hackathon",
+    "description": "A virtual Devpost hackathon from November 11 to December 8, 2026, offering $35,000 in cash prizes for daily games built on Reddit's Devvit Web developer platform. Best Daily Game is $15,000 and Best Ported Daily Game is $6,000. Deadline December 8, 2026 at 6:00pm PST.",
+    "source_url": "https://redditgameofday2026.devpost.com/",
+    "submission_url": "https://redditgameofday2026.devpost.com/",
+    "reward": "$35,000 in prizes. $15,000 for Best Daily Game, $6,000 for Best Ported Daily Game",
+    "summary": "$35,000 in prizes, submit by December 8, 2026 6:00pm PST",
+    "pool_usd": 35000,
+    "max_award_usd": 15000,
+    "pool_source_url": "https://redditgameofday2026.devpost.com/",
+    "category": "hackathon",
+    "starts_at": "2026-11-11T15:00:00-05:00",
+    "ends_at": "2026-12-08T18:00:00-08:00",
+    "tz": "America/Los_Angeles",
+    "verified_at": "2026-11-30",
+    "status": "active",
+    "existing_work": "allowed",
+    "needs_repo": false,
+    "chains": [],
+    "any_chain": true,
+    "chain_required": false,
+    "in_person": false,
+    "sign_in": "platform",
+    "platform_name": "Devpost",
+    "setup": [
+      "create a Devpost account",
+      "get a Reddit account for Devvit"
+    ],
+    "each_time": [
+      "a Devvit app listing",
+      "a public demo post"
+    ],
+    "rules": [
+      "Games must be built on Devvit Web. Submissions need an app listing and a public demo post. Apps do not need to be published to qualify.",
+      "The official page offers $35,000 in prizes: $15,000 Best Daily Game, $6,000 Best Ported Daily Game, ten $1,000 honorable mentions, six $500 Devvit Helper awards, and five $200 Feedback awards.",
+      "The ported category requires owning the original IP. Existing projects may enter if significantly updated after November 11.",
+      "Deadline is December 8, 2026 at 6:00pm PST. Open worldwide except standard exceptions, above the legal age of majority."
+    ],
+    "submission_requirements": [
+      {
+        "key": "project_name",
+        "label": "Project name",
+        "type": "text",
+        "required": true,
+        "from": "project",
+        "kind": "name",
+        "todo": "the project name"
+      },
+      {
+        "key": "project_link",
+        "label": "Project or submission link",
+        "type": "url",
+        "required": true,
+        "from": "project",
+        "kind": "links",
+        "todo": "the official submission link"
+      }
+    ]
+  }
+}

@@ -1,0 +1,86 @@
+{
+  "action": "upsert",
+  "amount_quote": "valued at 60,000 USDC",
+  "deadline_quote": "2026-12-09 08:00 (UTC)",
+  "found_by_query": "Binance Wallet BNB Chain Agent ID Hackathon official announcement",
+  "found_by_source": "https://www.binance.com/en/support/announcement/detail/95f5dbe0ea674a48a739b59e046648bf official announcement re-read 2026-11-30 via the public CMS article API for the same articleCode, official page re-read 2026-11-30",
+  "program": {
+    "id": "binance-wallet-agent-id-hackathon",
+    "organizer": "Binance Wallet",
+    "title": "Agent ID Hackathon: Build dApps Around Agent ID",
+    "description": "Binance Wallet and BNB Chain are jointly hosting the Agent ID Hackathon. Participating projects must be deployed on BNB Chain and actively use Agent ID. New and existing projects may submit. The official announcement states that the total rewards for this campaign is valued at 60,000 USDC. The submission period runs from 2026-11-18 08:00 (UTC) to 2026-12-09 08:00 (UTC). No registration is required before submitting.",
+    "source_url": "https://www.binance.com/en/support/announcement/detail/95f5dbe0ea674a48a739b59e046648bf",
+    "submission_url": "https://app.binance.com/uni-qr/user-survey/fb26d2bd25e04329b1ba77c7b3811d23",
+    "reward": "valued at 60,000 USDC, with project awards of 58,000 USDC and a 2,000 USDC community promotion campaign",
+    "summary": "valued at 60,000 USDC, submit by 2026-12-09 08:00 (UTC)",
+    "ends_at": "2026-12-09T08:00:00Z",
+    "starts_at": "2026-11-18T08:00:00Z",
+    "tz": "UTC",
+    "verified_at": "2026-11-30",
+    "status": "active",
+    "category": "hackathon",
+    "existing_work": "allowed",
+    "needs_repo": true,
+    "chains": [
+      "bnb"
+    ],
+    "any_chain": false,
+    "chain_required": true,
+    "in_person": false,
+    "sign_in": "none",
+    "setup": [
+      "deploy contract(s) on BNB Chain",
+      "verify and open-source the contract code on BscScan",
+      "integrate Agent ID into the product"
+    ],
+    "each_time": [
+      "submit name, website, contracts, and Agent ID usage",
+      "get Agent ID holders to use the project contracts"
+    ],
+    "rules": [
+      "Submission Period: 2026-11-18 08:00 (UTC) to 2026-12-09 08:00 (UTC). Internal review follows through 2026-12-17 08:00 (UTC), then a public review period through 2026-12-20 08:00 (UTC).",
+      "Participating projects must be deployed on BNB Chain, with source code verified and open-sourced on BscScan, and must actively use Agent ID.",
+      "Open to Binance Wallet users, developers, and project teams. Individuals and teams may both participate. New and existing projects are eligible. For existing projects, only data generated during the Submission Period is counted.",
+      "The official announcement states that the total rewards for this campaign is valued at 60,000 USDC, divided into project awards of 58,000 USDC and a community promotion campaign of 2,000 USDC.",
+      "No registration is required. Submit through the official Submit Project Now survey linked from the announcement."
+    ],
+    "submission_requirements": [
+      {
+        "key": "project_name",
+        "label": "Project name",
+        "type": "text",
+        "required": true,
+        "from": "project",
+        "kind": "name",
+        "todo": "the project name"
+      },
+      {
+        "key": "website",
+        "label": "Website",
+        "type": "url",
+        "required": true,
+        "from": "project",
+        "kind": "links",
+        "todo": "the project website"
+      },
+      {
+        "key": "contract_addresses",
+        "label": "Contract address(es)",
+        "type": "text",
+        "required": true,
+        "from": "project",
+        "kind": "links",
+        "todo": "the BNB Chain contract addresses"
+      },
+      {
+        "key": "agent_id_usage",
+        "label": "Agent ID usage description",
+        "type": "text",
+        "required": true,
+        "from": "project",
+        "kind": "how_it_works",
+        "todo": "how the project uses Agent ID"
+      }
+    ]
+  }
+}

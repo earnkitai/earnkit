@@ -18,13 +18,17 @@
  *
  * v3.8 G-A (item 9): a domain tied later re-marks the live programs already labelled new organizer on it
  * (remarkOrganizer): a recorded handle ties its profile domain, a confirmed write ties its domain to its organizer.
+ *
+ * v3.8 G-A rerun: Devpost's public hackathon API and its /details/dates and /rules pages are platform sources (partial:
+ * quotes they lack leave a walled page walled, not wrong); a page on a shared or program platform is the organizer's
+ * only when the organizer's own site or tracked profile links that exact page (platformPageStatus).
  */
 import type { Db } from './db';
 import { ProgramFile, type Program } from './program-file';
 import { upsertProgram } from './programs';
 import { FETCH_TIMEOUT_MS, LANDING_MAX_REDIRECTS, PageBlockedError, PageShellError, redirectTarget, safeReadPage, visibleText } from './safe-fetch';
 import type { OffSiteLink } from './api-text';
-import { linkPlatformName, normalHost, registrableDomain, shortLinkLands } from './submit-hosts';
+import { linkPlatformName, normalHost, onProgramPlatform, registrableDomain, shortLinkLands } from './submit-hosts';
 
 /** The longest quote a write may send. */
 export const QUOTE_MAX = 300;
@@ -207,18 +211,28 @@ export function embeddedText(html: string): string {
   return foldSpace(out.filter((x) => !RSC_REFERENCE.test(x) && /[\p{L}\p{N}]/u.test(x)).map((x) => x.replace(/<[^>]*>/g, ' ')).join(' '));
 }
 
-/** A platform's public source for a page that its wall or its JavaScript hides: the URL to read, and its text and links. */
+/** What a platform source read: its text (folded) and its links. */
+type SourceRead = { text: string; links: string[] };
+
+/** A platform's public source for a page that its wall or its JavaScript hides. */
 type PlatformSource = {
   name: string;
-  /** The source to read for official page `u`, or null when this platform does not cover it. */
-  at: (u: URL) => string | null;
-  json?: boolean;
-  /** The source's text (folded) and links; throws when it is not the expected shape. */
-  read: (body: string, at: string) => { text: string; links: string[] };
+  /** Whether this source covers official page `u`. */
+  covers: (u: URL) => boolean;
+  /**
+   * v3.8 G-A rerun: the source holds only part of the page (a listing entry, a sub-page), so quotes missing from it are
+   * not wrong: a blocked page whose quotes only partial sources were searched for stays blocked (information only).
+   */
+  partial?: boolean;
+  /**
+   * Reads the source for `u` through `read` (every fetch guarded), given why the page itself could not be used and the
+   * program's title; null when it has nothing for `u`. Throws when it does not load or is not the expected shape.
+   */
+  read: (u: URL, read: PageReader, o: { blocked: boolean; title: string | null }) => Promise<SourceRead | null>;
 };
 
 /** The text and links of a Binance CMS article (the API answers `{ data: { title, body } }`, body a JSON node tree). */
-function binanceArticle(body: string): { text: string; links: string[] } {
+function binanceArticle(body: string): SourceRead {
   const data = (JSON.parse(body) as { data?: { title?: unknown; body?: unknown } }).data;
   if (!data || typeof data.title !== 'string' || typeof data.body !== 'string') throw new Error('not a Binance article');
   const texts: string[] = [data.title];
@@ -232,47 +246,136 @@ function binanceArticle(body: string): { text: string; links: string[] } {
   return { text: foldSpace(texts.join(' ')), links };
 }
 
+/** The article code of a Binance announcement page (/<lang>/support/announcement/detail/<code>), or null. Pure. */
+const binanceCode = (u: URL): string | null =>
+  registrableDomain(u.hostname) === 'binance.com' ? (u.pathname.match(/\/support\/announcement\/detail\/([0-9a-f]{32})\/?$/)?.[1] ?? null) : null;
+
+/** The slug of an ETHGlobal event page, or null. Pure. */
+const ethglobalSlug = (u: URL): string | null =>
+  normalHost(u.hostname) === 'ethglobal.com' ? (u.pathname.match(/^\/events\/([a-z0-9-]+)\/?$/)?.[1] ?? null) : null;
+
+/** Devpost subdomains that are Devpost's own, not a hackathon. */
+const DEVPOST_OWN = new Set(['www', 'help', 'info', 'secure', 'api', 'post', 'manage']);
+
+/** v3.8 G-A rerun: the subdomain of a Devpost hackathon page (<sub>.devpost.com), or null. Pure. */
+export const devpostHackathon = (u: URL): string | null => {
+  const sub = normalHost(u.hostname).match(/^([a-z0-9][a-z0-9-]*)\.devpost\.com$/)?.[1];
+  return sub && !DEVPOST_OWN.has(sub) ? sub : null;
+};
+
+/** The most searches the Devpost API source makes for one page. */
+const DEVPOST_SEARCHES_MAX = 3;
+
+/**
+ * v3.8 G-A rerun: the entry of Devpost's public hackathon API (`/api/hackathons?search=`, `{ hackathons: [{ title, url,
+ * prize_amount, submission_period_dates, organization_name, ... }] }`) for page `u`: searched by the subdomain, its
+ * words, then the program's title, and only an entry whose url host is exactly the page's host counts. Its text is
+ * every string in the entry with tags stripped as a browser shows them ("$<span>50,000</span>" reads "$50,000").
+ */
+export async function devpostApiEntry(u: URL, read: PageReader, title: string | null): Promise<SourceRead | null> {
+  const sub = devpostHackathon(u)!;
+  const host = normalHost(u.hostname);
+  const terms = [...new Set([sub, sub.replace(/-/g, ' '), ...(title ? [foldSpace(title)] : [])])].slice(0, DEVPOST_SEARCHES_MAX);
+  for (const term of terms) {
+    const body = JSON.parse(await read(`https://devpost.com/api/hackathons?search=${encodeURIComponent(term)}`, { json: true })) as { hackathons?: unknown };
+    if (!Array.isArray(body.hackathons)) throw new Error('not a Devpost hackathon list');
+    const entry = body.hackathons.find(
+      (h): h is Record<string, unknown> =>
+        !!h && typeof h === 'object' && typeof (h as { url?: unknown }).url === 'string' && URL.canParse((h as { url: string }).url) &&
+        normalHost(new URL((h as { url: string }).url).hostname) === host,
+    );
+    if (!entry) continue;
+    const strings: string[] = [];
+    jsonStrings(entry, strings);
+    const links = ['url', 'start_a_submission_url']
+      .map((k) => entry[k])
+      .filter((l): l is string => typeof l === 'string' && URL.canParse(l) && l.startsWith('https://'));
+    return { text: foldSpace(strings.map((x) => pageText(x)).join(' ')), links };
+  }
+  return null;
+}
+
+/** The Devpost page variants read when a hackathon's main page is blocked. */
+const DEVPOST_VARIANTS = ['/details/dates', '/rules'];
+
+/**
+ * v3.8 G-A rerun: a blocked Devpost hackathon's /details/dates and /rules pages (those that load; a variant behind the
+ * wall too is skipped), or null when none loads.
+ */
+async function devpostVariants(u: URL, read: PageReader): Promise<SourceRead | null> {
+  const out: SourceRead = { text: '', links: [] };
+  for (const path of DEVPOST_VARIANTS) {
+    if (u.pathname.replace(/\/+$/, '') === path) continue;
+    const at = `${u.origin}${path}`;
+    try {
+      const html = await read(at);
+      out.text = foldSpace(`${out.text} ${pageText(html)}`);
+      out.links.push(...pageLinks(html, at));
+    } catch {
+      // That variant is walled or missing too: the next one is tried.
+    }
+  }
+  return out.text ? out : null;
+}
+
 /**
  * v3.8 G-A: platforms whose official pages a reader cannot read but whose public source says the same, read through the
- * same guarded reader. Add a platform with one row.
+ * same guarded reader. Add a platform with one row. All sources covering a page are read, in this order.
  */
 export const PLATFORM_SOURCES: readonly PlatformSource[] = [
   {
     // An announcement page is behind an AWS WAF challenge (202); the public CMS API serves the same article.
     name: "Binance's announcement API",
-    at: (u) => {
-      const code = registrableDomain(u.hostname) === 'binance.com' ? u.pathname.match(/\/support\/announcement\/detail\/([0-9a-f]{32})\/?$/)?.[1] : undefined;
-      return code ? `https://www.binance.com/bapi/composite/v1/public/cms/article/detail/query?articleCode=${code}` : null;
-    },
-    json: true,
-    read: binanceArticle,
+    covers: (u) => binanceCode(u) !== null,
+    read: async (u, read) =>
+      binanceArticle(await read(`https://www.binance.com/bapi/composite/v1/public/cms/article/detail/query?articleCode=${binanceCode(u)}`, { json: true })),
   },
   {
     // An event page can answer 500 with a Next error shell; its prizes page is server-rendered.
     name: "ETHGlobal's prizes page",
-    at: (u) => {
-      const slug = normalHost(u.hostname) === 'ethglobal.com' ? u.pathname.match(/^\/events\/([a-z0-9-]+)\/?$/)?.[1] : undefined;
-      return slug ? `https://ethglobal.com/events/${slug}/prizes` : null;
+    covers: (u) => ethglobalSlug(u) !== null,
+    read: async (u, read) => {
+      const at = `https://ethglobal.com/events/${ethglobalSlug(u)}/prizes`;
+      const html = await read(at);
+      return { text: pageText(html), links: pageLinks(html, at) };
     },
-    read: (html, at) => ({ text: pageText(html), links: pageLinks(html, at) }),
+  },
+  {
+    // v3.8 G-A rerun: Cloudflare blocks a hackathon page from some networks; its dates and rules pages may still load.
+    name: "Devpost's /details/dates and /rules pages",
+    covers: (u) => devpostHackathon(u) !== null,
+    partial: true,
+    read: async (u, read, o) => (o.blocked ? devpostVariants(u, read) : null),
+  },
+  {
+    // v3.8 G-A rerun: Devpost's public hackathon API lists the prize total and the submission dates.
+    name: "Devpost's hackathon API",
+    covers: (u) => devpostHackathon(u) !== null,
+    partial: true,
+    read: (u, read, o) => devpostApiEntry(u, read, o.title),
   },
 ];
 
+/** What one platform source added to an official read. */
+export type SourceText = { name: string; text: string; partial: boolean };
+
 /**
  * What the official page says, as the check reads it (v3.8 G-A). `page`: its text (visible text; for a thin page or a
- * 5xx shell also its embedded data and its platform's public source) and links; `thin` names why the page itself said
- * little (a 5xx shell, or no text without JavaScript), null for a normal page. `blocked`: a bot wall stayed and no
- * platform source covers the page.
+ * 5xx shell also its embedded data and its platform's public sources) and links; `thin` names why the page itself said
+ * little (a 5xx shell, no text without JavaScript, or a bot wall a platform source got around), null for a normal page;
+ * `sources` what each platform source added (v3.8 G-A rerun, so the reason can name the one that held the quotes);
+ * `blocked` the wall when the page itself stayed walled. `blocked`: a bot wall stayed and no platform source covers the
+ * page.
  */
 export type OfficialRead =
-  | { kind: 'page'; text: string; links: string[]; thin: string | null }
+  | { kind: 'page'; text: string; links: string[]; thin: string | null; sources: SourceText[]; blocked: { status: number; wall: string } | null }
   | { kind: 'blocked'; status: number; wall: string };
 
 /**
- * Reads the official page for the check. Throws (as `read` does) when the page does not load for any other reason than
- * a bot wall or a 5xx shell.
+ * Reads the official page for the check (`title`, the program's, lets a platform source search for it). Throws (as
+ * `read` does) when the page does not load for any other reason than a bot wall or a 5xx shell.
  */
-export async function readOfficial(url: string, read: PageReader): Promise<OfficialRead> {
+export async function readOfficial(url: string, read: PageReader, title: string | null = null): Promise<OfficialRead> {
   let html = '';
   let thin: string | null = null;
   let blocked: PageBlockedError | null = null;
@@ -288,23 +391,48 @@ export async function readOfficial(url: string, read: PageReader): Promise<Offic
   const visible = pageText(html);
   const links = pageLinks(html, url);
   // A short page with no script is simply short; only one drawn by JavaScript (or a shell, or a wall) is searched further.
-  if (!blocked && !thin && (visible.length >= THIN_TEXT || !/<script\b/i.test(html))) return { kind: 'page', text: visible, links, thin: null };
+  if (!blocked && !thin && (visible.length >= THIN_TEXT || !/<script\b/i.test(html)))
+    return { kind: 'page', text: visible, links, thin: null, sources: [], blocked: null };
   thin ??= blocked ? `blocked our reader (${blocked.wall})` : 'shows almost no text without JavaScript';
   const parts = [visible, embeddedText(html)];
-  const source = PLATFORM_SOURCES.map((s) => ({ s, at: s.at(new URL(url)) })).find((x) => x.at !== null);
-  let sourced = false;
-  if (source) {
+  const sources: SourceText[] = [];
+  const u = new URL(url);
+  for (const s of PLATFORM_SOURCES.filter((x) => x.covers(u))) {
     try {
-      const got = source.s.read(await read(source.at!, { json: source.s.json }), source.at!);
+      const got = await s.read(u, read, { blocked: blocked !== null, title });
+      if (!got || got.text.length === 0) continue;
       parts.push(got.text);
       links.push(...got.links);
-      sourced = got.text.length > 0;
+      sources.push({ name: s.name, text: got.text, partial: s.partial === true });
     } catch {
       // The platform's source did not load either: the page is judged on what it showed.
     }
   }
-  if (blocked && !sourced) return { kind: 'blocked', status: blocked.status, wall: blocked.wall ?? `answered ${blocked.status}` };
-  return { kind: 'page', text: foldSpace(parts.join(' ')), links, thin };
+  const wall = blocked ? { status: blocked.status, wall: blocked.wall ?? `answered ${blocked.status}` } : null;
+  if (wall && sources.length === 0) return { kind: 'blocked', ...wall };
+  return { kind: 'page', text: foldSpace(parts.join(' ')), links, thin, sources, blocked: wall };
+}
+
+/**
+ * v3.8 G-A rerun: the platform sources whose own text holds a quote, when the page's own text holds neither (so the
+ * reason names where the quotes were read). Pure.
+ */
+export function quoteSources(page: Extract<OfficialRead, { kind: 'page' }>, q: Quotes): string[] {
+  const quotes = [foldSpace(q.amount_quote), foldSpace(q.deadline_quote)];
+  return page.sources.filter((s) => quotes.some((x) => s.text.includes(x))).map((s) => s.name);
+}
+
+/**
+ * v3.8 G-A rerun: why a platform's bot wall leaves the quotes unverified, where EarnKit knows (DoraHacks: measured
+ * 2026-11-30, its AWS WAF answers 405 "Human Verification" to every request that names EarnKit, pages and /api/ paths,
+ * robots.txt and sitemap.xml alike, and DoraHacks documents no public read path, so there is no honest way to read it;
+ * getting past the wall is the owner's policy call, not the reader's). Pure.
+ */
+export function blockedNote(url: string): string | null {
+  const host = normalHost(new URL(url).hostname);
+  if (host === 'dorahacks.io' || host.endsWith('.dorahacks.io'))
+    return "DoraHacks' bot check refuses any reader that names itself, and DoraHacks offers no public read path for one, so EarnKit cannot read this page";
+  return null;
 }
 
 /** Reads one redirect: the absolute Location a link answers with (default redirectTarget, a guarded GET). */
@@ -348,14 +476,29 @@ async function confirmedDomains(db: Db, p: Pick<Program, 'id' | 'organizer'>, ha
     const [h] = await db<{ profile_domain: string }[]>`SELECT profile_domain FROM tracked_handles WHERE handle = ${handleKey(handle)}`;
     if (h) out.add(registrableDomain(h.profile_domain));
   }
-  return out;
+  // v3.8 G-A rerun (item 4): a platform domain is never one organizer's, whoever's program was on it before.
+  return new Set([...out].filter(ownableDomain));
 }
 
 /**
  * v3.8 G-A (item 9): whether a registrable domain can tie an organizer by itself: never a submit, hosting or shared
- * platform (github.io, devpost.com, dorahacks.io...), where anyone can publish. Pure.
+ * platform (github.io, dorahacks.io...) or (v3.8 G-A rerun) a program platform (devpost.com), where anyone can publish.
+ * Pure.
  */
-export const ownableDomain = (domain: string): boolean => domain.includes('.') && linkPlatformName(domain) === null;
+export const ownableDomain = (domain: string): boolean => domain.includes('.') && linkPlatformName(domain) === null && !onProgramPlatform(domain);
+
+/**
+ * v3.8 G-A rerun (item 4): whether a program platform host belongs to one program, so an X profile naming it names that
+ * program: a hackathon's own subdomain (redditgameofday2026.devpost.com), never the platform's bare or www host, nor a
+ * platform whose programs differ by path (dorahacks.io/hackathon/<slug>). Pure.
+ */
+export const programPlatformHost = (host: string): boolean => {
+  const h = normalHost(host);
+  return h !== registrableDomain(h) && !h.startsWith('www.') && devpostHackathon(new URL(`https://${h}/`)) !== null;
+};
+
+/** v3.8 G-A rerun (item 4): the most pages of the organizer's own site read to find a link to its platform page. */
+export const ORGANIZER_SITE_READS = 3;
 
 /** v3.8 G-A (item 9): a tracked handle whose profile domain is `domain` (registrable), or null. */
 async function handleOnDomain(db: Db, domain: string): Promise<string | null> {
@@ -367,15 +510,50 @@ async function handleOnDomain(db: Db, domain: string): Promise<string | null> {
 /** An X handle as stored: no @, lower case. Pure. */
 export const handleKey = (handle: string): string => handle.trim().replace(/^@/, '').toLowerCase();
 
-export type OrganizerCheck = { status: 'confirmed' | 'new'; why: string };
+/** `platform`: confirmed for a page on a program platform, by the organizer's own site or tracked profile linking it. */
+export type OrganizerCheck = { status: 'confirmed' | 'new'; why: string; platform?: true };
+
+/**
+ * v3.8 G-A rerun (item 4): a page on a program platform (dorahacks.io, devpost.com, ...; never tied as a domain) is the
+ * organizer's when a tracked handle's recorded profile names its exact host (a hackathon subdomain, programPlatformHost),
+ * or a page of the organizer's own site links that exact URL (sameLink): the write's evidence_url when it is on a domain
+ * tied to the organizer, then the home page of each such domain (`known`), at most ORGANIZER_SITE_READS pages. Never
+ * throws for a page that does not load.
+ */
+async function platformPageStatus(
+  db: Db,
+  p: Pick<Program, 'organizer' | 'official_url' | 'source_url'>,
+  o: { evidenceUrl: string | null; read: PageReader },
+  known: Set<string>,
+): Promise<OrganizerCheck> {
+  const url = officialPageOf(p);
+  const host = normalHost(new URL(url).hostname);
+  if (programPlatformHost(host)) {
+    const [h] = await db<{ handle: string }[]>`SELECT handle FROM tracked_handles WHERE lower(profile_domain) = ${host} ORDER BY handle LIMIT 1`;
+    if (h) return { status: 'confirmed', platform: true, why: `the profile of tracked @${h.handle} links ${host}` };
+  }
+  const evidence = o.evidenceUrl && known.has(domainOf(o.evidenceUrl) ?? '') ? [o.evidenceUrl] : [];
+  const sites = [...new Set([...evidence, ...[...known].sort().map((d) => `https://${d}/`)])].slice(0, ORGANIZER_SITE_READS);
+  for (const at of sites) {
+    try {
+      if (pageLinks(await o.read(at), at).some((l) => sameLink(l, url)))
+        return { status: 'confirmed', platform: true, why: `${at}, on ${p.organizer}'s own site, links ${url}` };
+    } catch {
+      // A page of the organizer's site that does not load confirms nothing.
+    }
+  }
+  return { status: 'new', why: `${registrableDomain(host)} is a shared or program platform, never tied to one organizer, and no page of ${p.organizer}'s own site links ${url}` };
+}
 
 /**
  * Decision 21 step 2: confirmed when the official page's domain is the tracked handle's profile domain (v3.8 G-A item 9:
  * any tracked handle's, on a domain that is not a shared platform, so a program re-marked by remarkOrganizer stays
  * confirmed when it is written again), a domain of the organizer's earlier confirmed program, or linked from `evidenceUrl` when that page is itself on a domain confirmed for
  * the organizer (fetched here; Growth's word alone clears nothing); new organizer otherwise. The fourth rule (a host
- * platform page the tracked handle's own post links to) needs the post read from X and is not checked: such a page
- * stays new organizer. Never throws for a bad evidence page; it just does not confirm.
+ * platform page the tracked handle's own post links to) needs the post read from X and is not checked. v3.8 G-A rerun
+ * (item 4): a page on a shared or program platform is judged by platformPageStatus only (the organizer's own site or
+ * tracked profile links that exact page), so the platform domain itself never confirms anyone. Never throws for a bad
+ * evidence page; it just does not confirm.
  */
 export async function organizerStatus(
   db: Db,
@@ -385,8 +563,9 @@ export async function organizerStatus(
   const page = domainOf(officialPageOf(p));
   if (!page) return { status: 'new', why: 'the official page has no domain' };
   const known = await confirmedDomains(db, p, o.handle);
+  if (!ownableDomain(page)) return platformPageStatus(db, p, o, known);
   if (known.has(page)) return { status: 'confirmed', why: `${page} is already tied to ${p.organizer}` };
-  const tracked = ownableDomain(page) ? await handleOnDomain(db, page) : null;
+  const tracked = await handleOnDomain(db, page);
   if (tracked) return { status: 'confirmed', why: `${page} is the profile domain of tracked @${tracked}` };
   const evidence = domainOf(o.evidenceUrl);
   if (o.evidenceUrl && evidence && known.has(evidence)) {
@@ -405,7 +584,9 @@ export async function organizerStatus(
  * v3.8 G-A (item 9): drops `new_organizer` from the listed API programs labelled with it whose official page
  * (official_url, else source_url) is on registrable `domain`, now tied: by a recorded handle (every such program), or,
  * with `organizer`, by a confirmed write of that organizer (its programs only, compared as organizerKey). Never on a
- * shared platform domain (ownableDomain). Only the label changes: `submit` stays as the check left it (a new organizer's
+ * shared platform domain (ownableDomain). v3.8 G-A rerun (item 4): on a platform, only an exact page: `pages` (a
+ * confirmed write's official page links them, so with `organizer` that organizer's programs there), or a handle whose
+ * profile names a Devpost hackathon's host (programPlatformHost). Only the label changes: `submit` stays as the check left it (a new organizer's
  * write was stored as `submit: 'builder'` and the writer's own value was not kept, so the builder still sends it with
  * their own tap until the program is written again) and `info_only` is never touched. Each re-mark is upserted (no
  * program_changes row: the label is not a builder-facing field) and audited as an `organizer` / `confirmed` write with
@@ -413,10 +594,19 @@ export async function organizerStatus(
  */
 export async function remarkOrganizer(
   tx: Db,
-  o: { domain: string; organizer?: string; why: string; now: Date; skip?: string },
+  o: { domain: string; organizer?: string; pages?: readonly string[]; why: string; now: Date; skip?: string },
 ): Promise<string[]> {
   const domain = registrableDomain(o.domain);
-  if (!ownableDomain(domain)) return [];
+  const host = normalHost(o.domain);
+  // v3.8 G-A rerun (item 4): with `pages` (the platform pages a confirmed write's official page links), the programs
+  // whose official page is exactly one of them; a handle naming a Devpost hackathon's host, the programs on that host.
+  const tied = (page: string): boolean => {
+    if (o.pages) return !ownableDomain(domainOf(page) ?? '') && o.pages.some((x) => sameLink(x, page));
+    if (ownableDomain(domain)) return domainOf(page) === domain;
+    return URL.canParse(page) && normalHost(new URL(page).hostname) === host;
+  };
+  if (!o.pages && !ownableDomain(domain) && !programPlatformHost(host)) return [];
+  if (o.pages?.length === 0) return [];
   const rows = await tx<{ id: string; file: unknown }[]>`
     SELECT id, file FROM programs
     WHERE source = 'api' AND status IN ('active', 'upcoming') AND file ? 'new_organizer' AND id <> ${o.skip ?? ''}
@@ -424,7 +614,7 @@ export async function remarkOrganizer(
   const out: string[] = [];
   for (const r of rows) {
     const f = ProgramFile.safeParse(r.file);
-    if (!f.success || domainOf(officialPageOf(f.data)) !== domain) continue;
+    if (!f.success || !tied(officialPageOf(f.data))) continue;
     if (o.organizer !== undefined && organizerKey(f.data.organizer) !== organizerKey(o.organizer)) continue;
     const { new_organizer: _n, ...rest } = f.data;
     const next = ProgramFile.parse(rest);

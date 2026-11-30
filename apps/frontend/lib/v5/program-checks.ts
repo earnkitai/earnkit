@@ -3,6 +3,7 @@
  * The schema's rules first (to-dos on required items, a kind on every item, known chains), then
  * the checks that read text or the clock: the reward states the pool, verified_at is not ahead.
  */
+import type { z } from 'zod';
 import { ProgramFile, type Program } from './program-file';
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -79,10 +80,25 @@ function zoneOffset(tz: string, ms: number): { min: number; text: string } {
   return writtenOffset(name.replace(/^GMT/, '') || 'Z')!;
 }
 
+/**
+ * One parse issue as "<path or `root`>: <message>". v3.8 G-A rerun: a string over its schema limit (any `.max` string
+ * in the schema, read from the issue, never a hand list) says the field, its length and the limit: "setup.1: 112
+ * characters; the limit is 80, shorten it". Pure.
+ */
+export function issueLine(i: z.core.$ZodIssue, input: unknown, root = '(program)'): string {
+  const at = i.path.join('.') || root;
+  if (i.code === 'too_big' && i.origin === 'string') {
+    const value = i.path.reduce<unknown>((o, k) => (o !== null && typeof o === 'object' ? (o as Record<PropertyKey, unknown>)[k] : undefined), input);
+    const length = typeof value === 'string' ? value.length : null;
+    return `${at}: ${length === null ? 'too long' : `${length} characters`}; the limit is ${i.maximum}, shorten it`;
+  }
+  return `${at}: ${i.message}`;
+}
+
 /** Each problem as "<path or (program)>: <message>"; empty when the program may be written. */
 export function programProblems(p: Program, now: Date = new Date()): string[] {
   const parsed = ProgramFile.safeParse(p);
-  if (!parsed.success) return parsed.error.issues.map((i) => `${i.path.join('.') || '(program)'}: ${i.message}`);
+  if (!parsed.success) return parsed.error.issues.map((i) => issueLine(i, p));
   const q = parsed.data;
   const problems: string[] = [];
   if (q.pool_usd !== undefined && !poolStated(q.pool_usd, q.reward))

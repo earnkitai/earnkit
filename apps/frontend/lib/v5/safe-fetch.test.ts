@@ -1,6 +1,6 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { JSON_MAX_BYTES, landingPage, LANDING_MAX_REDIRECTS, probeLink, RedirectError, SafeFetchError, safeFetchJson, safeProbePage } from './safe-fetch';
+import { JSON_MAX_BYTES, landingPage, LANDING_MAX_REDIRECTS, probeLink, RedirectError, SAME_SITE_MAX_REDIRECTS, SafeFetchError, safeFetchJson, safeProbePage, safeReadPage } from './safe-fetch';
 import { cimdFixture } from './fixtures/cimd';
 
 const URL_ = 'https://client.example/cimd.json';
@@ -93,6 +93,45 @@ test('probeLink: a same-site redirect is followed once and its page read; a 3xx 
   const twice = site((u) => (u.pathname === '/a' ? { status: 302, location: '/b', body: '' } : { status: 302, location: 'https://login.other.example/', body: '' }));
   assert.deepEqual(await probeLink('https://grants.example/a', twice), { ok: true, redirect: 'login.other.example', location: 'https://login.other.example/', hops: 2 });
   assert.equal(twice.requests.length, 2);
+});
+
+// v3.8 G-A rerun: Binance's survey link redirects twice inside binance.com before its page (a 202 challenge, empty).
+const BINANCE_SURVEY = 'https://app.binance.com/uni-qr/user-survey/fb26d2bd25e04329b1ba77c7b3811d23';
+const binanceChain = (u: URL) =>
+  u.hostname === 'app.binance.com'
+    ? { status: 302, location: `https://www.binance.com/bapi/fe/qrcode/share_link_page/uni-qr/user-survey/fb26d2bd25e04329b1ba77c7b3811d23`, body: '' }
+    : u.pathname.startsWith('/bapi/')
+      ? { status: 302, location: 'https://www.binance.com/survey/fb26d2bd25e04329b1ba77c7b3811d23', body: '<a href="https://www.binance.com/survey/fb26d2bd25e04329b1ba77c7b3811d23">Found</a>.' }
+      : { status: 202, contentType: 'text/html; charset=UTF-8', body: '' };
+
+test('rerun 1a: redirects within one registrable domain (app.binance.com to www.binance.com, twice) are followed by the probe and the reader', async () => {
+  const f = site(binanceChain);
+  await safeProbePage(BINANCE_SURVEY, f);
+  assert.deepEqual(f.requests, [
+    BINANCE_SURVEY,
+    'https://www.binance.com/bapi/fe/qrcode/share_link_page/uni-qr/user-survey/fb26d2bd25e04329b1ba77c7b3811d23',
+    'https://www.binance.com/survey/fb26d2bd25e04329b1ba77c7b3811d23',
+  ]);
+  const page = site((u) => (u.hostname === 'grants.example' ? { status: 301, location: 'https://docs.grants.example/p', body: '' } : { status: 200, contentType: 'text/html', body: PAGE }));
+  assert.match(await safeReadPage('https://grants.example/p', page), /Grants for builders/);
+});
+
+test('rerun 1a: a redirect to another registrable domain, to another owner on a shared host, or one too many is still refused', async () => {
+  const away = site((u) => (u.hostname === 'app.binance.com' ? { status: 302, location: 'https://www.binance.com.evil.example/x', body: '' } : { status: 200, body: PAGE }));
+  await assert.rejects(safeProbePage(BINANCE_SURVEY, away), /redirects to another site \(www\.binance\.com\.evil\.example\)/);
+  assert.equal(away.requests.length, 1);
+  const shared = site((u) => (u.hostname === 'a.github.io' ? { status: 302, location: 'https://b.github.io/', body: '' } : { status: 200, body: PAGE }));
+  await assert.rejects(safeProbePage('https://a.github.io/', shared), /redirects to another site \(b\.github\.io\)/);
+  await assert.rejects(safeReadPage('https://a.github.io/', shared), /redirects to another site \(b\.github\.io\)/);
+  let n = 0;
+  const loop = site(() => ({ status: 302, location: `https://www.grants.example/${++n}`, body: '' }));
+  await assert.rejects(safeProbePage('https://grants.example/0', loop), RedirectError);
+  assert.equal(loop.requests.length, SAME_SITE_MAX_REDIRECTS + 1);
+  await assert.rejects(safeProbePage('not a link', site({ status: 200, body: PAGE })), /not a valid link/);
+  // Every hop is its own guarded GET: a same-site hop to a private address is refused before any request to it.
+  const inside = cimdFixture((u) => (u.pathname === '/a' ? { status: 302, location: 'https://www.grants.example/b', body: '' } : { status: 200, body: PAGE }), '10.0.0.5');
+  await assert.rejects(safeProbePage('https://grants.example/a', inside), SafeFetchError);
+  assert.equal(inside.requests.length, 0);
 });
 
 test('probeLink: 401, 403 and 429 are alive; 404 and an error page are 4xx, 500 is 5xx, no address is dns, a stall is timeout, a private address is refused', async () => {

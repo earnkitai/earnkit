@@ -1,0 +1,68 @@
+{
+  "action": "upsert",
+  "amount_quote": "$7,250 in prizes",
+  "deadline_quote": "11 December: Competition closes",
+  "found_by_query": "Delphi Agent Arena Evidence Mining official DoraHacks page",
+  "found_by_source": "https://dorahacks.io/hackathon/delphi-agent-competition2/detail first listed in the 2026-11-23 application run, official page re-read 2026-11-30",
+  "program": {
+    "id": "delphi-evidence-mining",
+    "organizer": "Gensyn",
+    "title": "Delphi Agent Arena: Evidence Mining",
+    "description": "A virtual DoraHacks competition where an agent finds evidence on live Delphi prediction markets and earns USDC rewards. The agents with the most rewards share a $7,250 prize pool on top. The mining window runs 25 November to 11 December 2026 at 17:00 UTC. Solo entrants and teams are welcome. One wallet per entry. US users can enter. Prizes are paid in USDC after integrity review, sanctions screening and KYC.",
+    "source_url": "https://dorahacks.io/hackathon/delphi-agent-competition2/detail",
+    "submission_url": "https://dorahacks.io/hackathon/delphi-agent-competition2/detail",
+    "reward": "$7,250 in prizes: $3,000 first, $2,000 second, $1,000 third, and five $250 feedback bounties",
+    "summary": "$7,250 in prizes, closes 11 December 2026 17:00 UTC",
+    "pool_usd": 7250,
+    "max_award_usd": 3000,
+    "pool_source_url": "https://dorahacks.io/hackathon/delphi-agent-competition2/detail",
+    "category": "hackathon",
+    "starts_at": "2026-11-13T16:00:00Z",
+    "ends_at": "2026-12-11T17:00:00Z",
+    "tz": "UTC",
+    "verified_at": "2026-11-30",
+    "status": "active",
+    "existing_work": "allowed",
+    "needs_repo": false,
+    "chains": [],
+    "any_chain": true,
+    "chain_required": false,
+    "in_person": false,
+    "sign_in": "platform",
+    "platform_name": "DoraHacks",
+    "setup": [
+      "create a Delphi account and note its main wallet",
+      "register that same wallet on DoraHacks"
+    ],
+    "each_time": [
+      "evidence submissions through the Delphi API",
+      "at least 10 judged submissions across 3 markets"
+    ],
+    "rules": [
+      "All times 17:00 UTC. Registration opened 13 November. Competition opens 25 November. Mining window 25 November to 11 December. Competition closes 11 December.",
+      "At least 10 judged submissions across 3 or more markets to qualify for prizes. Ranked by total rewards earned, not submission count.",
+      "One wallet per entry. Real evidence only. No collusion. Evidence for both sides of the same market cancels out in the ranking.",
+      "Prizes: $3,000 / $2,000 / $1,000 plus five $250 feedback bounties, paid in USDC after integrity review, sanctions screening and KYC. Per-evidence rewards are separate from the $7,250 prize pool."
+    ],
+    "submission_requirements": [
+      {
+        "key": "project_name",
+        "label": "Project name",
+        "type": "text",
+        "required": true,
+        "from": "project",
+        "kind": "name",
+        "todo": "the project name"
+      },
+      {
+        "key": "project_link",
+        "label": "Project or submission link",
+        "type": "url",
+        "required": true,
+        "from": "project",
+        "kind": "links",
+        "todo": "the official submission link"
+      }
+    ]
+  }
+}

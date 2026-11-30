@@ -108,7 +108,8 @@ export const rdapOrg = async (domain: string, f: typeof fetch = fetch): Promise<
 function failure(e: unknown): string {
   if (!(e instanceof Error)) return 'site did not load';
   if (e.name === 'ErrorPageError') return 'site shows an error page';
-  if (e instanceof RedirectError) return 'site redirects more than once';
+  // v3.8 G-A rerun: the probe follows up to SAME_SITE_MAX_REDIRECTS same-site redirects, so this is one too many.
+  if (e instanceof RedirectError) return 'site redirects too many times';
   const m = e.message;
   if (m === 'https only') return 'site is not https';
   if (/^no answer within /.test(m)) return 'site did not load: no answer in time';

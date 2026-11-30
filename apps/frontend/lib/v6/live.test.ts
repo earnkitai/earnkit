@@ -98,13 +98,15 @@ test('a failed load is told in fixed words, never the error text', async () => {
   }
   const words = /score|rank|grade|points|coin|token|streak|—/i;
   for (const [, note] of cases) assert.ok(!words.test(note), note);
-  // A redirect past the one followed, through the real probe.
+  // A redirect past the same-site ones followed (v3.8 G-A rerun: three), through the real probe.
   const site = fakeSite({
     'https://hop.example.org/': { status: 301, body: '', location: 'https://hop.example.org/a' },
     'https://hop.example.org/a': { status: 302, body: '', location: 'https://hop.example.org/b' },
+    'https://hop.example.org/b': { status: 302, body: '', location: 'https://hop.example.org/c' },
+    'https://hop.example.org/c': { status: 302, body: '', location: 'https://hop.example.org/d' },
   });
   const hop = await readLive('https://hop.example.org/', { probe: site.probe, rdap: async () => ({ registered_at: null }), now: NOW });
-  assert.equal(hop.note?.split('; ')[0], 'site redirects more than once');
+  assert.equal(hop.note?.split('; ')[0], 'site redirects too many times');
 });
 
 test('rdapOrg sends a User-Agent and the RDAP Accept header (rdap.org answers 403 without one)', async () => {
