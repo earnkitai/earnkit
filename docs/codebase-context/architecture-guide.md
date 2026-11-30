@@ -2543,3 +2543,9 @@ two projects in one program is a supported case. A plain track under a named pro
 also holds, gets an agent note pointing at refile. Design:
 `docs/design-docs-and-implementation-plans/v3.8-g-b-i-b-refile.md`.
 
+## v3.8 G-B I C: the private-row cap does not stop a builder's import
+Behind `private_rows`. A new private row from track with `program_url`, made by a builder-recorded past send
+(`submitted_by: builder`; applied, rejected or won; with proof or sent_at), counts against `LIMITS.privateImport`
+(200 a day per owner) instead of `LIMITS.privateRows` (20): `savePrivate(..., { importing })`. The import never
+spends the 20, and still has a ceiling. Design: `docs/design-docs-and-implementation-plans/v3.8-g-b-i-c-import-cap.md`.
+

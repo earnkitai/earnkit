@@ -648,7 +648,9 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   // with none, the agent hears what a private row needs.
   if (privateOn && !row && !sentRow && !numberish && hole === null) {
     if (programUrl) {
-      const saved = await savePrivate(owner, { title: cleanText(raw, 120), url: programUrl }, ctx.now);
+      // v3.8 G-B I C: the builder's own record of a past send (an import of their history) takes the import limit.
+      const importing = given.submitted_by === 'builder' && ['applied', 'rejected', 'won'].includes(given.status) && Boolean(v2?.proof || v2?.sent_at);
+      const saved = await savePrivate(owner, { title: cleanText(raw, 120), url: programUrl }, ctx.now, { importing });
       if ('limited' in saved) return refused({ show_to_builder: PRIVATE_LIMIT, agent_note: 'Nothing was recorded: the daily limit of new private programs is spent.', ledger: await summary(owner, programs, ctx.now) });
       const r = await onPrivate(saved.program);
       return { ...r, program_id: saved.program.id, agent_note: `${saved.created ? 'Saved' : 'Found'} ${saved.program.id} as a private program. ${r.agent_note}`.trim() };

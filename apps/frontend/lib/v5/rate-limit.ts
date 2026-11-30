@@ -46,6 +46,10 @@ export const LIMITS = {
   /** v3.8 E8: new private program rows, per owner ('b:<builder>' or 'i:<installation>'), per UTC day; an update of a
    *  row already saved is free. */
   privateRows: { limit: 20, windowSeconds: 86_400 },
+  /** v3.8 G-B I C: new private rows made by the builder's own record of a past send (submitted_by builder, with proof
+   *  or sent_at), per owner per UTC day: a ledger import is one call a program, so 20 stopped it midway. Its own
+   *  bucket, so an import never spends the 20, with a ceiling against abuse. */
+  privateImport: { limit: 200, windowSeconds: 86_400 },
   /** v3.8 E16 (plan L9): Connect presses on the install consent page, per IP an hour (sign-in attempts). */
   installConsent: { limit: 30, windowSeconds: 3_600 },
 } as const;
