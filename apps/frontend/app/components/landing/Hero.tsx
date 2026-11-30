@@ -1,7 +1,8 @@
 import InstallButton from '../common/InstallButton';
 import { AGENT_MARKS, AgentMark } from '../site/AgentMarks';
 import HeroArt from './HeroArt';
-import { CTA_INSTALL, HERO_SUB, HERO_TITLE } from '../../../lib/v5/site-copy';
+import { CTA_INSTALL } from '../../../lib/v5/site-copy';
+import { heroSub, heroTitle } from '../../../lib/v5/proof-copy';
 import Money from '../site/Money';
 
 /**
@@ -45,9 +46,9 @@ export default function Hero({ chip }: { chip: string | null }) {
         ) : null}
         {/* L27-6 (v6.1.16): a plain h1 in the DOM, named by the section, never hidden from reader mode. */}
         <h1 id="hero-title" className="ek-serif whitespace-nowrap text-[clamp(28px,9.6vw,96px)] leading-none tracking-[-0.015em] text-s-text [text-shadow:0_6px_50px_var(--ek-s-hero-title-shadow)]">
-          {HERO_TITLE}
+          {heroTitle()}
         </h1>
-        <p className="text-balance text-[17px] leading-normal text-s-hero-sub md:text-[19px]">{HERO_SUB}</p>
+        <p className="text-balance text-[17px] leading-normal text-s-hero-sub md:text-[19px]">{heroSub()}</p>
         <InstallButton label={CTA_INSTALL} className={CTA} />
       </div>
 

@@ -1,7 +1,9 @@
 # The screening pilot
 
 A program sends EarnKit its last cohort's applicant list. EarnKit reads each applicant's public evidence and
-returns the list sorted into five named tiers, each applicant with the facts that placed it. The program tells
+returns the list sorted into five named tiers, each applicant with the facts that placed it. EarnKit sorts
+applicants by verifiable traction and team, with the evidence linked: users, a live site, recent code and its
+contributors, and contracts only when the project is onchain. The program's reviewers decide who wins. The program tells
 us where the sort was wrong; those corrections set the thresholds before screening is a tool.
 
 ## The message to send a program

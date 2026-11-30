@@ -3,6 +3,9 @@
 Get funded for what you ship. EarnKit finds the grants, hackathons and programs your repo fits and drafts every
 application. Free.
 
+Your agent passes the proof it can read from your repo, and EarnKit reads the public repo. Contracts count only if
+you build onchain. EarnKit is not an analytics tool, and nothing needs crypto.
+
 ## What it adds
 
 | Part | What it does |
