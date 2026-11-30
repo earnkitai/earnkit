@@ -57,12 +57,11 @@ const STAGES: [RegExp, NonNullable<BuilderRecord['company']['stage']>][] = [
   [/\b(?:we are|we're|we’re|currently|still)\s+(?:at\s+|in\s+)?(?:the\s+)?(?:building|build)[- ]stage\b/i, 'building'],
   [/\b(?:we are|we're|we’re|currently|still)\s+(?:at\s+|in\s+)?(?:the\s+)?pre[- ]?launch\b/i, 'pre_launch'],
 ];
-/** A stage statement that rules out a record stage: "we have launched" is not idea or pre-launch. */
-const LAUNCHED_RE = /\b(?:we|i)\s+(?:have|'ve|’ve)\s+(?:already\s+)?launched\b|\bwe launched\b/i;
+/** "We have not launched" rules out a launched record. ("We launched" is not read: a beta launch is not the stage.) */
 const NOT_LAUNCHED_RE = /\b(?:we|i)\s+(?:have not|haven't|haven’t)\s+(?:yet\s+)?launched\b/i;
 const NOT_RAISED_RE = /\b(?:we|i)\s+(?:have not|haven't|haven’t|did not|didn't|didn’t)\s+raised?\s+(?:any\s+)?(?:outside\s+|external\s+)?(?:money|funding|capital|funds)\b|\bwe are (?:fully\s+)?bootstrapped\b/i;
 /** "raised $2.65M", "raised about 500k", "raised over $1 million". */
-const RAISED_RE = /\braised\s+(?:a total of\s+)?(about|around|roughly|nearly|almost|approximately|over|more than|at least)?\s*((?:USD\s?|\$)?\d[\d,]*(?:\.\d+)?)\s*(k|m|b|thousand|million|billion)?\b/gi;
+const RAISED_RE = /\braised\s+(?:a total of\s+)?(about|around|roughly|nearly|almost|approximately|over|more than|at least)?\s*((?:USD\s?|\$)?\d[\d,]*(?:\.\d+)?)\s*(k|m|b|thousand|million|billion)?\b(?!\s*(?:%|x\b))/gi;
 const TEAM_RE = /\b(?:a team of|team of)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b|\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)[- ]person team\b/gi;
 const WORD_N: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 
@@ -76,6 +75,13 @@ function before(text: string, index: number): string {
 /** The record's country: `based_country`, else the country `location` names. */
 function recordCountry(person: BuilderRecord['person']): string | null {
   return person.based_country ?? (person.location ? countryOf(person.location) : null);
+}
+
+/** A field asking where the builder lives (country, location, residence), not the company's or an event's place. */
+function ownPlaceField(r: SubmissionRequirement): boolean {
+  const label = `${r.label} ${r.key.replace(/_/g, ' ')}`;
+  return r.from === 'builder' && /\b(?:country|location|residence|reside|based|live)\b/i.test(label)
+    && !/organi[sz]ation|company|incorporat|registered|entity|business|legal|team|project|event|hackathon|target|users|market|customers|citizenship|nationality/i.test(label);
 }
 
 /** A name field the builder answers with their own name (not the company's, project's or a teammate's). */
@@ -112,12 +118,14 @@ export function contradictions(fields: Record<string, string>, form: Map<string,
   const ours = [company.name, ...record.projects.flatMap((p) => [p.name, p.id])].filter((x): x is string => !!x).map(squash).filter((x) => x.length >= 3);
   for (const [key, text] of Object.entries(fields)) {
     if (country) {
+      const where = { field: key, record_field: person.location ? 'person.location' : 'person.based_country', record_fact: person.location ?? country };
       for (const m of text.matchAll(LIVE_RE)) {
-        const place = (m[1] ?? m[2] ?? '').trim();
-        const said = countryOf(place);
-        if (said && said !== country)
-          out.push({ field: key, record_field: person.location ? 'person.location' : 'person.based_country', record_fact: person.location ?? country, detail: `"${m[0].trim()}"` });
+        const said = countryOf((m[1] ?? m[2] ?? '').trim());
+        if (said && said !== country) out.push({ ...where, detail: `"${m[0].trim()}"` });
       }
+      const r = form.get(key);
+      const said = r && ownPlaceField(r) && text.trim().length <= 80 ? countryOf(text.trim()) : null;
+      if (said && said !== country) out.push({ ...where, detail: `"${text.trim()}"` });
     }
     if (person.name) {
       for (const m of text.matchAll(NAME_RE))
@@ -133,10 +141,9 @@ export function contradictions(fields: Record<string, string>, form: Map<string,
     }
     if (company.stage) {
       const stated = STAGES.find(([re]) => re.test(text))?.[1];
-      const launched = LAUNCHED_RE.test(text) ? 'launched' : null;
       const notLaunched = NOT_LAUNCHED_RE.test(text);
-      if ((stated && stated !== company.stage) || (launched && company.stage !== 'launched' && !notLaunched) || (notLaunched && company.stage === 'launched'))
-        out.push({ field: key, record_field: 'company.stage', record_fact: company.stage, detail: stated ?? (notLaunched ? 'not launched' : 'launched') });
+      if ((stated && stated !== company.stage) || (notLaunched && company.stage === 'launched'))
+        out.push({ field: key, record_field: 'company.stage', record_fact: company.stage, detail: stated ?? 'not launched' });
     }
     if (company.raised_usd !== undefined) {
       const raised = company.raised_usd;
@@ -194,7 +201,7 @@ export function ownLink(link: string, own: { handles: Set<string>; names: string
 
 /** An amount as written in a range: "$10,000", "20k", "EUR 5,000". */
 const AMT = String.raw`(?:USDC?\s?|EUR\s?|€|\$)?(\d[\d,]*(?:\.\d+)?)\s?(k|m)?\b`;
-const RANGE_RE = new RegExp(String.raw`(?:from\s+|between\s+)?${AMT}\s*(?:USDC?|EUR|USD)?\s*(?:-|–|—|to|and)\s*${AMT}`, 'gi');
+const RANGE_RE = new RegExp(String.raw`(?:from\s+|between\s+)?${AMT}\s*(?:USDC?|EUR|USD)?\s*(?:-|–|to|and)\s*${AMT}`, 'gi');
 const CAP_RE = new RegExp(String.raw`\b(?:up to|maximum(?: of)?|max\.?|at most|no more than|capped at)\s+${AMT}`, 'gi');
 const amt = (n: string, u?: string) => Number(n.replace(/,/g, '')) * ({ k: 1e3, m: 1e6 }[(u ?? '').toLowerCase() as 'k' | 'm'] ?? 1);
 

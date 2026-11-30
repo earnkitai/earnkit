@@ -2503,6 +2503,20 @@ reading numbers, so "soonami Venturethon 11" is never traction; the program's re
 but are never labelled the builder's traction; the same number written as a claim ("11 users") still needs support.
 Design: `docs/design-docs-and-implementation-plans/v3.8-g-b-g-verdict-traction.md`.
 
+## v3.8 G-B N: the draft check reads record facts
+
+Behind `draft_check`. `lib/v6/draft-facts.ts` (pure) gives `checkDraft` a new problem kind, `contradicts_record`
+(with `record_field` and `record_fact`): a clear first-person claim against a stored fact. Where the builder lives
+("I live in", "I'm based in", or a residence field) only when it names a country other than the record's (a city is
+never read; the company's Delaware is not the person's place); `person.name` ("my name is", a builder name field);
+`company.stage` (an explicit stage statement); `company.raised_usd` (our raise more than 10% off, or "not raised" with
+a raise on record); team size against a listed team. Supported, never traction: an X or Telegram profile of a record
+handle or of the project's or company's own account (the name, or the name with one known prefix or suffix, 4 letters
+or more), a number in the field's own options, the team count and a range holding it in a team-size field, a year a
+record fact or the program's text holds, and an ask (requested amount field) inside the program's stated range and
+`policy.max_ask_usd`. `NUM_RE` ends on a digit, so "2021," reads 2021; the day of a written date is not read. Design:
+`docs/design-docs-and-implementation-plans/v3.8-g-b-n-draft-check-record.md`.
+
 ## v3.8 G-B H: the default view names every ready program the yes covers
 
 Behind `copy_v38`. `reply.ts` `readyShown()` lifts the ready block's `READY_SHOWN` (3) cap: the first 3 ready rows keep

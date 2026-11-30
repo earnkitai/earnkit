@@ -143,10 +143,10 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
     for (const m of text.matchAll(URL_RE))
       if (!links.has(normLink(m[0])) && !ownLink(normLink(m[0]), own)) problems.push({ kind: 'unsupported_link', field: key, detail: m[0] });
     const plain = dropDays(text.replace(URL_RE, ' '));
-    const fieldOk = fieldNumbers(form.get(key), plain, teamCount);
-    const ranges = form.get(key) && isAskField(form.get(key)!)
-      ? statedRanges(dashes([programText, form.get(key)!.description ?? ''].join(' '))).filter(([, hi]) => hi >= 100)
-      : [];
+    const r = form.get(key);
+    const fieldOk = fieldNumbers(r, plain, teamCount);
+    // An ask is the builder's choice: inside a range the program states (at least 100, an amount), and their own cap.
+    const ranges = r && isAskField(r) ? statedRanges(dashes(programText)).filter(([, hi]) => hi >= 100) : [];
     for (const m of (nameRe ? plain.replace(nameRe, ' ') : plain).matchAll(NUM_RE)) {
       const v = numberValue(m[0]);
       if (!Number.isFinite(v)) continue;

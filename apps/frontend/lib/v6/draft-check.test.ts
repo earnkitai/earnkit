@@ -132,6 +132,8 @@ const owner = BuilderRecord.parse({
 const ownerReqs = [
   { key: 'pitch', label: 'Pitch', type: 'text', required: false, from: 'project', kind: 'one_liner' },
   { key: 'full_name', label: 'Full name', type: 'text', required: false, from: 'builder', kind: 'contact' },
+  { key: 'residence', label: 'Country of residence', type: 'text', required: false, from: 'builder', kind: 'contact' },
+  { key: 'company_country', label: 'Country of incorporation', type: 'text', required: false, from: 'builder', kind: 'contact' },
   { key: 'team_size', label: 'Team Size', type: 'choice', required: false, from: 'builder', kind: 'team_size', options: ['1–10', '11–25', '26+'] },
   { key: 'team_count', label: 'Team size', type: 'text', required: false, from: 'builder', kind: 'team_size' },
   { key: 'grant_amount', label: 'Requested grant amount (USDC)', type: 'text', required: false, from: 'builder', kind: 'use_of_funds' },
@@ -155,6 +157,9 @@ test('G-B N (a): a stated place to live that is not the record\'s country contra
     assert.deepEqual(kinds(ownerCheck({ pitch: `EarnKit for Orbit Builder Grants. ${ok}` })), [], ok);
   for (const bad of ["I'm based in the US.", 'I am located in Germany.', 'Based in San Francisco, USA, I build EarnKit.'])
     assert.ok(kinds(ownerCheck({ pitch: `EarnKit for Orbit Builder Grants. ${bad}` })).some((k) => k.startsWith('contradicts_record')), bad);
+  // A field asking where the builder lives, not the company's place.
+  assert.deepEqual(ownerCheck({ residence: 'United States' }).problems.map((p) => [p.kind, p.field, p.record_field]), [['contradicts_record', 'residence', 'person.location']]);
+  assert.deepEqual(kinds(ownerCheck({ residence: 'India', company_country: 'United States' })), []);
   // No record location: nothing to contradict.
   const none = checkDraft(ownerProgram, { pitch: 'EarnKit for Orbit Builder Grants. I live in Germany.' }, { ...owner, person: { name: 'Jenil Thakker' } }, { now: NOW });
   assert.deepEqual(kinds(none), []);
@@ -169,11 +174,12 @@ test('G-B N (a): a name, stage, raised amount or team size the record contradict
   const stage = ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. We are at the idea stage.' }).problems.find((p) => p.kind === 'contradicts_record');
   assert.deepEqual([stage?.record_field, stage?.record_fact], ['company.stage', 'pre_launch']);
   assert.deepEqual(kinds(ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. We are pre-launch.' })), []);
+  assert.deepEqual(kinds(ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. We launched our private beta.' })), [], 'a beta launch is not the stage');
 
   const raised = ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. We have raised $500k so far.' }).problems.filter((p) => p.kind === 'contradicts_record');
   assert.deepEqual(raised.map((p) => [p.record_field, p.record_fact]), [['company.raised_usd', '2650000']]);
   assert.ok(kinds(ownerCheck({ pitch: "EarnKit for Orbit Builder Grants. We haven't raised any outside funding." })).some((k) => k.startsWith('contradicts_record')));
-  for (const ok of ['We raised $2.65M.', 'We have raised $2,650,000 to date.', 'Coinvise raised $5M before.'])
+  for (const ok of ['We raised $2.65M.', 'We have raised $2,650,000 to date.', 'Coinvise raised $5M before.', 'We raised 20% more signups.'])
     assert.ok(!kinds(ownerCheck({ pitch: `EarnKit for Orbit Builder Grants. ${ok}` })).some((k) => k.startsWith('contradicts_record')), ok);
 
   const team = { ...owner, team: [{ name: 'Jenil Thakker', role: 'founder' }] };

@@ -132,7 +132,7 @@ export const V2_TRACK_TEXT =
 
 /** v3.8 E11: the words `draft_check` adds. */
 export const DRAFT_TRACK_TEXT =
-  ' Before an agent sends, call track with action check, program_id and fields (form key to text); it lists unsupported numbers and links, length, filler and never-claim phrases. An agent\'s applied then needs final, the same text the check passed.';
+  ' Before an agent sends, call track with action check, program_id and fields (form key to text); it lists unsupported numbers and links, claims the builder record contradicts, length, filler and never-claim phrases. An agent\'s applied then needs final, the same text the check passed.';
 
 /** v3.8 E8: the words `private_rows` adds. */
 export const PRIVATE_TRACK_TEXT =
