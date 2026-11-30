@@ -2491,3 +2491,14 @@ catalog program but an https link into a private row. Flag off, none of these lo
 (`reward_kind`, `application_kyc`, `payout_kyc`, `wallet_prompt`, `attestation`, `no_automation`) are optional data on
 the record, read by agents from find's `program`; nothing acts on them yet. Design:
 `docs/design-docs-and-implementation-plans/v3.8-e8r-private-rows.md`.
+
+## v3.8 G-B G: one Circle verdict, and the program's name is not traction
+
+`chainsInFile` (repo-facts.ts) drops every signal of a file naming more than `MAX_FILE_MAINNETS` (6) mainnets: a chain
+registry like EarnKit's own `lib/v5/chains.ts`, which read as an Arc mainnet deploy, so Circle Developer Grants read
+ready whenever the repo read reached that file and "not a fit: needs a contract on Arc" when it did not. Both find
+paths already share `evaluate` and `gateFor`; with the registry read as nothing, they read the same facts either way.
+The draft check (draft-check.ts) removes the program's own name (title, short title, when it holds a digit) before
+reading numbers, so "soonami Venturethon 11" is never traction; the program's reward and summary figures are supported
+but are never labelled the builder's traction; the same number written as a claim ("11 users") still needs support.
+Design: `docs/design-docs-and-implementation-plans/v3.8-g-b-g-verdict-traction.md`.

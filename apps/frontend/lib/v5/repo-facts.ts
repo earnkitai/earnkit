@@ -120,6 +120,8 @@ const VIEM_NAMES: Record<string, [string, boolean]> = {
   mainnet: ['ethereum', true], sepolia: ['ethereum', false],
 };
 const MAX_CONFIG_MAINNETS = 2;
+/** v3.8 G-B G: past this many mainnets in one file, the file is a registry of chains (an app wallet config lists about 5; EarnKit's registry 10 and more). */
+export const MAX_FILE_MAINNETS = 6;
 
 /** The chains one file signals: registry hosts and ids, viem imports, Solana (web3.js, Anchor.toml). Pure. */
 function chainsInFile(path: string, text: string): Map<string, Hit> {
@@ -146,7 +148,11 @@ function chainsInFile(path: string, text: string): Map<string, Hit> {
     mark('solana', /\[programs\.mainnet\]|cluster\s*=\s*["']mainnet|mainnet-beta/i.test(text));
   }
   // A deploy config naming many mainnets is a template, not this project's deploy.
-  if (/(^|\/)(hardhat\.config\.[cm]?[jt]s|foundry\.toml)$/.test(path) && [...found.values()].filter((h) => h.mainnet).length > MAX_CONFIG_MAINNETS) return new Map();
+  const mainnets = [...found.values()].filter((h) => h.mainnet).length;
+  if (/(^|\/)(hardhat\.config\.[cm]?[jt]s|foundry\.toml)$/.test(path) && mainnets > MAX_CONFIG_MAINNETS) return new Map();
+  // v3.8 G-B G: any file naming more mainnets than an app ships on is a chain registry (EarnKit's own lib/v5/chains.ts
+  // read as an Arc deploy, so Circle read ready), not where this project lives.
+  if (mainnets > MAX_FILE_MAINNETS) return new Map();
   return found;
 }
 
