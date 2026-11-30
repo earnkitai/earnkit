@@ -17,6 +17,7 @@
 import { z } from 'zod';
 import { sql } from '../v5/db';
 import { programZone } from '../v5/deadline';
+import { unitCode } from '../v5/amount';
 import { getRecord } from './builders';
 import { flagOn } from '../v5/flags';
 import { privatePrograms } from './private-programs';
@@ -55,8 +56,10 @@ export const V2Fields = {
   application_id: z.string().min(1).max(80).optional().describe('interview or delivered: the application, from track list, when the program has several'),
   // v3.8 G-B D: a past send the builder made, recorded now (an import): the day or moment it went out.
   sent_at: z.string().trim().refine((v) => sentAtOf(v) !== null, 'sent_at: an ISO date (2026-11-12) or date and time with its offset')
-    .optional().describe('applied with submitted_by builder only: when the builder sent it, if not now (an ISO date or date-time with offset)'),
+    .optional().describe('applied, rejected or won with submitted_by builder only: when the builder sent it, if not now (an ISO date or date-time with offset)'),
 };
+/** v3.8 G-B I D: a win's unit when it is no currency (credits), an alias of `currency` read by splitV2. */
+export const UnitField = { unit: z.string().trim().min(1).max(10).optional().describe('won only: the unit of amount when it is not money, like "credits" (kept apart, never shown as dollars)') };
 const V2Input = z.object(V2Fields).strict();
 /** `reason_missing` (v3.8 G-B D): held with no reason; track sets one it can tell itself, else refuses. */
 export type V2 = z.infer<typeof V2Input> & { stage?: Stage; reason_missing?: true };
@@ -105,7 +108,13 @@ export const REASON_NEEDED = `Nothing was recorded. held needs held_reason: one 
  * applied, no reason on held, a v2 field on the wrong status). Pure.
  */
 export function splitV2(args: Record<string, unknown>): { base: Record<string, unknown>; v2: V2; error?: string } {
-  const { held_reason, proof, round, application_id, sent_at, ...base } = args;
+  const { held_reason, proof, round, application_id, sent_at, unit, ...base } = args;
+  // v3.8 G-B I D: `unit` is the win's currency field under another name ("credits").
+  if (unit !== undefined) {
+    if (typeof unit !== 'string' || !unit.trim()) return { base, v2: {}, error: 'Nothing was recorded. unit: a word like credits.' };
+    if (typeof base.currency === 'string' && unitCode(base.currency) !== unitCode(unit)) return { base, v2: {}, error: 'Nothing was recorded. Send unit or currency, not both.' };
+    base.currency = unit;
+  }
   const picked = Object.fromEntries(Object.entries({ held_reason, proof, round, application_id, sent_at }).filter(([, v]) => v !== undefined));
   const parsed = V2Input.safeParse(picked);
   if (!parsed.success) {
@@ -122,13 +131,16 @@ export function splitV2(args: Record<string, unknown>): { base: Record<string, u
   // call records the send and its result.
   const builder = String(base.submitted_by ?? 'agent').trim().toLowerCase() === 'builder';
   const sentAndRejected = status === 'rejected' && builder;
+  // v3.8 G-B I D: a builder-recorded win travels with its send the same way (sent_at, proof; applied first when no send
+  // is tracked).
+  const sentAndWon = status === 'won' && builder;
   if (status === 'applied' && !v2.proof) return { base, v2, error: PROOF_NEEDED };
   // v3.8 G-B D: a hold with no reason is settled once the program is known (`deadline_timezone_unknown`, else REASON_NEEDED).
   if (status === 'held' && !v2.held_reason) v2.reason_missing = true;
-  if (v2.sent_at && status !== 'applied' && status !== 'rejected') return { base, v2, error: 'Nothing was recorded. sent_at goes with applied only.' };
+  if (v2.sent_at && status !== 'applied' && status !== 'rejected' && status !== 'won') return { base, v2, error: 'Nothing was recorded. sent_at goes with applied, rejected or won only.' };
   if (v2.sent_at && !builder)
     return { base, v2, error: "Nothing was recorded. sent_at goes with submitted_by builder only: an agent's send is recorded as now." };
-  if (v2.proof && status !== 'applied' && !sentAndRejected) return { base, v2, error: 'Nothing was recorded. proof goes with applied only, or with rejected and submitted_by builder.' };
+  if (v2.proof && status !== 'applied' && !sentAndRejected && !sentAndWon) return { base, v2, error: 'Nothing was recorded. proof goes with applied only, or with rejected or won and submitted_by builder.' };
   if (v2.held_reason && status !== 'held') return { base, v2, error: 'Nothing was recorded. held_reason goes with held only.' };
   if (v2.application_id && !(AFTER_SEND as readonly unknown[]).includes(status))
     return { base, v2, error: 'Nothing was recorded. application_id goes with interview or delivered only.' };

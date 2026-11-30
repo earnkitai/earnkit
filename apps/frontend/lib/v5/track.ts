@@ -33,7 +33,7 @@ import type { DraftCheck } from '../v6/draft-check';
 import { refileRow } from '../v6/refile';
 import { PRIVATE_LIMIT, PRIVATE_SAVED, PRIVATE_UPDATED, PrivateProgramInput, privateProgramOf, privateSavedNote, savePrivate, trackPrivate, type PrivateProgram } from '../v6/private-programs';
 import { EMPTY_RECORD } from '../v6/record';
-import { AFTER_SEND, BEFORE_SEND, LIST_MAX, ListInput, REASON_NEEDED, V2Fields, afterWrite, deadlineZoneUnknown, listTracked, sentAtOf, sentAtProblem, splitV2, stageAfterSend, stageLine, type TrackedItem, type V2 } from '../v6/track-states';
+import { AFTER_SEND, BEFORE_SEND, LIST_MAX, ListInput, REASON_NEEDED, UnitField, V2Fields, afterWrite, deadlineZoneUnknown, listTracked, sentAtOf, sentAtProblem, splitV2, stageAfterSend, stageLine, type TrackedItem, type V2 } from '../v6/track-states';
 
 /** The most field keys a send keeps (v6.1.13, B6); the rest are dropped, never refused. */
 export const FIELDS_KEPT = 200;
@@ -109,6 +109,7 @@ export function trackAdvertised(env: Record<string, string | undefined> = proces
     ...(v2 ? {
       status: z.enum([...TrackInput.shape.status.options, ...BEFORE_SEND, ...AFTER_SEND]),
       ...V2Fields,
+      ...UnitField,
       limit: z.number().int().min(1).max(LIST_MAX).optional().describe('list only: rows per page'),
       from_project: z.string().max(500).optional().describe("refile only: the project key the row is under now (track list's project_id), when the program has several"),
       cursor: z.string().max(400).optional().describe("list only: the last page's next_cursor"),
@@ -611,8 +612,10 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
     }
     return withV2({ ...(await trackPrivate(ctx, owner, p, given)), ledger: await summary(owner, programs, ctx.now) }, p.id, p.title);
   };
-  /** v3.8 G-B F: a rejected with proof by the builder records the send (applied, with the proof and sent_at) first. */
-  const sendFirst = () => !!v2?.proof && given.status === 'rejected' && given.submitted_by === 'builder';
+  /** v3.8 G-B F: a rejected with proof by the builder records the send (applied, with the proof and sent_at) first.
+   *  v3.8 G-B I D: so does a builder's won with sent_at or proof (the win itself shows it was sent). */
+  const sendFirst = () => given.submitted_by === 'builder'
+    && ((given.status === 'rejected' && !!v2?.proof) || (given.status === 'won' && !!(v2?.proof || v2?.sent_at)));
   const mine = privateOn && given.program_id.toLowerCase().startsWith(PRIVATE_PREFIX) ? await privateProgramOf(owner, given.program_id) : null;
   if (mine) return onPrivate(mine);
   const listed = (await getProgram(given.program_id)) ? null : listRef(given.program_id, await lastListIds(ctx.installationId));

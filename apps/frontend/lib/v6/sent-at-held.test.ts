@@ -65,7 +65,7 @@ test('sent_at: never in the future, never long before the program opened, never 
   const agent = await track(c, { program_id: id, status: 'applied', proof: PROOF, sent_at: '2026-11-12' });
   assert.match(agent.agent_note, /sent_at goes with submitted_by builder only/);
   const skip = await track(c, { program_id: id, status: 'skipped', sent_at: '2026-11-12' });
-  assert.match(skip.agent_note, /sent_at goes with applied only/);
+  assert.match(skip.agent_note, /sent_at goes with applied, rejected or won only/);
   const bad = await track(c, { program_id: id, status: 'applied', submitted_by: 'builder', proof: PROOF, sent_at: 'Nov 12' });
   assert.match(bad.agent_note, /sent_at: an ISO date/);
   assert.equal(await rowOf(`i:${c.installationId}`, id), undefined);

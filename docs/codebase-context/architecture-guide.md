@@ -2549,3 +2549,11 @@ Behind `private_rows`. A new private row from track with `program_url`, made by 
 (200 a day per owner) instead of `LIMITS.privateRows` (20): `savePrivate(..., { importing })`. The import never
 spends the 20, and still has a ceiling. Design: `docs/design-docs-and-implementation-plans/v3.8-g-b-i-c-import-cap.md`.
 
+## v3.8 G-B I D: credits wins, and sent_at with a builder's won
+`CREDITS` (amount.ts) is a unit, not money. `readAmount` reads `currency: "credits"` and "5,000 credits", the cap
+check weighs credits as 0, and the under-a-dollar floor skips them. `moneyText` writes "5,000 credits", and the ledger
+keeps them in `amounts` under their own code (`won_other`, never `won_usd`). With `track_v2`, `unit` is an alias of
+`currency`, and a builder's won carries `sent_at` and `proof` the way rejected does: with no send tracked, `sendFirst`
+records applied first, with the date. Private rows read the win through `readAmount` too. Design:
+`docs/design-docs-and-implementation-plans/v3.8-g-b-i-d-credits-win.md`.
+
