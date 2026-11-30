@@ -328,7 +328,10 @@ const LABELS = new Set([
   'TERMS_TITLE', 'TERMS_SECTIONS.title', 'TERMS_LINKS', 'ME_TITLE', 'ME_SIGN_OUT', 'ME_SAVE', 'ME_APPROVE', 'ME_UNAPPROVE', 'ME_BY_AGENT',
   'ME_PENDING_TITLE', 'ME_ANSWER_OPEN', 'ME_PENDING_FIRST', 'ME_TEAM.name', 'ME_TEAM.role', 'ME_TEAM.add', 'ME_LEDGER_TITLE', 'ME_AGENTS_TITLE', 'ME_AN_AGENT', 'ME_UNLINK',
   'LINK_ASK_PARTS', 'LINK_SIGN_IN_PARTS', 'ME_SENT_IT', 'ME_LINK_YES', 'ME_DELETE_TITLE', 'ME_DELETE', 'ME_NOT_SET', 'ME_YES', 'ME_NO', 'ME_BLOCKS', 'ME_LABELS',
-  'ME_CHOICES', 'ME_STATUS', 'ME_VALUE_WORDS', 'heroChipText', 'dayWords', 'heroUsdText', 'programKind',
+  'ME_CHOICES', 'ME_STATUS', 'ME_VALUE_WORDS',
+  // v3.8 G-B I G: About you's headings, the Edit summary and the source lines.
+  'ME_ABOUT.known', 'ME_ABOUT.missing', 'ME_ABOUT.edit', 'ME_ABOUT.github', 'ME_ABOUT.fromGithub', 'ME_ABOUT.fromX', 'ME_ABOUT.byYou', 'ME_ABOUT.onRecord',
+  'heroChipText', 'dayWords', 'heroUsdText', 'programKind',
 ]);
 /** Sample arguments for the exported templates; a template not listed is called with none. */
 const SAMPLES: Record<string, unknown[]> = {
