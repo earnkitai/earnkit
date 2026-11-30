@@ -24,17 +24,35 @@ export const CheckInput = z
     fields: DraftFields,
     proof_links: z.array(z.string().url().max(500)).max(20).optional(),
     project_id: z.string().max(40).optional(),
+    /** v3.8 G-B E: the project, as track's own (find's) project argument: the row the draft goes on, or starts. */
+    project: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
 
-/** Runs the check and stores the draft and result on `owner`'s newest unsent row for the program, when there is one. */
-export async function checkAndStore(owner: string, program: Program, fields: Record<string, string>, record: BuilderRecord, o: { proof_links?: string[]; now: Date }): Promise<{ check: DraftCheck; stored: boolean }> {
+/** Runs the check on the draft (cleaned as stored). Pure. */
+export function runCheck(program: Program, fields: Record<string, string>, record: BuilderRecord, o: { proof_links?: string[]; now: Date }): { clean: Record<string, string>; check: DraftCheck } {
   const clean = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, cleanText(v, DRAFT_FIELD_CHARS)]));
-  const check = checkDraft(program, clean, record, o);
+  return { clean, check: checkDraft(program, clean, record, o) };
+}
+
+/**
+ * Stores a checked draft and its result on `owner`'s row for the program: the newest unsent one (the row an agent's send
+ * is gated on), else (v3.8 G-B E) the newest row in any state, so a draft for an application already sent or in
+ * interview is kept with it (with `projectKey`, only that project's). False when there is no such row.
+ */
+export async function storeDraft(owner: string, programId: string, clean: Record<string, string>, check: DraftCheck, projectKey?: string): Promise<boolean> {
   const db = sql();
   const r = await db`UPDATE applications SET draft_text = ${db.json(clean)}, draft_check = ${db.json(JSON.parse(JSON.stringify(check)))}
-    WHERE ctid = (SELECT ctid FROM applications WHERE owner = ${owner} AND program_id = ${program.id} AND status = 'started' ORDER BY at DESC LIMIT 1)`;
-  return { check, stored: r.count > 0 };
+    WHERE ctid = (SELECT ctid FROM applications WHERE owner = ${owner} AND program_id = ${programId}
+      AND (status = 'started' ${projectKey !== undefined ? db`OR COALESCE(project_id, '') = ${projectKey}` : db`OR true`})
+      ORDER BY (status = 'started') DESC, at DESC LIMIT 1)`;
+  return r.count > 0;
+}
+
+/** Runs the check and stores the draft and result (`storeDraft`), when the owner has a row for the program. */
+export async function checkAndStore(owner: string, program: Program, fields: Record<string, string>, record: BuilderRecord, o: { proof_links?: string[]; now: Date; projectKey?: string }): Promise<{ check: DraftCheck; stored: boolean }> {
+  const { clean, check } = runCheck(program, fields, record, o);
+  return { check, stored: await storeDraft(owner, program.id, clean, check, o.projectKey) };
 }
 
 export const NO_CHECK = 'Nothing was recorded. Run track action check on the final draft first; an agent sends only a draft that passed it.';

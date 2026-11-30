@@ -28,7 +28,7 @@ import { amountsText, moneyAt, moneyOf as tileMoney, moneyText } from './program
 import { cleanText, quoteName } from './controls';
 import { flagOn } from './flags';
 import { TRACK_DESCRIPTION } from './tool-text';
-import { CheckInput, DraftFields, checkAndStore, draftGate, storeFinal } from '../v6/drafts';
+import { CheckInput, DraftFields, draftGate, runCheck, storeDraft, storeFinal } from '../v6/drafts';
 import type { DraftCheck } from '../v6/draft-check';
 import { PRIVATE_LIMIT, PRIVATE_SAVED, PRIVATE_UPDATED, PrivateProgramInput, privateProgramOf, privateSavedNote, savePrivate, trackPrivate, type PrivateProgram } from '../v6/private-programs';
 import { EMPTY_RECORD } from '../v6/record';
@@ -643,16 +643,30 @@ async function checkAction(ctx: TrackContext, owner: string, args: Record<string
   const row = (await getProgram(name)) ?? (await programByName(name, ctx.now, { strict: true })).row;
   if (!row) return refused({ show_to_builder: '', agent_note: 'Nothing was checked: no catalog program by that id or name.', ledger });
   const record = ctx.builderId !== null ? await getRecord(ctx.builderId) : EMPTY_RECORD;
-  const { check, stored } = await checkAndStore(owner, row.file, parsed.data.fields, record, { proof_links: parsed.data.proof_links, now: ctx.now });
+  const { clean, check } = runCheck(row.file, parsed.data.fields, record, { proof_links: parsed.data.proof_links, now: ctx.now });
+  // v3.8 G-B E: the draft goes on the program's row in whatever state it is (an application in interview keeps its
+  // draft); with no row, the check starts one itself, through track's own started path and every gate it runs.
+  const project = parsed.data.project ? parseProject(parsed.data.project, ctx.now, { partial: true }) : null;
+  const given = project?.ok ? project.project : undefined;
+  const named = parsed.data.project_id !== undefined ? record.projects.find((p) => p.id === parsed.data.project_id) : undefined;
+  const projectKey = (given ? projectKeyOf(given) : named ? projectKeyOf(named) : '') || undefined;
+  let stored = await storeDraft(owner, row.id, clean, check, projectKey);
+  let notStarted: string | null = null;
+  if (!stored) {
+    const start = await act(ctx, owner, programs, async (note, agentNote = 'Nothing was recorded.') => refused({ show_to_builder: note, agent_note: agentNote, ledger }),
+      { program_id: row.id, status: 'started', ...(parsed.data.project_id !== undefined ? { project_id: parsed.data.project_id } : {}), ...(given ? { project: given } : {}) });
+    if (start.refused) notStarted = start.agent_note;
+    else stored = await storeDraft(owner, row.id, clean, check, projectKey);
+  }
   const listed = check.problems.slice(0, 8).map((p) => `${p.field ? `${p.field}: ` : ''}${p.kind.replace(/_/g, ' ')} (${p.detail})`).join('; ');
   return {
     show_to_builder: '',
     agent_note: [
       check.pass ? 'The draft passed the check.' : `The draft did not pass: ${listed}${check.problems.length > 8 ? `; and ${check.problems.length - 8} more` : ''}.`,
       'It reads numbers, links, length and listed phrases only, not whether prose is true.',
-      stored ? 'Stored on the application.' : 'Not stored: call track started on this program first.',
+      stored ? 'Stored on the application.' : `Not stored: the application could not be started here. ${notStarted ?? ''}`.trim(),
     ].join(' '),
-    ledger, check,
+    ledger: await summary(owner, programs, ctx.now), check,
   };
 }
 
