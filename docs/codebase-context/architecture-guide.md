@@ -2530,3 +2530,16 @@ installation ran as linked over a missing row: record set was `BROKEN`, record g
 login. `repo-public-tie.ts` logs a failed or rate-limited GitHub read (`[repo-tie] ...`, still fail closed and not
 cached), and `programs.ts` names the ids of rows that do not parse. Design:
 `docs/design-docs-and-implementation-plans/v3.8-g-b-i-a-dangling-builder.md`.
+
+## v3.8 G-B I B: re-filing moves the row (track action refile)
+
+Behind `track_v2`. `track { action: "refile", program_id, project | project_id, from_project? }` (`refileAction` in
+track.ts, `refileRow` in `lib/v6/refile.ts`). The program's row under another project moves to the named key, keeping
+state, sent_at, proof, draft and history. When the named key already holds a row, the two merge: the stronger state
+(B15 rank, then stage, then newer `at`), the earliest sent_at, both proofs' fields, the draft that exists, every
+history row. The other row is deleted last. One `refiled` history row names where it came from and anything that
+could not be kept. A repo target needs the builder's tie and the one-per-repo rule. It is an explicit action, because
+two projects in one program is a supported case. A plain track under a named project, on a program another project
+also holds, gets an agent note pointing at refile. Design:
+`docs/design-docs-and-implementation-plans/v3.8-g-b-i-b-refile.md`.
+
