@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { sql } from './db';
 import { mcpCall, mcpInstructions, mcpListTools } from './fixtures/mcp-call';
 import { FIND_DESCRIPTION, RECORD_DESCRIPTION, SCREEN_DESCRIPTION, SERVER_INSTRUCTIONS, TRACK_DESCRIPTION, limitReply, refusedFor } from './mcp';
-import { SESSION_START } from './tool-text';
+import { PROOF_RECORD_TEXT, SESSION_START } from './tool-text';
 import { PROJECT_DESCRIPTION } from './project-input';
 import { clientIp, windowStart } from './rate-limit';
 import { flagOn } from './flags';
-import { DRAFT_TRACK_TEXT, PRIVATE_TRACK_TEXT, V2_TRACK_TEXT } from './track';
+import { DRAFT_TRACK_TEXT, PRIVATE_TRACK_TEXT, PROOF_TRACK_TEXT, V2_TRACK_TEXT } from './track';
 import { findDescription, screenDescription } from './proof-copy';
 
 // v3.8 flags-on suite: with reply_fields on (E13) a busy or limit line is the JSON of a tool reply, status and state last.
@@ -43,7 +43,7 @@ test('four tools, their descriptions and the server instructions, verbatim', asy
   // v3.9 proof_first (PR4): find and screen add the flag's words (proof-copy.ts).
   assert.equal(tools[0].description, findDescription());
   // v3.8 flags-on suite: each track flag appends its own words, in this order (trackDescription, E8, E9, E11).
-  assert.equal(tools[1].description, TRACK_DESCRIPTION + (flagOn('private_rows') ? PRIVATE_TRACK_TEXT : '') + (flagOn('track_v2') ? V2_TRACK_TEXT : '') + (flagOn('draft_check') ? DRAFT_TRACK_TEXT : ''));
+  assert.equal(tools[1].description, TRACK_DESCRIPTION + (flagOn('private_rows') ? PRIVATE_TRACK_TEXT : '') + (flagOn('track_v2') ? V2_TRACK_TEXT : '') + (flagOn('draft_check') ? DRAFT_TRACK_TEXT + (flagOn('proof_first') ? PROOF_TRACK_TEXT : '') : ''));
   const props = (i: number) => (tools[i].inputSchema as { properties: Record<string, { enum?: string[] }> }).properties;
   assert.ok('project_id' in props(0));
   // v3.8 flags-on suite: track_v2 (E9) adds find's catalog page argument (withCatalog).
@@ -54,7 +54,8 @@ test('four tools, their descriptions and the server instructions, verbatim', asy
     RECORD_DESCRIPTION,
     "The builder's record: facts, links, documents and answers, kept once and read by every agent of theirs. Call it with get after find, once find's reply has linked true: get true reads the facts and each answer kind's length and start, and get with an answer kind reads that kind's answers in full, a page at a time (page, from 1); call it with set for every new fact the builder gives (a partial record: person, company, traction, answers keyed by kind, each { text }, and projects); with brief for the question and facts behind one answer kind. Standing approval (policy) is set on earnkit.com/me only, never here.",
   );
-  assert.equal(tools[2].description, RECORD_DESCRIPTION);
+  // v3.9 proof-first: proof_first appends its own words.
+  assert.equal(tools[2].description, RECORD_DESCRIPTION + (flagOn('proof_first') ? PROOF_RECORD_TEXT : ''));
   assert.equal(
     SCREEN_DESCRIPTION,
     "For a program's reviewer: hand EarnKit the applicant list, each { ref (your id for them, required), name, repo_url, live_url, contracts: [{ chain, address }], pitch, application_id (the EarnKit id the applicant gave you, if any), requeue ({ job_id, ref } of the earlier row this one replaces, when you queue an applicant again; that row must be in this program's screens with the same application_id) }, and get it back in named tiers with public evidence; with job_id, progress and results, 10 applicants a page (page, from 1; next_page names the next, null on the last); with outcomes, who won (amount_usd, or amount with a three-letter currency code; cents allowed; a further payment of one win: won again with that payment's amount and payment: { key }, a key of your own that a retry repeats; it adds once; won again without payment corrects the amount). Every reviewer of the program reads and continues its screens, for 180 days.",
@@ -144,7 +145,7 @@ test('T5, T6 (v6.1.14): find and track take one project schema; screen names ref
   assert.ok(!/projects \(by id\)|standing approval/.test(RECORD_DESCRIPTION + JSON.stringify(props(2))));
   // L29-24 (v6.1.16 Task 15): set is typed; policy is not in it.
   const set = props(2).set as unknown as { properties: Record<string, unknown> };
-  assert.deepEqual(Object.keys(set.properties), ['person', 'team', 'company', 'traction', 'docs', 'answers', 'projects']);
+  assert.deepEqual(Object.keys(set.properties), ['person', 'team', 'company', 'traction', 'docs', 'answers', 'projects', ...(flagOn('proof_first') ? ['proof'] : [])]);
   assert.doesNotMatch(JSON.stringify(set.properties), /policy|auto_apply/);
 });
 

@@ -11,6 +11,7 @@
  */
 import type { SubmissionRequirement } from '../v5/program-file';
 import type { BuilderRecord } from './record';
+import type { ProofKind } from './proof';
 
 export type Contradiction = { field: string; record_field: string; record_fact: string; detail: string };
 
@@ -254,4 +255,36 @@ export function isAskField(r: SubmissionRequirement): boolean {
   if (r.from !== 'builder') return false;
   const label = `${r.label} ${r.key.replace(/_/g, ' ')}`;
   return /\b(?:request(?:ed|ing)?|ask(?:ed|ing)?)\b[^?]*\b(?:amount|funding|grant|budget)\b|\b(?:amount|funding)\b[^?]*\brequest|\bgrant amount\b|how much (?:money|funding)[^?]*\b(?:request|need|ask)/i.test(label);
+}
+
+/**
+ * v3.9 proof-first (#159): the first-person traction and team claims the draft check asks proof for, each with the
+ * proof kinds that hold it. Narrow on purpose: a number of users, customers, downloads or revenue; "we are live"; and
+ * past work said as past ("previously built", "exited"). A sentence with no first-person word (we, our, I, my) is
+ * someone else's and never read.
+ */
+const CLAIMS: { kind: ProofKind; re: RegExp; held: readonly ProofKind[] }[] = [
+  { kind: 'revenue', re: /\d[\d,.]*\s?(?:k|m)?\+?\s+paying\s+(?:customers|users|clients|teams)\b|(?:\$|usd\s?)\d[\d,.]*\s?(?:k|m|b)?\s+(?:in\s+)?(?:revenue|mrr|arr|sales)\b|\b(?:revenue|mrr|arr)\s+(?:of|is|at|reached|hit)\s+(?:\$|usd\s?)?\d/i, held: ['revenue'] },
+  { kind: 'users', re: /\d[\d,.]*\s?(?:k|m)?\+?\s+(?:active\s+|monthly\s+|weekly\s+|daily\s+|registered\s+)?(?:users|customers|members|wallets|signups|sign-ups|subscribers)\b/i, held: ['users', 'revenue', 'onchain'] },
+  { kind: 'downloads', re: /\d[\d,.]*\s?(?:k|m)?\+?\s+(?:weekly\s+|monthly\s+)?(?:downloads|installs)\b/i, held: ['downloads'] },
+  { kind: 'live_site', re: /\b(?:we are|we're|we’re|it is|it's|it’s|(?:our|the)\s+(?:app|product|site))\s+(?:now\s+|already\s+)?live\b/i, held: ['live_site', 'onchain'] },
+  { kind: 'team_work', re: /\b(?:previously|before this|in the past|prior to this)\b[^.!?\n]{0,60}?\b(?:built|founded|co-founded|shipped|sold|exited|led)\b|\b(?:exited|acquired by)\b/i, held: ['team_work', 'release', 'repo'] },
+];
+const FIRST_PERSON = /\b(?:we|we're|we’re|we've|we’ve|our|us|i|i'm|i’m|i've|i’ve|my)\b/i;
+
+export type UnprovenClaim = { field: string; proof_kind: ProofKind; detail: string };
+
+/** Each claim in `fields` with no proof item of a kind that holds it, one per kind per field. Pure. */
+export function unprovenClaims(fields: Record<string, string>, proof: readonly { kind: ProofKind }[]): UnprovenClaim[] {
+  const have = new Set(proof.map((p) => p.kind));
+  const out: UnprovenClaim[] = [];
+  for (const [key, text] of Object.entries(fields)) {
+    const sentences = text.split(/(?<=[.!?])\s+|\n+/);
+    for (const c of CLAIMS) {
+      if (c.held.some((k) => have.has(k))) continue;
+      const hit = sentences.map((s) => (FIRST_PERSON.test(s) ? c.re.exec(s) : null)).find(Boolean);
+      if (hit) out.push({ field: key, proof_kind: c.kind, detail: `"${hit[0].trim()}"` });
+    }
+  }
+  return out;
 }

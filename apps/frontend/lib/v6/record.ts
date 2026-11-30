@@ -10,6 +10,7 @@ import { flagOn } from '../v5/flags';
 import { cleanProse, cleanText } from '../v5/controls';
 import { githubRepoLink } from '../v5/project-input';
 import { ANSWER_KINDS, PROGRAM_CATEGORIES, type AnswerKind, type FieldKind } from '../v5/program-file';
+import { HOW_KNOWN, MAX_PROOF, PROOF_KINDS, proofId, type ProofItem } from './proof';
 
 /** Each value once, in first order (F10, v6.1.12): the one de-duplication /me and the record tool share. Pure. */
 export const onceEach = <T>(xs: readonly T[]): T[] => [...new Set(xs)];
@@ -131,6 +132,16 @@ const Policy = z.object({
   /** v3.8 E11: claims the builder never makes, one phrase each; the draft check refuses a draft holding one. */
   never_claim: z.array(line(140)).max(50).optional(),
 }).strip();
+/**
+ * v3.9 proof-first (#159): one proof item (lib/v6/proof.ts). A link is required unless the builder stated it. The
+ * schema ships with the flag off too, so a stored `proof` always reads; only writes are gated on `proof_first`.
+ */
+const ProofEntry = z.object({
+  id: line(16).regex(/^[0-9a-f]{16}$/), kind: z.enum(PROOF_KINDS), claim: line(200).min(1),
+  project_id: line(40).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, 'must be a lowercase slug').optional(), member: line(80).optional(),
+  value: z.number().min(0).max(1e12).optional(), unit: line(40).optional(), as_of: isoDate.optional(), source_url: https.optional(),
+  how_known: z.enum(HOW_KNOWN), set_at: line(40), checked_at: line(40).optional(),
+}).strip().refine((p) => p.how_known === 'builder_stated' || p.source_url !== undefined, { message: 'needs a source_url (an https link)', path: ['source_url'] });
 const LEAF_BLOCKS: Record<string, z.ZodObject> = { person: Person, company: Company, docs: Docs, traction: Traction, policy: Policy };
 /** The schema of one editable leaf, by its /me path (an answer's is its text's), or null. Pure. */
 export function fieldSchema(path: string): z.ZodType | null {
@@ -157,6 +168,8 @@ export const BuilderRecord = z.object({
   answers: Answers.prefault({}),
   policy: Policy.prefault({}),
   meta: z.record(line(200), Meta).default({}),
+  /** v3.9 proof-first: traction and team proof, each with its link and how EarnKit knows it (lib/v6/proof.ts). */
+  proof: z.array(ProofEntry).max(MAX_PROOF).default([]),
   /** v3.8 E12: the onboarding form's answers (lib/v6/consent.ts). EarnKit's own: written by /me/consent only, never by
    *  a patch (not a merge block, so an agent's `consent` is "not a field"). */
   consent: z.object({
@@ -334,6 +347,65 @@ function mergeProjects(rec: BuilderRecord, patch: unknown, by: By, problems: str
 const BLOCKS = { person: Person, company: Company, docs: Docs, traction: Traction, policy: Policy } as const;
 
 /**
+ * v3.9 proof-first: upserts and removes proof items by id. A patch never sets `source_checked` and never replaces or
+ * removes an item EarnKit checked; an agent's item is `agent_collected` (or `builder_stated` when the builder told it,
+ * which needs no link), a builder's is `builder_stated`. The changed paths are `proof.<id>`.
+ */
+function mergeProof(rec: BuilderRecord, patch: unknown, by: By, now: Date, problems: string[]): string[] {
+  if (!Array.isArray(patch)) {
+    problems.push(bad('proof', 'not a list'));
+    return [];
+  }
+  const changed: string[] = [];
+  for (const entry of patch) {
+    if (!isObj(entry)) {
+      problems.push(bad('proof', 'an entry is not an object'));
+      continue;
+    }
+    if (entry.how_known === 'source_checked') {
+      problems.push(bad('proof.how_known', 'set by EarnKit only'));
+      continue;
+    }
+    const { id: given, remove, how_known: said, set_at: _s, checked_at: _c, ...fields } = entry;
+    const how: ProofItem['how_known'] = by === 'agent' && said !== 'builder_stated' ? 'agent_collected' : 'builder_stated';
+    let item: ProofItem | null = null;
+    if (remove !== true) {
+      const r = ProofEntry.safeParse({ ...fields, id: '0'.repeat(16), how_known: how, set_at: now.toISOString() });
+      if (!r.success) {
+        problems.push(issue('proof', r.error));
+        continue;
+      }
+      item = { ...r.data, id: proofId(r.data) };
+    }
+    const id = item?.id ?? (typeof given === 'string' ? given : proofId(fields as { kind: string }));
+    const at = rec.proof.findIndex((p) => p.id === id);
+    if (at >= 0 && rec.proof[at].how_known === 'source_checked') {
+      problems.push(bad('proof.how_known', 'set by EarnKit only'));
+      continue;
+    }
+    if (!item) {
+      if (at < 0) problems.push(bad('proof', 'no such proof item'));
+      else {
+        rec.proof.splice(at, 1);
+        changed.push(`proof.${id}`);
+      }
+      continue;
+    }
+    if (at >= 0) {
+      const { set_at: _a, ...was } = rec.proof[at];
+      const { set_at: _b, ...next } = item;
+      if (isDeepStrictEqual(was, next)) continue;
+      rec.proof[at] = item;
+    } else if (rec.proof.length >= MAX_PROOF) {
+      problems.push(bad('proof', `at most ${MAX_PROOF} proof items`));
+      continue;
+    } else rec.proof.push(item);
+    changed.push(`proof.${id}`);
+  }
+  return changed;
+}
+
+/**
  * Deep-merges a patch into the record: objects merged, arrays replaced whole, projects merged by id.
  * Each changed path is stamped `{ set_by, set_at }`; an agent's change to an approvable path drops
  * its approval (a builder's keeps it); policy is the builder's only. Every bad leaf is dropped with a "<path>: <issue>" line.
@@ -359,6 +431,7 @@ export function mergeRecord(current: BuilderRecord, patch: unknown, by: By, now:
       }
     } else if (key === 'answers') leaves.push(...mergeAnswers(rec.answers as { [k: string]: unknown }, value, 'answers', by, problems));
     else if (key === 'projects') leaves.push(...mergeProjects(rec, value, by, problems));
+    else if (key === 'proof' && flagOn('proof_first')) leaves.push(...mergeProof(rec, value, by, now, problems));
     else problems.push(bad(key, 'not a field'));
   }
   // Defaults (policy) refill after a clear; every leaf was checked, so this parse holds.
@@ -368,6 +441,8 @@ export function mergeRecord(current: BuilderRecord, patch: unknown, by: By, now:
   // Compared after the fill, so a null sent to a field already at its default is no change.
   const changed = [...new Set(leaves.filter((p) => !isDeepStrictEqual(leafAt(current, p), leafAt(record, p))).map(metaPath))];
   for (const path of changed) {
+    // A proof item carries its own stamp (how_known, set_at).
+    if (path.startsWith('proof.')) continue;
     const prev = record.meta[path];
     const keep = by === 'builder' && prev?.approved_at ? { approved_at: prev.approved_at } : {};
     // An agent's change to an approved text: when the approval dropped, so the builder's other agents can say so (C48).
@@ -381,8 +456,8 @@ export function mergeRecord(current: BuilderRecord, patch: unknown, by: By, now:
 function leafAt(record: BuilderRecord, path: string): unknown {
   const parts = path.split('.');
   let at: unknown = record;
-  if (parts[0] === 'projects') {
-    at = record.projects.find((p) => p.id === parts[1]);
+  if (parts[0] === 'projects' || parts[0] === 'proof') {
+    at = (parts[0] === 'proof' ? record.proof : record.projects).find((p) => p.id === parts[1]);
     parts.splice(0, 2);
   }
   for (const k of parts) at = isObj(at) ? at[k] : undefined;
@@ -551,7 +626,7 @@ const BLOCK_WORDS: [string, (r: BuilderRecord) => boolean][] = [
 ];
 
 /**
- * v3.8 G-B verification M2: how many facts and answers the record holds, each filled field one item: about you, the
+ * v3.8 G-B verification M2: how many facts and answers the record holds, each filled field one item (v3.9: each proof item too): about you, the
  * team (a member each), the company, each project's own fields (never EarnKit's read stamps), documents, traction,
  * and every saved answer. Settings (policy), stamps (meta) and the onboarding consent are not items. Pure.
  */
@@ -562,7 +637,7 @@ export function filledItems(record: BuilderRecord): number {
     filled(Object.fromEntries(Object.entries(p).filter(([k]) => !EARNKIT_ONLY.has(k)))) + answers(a);
   const { other, ...docs } = record.docs;
   return filled(record.person) + record.team.length + filled(record.company) + filled(docs) + other.length + filled(record.traction)
-    + answers(record.answers) + record.projects.reduce((n, p) => n + project(p), 0);
+    + answers(record.answers) + record.projects.reduce((n, p) => n + project(p), 0) + record.proof.length;
 }
 
 /** Which of the six blocks hold anything, in plain words. */

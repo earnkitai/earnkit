@@ -1,7 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ANSWER_KINDS } from '../v5/program-file';
-import { STYLE_CONTRACT, answerBrief } from './answer-brief';
+import { PROOF_LENGTH, PROOF_STYLE, STYLE_CONTRACT, answerBrief } from './answer-brief';
+import { flagOn } from '../v5/flags';
+
+/** v3.9 proof-first: with proof_first on, these kinds lead with proof, shorter. */
+const PROOF_KIND = (k: string) => flagOn('proof_first') && ['traction', 'team', 'why_you', 'past_work'].includes(k);
 import { EMPTY_RECORD, mergeRecord } from './record';
 
 const NOW = new Date('2026-11-06T12:00:00Z');
@@ -27,7 +31,7 @@ test('every kind has a question ending in "?", the contract as style, a length b
     const b = answerBrief(kind, record, FACTS);
     assert.equal(b.kind, kind);
     assert.match(b.question, /\?$/, kind);
-    assert.equal(b.style, STYLE_CONTRACT);
+    assert.equal(b.style, PROOF_KIND(kind) ? `${STYLE_CONTRACT} ${PROOF_STYLE}` : STYLE_CONTRACT);
     assert.ok(b.use.length > 0, kind);
     for (const line of [b.question, b.length, b.style, ...b.use]) assert.doesNotMatch(line, /—/, `${kind}: ${line}`);
   }
@@ -37,7 +41,7 @@ test('questions and length bands as given', () => {
   assert.equal(answerBrief('problem', record, FACTS).question, 'What problem do you solve, for whom, and how do they handle it today?');
   assert.equal(answerBrief('one_liner', record, FACTS).question, 'What is it, in one sentence?');
   assert.equal(answerBrief('one_liner', record, FACTS).length, 'one sentence, under 140 characters');
-  assert.equal(answerBrief('traction', record, FACTS).length, 'two to four sentences with numbers and dates');
+  assert.equal(answerBrief('traction', record, FACTS).length, PROOF_KIND('traction') ? PROOF_LENGTH : 'two to four sentences with numbers and dates');
   assert.equal(answerBrief('risks', record, FACTS).length, 'one paragraph, 60 to 120 words');
 });
 

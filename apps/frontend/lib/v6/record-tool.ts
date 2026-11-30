@@ -22,6 +22,8 @@ export { listWords };
 import { APPROVABLE, type Answer, type BuilderRecord, EMPTY, KIND_WORDS, allowedKey, heldWords, filledItems, isApproved, mergeRecord, savedIsUsable, TRACTION_APPROVE } from './record';
 import { cleanText, quoteName } from '../v5/controls';
 import { ME_VALUE_WORDS } from '../v5/site-copy';
+import { flagOn } from '../v5/flags';
+import { PROOF_KINDS, proofOrder } from './proof';
 
 export const RecordInput = z
   .object({
@@ -65,6 +67,18 @@ const RecordSet = z.object({
 export const RecordAdvertised = RecordInput.extend({
   set: RecordSet.optional().describe('A partial record to merge. Standing approval (policy) is set on earnkit.com/me only, never here.'),
 });
+/** v3.9 proof-first: one proof item as an agent sends it; it is upserted by kind, project, member and link. */
+const ProofSet = z.object({
+  kind: z.enum(PROOF_KINDS), claim: text('One line, like "1,240 npm downloads in 30 days"'), source_url: text('The https link that shows it; leave out only for what the builder told you'),
+  project_id: text(), member: text('team_work: the member\'s GitHub login or name'), value: z.number(), unit: text(), as_of: text('YYYY-MM-DD'),
+  how_known: z.enum(['agent_collected', 'builder_stated']).describe('builder_stated when the builder told you and no link shows it'),
+  id: text('With remove: the item to remove'), remove: z.boolean(),
+}).partial().required({ kind: true });
+/** The record tool's advertised schema by the flags on: `proof_first` adds `set.proof`. Pure given the flags. */
+export const recordAdvertised = () =>
+  flagOn('proof_first')
+    ? RecordAdvertised.extend({ set: RecordSet.extend({ proof: z.array(ProofSet) }).partial().optional().describe('A partial record to merge. Standing approval (policy) is set on earnkit.com/me only, never here.') })
+    : RecordAdvertised;
 
 export type RecordReply = {
   show_to_builder: string;
@@ -85,7 +99,7 @@ export type RecordReply = {
 };
 
 /** The facts of a record: everything but the answers (and the answers' approval rows). */
-export type RecordFacts = Omit<BuilderRecord, 'answers' | 'projects'> & { projects: Omit<BuilderRecord['projects'][number], 'answers'>[] };
+export type RecordFacts = Omit<BuilderRecord, 'answers' | 'projects' | 'proof'> & { projects: Omit<BuilderRecord['projects'][number], 'answers'>[]; proof?: BuilderRecord['proof'] };
 export type RecordSummary = { facts: RecordFacts; answers: { kind: string; length: number; start: string; approved: boolean }[] };
 export type KindAnswer = { kind: string; project: string | null; text: string; short: string | null; approved: boolean };
 
@@ -116,9 +130,11 @@ function answersOf(record: BuilderRecord): { kind: AnswerKind; project: string |
  * 120 characters. Pure.
  */
 export function recordSummary(record: BuilderRecord): RecordSummary {
-  const { answers: _a, projects, meta, ...rest } = record;
+  const { answers: _a, projects, meta, proof, ...rest } = record;
   const facts: RecordFacts = {
     ...rest,
+    // v3.9 proof-first: the proof in proofOrder; off, the facts are main's.
+    ...(flagOn('proof_first') ? { proof: proofOrder(proof) } : {}),
     projects: projects.map(({ answers: _p, ...p }) => p),
     meta: Object.fromEntries(Object.entries(meta).filter(([path]) => !answerPath(path))),
   };
@@ -278,6 +294,8 @@ const LEAF_WORDS: Record<string, string> = {
   one_liner: 'one line', chains_claimed: 'chains', based_country: 'country', raised_usd: 'money raised', raised_from: 'raised from',
   revenue_usd_claim: 'revenue claim', launch_date: 'launch date', max_per_night: 'most a day', max_ask_usd: 'top amount',
   auto_apply: 'apply without asking', agent_may_submit: 'agent may submit', x: 'X handle', telegram: 'Telegram handle',
+  // v3.9 proof-first
+  source_url: 'proof link', claim: 'proof claim', how_known: 'source checked proof', proof: 'proof', kind: 'proof kind',
 };
 export function refusedWords(problem: string): string {
   const cut = problem.indexOf(': ');

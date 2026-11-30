@@ -14,9 +14,9 @@ import { TOO_DEEP_NOTE, inputError, isRefused, lenient } from './tool-input';
 import pkg from '../../package.json';
 import { track, trackAdvertised, trackDescription } from './track';
 import { withCatalog } from './catalog-page';
-import { RecordAdvertised, recordTool } from '../v6/record-tool';
+import { recordAdvertised, recordTool } from '../v6/record-tool';
 import { ScreenInput, screenTool } from '../v6/screen-tool';
-import { SERVER_INSTRUCTIONS, RECORD_DESCRIPTION } from './tool-text';
+import { SERVER_INSTRUCTIONS, recordDescription } from './tool-text';
 import { findDescription, screenDescription } from './proof-copy';
 import { errorReply, replyFieldsOn, withReplyFields, type ToolName } from './reply-fields';
 
@@ -127,7 +127,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
   );
   server.registerTool(
     'record',
-    { title: 'Your record', description: RECORD_DESCRIPTION, inputSchema: lenient(RecordAdvertised) },
+    { title: 'Your record', description: recordDescription(), inputSchema: lenient(recordAdvertised()) },
     (args) => run(ctx, 'record', args, () => recordTool({ installationId: ctx.installationId, builderId: ctx.builderId, now: now() }, args)),
   );
   server.registerTool(

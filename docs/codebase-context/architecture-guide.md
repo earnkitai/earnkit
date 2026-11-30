@@ -2687,3 +2687,16 @@ is the builder's own. `recordValue` (prefill.ts, not flagged) fills the builder'
 (`asksOwnTelegram`, never a co-founder's, the team's or a group's) as the form takes it (`telegramAs`: a t.me link for a url or
 link field, the bare handle for a username, else `@handle`), so it leaves `need_you` and record's `missing`. No team
 Telegram. Design: `docs/design-docs-and-implementation-plans/v3.8-person-telegram.md`.
+
+## v3.9 proof-first: proof in the record, the check and the brief (#159, `proof_first`)
+`BuilderRecord.proof` (at most 40 `ProofItem`s, lib/v6/proof.ts) holds traction and team proof, each with its link and
+`how_known`: `source_checked` (EarnKit's own read only), `agent_collected` (an agent's item, link required) or
+`builder_stated`. The schema ships unflagged so a stored `proof` always reads; `mergeProof` (record.ts) writes only with
+`proof_first` on, upserts by `proofId` (kind, project, member, link), never lets a patch set or touch `source_checked`,
+and stamps no `meta`. With the flag: `record get` facts carry `proof` in `proofOrder` (how known, then kind),
+`recordAdvertised()` and `recordDescription()` add `set.proof`; `checkDraft` adds `unproven_claim` (`unprovenClaims`,
+draft-facts.ts: first-person users, customers, downloads, revenue, "we are live", past work, each needing a proof item
+of a kind that holds it), labels a number a proof item holds by its `how_known` with `source_url` and `proof_id`, and
+returns `proof` (each `used`); `answerBrief` leads traction, team, why_you and past_work with `proofLine`s, 40 to 80
+words, `PROOF_STYLE`; `trackDescription` appends `PROOF_TRACK_TEXT`. Off, every reply, description and schema is main's.
+Design: `docs/design-docs-and-implementation-plans/v3.9-proof-first.md`.

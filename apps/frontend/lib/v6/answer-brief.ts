@@ -5,7 +5,9 @@
  */
 import { chainName } from '../v5/chains';
 import type { AnswerKind } from '../v5/program-file';
+import { flagOn } from '../v5/flags';
 import type { BuilderRecord } from './record';
+import { proofLine, proofOf, type ProofKind } from './proof';
 
 export const STYLE_CONTRACT =
   'Use the approved answer. Shorten to the limit by cutting sentences, never by paraphrasing. Never add a fact, a number or a claim that is not in the answer or the record. No em dashes, no emoji, no filler, no over-explaining. If the program asks something the bank does not cover, ask the builder once and store their answer in the record before using it.';
@@ -32,6 +34,16 @@ const LENGTH: Partial<Record<AnswerKind, string>> = {
   traction: 'two to four sentences with numbers and dates',
 };
 const PARAGRAPH = 'one paragraph, 60 to 120 words';
+
+/** v3.9 proof-first (`proof_first` on): the answer kinds a reviewer weighs by proof, and the proof each leads with. */
+const PROOF_FOR: Partial<Record<AnswerKind, readonly ProofKind[]>> = {
+  traction: ['revenue', 'users', 'downloads', 'onchain', 'live_site'],
+  team: ['team_work', 'release', 'repo'],
+  past_work: ['team_work', 'release', 'repo'],
+  why_you: ['revenue', 'users', 'downloads', 'onchain', 'live_site', 'release', 'repo', 'team_work'],
+};
+export const PROOF_LENGTH = 'one paragraph, 40 to 80 words';
+export const PROOF_STYLE = 'Lead with proof. A claim with no proof line is left out.';
 
 export type RepoFacts = { repo_url: string | null; live_url: string | null; chains: string[]; first_commit_at: string | null };
 export type AnswerBrief = { kind: string; question: string; use: string[]; length: string; style: string };
@@ -65,11 +77,15 @@ function kindFacts(kind: AnswerKind, r: BuilderRecord): [string, unknown][] {
 export function answerBrief(kind: AnswerKind, record: BuilderRecord, f: RepoFacts): AnswerBrief {
   const p = record.projects[0];
   const draft = (p?.answers[kind] ?? record.answers[kind])?.text;
+  const kinds = flagOn('proof_first') ? PROOF_FOR[kind] : undefined;
+  const proof = kinds ? proofOf(record.proof, kinds).map(proofLine) : [];
   const use = facts([
     ['Project', p?.name], ['One-liner', p?.one_liner], ['Description', p?.description], ['Goals', p?.goals],
     ['Repo', f.repo_url], ['Live', f.live_url], ['Chains', f.chains.map(chainName).join(', ')], ['First commit', f.first_commit_at?.slice(0, 10)],
     ...kindFacts(kind, record),
     ['Current draft', draft],
   ]);
+  // v3.9 proof-first: for a kind weighed by proof, its proof lines come first, the answer is shorter and leads with them.
+  if (kinds) return { kind, question: QUESTIONS[kind], use: [...proof, ...use], length: PROOF_LENGTH, style: `${STYLE_CONTRACT} ${PROOF_STYLE}` };
   return { kind, question: QUESTIONS[kind], use, length: LENGTH[kind] ?? PARAGRAPH, style: STYLE_CONTRACT };
 }
