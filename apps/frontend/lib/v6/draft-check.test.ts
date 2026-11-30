@@ -165,6 +165,20 @@ test('G-B N (a): a stated place to live that is not the record\'s country contra
   assert.deepEqual(kinds(none), []);
 });
 
+test('#159: a builder who works from two countries: a draft placing them in either passes; a third is flagged', () => {
+  const two = { ...owner, person: { ...owner.person, based_country: 'US', location: 'United States; also works from India' } };
+  const check = (fields: Record<string, string>) => checkDraft(ownerProgram, { pitch: 'EarnKit for Orbit Builder Grants.', ...fields }, two, { now: NOW });
+  for (const ok of ['I live in India.', "I'm based in the United States.", 'I live in Ahmedabad, India.', 'I am based in the US.'])
+    assert.deepEqual(kinds(check({ pitch: `EarnKit for Orbit Builder Grants. ${ok}` })), [], ok);
+  assert.deepEqual(kinds(check({ residence: 'India' })), []);
+  assert.deepEqual(kinds(check({ residence: 'United States' })), []);
+  const de = check({ pitch: 'EarnKit for Orbit Builder Grants. I live in Germany.', residence: 'Germany' }).problems.filter((p) => p.kind === 'contradicts_record');
+  assert.deepEqual(de.map((p) => [p.field, p.record_field, p.record_fact]), [['pitch', 'person.location', 'United States; also works from India'], ['residence', 'person.location', 'United States; also works from India']]);
+  // The word "us" in a location is not the United States.
+  const nl = { ...owner, person: { ...owner.person, location: 'Amsterdam, Netherlands (ask us)' } };
+  assert.ok(kinds(checkDraft(ownerProgram, { pitch: 'EarnKit for Orbit Builder Grants.', residence: 'United States' }, nl, { now: NOW })).some((k) => k.startsWith('contradicts_record')));
+});
+
 test('G-B N (a): a name, stage, raised amount or team size the record contradicts', () => {
   const name = ownerCheck({ full_name: 'John Smith' }).problems.find((p) => p.kind === 'contradicts_record');
   assert.deepEqual([name?.field, name?.record_field, name?.record_fact], ['full_name', 'person.name', 'Jenil Thakker']);

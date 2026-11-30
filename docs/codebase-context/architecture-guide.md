@@ -2516,6 +2516,11 @@ or more), a number in the field's own options, the team count and a range holdin
 record fact or the program's text holds, and an ask (requested amount field) inside the program's stated range and
 `policy.max_ask_usd`. `NUM_RE` ends on a digit, so "2021," reads 2021; the day of a written date is not read. Design:
 `docs/design-docs-and-implementation-plans/v3.8-g-b-n-draft-check-record.md`.
+#159: the record's countries are `based_country` (the default) plus every country `person.location` names
+(`countriesOf`: whole country names, "US"/"UK" only in capitals), so a builder who works from two countries
+("United States; also works from India") passes saying either; a country in none is still flagged. A single-country
+use (prefill's country field) still reads `based_country` alone. Design:
+`docs/design-docs-and-implementation-plans/v3.8-multi-country-location.md`.
 
 ## v3.8 G-B H: the default view names every ready program the yes covers
 
