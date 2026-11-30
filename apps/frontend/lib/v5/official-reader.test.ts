@@ -27,7 +27,6 @@ import {
   safeProbe,
   safeReadPage,
   type Resolver,
-  type Transport,
 } from './safe-fetch';
 
 after(() => sql().end());

@@ -36,7 +36,7 @@ All bodies are JSON. Base URL: `https://earnkit.com`.
 | `GET /api/programs` | none | What is listed now. `?category=grant\|hackathon\|investment\|bounty`, `?status=active\|upcoming` |
 | `GET /api/programs/writes` | `Authorization: Bearer <token>` | Your last 100 writes: `{ at, program_id, action, result, reason }`, and `pending`: the writes waiting for the owner `{ at, program_id, reason, title, submission_url, source_url, expires_at }` |
 
-`GET /api/programs` returns up to 200 programs: `{ id, title, organizer, category, chains, any_chain, money, status, closes_at, closes_in, source_url, submission_url, source }`. Sorted by category, then soonest close (rolling last), then the larger award. `source` is `file` (curated by the owner) or `api` (yours). It is cached for up to a minute.
+`GET /api/programs` returns up to 200 programs: `{ id, title, organizer, category, chains, any_chain, money, status, closes_at, closes_in, source_url, official_url, submission_url, source }` (`official_url` only when the program has one). Sorted by category, then soonest close (rolling last), then the larger award. `source` is `file` (curated by the owner) or `api` (yours). It is cached for up to a minute.
 
 Write limits: 120 writes an hour, 256 KB a body.
 
@@ -59,7 +59,7 @@ A write goes through this check instead of the link check and the owner's approv
 
 Send these beside `program` in the upsert body:
 
-- `amount_quote` and `deadline_quote` (required, 1 to 300 characters): words copied exactly from the official page (`official_url`, else `source_url`). EarnKit fetches that page with GET (the whole page up to 4 MB, 10 s, no redirect to another site; see Reader below). Each quote must be in the page's visible text, case kept; runs of spaces and line breaks count as one space. Hidden page text never counts. The amount quote must state one of the program's own amounts (`pool_usd`, `max_award_usd` or `min_award_usd`: `$10,000`, `10k`, `$1.5M`). The deadline quote must name `ends_at`'s day (`March 15, 2027`, `Mar 15`, `2027-03-15`; a day either side is allowed for time zones). When `ends_at` is null, it must say the program is rolling.
+- `amount_quote` and `deadline_quote` (required, 1 to 300 characters): words copied exactly from the official page (`official_url`, else `source_url`). EarnKit fetches that page with GET (the whole page up to 4 MB, 10 s, up to 3 redirects within the same site, never to another site; see Reader below). Each quote must be in the page's visible text, case kept; runs of spaces and line breaks count as one space. Hidden page text never counts. The amount quote must state one of the program's own amounts (`pool_usd`, `max_award_usd` or `min_award_usd`: `$10,000`, `10k`, `$1.5M`). The deadline quote must name `ends_at`'s day (`March 15, 2027`, `Mar 15`, `2027-03-15`; a day either side is allowed for time zones). When `ends_at` is null, it must say the program is rolling.
 - `found_by_query` and `found_by_source` (required, 1 to 300 characters): the search and the source (an X post, an Exa query) that found the program. Stored on the write.
 - `handle` (optional): the tracked X handle whose post named the program.
 - `evidence_url` (optional): a page EarnKit may fetch to tie the official page to the organizer.
@@ -72,6 +72,8 @@ You can't set organizer status: `new_organizer` and `info_only` inside `program`
 - a domain of the organizer's earlier confirmed program
 - a domain linked from `evidence_url`, when that page is itself on a domain already confirmed for the organizer
 
+A page on a program platform (DoraHacks, Devpost, ...) never ties the platform's domain to anyone. Such a page is the organizer's when the organizer's own site links that exact URL (EarnKit reads your `evidence_url` when it is on a domain confirmed for the organizer, then the home page of each such domain), or when a tracked handle's recorded profile domain is that hackathon's own Devpost host (`redditgameofday2026.devpost.com`). A DoraHacks page can only be confirmed through the organizer's site, since a domain cannot name one DoraHacks hackathon.
+
 Otherwise the program is live as **new organizer**. It is listed with the label, but no agent ever sends it or connects a wallet to it; the builder applies with their own tap. Every later write re-runs the check, so the label clears by itself once one of the rules holds. Your word alone clears nothing. If `submission_url` (or `form.url`) is not linked from the fetched page and is not the page itself, the program is **information only**: listed, with no form prefill and no agent submit. A `forms.gle` link, on the page or in your write, counts as the Google Form it redirects to (EarnKit follows it; a `forms.gle` link that lands anywhere but `docs.google.com/forms/` is refused), and a `forms.gle` `submission_url` is stored as that form.
 
 ### Reader
@@ -79,6 +81,8 @@ Otherwise the program is live as **new organizer**. It is listed with the label,
 EarnKit's reader sends `Mozilla/5.0 (compatible; EarnKit-verifier/1; +https://earnkit.com/docs#verifier)`. On a bot wall (403, 405, 429, or a WAF or CAPTCHA challenge page such as AWS WAF's 202) it tries once more with a browser-style user agent that still carries `EarnKit-verifier/1` and that address. Then:
 
 - **Still walled** (DoraHacks' AWS WAF, a Devpost Cloudflare check): on a program platform (DoraHacks, Devpost, Devfolio, ETHGlobal, HackQuest, Buidlbox, Gitcoin, Superteam, Karma GAP, Taikai, Akindo, Questbook), or on a domain already tied to the organizer (a recorded `handle`), the write is live **information only** with reason `official page blocked our reader; quotes not verified`. Anywhere else it is refused; record the organizer's handle first, send an `official_url` EarnKit can read, or save it for the builder as a private row (track `add_private`).
+- **Devpost** (v3.8 G-A rerun): when a `<name>.devpost.com` page is walled or thin, EarnKit also reads its `/details/dates` and `/rules` pages (when walled) and the hackathon's entry in Devpost's public API (`devpost.com/api/hackathons?search=`, the entry whose `url` is that exact host). The API entry states the total and the dates in its own words, such as `$35,000` and `Nov 11 - Dec 08, 2026`. Quotes found there pass, and the reason names the source. Quotes not found there keep the walled result: live information only.
+- **DoraHacks**: its AWS WAF refuses every reader that names itself, and DoraHacks has no public read path for one, so a DoraHacks page stays information only and the reason says why.
 - **A thin page or a 5xx error shell** (drawn by JavaScript): the quotes are also searched in the data the page embeds (`__NEXT_DATA__`, JSON-LD, Next.js server-component text) and in the platform's public source where EarnKit knows one: a Binance announcement is read from Binance's public article API; an ETHGlobal event page adds its `/prizes` page. If the quotes are still not found, the refusal says so and suggests a private row.
 - **A readable page with a wrong quote** is refused, as always.
 
@@ -192,7 +196,7 @@ Amounts above the caps are refused with `larger amounts need a curated file`: te
 - Printable ASCII only, no spaces, no `#` fragment, no `user:pass@`, no `[` or `]`. Percent-encode anything else.
 - Send the normalized form: lowercase host, and a `/` after a bare host (`https://org.com/`, not `https://Org.com`).
 - The links builders are sent to (`submission_url`, `pool_source_url`, `form.url`) must be on the same site as `source_url`, or on a submit platform: Google Forms (`docs.google.com/forms`, `forms.gle`), Typeform, Tally, Airtable, DoraHacks, Questbook, Devfolio, ETHGlobal, HackQuest, Buidlbox, Gitcoin, Superteam, Karma GAP, Taikai, Akindo. On a shared host (github.io, vercel.app, notion.site and the like) only the exact same host counts, and never on github.com, x.com, medium.com and other sites where owners differ by path. With the official-page check's fields (`amount_quote`, `deadline_quote`, ...), a link on any other host is also accepted when the official page itself links that exact URL (for example soonami.io/venturethon linking its app.foundance.org form) and the official page is on the organizer's own site, not on a platform.
-- `source_url` and `submission_url` must load. A login wall or bot wall (401, 403, 429) is fine; 404, 5xx and timeouts are refused.
+- `source_url` and `submission_url` must load. A login wall or bot wall (401, 403, 429) is fine; 404, 5xx and timeouts are refused. Up to 3 redirects within the same registrable domain are followed (`app.binance.com` to `www.binance.com`; on a shared host such as github.io only the exact host); a redirect to another site is refused.
 - If a program's real form is on a host the API refuses, skip that program and report it to the owner; never send a different URL than the program's own form.
 
 ### Full example

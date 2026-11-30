@@ -209,6 +209,25 @@ The pipeline, in order:
    challenge-page answer (`HttpStatusError.wall`) is a wall like 403 (also in the daily `probeLink`). forms.gle links
    (submit-hosts `shortLinkLands`) are expanded one guarded redirect at a time (`expandShortLink`, `redirectTarget`):
    on the page for the info-only comparison, and in the write, where the form URL replaces the short one.
+
+   v3.8 G-A rerun (`v3.8-g-a-rerun-fixes.md`):
+   - Redirects: the probe and the reader follow up to `SAME_SITE_MAX_REDIRECTS` (3) redirects within one site
+     (`followSameSite`; same host, or the same registrable domain off shared hosts, submit-hosts `sameSite`), each
+     hop fully guarded. Binance's survey link goes app.→www. twice.
+   - Platform sources: a `PLATFORM_SOURCES` row is `{ covers, read(u, read, { blocked, title }), partial? }`. Devpost
+     adds its `/details/dates` + `/rules` pages (only when walled) and its public hackathon API entry
+     (`devpostApiEntry`: subdomain, its words, then the title; the entry's url host must equal the page host).
+   - Partial sources: `readOfficial` returns `sources` and `blocked`. A walled page whose only sources are partial and
+     lack the quotes takes the blocked path (info_only), not a refusal. `quoteSources` names the source in the reason.
+     `blockedNote` says plainly why DoraHacks cannot be read (no honest read path exists).
+   - Organizers on platforms: a page on a shared or program platform (`ownableDomain` now also excludes
+     `PROGRAM_PLATFORMS`) is judged by `platformPageStatus`. It is confirmed when the organizer's own site (the
+     `evidence_url` on a tied domain, then tied domains' home pages, at most 3) links that exact URL, or when a tracked
+     handle's profile domain is the hackathon's own Devpost host (`programPlatformHost`).
+   - Re-mark: `remarkOrganizer` takes `pages` (the platform pages a confirmed own-site page links, `Checked.pages`) and
+     re-marks such hosts for a handle; the platform domain itself is never tied.
+   - Errors: an over-long string reads "<path>: <n> characters; the limit is <max>, shorten it" (`issueLine`).
+   - GET /api/programs: carries `official_url` when set.
 3. Files: `programs/*.json` is the owner's override and wins over an API row with the same id. `pnpm programs:check`
    validates them; `pnpm programs:sync` writes them before each deploy.
 4. Freshness: the daily cron (`health.ts`) probes each listed program's links and source page, flags a program
