@@ -28,7 +28,11 @@ test('#12 (v6.1.15), L38-5 (v6.1.18): a money line needs a number, or words with
   const dir = join(import.meta.dirname, '../../../../programs');
   const files = readdirSync(dir).filter((f) => f.endsWith('.json'));
   assert.ok(files.length >= 52, `${files.length}`);
-  for (const f of files) assert.deepEqual(programProblems(ProgramFile.parse(JSON.parse(readFileSync(join(dir, f), 'utf8'))), NOW), [], f);
+  // Each file as of the day it was verified, or NOW if later: a file verified after NOW is not in the future then.
+  for (const f of files) {
+    const p = ProgramFile.parse(JSON.parse(readFileSync(join(dir, f), 'utf8')));
+    assert.deepEqual(programProblems(p, new Date(Math.max(NOW.getTime(), Date.parse(`${p.verified_at}T00:00:00Z`)))), [], f);
+  }
 });
 
 test('lane 22 (v6.1.15 fix round 1, I1): a money line in K or M is refused; full figures pass', () => {

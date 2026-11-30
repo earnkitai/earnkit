@@ -15,9 +15,8 @@
   ],
   "starts_at": null,
   "ends_at": "2027-01-03T12:00:00+01:00",
-  "verified_at": "2026-11-09",
-  "status": "upcoming",
-  "opens_note": "Submissions are paused after the last deadline; the next deadline is January 3, 2027 at 12:00 CET",
+  "verified_at": "2026-11-30",
+  "status": "active",
   "existing_work": "allowed",
   "needs_repo": false,
   "open_source": true,
@@ -30,7 +29,7 @@
     "a budget breakdown with tasks, effort and rate"
   ],
   "rules": [
-    "Proposals are collected per deadline. The page states it is currently not possible to submit; the next deadline is January 3, 2027 at 12:00 CET (noon). Deadlines fall on the 3rd of every odd month.",
+    "NLnet runs back-to-back open calls, so a proposal can be submitted at any time; proposals are collected per deadline, the next on January 3, 2027 at 12:00 CET (noon). Deadlines fall on the 3rd of every odd month.",
     "First grants are between EUR 5,000 and EUR 50,000.",
     "Grants are primarily for technical development. Software, hardware and content must be released under open licences and use (preferably open) standards.",
     "Proposals should be made by humans, not AI. Answer in plain text, in English and in your own words. If you used generative AI, say so and submit your prompts and the AI output with the proposal.",
