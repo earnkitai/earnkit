@@ -413,7 +413,12 @@ a project item (`PROJECT_ITEMS`: `users`) done on any program of the project cou
 v6.1.13: `Done.of`), for find, track and the send check alike, while a yes said (`rule_yes`) and the acted-on pin stay
 the program's own (`Done.own`) and keeps it in
 `installations.last_project_key`; `track` takes the key from its `project` (`name`, `repo_url`), else the record project
-named by `project_id`, else `last_project_key`. Track parses its `project` with find's own `parseProject` and limits
+named by `project_id`, else `last_project_key`. v3.8 G-B C (`track_v2` on, signed in, not `gap_done`): `pickProject`
+(`track-project.ts`) decides for a call with no `project`: `project_id` is a record project's id in any case or its
+name's slug (else refused, naming the choices); with neither, the program's one existing row, else the record's only
+project, else (no record project) the last find's project unless it is a repo the builder has no tie to. Several record
+projects and nothing named is refused naming each `id (name)`: the last find is never the guess. `interview` and
+`delivered` take `project_id`/`project` and stage that project's row (`stageAfterSend`'s `projectKey`). Track parses its `project` with find's own `parseProject` and limits
 (v6.1.13 B5, `partial`: a long name is cut to 80, a bad or long link dropped, a missing name never refused; the problems go
 in the agent note), so a key is find's key. `last_gaps` are the last find's project's and written with its key: a
 find of another project that writes no gaps drops them (`rememberProject`); `started` on another project

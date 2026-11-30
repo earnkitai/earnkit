@@ -14,6 +14,7 @@ import { wantsManifest } from './funding-manifest';
 import { cachedRepoFacts, cachedRepoMiss, cachedRepoId, cachedRepoLink, cachedRepoParent, repoEvidence, repoKey, repoTie, reportOnlyFacts, type RepoTie } from './repo-facts';
 import { findAutoWas, forgetGap, lastGaps, lastListIds, lastProjectKey, markOffer, rememberGap, unmarkNightFind } from './installations';
 import { PROJECT_DESCRIPTION, ProjectArg, identityOf, nameKeyOf, parseProject, projectKeyOf, unknownProjectKeys, type Project } from './project-input';
+import { UNKNOWN_PROJECT, pickProject, recordProjectKey, recordProjectOf } from './track-project';
 import { closedAt, isOpenAt, statusAt, getProgram, listOpenPrograms, LIST_GONE, listMiss, listRef, looksLikeListRef, programByName, programIdOf, unknownProgramLine } from './programs';
 import { closeDay, dayWords } from './deadline';
 import { ALREADY_SENT_PROJECT, ALREADY_SENT_REPO, ALREADY_SENT_UNLINKED, CANT_CONFIRM_NAME_NOTE, COFOUNDER_CLAIM_NOTE, COFOUNDER_SENT_NOTE, COFOUNDER_STARTED, HELD_SENT_NOTE, OFF_HOST_SENT_NOTE, KEPT_APART, NAME_ONLY_NOTE, NAME_ONLY_SENT_NOTE, NOT_YOUR_REPO, OTHER_CLAIM_NOTE, OWN_CLAIM_NOTE, CANT_CONFIRM_REPO, SENT_TWICE, SIGN_IN_FIRST, SIGN_IN_USERS, SIGN_IN_USERS_NOTE, claimed, doneItems, gapItemOf, isEarlierRound, type EarlierWin, heldUnder, joinRows, pickRow, projectWords, rekeyByRepoId, repoKeyOf, record, reportOf, saveJoinDecision, saveReport, resolvedKey, resultOf, summary, titleOf, type Ledger, type ParentRepo, type Status } from './ledger';
@@ -142,7 +143,8 @@ type NextReady = {
   alt?: { program_id: string; title: string; money: string; draft: boolean; rules: { item: string; what: string }[]; keys: string };
 };
 /** The track input with its project parsed as find parses it (`parseProject`, partial: v6.1.13 B5). */
-type TrackIn = Omit<z.infer<typeof TrackInput>, 'project'> & { project?: Project };
+/** `picked_key` (v3.8 G-B C): the project key `pickProject` chose for a call that named none. */
+type TrackIn = Omit<z.infer<typeof TrackInput>, 'project'> & { project?: Project; picked_key?: string };
 
 /** Whether a project key (projectKeyOf) names no repo: a name alone, or no project. Pure. */
 const repoLess = (key: string) => key === '' || key.startsWith('name:');
@@ -391,7 +393,7 @@ export function trackAmount(i: { amount_usd?: number; amount?: number | string; 
  * project_id, else the installation's last find with a project. `given` is false for the last find's. A name key whose
  * report names a repo is that repo's key (`resolvedKey`, W1 final round), as find reads it.
  */
-async function projectOf(ctx: TrackContext, i: { project?: Project; project_id?: string }): Promise<{ key: string; given: boolean }> {
+async function projectOf(ctx: TrackContext, i: { project?: Project; project_id?: string; picked_key?: string }): Promise<{ key: string; given: boolean }> {
   const p = await givenProjectOf(ctx, i);
   return { ...p, key: await currentLink(await resolvedKey(ownerKey(ctx.installationId, ctx.builderId), p.key)) };
 }
@@ -407,9 +409,10 @@ async function currentLink(key: string): Promise<string> {
   return now && now !== key && (await cachedRepoId(now)) !== null ? now : key;
 }
 
-async function givenProjectOf(ctx: TrackContext, i: { project?: Project; project_id?: string }): Promise<{ key: string; given: boolean }> {
+async function givenProjectOf(ctx: TrackContext, i: { project?: Project; project_id?: string; picked_key?: string }): Promise<{ key: string; given: boolean }> {
   const passed = projectKeyOf(i.project);
   if (passed) return { key: passed, given: true };
+  if (i.picked_key) return { key: i.picked_key, given: true };
   if (i.project_id !== undefined && ctx.builderId !== null) {
     const p = (await getRecord(ctx.builderId)).projects.find((x) => x.id === i.project_id);
     const key = projectKeyOf(p);
@@ -577,7 +580,17 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   const { row, suggest } = sentRow ? { row: null, suggest: [] }
     : numberish ? { row: await getProgram(raw), suggest: [] as string[] }
     : await programByName(raw, ctx.now, { strict: true });
-  const data = row ? { ...given, program_id: row.id } : given;
+  let data: TrackIn = row ? { ...given, program_id: row.id } : given;
+  // v3.8 G-B C: signed in, a call that names no project is filed under the one it can only be, or refused naming the
+  // choices; never the last find's project between several, nor a repo the builder only looked up.
+  if (flagOn('track_v2') && ctx.builderId !== null && row && data.status !== 'gap_done') {
+    const pick = await pickProject({
+      owner, programId: row.id, record: await getRecord(ctx.builderId), project: data.project, projectId: data.project_id,
+      lastKey: await lastProjectKey(ctx.installationId), tied: async (key) => !(await repoNotMine(ctx, key)),
+    });
+    if (pick && 'refuse' in pick) return { ...inputError(pick.refuse), ledger: await summary(owner, programs, ctx.now) };
+    if (pick) data = { ...data, picked_key: pick.key, ...(pick.projectId ? { project_id: pick.projectId } : {}) };
+  }
   // An unknown project_id is dropped, and named for the agent (v6.1.7, C17).
   const { project_id, ...rest } = data;
   const known = project_id === undefined || (await knownProject(ctx.builderId, project_id));
@@ -643,13 +656,21 @@ async function listAction(ctx: TrackContext, owner: string, args: Record<string,
 async function afterSendAction(ctx: TrackContext, owner: string, args: Record<string, unknown>, v2: V2, programs: Awaited<ReturnType<typeof listOpenPrograms>>, privateOn: boolean): Promise<Result> {
   const ledger = () => summary(owner, programs, ctx.now);
   const name = typeof args.program_id === 'string' ? programIdOf(args.program_id) : '';
-  const extra = Object.keys(args).filter((k) => k !== 'program_id' && k !== 'status' && k !== 'note');
+  // v3.8 G-B C: project_id or project picks the project's row when the program has several.
+  const extra = Object.keys(args).filter((k) => !['program_id', 'status', 'note', 'project_id', 'project', 'submitted_by'].includes(k));
   if (!name || extra.length > 0) return { ...inputError(`Nothing was recorded. ${!name ? 'program_id: required' : `${extra.join(', ')}: not read with ${v2.stage}`}`), ledger: await ledger() };
+  let projectKey: string | undefined;
+  if (typeof args.project_id === 'string' && ctx.builderId !== null) {
+    const record = await getRecord(ctx.builderId);
+    const p = recordProjectOf(record, args.project_id);
+    if (!p) return { ...inputError(UNKNOWN_PROJECT(args.project_id, record)), ledger: await ledger() };
+    projectKey = recordProjectKey(p);
+  } else if (args.project && typeof args.project === 'object') projectKey = projectKeyOf(args.project as Project) || undefined;
   const mine = privateOn && name.toLowerCase().startsWith(PRIVATE_PREFIX) ? await privateProgramOf(owner, name) : null;
   const row = mine ? null : (await getProgram(name)) ?? (await programByName(name, ctx.now, { strict: true })).row;
   const id = mine?.id ?? row?.id ?? name;
   const title = mine?.title ?? (row ? shortTitle(row.file.title, row.file.short_title) : name);
-  const done = await stageAfterSend(owner, id, title, v2.stage as 'interview' | 'delivered', v2);
+  const done = await stageAfterSend(owner, id, title, v2.stage as 'interview' | 'delivered', v2, projectKey);
   if (!done.ok) return refused({ show_to_builder: done.show, agent_note: done.note, ledger: await ledger() });
   return { show_to_builder: stageLine(v2.stage!, title), agent_note: `Recorded ${v2.stage} on ${id}.`, ledger: await ledger() };
 }
