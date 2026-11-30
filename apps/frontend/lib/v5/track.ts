@@ -30,6 +30,7 @@ import { flagOn } from './flags';
 import { TRACK_DESCRIPTION } from './tool-text';
 import { CheckInput, DraftFields, draftGate, runCheck, storeDraft, storeFinal } from '../v6/drafts';
 import type { DraftCheck } from '../v6/draft-check';
+import { refileRow } from '../v6/refile';
 import { PRIVATE_LIMIT, PRIVATE_SAVED, PRIVATE_UPDATED, PrivateProgramInput, privateProgramOf, privateSavedNote, savePrivate, trackPrivate, type PrivateProgram } from '../v6/private-programs';
 import { EMPTY_RECORD } from '../v6/record';
 import { AFTER_SEND, BEFORE_SEND, LIST_MAX, ListInput, REASON_NEEDED, V2Fields, afterWrite, deadlineZoneUnknown, listTracked, sentAtOf, sentAtProblem, splitV2, stageAfterSend, stageLine, type TrackedItem, type V2 } from '../v6/track-states';
@@ -87,11 +88,12 @@ export function trackAdvertised(env: Record<string, string | undefined> = proces
   const draft = flagOn('draft_check', env);
   const priv = flagOn('private_rows', env);
   if (!v2 && !draft && !priv) return TrackInput;
-  const actions = [...(priv ? ['add_private'] : []), ...(v2 ? ['list'] : []), ...(draft ? ['check'] : [])] as [string, ...string[]];
+  const actions = [...(priv ? ['add_private'] : []), ...(v2 ? ['list', 'refile'] : []), ...(draft ? ['check'] : [])] as [string, ...string[]];
   return TrackInput.extend({
     action: z.enum(actions).optional().describe([
       ...(priv ? ['add_private: save a program the catalog cannot list (apply by email, a page EarnKit cannot check), visible to this builder only; pass it in private'] : []),
-      ...(v2 ? ['list: every tracked application, limit at a time; pass next_cursor as cursor until it is null'] : []),
+      ...(v2 ? ['list: every tracked application, limit at a time; pass next_cursor as cursor until it is null',
+        'refile: the application of program_id filed under the wrong project moves to project (or project_id), state, sent_at, proof and history kept; a row already there merges into one (from_project picks which when several)'] : []),
       ...(draft ? ['check: the draft check on fields (form key to text) for program_id, before an agent sends'] : []),
     ].join('. ')),
     ...(priv ? {
@@ -108,6 +110,7 @@ export function trackAdvertised(env: Record<string, string | undefined> = proces
       status: z.enum([...TrackInput.shape.status.options, ...BEFORE_SEND, ...AFTER_SEND]),
       ...V2Fields,
       limit: z.number().int().min(1).max(LIST_MAX).optional().describe('list only: rows per page'),
+      from_project: z.string().max(500).optional().describe("refile only: the project key the row is under now (track list's project_id), when the program has several"),
       cursor: z.string().max(400).optional().describe("list only: the last page's next_cursor"),
     } : {}),
   }).partial({ program_id: true, status: true });
@@ -514,6 +517,7 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   let v2: V2 | null = null;
   if (flagOn('track_v2')) {
     if (loose.args.action === 'list') return listAction(ctx, owner, loose.args, programs);
+    if (loose.args.action === 'refile') return refileAction(ctx, owner, loose.args, programs, privateOn);
     const split = splitV2(loose.args);
     if (split.error) return { ...inputError(split.error), ledger: await summary(owner, programs, ctx.now) };
     loose.args = split.base;
@@ -661,6 +665,10 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   const acted = !row && !sentRow
     ? await refuse(hole !== null ? LIST_GONE(hole) : unknownProgramLine(suggest, raw), WHICH_PROGRAM_NOTE)
     : await withV2(await act(ctx, owner, programs, refuse, known ? data : rest, draftOn ? () => sendGate(row, data) : undefined), row?.id ?? raw, row ? shortTitle(row.file.title, row.file.short_title) : raw);
+  // v3.8 G-B I B: a write under a named project while another project holds the program: the agent hears how to move it.
+  const twin = flagOn('track_v2') && row && !acted.refused && (data.project !== undefined || data.project_id !== undefined)
+    ? (await rowsHere(owner, row.id)).length > 1 : false;
+  if (twin) acted.agent_note = `${acted.agent_note} ${row!.id} is tracked under another project too; if that is this same application filed under the wrong project, call track with action refile, program_id and this project to move it here.`.trim();
   // Final fix (v6.1.12, I2): matched by another name, the first line says which program it was.
   const r = row && row.id !== raw
     ? { ...acted, show_to_builder: namedFirst(acted.show_to_builder, shortTitle(row.file.title, row.file.short_title)), agent_note: `Matched ${row.id}. ${acted.agent_note}` }
@@ -747,6 +755,56 @@ async function afterSendAction(ctx: TrackContext, owner: string, args: Record<st
   const done = await stageAfterSend(owner, id, title, v2.stage as 'interview' | 'delivered', v2, projectKey);
   if (!done.ok) return refused({ show_to_builder: done.show, agent_note: done.note, ledger: await ledger() });
   return { show_to_builder: stageLine(v2.stage!, title), agent_note: `Recorded ${v2.stage} on ${id}.`, ledger: await ledger() };
+}
+
+/** v3.8 G-B I B: the builder lines of a re-file. */
+export const REFILED = (title: string, project: string): string => `Moved ${title} to ${project}.`;
+export const REFILE_MERGED = (title: string, project: string): string => `Moved ${title} to ${project}; it is one application there now.`;
+
+/**
+ * v3.8 G-B I B (`track_v2`): `action: refile`: the owner's application of a program, filed under another project, moves
+ * to the named one (`refileRow`): state, sent_at, proof and history kept; a row already under it merges into one. A repo
+ * key is moved onto only with the builder's tie to it, as a send is.
+ */
+async function refileAction(ctx: TrackContext, owner: string, args: Record<string, unknown>, programs: Awaited<ReturnType<typeof listOpenPrograms>>, privateOn: boolean): Promise<Result> {
+  const ledger = () => summary(owner, programs, ctx.now);
+  const name = typeof args.program_id === 'string' ? programIdOf(args.program_id) : '';
+  const extra = Object.keys(args).filter((k) => !['action', 'program_id', 'project_id', 'project', 'from_project'].includes(k));
+  if (!name || extra.length > 0) return { ...inputError(`Nothing was moved. ${!name ? 'program_id: required' : `${extra.join(', ')}: not read with refile`}`), ledger: await ledger() };
+  let key = '';
+  if (typeof args.project_id === 'string' && ctx.builderId !== null) {
+    const record = await getRecord(ctx.builderId);
+    const p = recordProjectOf(record, args.project_id);
+    if (!p) return { ...inputError(UNKNOWN_PROJECT(args.project_id, record)), ledger: await ledger() };
+    key = recordProjectKey(p);
+  } else if (args.project && typeof args.project === 'object') {
+    const read = parseProject(args.project, ctx.now, { partial: true });
+    key = read.ok ? projectKeyOf(read.project) : '';
+  }
+  if (!key) return { ...inputError('Nothing was moved. refile needs the project to move it to: project (with its name) or project_id.'), ledger: await ledger() };
+  key = await currentLink(await resolvedKey(owner, key));
+  const repo = repoKeyOf(key);
+  if (repo) {
+    if (ctx.builderId === null) return refused({ show_to_builder: SIGN_IN_FIRST, agent_note: 'Nothing was moved. Show the builder the sign-in link from find; once signed in, call track refile again.', ledger: await ledger() });
+    if (await repoNotMine(ctx, key)) {
+      const against = (await evidenceOf(ctx, key)).against;
+      return refused({ show_to_builder: against ? NOT_YOUR_REPO : CANT_CONFIRM_REPO(key), agent_note: 'Nothing was moved: a row goes onto a repo key only once the repo is shown to be the builder\'s. Refile under the project name instead, or once the repo is confirmed.', ledger: await ledger() });
+    }
+  }
+  const mine = privateOn && name.toLowerCase().startsWith(PRIVATE_PREFIX) ? await privateProgramOf(owner, name) : null;
+  // A program that left the catalog is still the ledger's (Fe Builders Challenge): its id is read as given.
+  const row = mine ? null : (await getProgram(name)) ?? (await programByName(name, ctx.now, { strict: true })).row;
+  const id = mine?.id ?? row?.id ?? name;
+  const title = mine?.title ?? (row ? shortTitle(row.file.title, row.file.short_title) : name);
+  const from = typeof args.from_project === 'string' ? args.from_project.trim() : undefined;
+  const r = await refileRow(owner, id, key, { installationId: ctx.installationId, now: ctx.now, from, repoKey: repo });
+  const where = projectWords(key, args.project && typeof args.project === 'object' ? str((args.project as { name?: unknown }).name) : null);
+  if (r.done === 'moved') return { show_to_builder: REFILED(title, where), agent_note: `Re-filed ${id} from ${r.from || 'no project'} to ${key}; its state (${r.status}), sent_at, proof and history kept.`, ledger: await ledger() };
+  if (r.done === 'merged') return { show_to_builder: REFILE_MERGED(title, where), agent_note: `Merged ${id} from ${r.from || 'no project'} into ${key}: kept ${r.status}, the earliest sent_at and both rows' proof and history; the other row is gone.`, ledger: await ledger() };
+  if (r.done === 'here') return { show_to_builder: '', agent_note: `${id} is already filed under ${key} only; nothing to move.`, ledger: await ledger() };
+  if (r.done === 'many') return { ...inputError(`Nothing was moved. ${id} is tracked under ${r.keys.join(', ')}; pass from_project with the one to move.`), ledger: await ledger() };
+  if (r.done === 'taken') return refused({ show_to_builder: ALREADY_SENT_REPO(dayWords(r.at, ctx.now), null), agent_note: 'Nothing was moved: another builder already sent this repo to this program.', ledger: await ledger() });
+  return refused({ show_to_builder: '', agent_note: `Nothing was moved: ${id} is not tracked${from !== undefined ? ` under ${from}` : ''}.`, ledger: await ledger() });
 }
 
 /** v3.8 G-B D: the line on a hold EarnKit gave `deadline_timezone_unknown` (plan section 23.3: what happened, one step). */
