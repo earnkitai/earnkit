@@ -2204,6 +2204,14 @@ result on the unsent row; an agent's `applied` must carry `final` whose hash is 
 is stored on the sent row. It catches numbers and links, not untrue prose. Design:
 `docs/design-docs-and-implementation-plans/v3.8-e11-draft-check.md`.
 
+v3.8 G-B E: storing a checked draft needs no `track started`. `storeDraft` puts it on the owner's unsent row for the
+program (the row the send gate reads), else on the newest row in any state (applied, interview, won, skipped; with
+`project_id`/`project`, only that project's), and the state is unchanged. With no row at all, `checkAction` starts the
+application itself through track's own started path (`act`), with every gate it runs (repo tie, in person, another
+agent's claim), and then stores. A refused start leaves the draft unstored and says why. E11's agent-send gate is
+unchanged: an agent's `applied` still needs `final` matching a passing check on the unsent row. Design:
+`v3.8-g-b-e-draft-store.md`.
+
 ## v3.8 E12: the onboarding form
 
 Behind `form`. After sign-in, /me sends a builder with no `record.consent` to `/me/start`: one consent step (fill,

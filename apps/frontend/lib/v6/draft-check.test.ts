@@ -72,12 +72,16 @@ test('A8: off, nothing changes; on, an agent send without a passing check of the
   process.env.EARNKIT_FLAGS = 'draft_check';
   try {
     const good = { project_name: 'Pip', pitch: 'Pip for Orbit Builder Grants: 1,240 senders.' };
-    const notStored = await track(c, { action: 'check', program_id: id, fields: good });
-    assert.match(notStored.agent_note, /Not stored: call track started/);
-    await track(c, { program_id: id, status: 'started', project_id: 'p1' });
-    assert.equal((await track(c, { program_id: id, status: 'applied', project_id: 'p1', final: good })).agent_note, NO_CHECK);
+    // A started row with no check: the send is refused.
+    const id0 = `dc-${Math.random().toString(36).slice(2, 8)}`;
+    await upsertProgram(program(id0), 'file', NOW);
+    await track(c, { program_id: id0, status: 'started', project_id: 'p1' });
+    assert.equal((await track(c, { program_id: id0, status: 'applied', project_id: 'p1', final: good })).agent_note, NO_CHECK);
 
-    const bad = await track(c, { action: 'check', program_id: id, fields: { project_name: 'Pip', pitch: 'We have 9,999 users.' } });
+    // v3.8 G-B E: with no row yet, the check starts the application itself and stores the draft on it.
+    const bad = await track(c, { action: 'check', program_id: id, project_id: 'p1', fields: { project_name: 'Pip', pitch: 'We have 9,999 users.' } });
+    assert.match(bad.agent_note, /Stored on the application/);
+    assert.equal((await sql()`SELECT status FROM applications WHERE owner = ${`b:${b.id}`} AND program_id = ${id}`)[0].status, 'started');
     assert.equal(bad.check?.pass, false);
     assert.match(bad.agent_note, /unsupported number \(9,999\)/);
     assert.equal((await track(c, { program_id: id, status: 'applied', project_id: 'p1', final: good })).agent_note, CHECK_FAILED);

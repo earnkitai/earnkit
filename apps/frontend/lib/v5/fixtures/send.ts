@@ -34,7 +34,8 @@ export async function track(c: TrackContext, input: unknown): ReturnType<typeof 
   // The started takes the program and the project only: the send's own arguments (fields_used and the rest) are not its.
   const rest = Object.fromEntries((['program_id', 'project', 'project_id'] as const).filter((k) => args[k] !== undefined).map((k) => [k, args[k]]));
   const final = draftOf(row);
-  const check = () => realTrack(c, { action: 'check', program_id: row.id, fields: final });
+  // v3.8 G-B E: the check names the send's project, since with no row it starts the application on it.
+  const check = () => realTrack(c, { ...rest, action: 'check', program_id: row.id, fields: final });
   // The check is stored on the owner's unsent row: one another agent of the builder started holds it already.
   let checked = await check();
   if (/Not stored/.test(checked.agent_note)) {
