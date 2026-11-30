@@ -93,7 +93,16 @@ test('no public signal: no tie, cached a day; a failed read is not cached', asyn
   assert.equal(row.tie, null);
   await sql()`DELETE FROM repo_ties`;
   const down = fakeGh({ ...CONTRIB_DOWN, '/repos/earnkitai/earnkit/commits?author=jenil04&per_page=1': { status: 403, body: {} } });
-  assert.equal(await repoTie('jenil04', { repo_url: REPO }, { gh: down.f }), null);
+  // v3.8 G-B I A: a failed read is said in one log line (the repo and why), never silent.
+  const lines: string[] = [];
+  const warn = console.warn;
+  console.warn = (...a: unknown[]) => void lines.push(a.map(String).join(' '));
+  try {
+    assert.equal(await repoTie('jenil04', { repo_url: REPO }, { gh: down.f }), null);
+  } finally {
+    console.warn = warn;
+  }
+  assert.deepEqual(lines, ['[repo-tie] GitHub read failed for earnkitai/earnkit (status 403, rate limit left unknown; unauthenticated); no tie, not cached']);
   assert.equal((await sql()`SELECT 1 FROM repo_ties`).length, 0);
 });
 

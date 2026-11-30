@@ -2518,3 +2518,15 @@ not another founder's or the team's) from `person.linkedin`, a raised Yes/No cho
 0 reads No, none stays the builder's), and never puts the raised amount in a raised field that asks why not, burn,
 runway or cash on hand (`RAISED_NOT_AMOUNT`). G-B asked EF's LinkedIn and Arbitrum Mentorship's "Have you raised" and
 wrote $2.65M into "why not". Design: `docs/design-docs-and-implementation-plans/v3.8-g-b-h-record-fills.md`.
+
+## v3.8 G-B I A: a link to a missing builder is no link
+
+A builder_id counts as a link only when its builders row exists: `installations.builder_id` has no foreign key.
+`connectInstallation` answers `builderId: null` for a dangling id and logs `[mcp] installation <id> linked to
+missing builder <bid>`; `builderOf` does the same. `createLinkCode` refuses `already_linked` only for a live builder,
+and `liveCode` reads `builder_id` through the builders row. `linkInstallation` relinks a dangling installation and
+merges the missing id's `b:` ledger first, then the `i:` one (`mergeLedger`, the B15 rules). Before this, Jenil AI's
+installation ran as linked over a missing row: record set was `BROKEN`, record get was empty, and the repo tie had no
+login. `repo-public-tie.ts` logs a failed or rate-limited GitHub read (`[repo-tie] ...`, still fail closed and not
+cached), and `programs.ts` names the ids of rows that do not parse. Design:
+`docs/design-docs-and-implementation-plans/v3.8-g-b-i-a-dangling-builder.md`.
