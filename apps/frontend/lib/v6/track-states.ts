@@ -22,7 +22,8 @@ import { flagOn } from '../v5/flags';
 import { privatePrograms } from './private-programs';
 
 /** What a held row waits on (plan item 6). */
-export const HELD_REASONS = ['wallet', 'kyc', 'captcha', 'device_prompt', 'missing_demo', 'needs_yes'] as const;
+/** v3.8 G-B D: `deadline_timezone_unknown`, the program gives its deadline with no time zone (EarnKit sets it itself). */
+export const HELD_REASONS = ['wallet', 'kyc', 'captcha', 'device_prompt', 'missing_demo', 'needs_yes', 'deadline_timezone_unknown'] as const;
 export type HeldReason = (typeof HELD_REASONS)[number];
 
 /** The statuses `track_v2` adds: three parked before a send (written as a hold), two after one. */
@@ -52,9 +53,47 @@ export const V2Fields = {
   proof: ProofInput.optional().describe('applied: required; the confirmation page or entry link, or the confirmation message reference'),
   round: z.string().trim().min(1).max(40).optional().describe("The program's round, like \"Q4 2026\" or \"#46\""),
   application_id: z.string().min(1).max(80).optional().describe('interview or delivered: the application, from track list, when the program has several'),
+  // v3.8 G-B D: a past send the builder made, recorded now (an import): the day or moment it went out.
+  sent_at: z.string().trim().refine((v) => sentAtOf(v) !== null, 'sent_at: an ISO date (2026-11-12) or date and time with its offset')
+    .optional().describe('applied with submitted_by builder only: when the builder sent it, if not now (an ISO date or date-time with offset)'),
 };
 const V2Input = z.object(V2Fields).strict();
-export type V2 = z.infer<typeof V2Input> & { stage?: Stage };
+/** `reason_missing` (v3.8 G-B D): held with no reason; track sets one it can tell itself, else refuses. */
+export type V2 = z.infer<typeof V2Input> & { stage?: Stage; reason_missing?: true };
+
+/** v3.8 G-B D: a sent_at as given, as an instant; a bare date reads as noon UTC, so it shows as that day in any zone from UTC-11 to UTC+11. Pure. */
+export function sentAtOf(v: string): Date | null {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(v);
+  if (!date && !z.iso.datetime({ offset: true }).safeParse(v).success) return null;
+  const d = new Date(date ? `${v}T12:00:00Z` : v);
+  return Number.isNaN(d.getTime()) || (date && !d.toISOString().startsWith(v)) ? null : d;
+}
+
+/** v3.8 G-B D: how long before a program's known start a send may be dated; with no start, how far back at most. */
+export const SENT_BEFORE_START_DAYS = 60;
+export const SENT_MAX_AGE_DAYS = 3 * 365;
+
+/** v3.8 G-B D: what is wrong with a sent_at for a program that started at `startsAt` (null when unknown); null when it fits. Pure. */
+export function sentAtProblem(at: Date, now: Date, startsAt: string | null | undefined): string | null {
+  if (at.getTime() > now.getTime()) return 'sent_at is in the future';
+  const start = startsAt ? Date.parse(startsAt) : NaN;
+  if (Number.isFinite(start) && at.getTime() < start - SENT_BEFORE_START_DAYS * 86_400_000)
+    return `sent_at is more than ${SENT_BEFORE_START_DAYS} days before the program opened (${new Date(start).toISOString().slice(0, 10)})`;
+  if (!Number.isFinite(start) && at.getTime() < now.getTime() - SENT_MAX_AGE_DAYS * 86_400_000) return 'sent_at is more than 3 years ago';
+  return null;
+}
+
+/**
+ * v3.8 G-B D: whether a program gives its deadline with no time zone, so the close moment is a guess: a catalog
+ * deadline with no `tz` and no zone suffix in its summary, or a private row's date-only deadline (`ends_on`) with no
+ * `tz`. No deadline at all is not this. Pure.
+ */
+export function deadlineZoneUnknown(file: { ends_at?: string | null; ends_on?: string; tz?: string | null; summary?: string } | null): boolean {
+  if (!file || file.tz) return false;
+  // A private row's ends_at carries the offset its writer gave; a catalog row's zone is its tz or summary suffix (programZone).
+  if (file.ends_at) return file.summary !== undefined && !file.summary.split(' · ').slice(1).some((part) => /\b(ET|PT|CT|UTC|GMT)$/.test(part.trim()));
+  return Boolean(file.ends_on);
+}
 
 export const PROOF_NEEDED =
   'Nothing was recorded. applied needs proof: proof.url (the confirmation page or the submitted entry link) or proof.confirmation (the confirmation message reference). Submit first, then track it with the proof.';
@@ -66,8 +105,8 @@ export const REASON_NEEDED = `Nothing was recorded. held needs held_reason: one 
  * applied, no reason on held, a v2 field on the wrong status). Pure.
  */
 export function splitV2(args: Record<string, unknown>): { base: Record<string, unknown>; v2: V2; error?: string } {
-  const { held_reason, proof, round, application_id, ...base } = args;
-  const picked = Object.fromEntries(Object.entries({ held_reason, proof, round, application_id }).filter(([, v]) => v !== undefined));
+  const { held_reason, proof, round, application_id, sent_at, ...base } = args;
+  const picked = Object.fromEntries(Object.entries({ held_reason, proof, round, application_id, sent_at }).filter(([, v]) => v !== undefined));
   const parsed = V2Input.safeParse(picked);
   if (!parsed.success) {
     const i = parsed.error.issues[0];
@@ -80,7 +119,11 @@ export function splitV2(args: Record<string, unknown>): { base: Record<string, u
     base.status = 'held';
   } else if ((AFTER_SEND as readonly unknown[]).includes(status)) v2.stage = status as Stage;
   if (status === 'applied' && !v2.proof) return { base, v2, error: PROOF_NEEDED };
-  if (status === 'held' && !v2.held_reason) return { base, v2, error: REASON_NEEDED };
+  // v3.8 G-B D: a hold with no reason is settled once the program is known (`deadline_timezone_unknown`, else REASON_NEEDED).
+  if (status === 'held' && !v2.held_reason) v2.reason_missing = true;
+  if (v2.sent_at && status !== 'applied') return { base, v2, error: 'Nothing was recorded. sent_at goes with applied only.' };
+  if (v2.sent_at && String(base.submitted_by ?? 'agent').trim().toLowerCase() !== 'builder')
+    return { base, v2, error: "Nothing was recorded. sent_at goes with submitted_by builder only: an agent's send is recorded as now." };
   if (v2.proof && status !== 'applied') return { base, v2, error: 'Nothing was recorded. proof goes with applied only.' };
   if (v2.held_reason && status !== 'held') return { base, v2, error: 'Nothing was recorded. held_reason goes with held only.' };
   if (v2.application_id && !(AFTER_SEND as readonly unknown[]).includes(status))
@@ -99,7 +142,8 @@ export async function afterWrite(owner: string, programId: string, status: strin
       WHERE ctid = (SELECT ctid FROM applications WHERE owner = ${owner} AND program_id = ${programId} AND status = 'started' AND held_at IS NOT NULL
         ORDER BY held_at DESC LIMIT 1)`;
   } else if (status === 'applied') {
-    await db`UPDATE applications SET proof = ${db.json(v2.proof ?? null)}, stage = NULL, round = COALESCE(${v2.round ?? null}, round)
+    await db`UPDATE applications SET proof = ${db.json(v2.proof ?? null)}, stage = NULL, round = COALESCE(${v2.round ?? null}, round),
+        sent_at = COALESCE(${v2.sent_at ? sentAtOf(v2.sent_at) : null}, sent_at)
       WHERE ctid = (SELECT ctid FROM applications WHERE owner = ${owner} AND program_id = ${programId} AND status = 'applied'
         ${applicationId ? db`AND application_id = ${applicationId}` : db``} ORDER BY sent_at DESC NULLS LAST, at DESC LIMIT 1)`;
   } else if (v2.round) {

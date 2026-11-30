@@ -77,7 +77,8 @@ test('A9: applied without proof is refused and writes nothing; with proof it is 
 
 test('held needs a reason code; the parked states and a later send', async () => {
   const c = await ctx();
-  const id = await program();
+  // v3.8 G-B D: a deadline with its time zone, so a hold with no reason is refused (no zone: sent-at-held.test.ts).
+  const id = await program({ tz: 'UTC' });
   const noReason = await track(c, { program_id: id, status: 'held' });
   assert.equal(noReason.refused, true);
   assert.match(noReason.agent_note, new RegExp(REASON_NEEDED.slice(20, 60)));

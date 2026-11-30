@@ -26,6 +26,8 @@ export const PrivateProgramInput = z
     organizer: z.string().trim().min(1).max(80).optional(),
     reward: z.string().trim().min(1).max(120).optional().describe('The reward as the program states it'),
     ends_at: z.string().datetime({ offset: true }).optional().describe('The deadline with its offset, like 2026-11-25T05:29:00+05:30'),
+    // v3.8 G-B D: a deadline the page gives as a date only, with no time or zone (a hold on it reads deadline_timezone_unknown).
+    ends_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'ends_on: a date like 2026-12-05').optional().describe('The deadline as a date, when the page gives no time or time zone'),
     tz: z.string().min(1).refine(isTimeZone, 'tz: an IANA time zone like "Asia/Kolkata"').optional(),
     note: z.string().transform((x) => cleanText(x, 280)).optional(),
   })

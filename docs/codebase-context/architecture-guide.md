@@ -2178,6 +2178,15 @@ cursor, and a full read equals the database count (A4). `trackAdvertised` / `tra
 `person.timezone`. Dedup stays program x canonical project (identity index); no unique index on round. Design:
 `docs/design-docs-and-implementation-plans/v3.8-e9-track-states.md`.
 
+v3.8 G-B D: `sent_at` (applied with `submitted_by: builder` only; an ISO date reads as noon UTC, or a date-time with
+offset) dates a builder's past send. It is refused in the future, more than `SENT_BEFORE_START_DAYS` (60) before the
+program's `starts_at`, or with no start more than 3 years back (`sentAtProblem`). `afterWrite` stores it on the row, so
+the list and find's applications line ("sent Nov 12") show it, while an agent's send keeps now. `HELD_REASONS` gains
+`deadline_timezone_unknown`. A held with no reason is settled once the program is known (`settleV2` in track.ts). On a
+deadline with no time zone (`deadlineZoneUnknown`: a catalog `ends_at` with no `tz` and no summary zone suffix, or a
+private row's date-only `ends_on` with no `tz`), EarnKit sets that reason itself and says `HELD_NO_ZONE`. Any other
+hold with no reason is still refused (`REASON_NEEDED`). Design: `v3.8-g-b-d-sent-at-held-reason.md`.
+
 ## v3.8 E10: the track import
 
 `scripts/track-import.mts` (lib/v6/track-import.ts) imports the Jenil AI ledger export into one owner's track rows in
