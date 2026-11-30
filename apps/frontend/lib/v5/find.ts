@@ -7,7 +7,7 @@ import { USERS_V38 } from './copy';
 import { COPY_V37, copy } from './copy';
 import { z } from 'zod';
 import { cleanText, quoteName } from './controls';
-import { getBuilder, getRecord, ownerKey, takeUnlinkedNotice, unlinkedReason, withRecord } from '../v6/builders';
+import { getRecord, ownerKey, takeUnlinkedNotice, tieWhoOf, unlinkedReason, withRecord } from '../v6/builders';
 import { appliedOvernight, CLAIM_HOURS, releaseStale, type Released } from '../v6/claims';
 import { readEvidence, type Evidence, type Subject } from '../v6/evidence';
 import { blockersOf, gateFor, notNever, missingFor, pickProject, recordSide, sharedRepoProjects, storedRecordContext, type Blocker, type RecordSide } from '../v6/find-record';
@@ -1063,7 +1063,7 @@ async function followRename(ctx: FindContext, project: Project | null): Promise<
   // Fix round 2 (C4): only for a signed-in builder whose tie to the repo is shown (cache only here; the reply's own check
   // reads the repo when it must).
   if (ctx.builderId === null) return;
-  const login = (await getBuilder(ctx.builderId))?.login ?? null;
+  const login = await tieWhoOf(ctx.builderId);
   const facts = (await cachedRepoFacts(project!)) ?? { repo_url: to };
   if ((await repoTie(login, facts, { repoUrl: to, noFetch: true })) === null) return;
   // Fix round 1 (M3): only from the cached read's own (current) link, with the record projects that keep the id.
@@ -1303,7 +1303,7 @@ async function beforeSend<T extends FindReply | ProgramReply>(ctx: FindContext, 
       agent_note: [r.agent_note, offGitHub ? DRAFT_NOTE(target.id) : SIGN_IN_FIRST_NOTE].filter(Boolean).join('\n'),
     };
   }
-  const login = (await getBuilder(ctx.builderId))?.login ?? null;
+  const login = await tieWhoOf(ctx.builderId);
   const facts = await cachedRepoFacts(project!);
   // Fix round 1 (M1): a GitHub repo with no contributor list cached is read first (`repoTie` reads it), so find and
   // track judge the same evidence.
@@ -1457,7 +1457,7 @@ async function withDemo(ctx: FindContext, project: Project, projectId: string | 
 /** Fix round 2 (I3): whether the signed-in builder is tied to the repo by the cached read (no fetch), as `followRename`. */
 async function tiedTo(ctx: FindContext, toRepo: string, project: Project): Promise<boolean> {
   if (ctx.builderId === null) return false;
-  const login = (await getBuilder(ctx.builderId))?.login ?? null;
+  const login = await tieWhoOf(ctx.builderId);
   const facts = (await cachedRepoFacts(project)) ?? { repo_url: toRepo };
   return (await repoTie(login, facts, { repoUrl: toRepo, noFetch: true })) !== null;
 }

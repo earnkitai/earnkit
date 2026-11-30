@@ -122,7 +122,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
   server.registerTool(
     'track',
     { title: 'Track an application', description: trackDescription(), inputSchema: lenient(trackAdvertised()) },
-    (args) => run(ctx, 'track', args, () => track({ installationId: ctx.installationId, builderId: ctx.builderId, now: now() }, args)),
+    (args) => run(ctx, 'track', args, () => track({ installationId: ctx.installationId, builderId: ctx.builderId, now: now(), ...(ctx.gh ? { gh: ctx.gh } : {}) }, args)),
   );
   server.registerTool(
     'record',

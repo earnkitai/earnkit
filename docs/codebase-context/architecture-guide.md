@@ -292,7 +292,14 @@ row refuses with `ALREADY_SENT_REPO`, which names no other account (`Already sen
 never the other builder's result. Ownership (`repoTie`/`ownsRepo` in `repo-facts.ts`) fails closed: the owner segment of
 a github.com link, a committer in the read's contributor list (`readRepo` now reads one page of contributors; a cached
 row without them is read once, under the read budget, and kept), or a public org member (`isPublicMember`, kept in the
-row's `members`); no login, another host, a private or unread repo, a failed read: not theirs. Track refuses a claim and an
+row's `members`); v3.8 G-B B: then the public signals (`publicTie` in `repo-public-tie.ts`, cached per repo and person in
+`repo_ties`, a tie 7 days, none 1 day, a failed or rate-limited read never cached): commits in the repo authored by the
+login (`/commits?author=`), public org membership read live even with no cached row, and `linked`, the owner's GitHub
+profile (blog, bio) or the repo homepage naming github.com/{login} or the login's own site, or the owner's X account
+being the builder's verified X handle. An X-only sign-in (no login) uses a GitHub login from the record's team only when
+that login's GitHub profile names the verified X handle. Find and track pass `tieWhoOf(builderId)` (login, X handle,
+record logins); track takes `gh` like find. Only with none of these: no login, another host, a private or unread repo, a
+failed read: not theirs, and only then the sign-in ask. Track refuses a claim and an
 agent's send with `NOT_YOUR_REPO` (unlinked, with the sign-in sentence); a builder-submitted send (L23-3) is kept under the
 project's name key with no repo key and `off_repo` naming the repo it was kept off (`NAME_ONLY_NOTE`; a repo another account
 sent: `NAME_ONLY_SENT_NOTE`), and a win with no application on a repo not theirs likewise, so neither reserves the repo nor
