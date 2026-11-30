@@ -20,7 +20,7 @@ import { INSTALL_PAGES, INSTALL_TTL_MS, chooser, installCookie, installPage, ins
 import { xSignInOn } from './x-auth';
 
 /** G-B J A (v3.8): a sign-in code lives 24 hours or until used, whichever is first (it was 15 minutes). */
-export const CODE_TTL_MS = 24 * 60 * 60_000;
+const CODE_TTL_MS = 24 * 60 * 60_000;
 /** The GitHub round trip from the /link button (the signed state and the ek_link nonce cookie): 15 minutes. */
 const SIGN_IN_TTL_MS = 15 * 60_000;
 const LINK_COOKIE = 'ek_link';
