@@ -89,7 +89,9 @@ test('#15 (v6.1.15): the flag rule reads self-funded users, and a stored unfunde
   // Both ids together are one rule, never "rules".
   const both: Placement = { ...p, flags: [...p.flags, ...legacy.flags] };
   assert.equal(builderLine(both).split(' Next: ')[0], 'Most of your users are wallets your team funded, so programs will not count them.');
-  assert.deepEqual(RULE_WORDS, { self_funded_users: 'self-funded users', unfunded: 'self-funded users' });
+  assert.deepEqual(RULE_WORDS, { self_funded_users: 'self-funded users', unfunded: 'self-funded users', template: 'little own work' });
+  // A stored `template` flag (before the Base Batches #001 fix) reads as the little own work rule, never a copy.
+  assert.match(reviewerLine({ ...p, flags: [{ rule: 'template', detail: 'x' }] }, e), /^flagged \(little own work\): /);
   // Any other id reads with _ as a space.
   assert.match(reviewerLine({ ...p, flags: [{ rule: 'identical_pitch', detail: 'x' }] }, e), /^flagged \(identical pitch\): /);
 });

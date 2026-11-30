@@ -14,10 +14,10 @@ const X = { identical_pitch: 0, shared_contributors: 0 };
 const budget = () => ({ remaining: null, stopped: false });
 
 /**
- * A fake GitHub for `fork` (owner/name), a fork of `parent` with `ahead` commits of 100 its own, after-fork commits by
+ * A fake GitHub for `fork` (owner/name), a fork of `parent` with `ahead` commits of `total` (default 100) its own, after-fork commits by
  * `authors`, and `contributors` on the parent. Every requested URL is kept in `calls`.
  */
-function forkGh(o: { fork: string; parent: string; ahead: number; authors?: string[]; contributors?: string[] }) {
+function forkGh(o: { fork: string; parent: string; ahead: number; total?: number; authors?: string[]; contributors?: string[] }) {
   const calls: string[] = [];
   const recent = daysAgo(5);
   const commits = (o.authors ?? []).map((login) => ({ sha: login, author: { login, type: 'User' }, commit: { author: { date: recent, name: login }, committer: { date: recent } } }));
@@ -33,7 +33,7 @@ function forkGh(o: { fork: string; parent: string; ahead: number; authors?: stri
     if (url.includes('/git/trees/')) return Response.json({ tree: [{ path: 'src/index.ts', type: 'blob', size: 100 }] });
     if (url.includes('/compare/')) return Response.json({ ahead_by: o.ahead, commits });
     if (url.endsWith(`/repos/${o.fork}/commits?per_page=1`)) {
-      return Response.json([{ commit: { committer: { date: '2025-01-01T00:00:00Z' } } }], { headers: { link: '<https://api.github.com/x?per_page=1&page=100>; rel="last"' } });
+      return Response.json([{ commit: { committer: { date: '2025-01-01T00:00:00Z' } } }], { headers: { link: `<https://api.github.com/x?per_page=1&page=${o.total ?? 100}>; rel="last"` } });
     }
     if (url.includes(`/repos/${o.parent}/contributors`)) return Response.json((o.contributors ?? []).map((login) => ({ login, type: 'User' })));
     return url.includes('/search/issues') ? Response.json({ total_count: 0, items: [] }) : Response.json([]);
@@ -77,14 +77,20 @@ test('Base Batches #001 MintMeACoffee: the original\'s owner committing to the f
 });
 
 test('Base Batches #001 Vcop: a fork of Uniswap/v4-template is built on the starter, never a copy', async () => {
-  const f = forkGh({ fork: 'vcop/vcop-hook', parent: 'Uniswap/v4-template', ahead: 4 });
+  const f = forkGh({ fork: 'vcop/vcop-hook', parent: 'Uniswap/v4-template', ahead: 25, total: 1000 });
   const { e, p } = await read(f, 'vcop/vcop-hook');
-  assert.equal(e.code?.own_share, 0.04);
-  assert.deepEqual(copyFlags(p), []);
-  assert.notEqual(p.tier, 'flagged');
-  assert.ok(p.because.includes('built on Uniswap v4 template (fork of Uniswap/v4-template, 4 commits after the fork)'), p.because.join(' | '));
+  assert.equal(e.code?.own_share, 0.025);
+  assert.deepEqual(p.flags, []);
+  assert.ok(p.because.includes('built on Uniswap v4 template (fork of Uniswap/v4-template, 25 commits after the fork)'), p.because.join(' | '));
   // A starter's fork asks nothing of the starter's contributors.
   assert.ok(!f.calls.some((u) => u.includes('/repos/Uniswap/v4-template/contributors')), f.calls.join('\n'));
+});
+
+test('Base Batches #001 Vcop: under 20 commits on Uniswap/v4-template is little own work on top of it, never a copy', async () => {
+  const { p } = await read(forkGh({ fork: 'vcop/vcop-hook', parent: 'Uniswap/v4-template', ahead: 4 }), 'vcop/vcop-hook');
+  assert.deepEqual(copyFlags(p), []);
+  assert.deepEqual(p.flags, [{ rule: 'little_own_work', detail: 'little own work on top of Uniswap v4 template: 4 commits after the fork' }]);
+  assert.equal(p.next, 'At least 20 commits of your own after the fork; yours has 4.');
 });
 
 test('a fork of a stranger\'s project with 3% own work is still flagged as a fork', async () => {
@@ -102,11 +108,19 @@ test('the parent\'s contributors not read: the fork is judged as before', async 
   assert.equal(await forkTeammate('Copier/thing', ['copier'], { gh, now: NOW, budget: budget() }), 'copier');
 });
 
-test('a starter matched by its files is built on, never flagged, however few files are added', () => {
-  const e = evidence({ repo: 'a/b', code: codeRows({ last_push_at: daysAgo(10), commits_90d: 12, template_name: 'create-next-app', template_overlap: 0.95, own_share: 0.05, files_own: 2 }), team: teamRows() });
-  const p = place(e, X, undefined, NOW);
-  assert.deepEqual(copyFlags(p), []);
-  assert.ok(p.because.includes('built on create-next-app (2 files beyond it)'), p.because.join(' | '));
+test('a starter matched by its files: under 10 files beyond it is little own work, never a copy; 10 is built on', () => {
+  const at = (files_own: number) =>
+    place(evidence({ repo: 'a/b', code: codeRows({ last_push_at: daysAgo(10), commits_90d: 12, template_name: 'create-next-app', template_overlap: 0.95, own_share: 0.05, files_own }), team: teamRows() }), X, undefined, NOW);
+  const thin = at(2);
+  assert.deepEqual(copyFlags(thin), []);
+  assert.deepEqual(thin.flags, [{ rule: 'little_own_work', detail: 'little own work on top of create-next-app: 2 files beyond it' }]);
+  assert.deepEqual(at(10).flags, []);
+  assert.ok(at(10).because.includes('built on create-next-app (10 files beyond it)'), at(10).because.join(' | '));
+});
+
+test("a teammate's fork with 1 commit after the fork is never hit by the commits-after-fork rule", () => {
+  const p = place(evidence({ repo: 'a/b', code: codeRows({ last_push_at: daysAgo(10), commits_90d: 1, fork_of: 'ana/thing', own_share: 0.01, commits_own: 1, fork_team: 'ana' }), team: teamRows() }), X, undefined, NOW);
+  assert.deepEqual(p.flags, []);
 });
 
 test('the starter list is data: framework and onchain starters, renamed repos and whole example owners', () => {
