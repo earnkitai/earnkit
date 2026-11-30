@@ -2564,3 +2564,11 @@ before `ends_on`. So a hold with no reason takes `deadline_timezone_unknown` its
 names that reason first when no zone is known (`reasonNeeded`, `zoneUnstated`). Design:
 `docs/design-docs-and-implementation-plans/v3.8-g-b-i-e-held-zone.md`.
 
+## v3.8 G-B I F: correcting a tracked send's date
+Behind `track_v2`. A builder-recorded applied, rejected or won with `sent_at`, on a program the owner already sent,
+corrects that send's `sent_at` (`correctSentAt` in `lib/v6/sent-at-fix.ts`). The bounds are `sentAtProblem`, the lock
+is record's, and one `sent_at` history row is written; there is no new row. Applied on a send already tracked is the
+correction alone ("Corrected: you sent {title} on {day}."). A result is written as before and then the date moves; the
+ledger's "Already tracked" for the same result is no refusal then. Design:
+`docs/design-docs-and-implementation-plans/v3.8-g-b-i-f-sent-at-fix.md`.
+

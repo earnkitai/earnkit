@@ -31,6 +31,7 @@ import { TRACK_DESCRIPTION } from './tool-text';
 import { CheckInput, DraftFields, draftGate, runCheck, storeDraft, storeFinal } from '../v6/drafts';
 import type { DraftCheck } from '../v6/draft-check';
 import { refileRow } from '../v6/refile';
+import { correctSentAt, type SentAtFix } from '../v6/sent-at-fix';
 import { PRIVATE_LIMIT, PRIVATE_SAVED, PRIVATE_UPDATED, PrivateProgramInput, privateProgramOf, privateSavedNote, savePrivate, trackPrivate, type PrivateProgram } from '../v6/private-programs';
 import { EMPTY_RECORD } from '../v6/record';
 import { AFTER_SEND, BEFORE_SEND, LIST_MAX, ListInput, UnitField, V2Fields, reasonNeeded, zoneUnstated, afterWrite, deadlineZoneUnknown, listTracked, sentAtOf, sentAtProblem, splitV2, stageAfterSend, stageLine, type TrackedItem, type V2 } from '../v6/track-states';
@@ -600,18 +601,46 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
     const problem = v2.sent_at ? sentAtProblem(sentAtOf(v2.sent_at)!, ctx.now, file?.starts_at) : null;
     return problem ? { ...inputError(`Nothing was recorded. ${problem}.`), ledger: await summary(owner, programs, ctx.now) } : null;
   };
+  /**
+   * v3.8 G-B I F: a builder's sent_at on a program already tracked as sent corrects that send's date (no new row, one
+   * history row). Null when the call carries none or there is no sent row to correct; then the call goes on as before.
+   */
+  const fixSent = async (programId: string, d: TrackIn, anyRow?: boolean): Promise<SentAtFix | null> => {
+    if (!v2?.sent_at || d.submitted_by !== 'builder' || !['applied', 'rejected', 'won'].includes(d.status)) return null;
+    const named = !anyRow && (d.project !== undefined || d.project_id !== undefined || d.picked_key !== undefined);
+    const key = named ? (await projectOf(ctx, d)).key : '';
+    return correctSentAt(owner, programId, key, !named, sentAtOf(v2.sent_at)!, { installationId: ctx.installationId, now: ctx.now });
+  };
+  /** v3.8 G-B I F: the reply of a correction alone, or a result's reply with the correction said too. */
+  const fixedReply = async (fix: SentAtFix, id: string, title: string, after?: Result): Promise<Result> => {
+    const line = fix.changed ? SENT_AT_FIXED(title, dayWords(fix.to, ctx.now)) : SENT_AT_SAME(title, dayWords(fix.to, ctx.now));
+    const note = fix.changed ? `sent_at on ${id} moved from ${fix.from?.toISOString() ?? 'none'} to ${fix.to.toISOString()}; recorded in its history.` : `sent_at on ${id} was already ${fix.to.toISOString()}.`;
+    // A result the ledger had already (Already tracked, the same win) is no refusal once the date is corrected.
+    if (!after || after.refused) return { show_to_builder: line, agent_note: after ? `${note} ${after.agent_note}`.trim() : note, ledger: await summary(owner, programs, ctx.now) };
+    return { ...after, agent_note: `${after.agent_note} ${note}`.trim() };
+  };
   // v3.8 E8: one of this owner's private rows by its id; by its title further down, when no catalog program fits.
   // Another owner's private id reads as an unknown program, word for word. No catalog id starts with PRIVATE_PREFIX.
   const onPrivate = async (p: PrivateProgram): Promise<Result> => {
     const unsettled = await settleV2(p, { private: true });
     if (unsettled) return unsettled;
+    // v3.8 G-B I F: a send already tracked, or the same result again, only has its date corrected (never a sent row
+    // written over as applied, nor a result written twice).
+    const again = given.status !== 'won' && (await rowsHere(owner, p.id)).some((r) => r.project_id === null && r.status === given.status);
+    if (given.status === 'applied' || again) {
+      const fix = await fixSent(p.id, given, true);
+      if (fix) return fixedReply(fix, p.id, p.title);
+    }
     // v3.8 G-B F: a builder's rejection with the send's proof, on a send not tracked here: the send first, then the result.
-    if (sendFirst() && !(await sentHere(owner, p.id, '', true))) {
+    const sentNow = sendFirst() && !(await sentHere(owner, p.id, '', true));
+    if (sentNow) {
       const sent = await trackPrivate(ctx, owner, p, { ...given, status: 'applied' });
       if (sent.refused) return { ...sent, ledger: await summary(owner, programs, ctx.now) };
       await afterWrite(owner, p.id, 'applied', v2!);
     }
-    return withV2({ ...(await trackPrivate(ctx, owner, p, given)), ledger: await summary(owner, programs, ctx.now) }, p.id, p.title);
+    const out = await withV2({ ...(await trackPrivate(ctx, owner, p, given)), ledger: await summary(owner, programs, ctx.now) }, p.id, p.title);
+    const fix = given.status === 'applied' || sentNow ? null : await fixSent(p.id, given, true);
+    return fix ? fixedReply(fix, p.id, p.title, out) : out;
   };
   /** v3.8 G-B F: a rejected with proof by the builder records the send (applied, with the proof and sent_at) first.
    *  v3.8 G-B I D: so does a builder's won with sent_at or proof (the win itself shows it was sent). */
@@ -663,14 +692,25 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
     if (given.submitted_by === 'builder' && suggest.length === 0)
       return refuse(unknownProgramLine(suggest, raw), `${WHICH_PROGRAM_NOTE} Not in the catalog: to keep it as the builder's private program, pass program_url (its https page) with the name as program_id.`);
   }
+  let sentNow = false;
   if (row && sendFirst() && !(await sentHere(owner, row.id, '', true))) {
+    sentNow = true;
     const sent = await act(ctx, owner, programs, refuse, { ...(known ? data : rest), status: 'applied' });
     if (sent.refused) return sent;
     await afterWrite(owner, row.id, 'applied', v2!, sent.application_id);
   }
-  const acted = !row && !sentRow
+  // v3.8 G-B I F: a builder's send already tracked: its date is corrected, nothing else written.
+  const fixId = row?.id ?? raw;
+  const left = !row && sentRow ? await getProgram(raw) : null;
+  const fixTitle = row ? shortTitle(row.file.title, row.file.short_title) : left ? shortTitle(left.file.title, left.file.short_title) : raw;
+  const sentFix = (row || sentRow) && given.status === 'applied' ? await fixSent(fixId, known ? data : rest) : null;
+  if (sentFix) return fixedReply(sentFix, fixId, fixTitle);
+  const acted0 = !row && !sentRow
     ? await refuse(hole !== null ? LIST_GONE(hole) : unknownProgramLine(suggest, raw), WHICH_PROGRAM_NOTE)
     : await withV2(await act(ctx, owner, programs, refuse, known ? data : rest, draftOn ? () => sendGate(row, data) : undefined), row?.id ?? raw, row ? shortTitle(row.file.title, row.file.short_title) : raw);
+  // v3.8 G-B I F: a builder's result with sent_at corrects the send's date as well (after the result is written).
+  const resultFix = (row || sentRow) && given.status !== 'applied' && !sentNow ? await fixSent(fixId, known ? data : rest) : null;
+  const acted = resultFix ? await fixedReply(resultFix, fixId, fixTitle, acted0) : acted0;
   // v3.8 G-B I B: a write under a named project while another project holds the program: the agent hears how to move it.
   const twin = flagOn('track_v2') && row && !acted.refused && (data.project !== undefined || data.project_id !== undefined)
     ? (await rowsHere(owner, row.id)).length > 1 : false;
@@ -762,6 +802,10 @@ async function afterSendAction(ctx: TrackContext, owner: string, args: Record<st
   if (!done.ok) return refused({ show_to_builder: done.show, agent_note: done.note, ledger: await ledger() });
   return { show_to_builder: stageLine(v2.stage!, title), agent_note: `Recorded ${v2.stage} on ${id}.`, ledger: await ledger() };
 }
+
+/** v3.8 G-B I F: the builder lines of a corrected send date. */
+export const SENT_AT_FIXED = (title: string, day: string): string => `Corrected: you sent ${title} on ${day}.`;
+export const SENT_AT_SAME = (title: string, day: string): string => `Already recorded: you sent ${title} on ${day}.`;
 
 /** v3.8 G-B I B: the builder lines of a re-file. */
 export const REFILED = (title: string, project: string): string => `Moved ${title} to ${project}.`;
