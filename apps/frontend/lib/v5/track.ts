@@ -32,7 +32,7 @@ import { CheckInput, DraftFields, checkAndStore, draftGate, storeFinal } from '.
 import type { DraftCheck } from '../v6/draft-check';
 import { PRIVATE_LIMIT, PRIVATE_SAVED, PRIVATE_UPDATED, PrivateProgramInput, privateProgramOf, privateSavedNote, savePrivate, trackPrivate, type PrivateProgram } from '../v6/private-programs';
 import { EMPTY_RECORD } from '../v6/record';
-import { AFTER_SEND, BEFORE_SEND, LIST_MAX, ListInput, V2Fields, afterWrite, listTracked, splitV2, stageAfterSend, stageLine, type TrackedItem, type V2 } from '../v6/track-states';
+import { AFTER_SEND, BEFORE_SEND, LIST_MAX, ListInput, REASON_NEEDED, V2Fields, afterWrite, deadlineZoneUnknown, listTracked, sentAtOf, sentAtProblem, splitV2, stageAfterSend, stageLine, type TrackedItem, type V2 } from '../v6/track-states';
 
 /** The most field keys a send keeps (v6.1.13, B6); the rest are dropped, never refused. */
 export const FIELDS_KEPT = 200;
@@ -111,7 +111,7 @@ export function trackAdvertised(env: Record<string, string | undefined> = proces
 
 /** v3.8 E9: the words `track_v2` adds. */
 export const V2_TRACK_TEXT =
-  " applied needs proof (proof.url: the confirmation page or entry link, or proof.confirmation: the confirmation message reference); held needs held_reason. found, registered and needs_build park a program before a send; interview and delivered follow a send and a win. action list reads every tracked application with its state and deadline in the builder's timezone.";
+  " applied needs proof (proof.url: the confirmation page or entry link, or proof.confirmation: the confirmation message reference); held needs held_reason, except on a deadline with no time zone, where EarnKit sets deadline_timezone_unknown itself; a builder's past send takes sent_at. found, registered and needs_build park a program before a send; interview and delivered follow a send and a win. action list reads every tracked application with its state and deadline in the builder's timezone.";
 
 /** v3.8 E11: the words `draft_check` adds. */
 export const DRAFT_TRACK_TEXT =
@@ -563,12 +563,29 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
     if (final && !r.refused && given.status === 'applied') await storeFinal(owner, id, final, r.application_id);
     if (!v2 || r.refused) return r;
     await afterWrite(owner, id, given.status, v2, r.application_id);
-    return v2.stage ? { ...r, show_to_builder: stageLine(v2.stage, title) } : r;
+    if (v2.stage) return { ...r, show_to_builder: stageLine(v2.stage, title) };
+    // v3.8 G-B D: a hold EarnKit gave its own reason says what it is.
+    return given.status === 'held' && v2.held_reason === 'deadline_timezone_unknown' ? { ...r, show_to_builder: HELD_NO_ZONE(title) } : r;
+  };
+  /**
+   * v3.8 G-B D: the v2 fields that need the program: a hold with no reason on a deadline with no time zone takes
+   * `deadline_timezone_unknown` (any other hold with none is refused, REASON_NEEDED); a sent_at must fall between the
+   * program's start (less SENT_BEFORE_START_DAYS) and now.
+   */
+  const settleV2 = async (file: (NonNullable<Parameters<typeof deadlineZoneUnknown>[0]> & { starts_at?: string | null }) | null): Promise<Result | null> => {
+    if (!v2) return null;
+    if (v2.reason_missing) {
+      if (!deadlineZoneUnknown(file)) return { ...inputError(REASON_NEEDED), ledger: await summary(owner, programs, ctx.now) };
+      v2.held_reason = 'deadline_timezone_unknown';
+      delete v2.reason_missing;
+    }
+    const problem = v2.sent_at ? sentAtProblem(sentAtOf(v2.sent_at)!, ctx.now, file?.starts_at) : null;
+    return problem ? { ...inputError(`Nothing was recorded. ${problem}.`), ledger: await summary(owner, programs, ctx.now) } : null;
   };
   // v3.8 E8: one of this owner's private rows by its id; by its title further down, when no catalog program fits.
   // Another owner's private id reads as an unknown program, word for word. No catalog id starts with PRIVATE_PREFIX.
   const onPrivate = async (p: PrivateProgram): Promise<Result> =>
-    withV2({ ...(await trackPrivate(ctx, owner, p, given)), ledger: await summary(owner, programs, ctx.now) }, p.id, p.title);
+    (await settleV2(p)) ?? withV2({ ...(await trackPrivate(ctx, owner, p, given)), ledger: await summary(owner, programs, ctx.now) }, p.id, p.title);
   const mine = privateOn && given.program_id.toLowerCase().startsWith(PRIVATE_PREFIX) ? await privateProgramOf(owner, given.program_id) : null;
   if (mine) return onPrivate(mine);
   const listed = (await getProgram(given.program_id)) ? null : listRef(given.program_id, await lastListIds(ctx.installationId));
@@ -598,6 +615,8 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   const hole = !row && !sentRow && numberish ? listMiss(raw, await lastListIds(ctx.installationId)) : null;
   const mineByTitle = privateOn && !row && !sentRow && !numberish ? await privateProgramOf(owner, raw) : null;
   if (mineByTitle) return onPrivate(mineByTitle);
+  const unsettled = row || sentRow ? await settleV2(row?.file ?? null) : null;
+  if (unsettled) return unsettled;
   const acted = !row && !sentRow
     ? await refuse(hole !== null ? LIST_GONE(hole) : unknownProgramLine(suggest, raw), WHICH_PROGRAM_NOTE)
     : await withV2(await act(ctx, owner, programs, refuse, known ? data : rest, draftOn ? () => sendGate(row, data) : undefined), row?.id ?? raw, row ? shortTitle(row.file.title, row.file.short_title) : raw);
@@ -674,6 +693,10 @@ async function afterSendAction(ctx: TrackContext, owner: string, args: Record<st
   if (!done.ok) return refused({ show_to_builder: done.show, agent_note: done.note, ledger: await ledger() });
   return { show_to_builder: stageLine(v2.stage!, title), agent_note: `Recorded ${v2.stage} on ${id}.`, ledger: await ledger() };
 }
+
+/** v3.8 G-B D: the line on a hold EarnKit gave `deadline_timezone_unknown` (plan section 23.3: what happened, one step). */
+export const HELD_NO_ZONE = (title: string): string =>
+  `Held ${title}: its deadline has no time zone, so I count it as closing when that day starts. Say go when you want it sent.`;
 
 /** v3.8 E8: `action: add_private`: saves the private row (`savePrivate`) and answers with its id for the agent. */
 async function addPrivate(ctx: TrackContext, owner: string, args: Record<string, unknown>, programs: Awaited<ReturnType<typeof listOpenPrograms>>): Promise<Result> {
