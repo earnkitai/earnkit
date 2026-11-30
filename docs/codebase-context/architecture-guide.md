@@ -2581,3 +2581,13 @@ per installation (a live one is returned again, never a second one), the confirm
 (the callback links nothing), Not me ends it at once (`denyLinkCode`), and the per-IP `linkGet` limit (60 an hour). No
 schema change; the cron sweep still deletes codes a day past expiry. Design:
 `docs/design-docs-and-implementation-plans/v3.8-g-b-j-a-link-lifetime.md`.
+
+## v3.8 G-B J B: sign-in from /link lands on its confirm
+The GitHub callback for a /link code sends the builder to `/me?link=<code>`, where the banner names the agent and the
+builder confirms (the callback itself links nothing). With `form` on (and for every owner or test session through the
+flag preview), a builder with no saved consent was redirected from /me to `/me/start` without the code, and the save
+went to `/me?note=...`: signed in, the link pending and no banner. Now `/me` redirects to `startPath(link)`
+(`/me/start?link=<code>`), the form posts the code back as a hidden `link`, and `consentPost` sends a refusal back to
+`/me/start?e=...&link=<code>` and a save to `/me?note=...&link=<code>`, the confirm. Only a code-shaped value (22
+base64url characters, `startLink`) is carried; anything else is dropped, so it is always a query on EarnKit's own
+path and never a place to go. Design: `docs/design-docs-and-implementation-plans/v3.8-g-b-j-b-link-through-sign-in.md`.

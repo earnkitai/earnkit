@@ -23,7 +23,7 @@ import { type MeField, agentList, authSecret, isAnswerPath, pendingApprovals, pr
 import { APPROVABLE, type BuilderRecord, approvePath, fieldSchema, mergeRecord, onceEach, unapprovePath } from './record';
 import { type Draft, anySessionCookie, clearCookies, clearDraft, endSession, saveDraft, sessionBuilder, sessionState, sessionToken } from './sessions';
 import { flagOn } from '../v5/flags';
-import { CONSENT_SAVED, CONSENT_WITHDRAWN, UNDER_18_SAVED, consentOf, saveConsent, withdrawConsent } from './consent';
+import { CONSENT_SAVED, CONSENT_WITHDRAWN, UNDER_18_SAVED, consentOf, saveConsent, startLink, withdrawConsent } from './consent';
 
 type Deps = { now?: Date };
 const MAX_BODY = 64 * 1024;
@@ -667,7 +667,8 @@ export async function linkPost(request: Request, deps: Deps = {}): Promise<Respo
 /**
  * v3.8 E12 (`form`): POST /me/consent: csrf and `action` save (the /me/start form: fill, submit, list, corpus ticks,
  * adult yes or no, wallet) or withdraw (on /me). Off: 404. A missing age or long wallet goes back to the form by a fixed
- * key (`?e=`), never with typed text.
+ * key (`?e=`), never with typed text. v3.8 G-B J B: a code-shaped `link` (the sign-in code the builder came with) goes
+ * back with a refusal and on to `/me?link=<code>` after the save, the confirm for that code; any other value is dropped.
  */
 export async function consentPost(request: Request, deps: Deps = {}): Promise<Response> {
   if (!flagOn('form')) return text(404, 'Not found.');
@@ -680,11 +681,13 @@ export async function consentPost(request: Request, deps: Deps = {}): Promise<Re
   const age = g.form.get('adult');
   const adult = age === 'yes' ? true : age === 'no' ? false : null;
   const wallet = (g.form.get('wallet') ?? '').trim();
-  if (adult === null) return back('/me/start?e=adult');
-  if (Array.from(wallet).length > 120) return back('/me/start?e=wallet');
+  const link = startLink(g.form.get('link'));
+  const withLink = link ? `&link=${encodeURIComponent(link)}` : '';
+  if (adult === null) return back(`/me/start?e=adult${withLink}`);
+  if (Array.from(wallet).length > 120) return back(`/me/start?e=wallet${withLink}`);
   const c = consentOf({ fill: on(g.form.get('fill')), submit: on(g.form.get('submit')), list: on(g.form.get('list')), corpus: on(g.form.get('corpus')), adult, wallet }, g.now);
   await saveConsent(g.builder.id, c, g.now);
-  return noteAt(g, adult ? CONSENT_SAVED : UNDER_18_SAVED);
+  return noteAt(g, adult ? CONSENT_SAVED : UNDER_18_SAVED, withLink);
 }
 
 /** POST /me/delete: csrf, confirm (the GitHub login, or the X handle for an X-only builder, v3.8 E5). Removes everything theirs and the cookie. */

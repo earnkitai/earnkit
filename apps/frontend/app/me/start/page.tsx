@@ -4,7 +4,7 @@ import Footer from '../../components/common/Footer';
 import { CARD_PANEL, H1_SITE, PAGE_COL } from '../../components/site/ui';
 import { flagOn } from '../../../lib/v5/flags';
 import { getRecord } from '../../../lib/v6/builders';
-import { CONSENT_ITEMS, START_COPY } from '../../../lib/v6/consent';
+import { CONSENT_ITEMS, START_COPY, startLink } from '../../../lib/v6/consent';
 import { previewForCookie, withCallerFlags } from '../../../lib/v6/flag-preview';
 import { authSecret, csrfToken, utcDay } from '../../../lib/v6/me-view';
 import { sessionBuilder, sessionToken } from '../../../lib/v6/sessions';
@@ -12,7 +12,7 @@ import { sessionBuilder, sessionToken } from '../../../lib/v6/sessions';
 export const dynamic = 'force-dynamic';
 export const metadata = { title: `${START_COPY.title} · EarnKit`, robots: { index: false, follow: false } };
 
-type Query = { e?: string | string[] };
+type Query = { e?: string | string[]; link?: string | string[] };
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 /** v3.8 E12 (`form`): the one onboarding form after sign-in. Off: 404, as on main. */
@@ -29,7 +29,10 @@ async function startPage(cookie: string | null, searchParams: Promise<Query>) {
   const builder = token ? await sessionBuilder(cookie, now) : null;
   if (!token || !builder) redirect('/docs#record');
   const current = (await getRecord(builder.id)).consent;
-  const e = one((await searchParams).e);
+  const q = await searchParams;
+  const e = one(q.e);
+  // v3.8 G-B J B: the sign-in code from /me?link= (code-shaped only), posted back so the save lands on its confirm.
+  const link = startLink(one(q.link));
   const problem = e === 'adult' ? START_COPY.needAdult : e === 'wallet' ? START_COPY.walletLong : null;
   const csrf = csrfToken(builder.id, utcDay(now), authSecret(), token);
   return (
@@ -39,6 +42,7 @@ async function startPage(cookie: string | null, searchParams: Promise<Query>) {
         <form method="post" action="/me/consent" className={`${CARD_PANEL} flex flex-col gap-4 p-6 md:p-8`}>
           <input type="hidden" name="csrf" value={csrf} />
           <input type="hidden" name="action" value="save" />
+          {link ? <input type="hidden" name="link" value={link} /> : null}
           <p className="text-[16px] leading-normal text-s-muted">{START_COPY.lead}</p>
           {CONSENT_ITEMS.map(([key, words]) => (
             <label key={key} className="flex items-start gap-3 text-[16px] leading-normal">

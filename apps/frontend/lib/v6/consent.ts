@@ -7,6 +7,7 @@
  */
 import { flagOn } from '../v5/flags';
 import { getBuilder, getRecord, withRecord } from './builders';
+import { codeShaped } from './link-routes';
 import type { BuilderRecord } from './record';
 
 export const CONSENT_VERSION = '2026-11-24';
@@ -43,6 +44,18 @@ export const WITHDRAW_COPY = {
 export const CONSENT_SAVED = "Saved. You're set up.";
 export const CONSENT_WITHDRAWN = "Done. EarnKit won't fill, submit, show or use your data until you say yes again.";
 export const UNDER_18_SAVED = "Saved. Under 18, EarnKit doesn't list you, submit for you or use your data.";
+
+/**
+ * v3.8 G-B J B: the sign-in code a builder came back from GitHub with (`/me?link=<code>`), kept through the form so the
+ * save lands on that code's confirm. Only a code-shaped value (22 base64url characters) goes on, so it can only ever be
+ * a query on EarnKit's own path, never a place to go. Pure.
+ */
+export const startLink = (link: string | null | undefined): string | null => (link && codeShaped(link) ? link : null);
+/** Where /me sends a builder with no answers yet: /me/start, with the sign-in code when there is one. Pure. */
+export function startPath(link: string | null | undefined): string {
+  const code = startLink(link);
+  return code ? `/me/start?link=${encodeURIComponent(code)}` : '/me/start';
+}
 
 /** /me's gate: off, nothing is read and /me is main's /me (no redirect, no section); on, the saved answers, or
  *  `start` when there are none (send the builder to /me/start). */

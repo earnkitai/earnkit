@@ -5,7 +5,7 @@ import MeView from './MeView';
 import { ME_DESCRIPTION, ME_TITLE } from '../../lib/v5/site-copy';
 import { authSecret, isAnswerPath, meData, problemShown } from '../../lib/v6/me-view';
 import { draftOf, sessionBuilder, sessionToken } from '../../lib/v6/sessions';
-import { WITHDRAW_COPY, meConsent } from '../../lib/v6/consent';
+import { WITHDRAW_COPY, meConsent, startPath } from '../../lib/v6/consent';
 import { previewForCookie, withCallerFlags } from '../../lib/v6/flag-preview';
 
 export const dynamic = 'force-dynamic';
@@ -32,8 +32,9 @@ async function mePage(cookie: string | null, searchParams: Promise<Query>) {
   if (!token || !builder) redirect('/docs#record');
   // v3.8 E12 (`form`): after sign-in, the one form first, until it is saved.
   const { consent, start } = await meConsent(builder.id);
-  if (start) redirect('/me/start');
   const q = await searchParams;
+  // v3.8 G-B J B: a builder who signed in from a /link page keeps the code through the form, back to its confirm.
+  if (start) redirect(startPath(one(q.link)));
   // Only a line /me's own handlers signed is shown; React escapes it. ?link= is the code GitHub sign-in came back with.
   const problem = problemShown('problem', one(q.problem), one(q.sig), builder.id, now, authSecret());
   const note = problem ? null : problemShown('note', one(q.note), one(q.sig), builder.id, now, authSecret());
