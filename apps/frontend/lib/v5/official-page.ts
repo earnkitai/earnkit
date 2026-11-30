@@ -18,6 +18,10 @@
  *
  * v3.8 G-A (item 9): a domain tied later re-marks the live programs already labelled new organizer on it
  * (remarkOrganizer): a recorded handle ties its profile domain, a confirmed write ties its domain to its organizer.
+ *
+ * v3.8 G-A rerun: Devpost's public hackathon API and its /details/dates and /rules pages are platform sources (partial:
+ * quotes they lack leave a walled page walled, not wrong); a page on a shared or program platform is the organizer's
+ * only when the organizer's own site or tracked profile links that exact page (platformPageStatus).
  */
 import type { Db } from './db';
 import { ProgramFile, type Program } from './program-file';

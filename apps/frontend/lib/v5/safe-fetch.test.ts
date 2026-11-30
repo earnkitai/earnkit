@@ -127,6 +127,7 @@ test('rerun 1a: a redirect to another registrable domain, to another owner on a 
   const loop = site(() => ({ status: 302, location: `https://www.grants.example/${++n}`, body: '' }));
   await assert.rejects(safeProbePage('https://grants.example/0', loop), RedirectError);
   assert.equal(loop.requests.length, SAME_SITE_MAX_REDIRECTS + 1);
+  await assert.rejects(safeProbePage('not a link', site({ status: 200, body: PAGE })), /not a valid link/);
   // Every hop is its own guarded GET: a same-site hop to a private address is refused before any request to it.
   const inside = cimdFixture((u) => (u.pathname === '/a' ? { status: 302, location: 'https://www.grants.example/b', body: '' } : { status: 200, body: PAGE }), '10.0.0.5');
   await assert.rejects(safeProbePage('https://grants.example/a', inside), SafeFetchError);

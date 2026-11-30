@@ -617,15 +617,15 @@ export const SAME_SITE_MAX_REDIRECTS = 3;
  * itself on one redirect too many or a 3xx with no Location.
  */
 async function followSameSite<T>(url: string, get: (at: string) => Promise<T>): Promise<T> {
-  const host = new URL(url).hostname;
   let at = url;
   for (let hop = 0; ; hop++) {
     try {
       return await get(at);
     } catch (err) {
+      // A redirect means `url` parsed and was fetched, so its host is read only here.
       if (!(err instanceof RedirectError) || !err.location || hop >= SAME_SITE_MAX_REDIRECTS || !URL.canParse(err.location, at)) throw err;
       const next = new URL(err.location, at);
-      if (!sameSite(next.hostname, host)) throw new SafeFetchError(`redirects to another site (${next.hostname})`);
+      if (!sameSite(next.hostname, new URL(url).hostname)) throw new SafeFetchError(`redirects to another site (${next.hostname})`);
       at = next.href;
     }
   }
