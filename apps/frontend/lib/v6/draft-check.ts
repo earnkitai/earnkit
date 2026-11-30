@@ -16,24 +16,34 @@
  *   record handle or of the project's or company's own account, a number in the field's own options, the team count in
  *   a team-size field, a year a record fact or the program's text holds, and an ask inside the program's stated range.
  *
+ * - v3.9 proof-first (`proof_first` on): a first-person traction or team claim with no proof item that holds it
+ *   (`unproven_claim`, draft-facts.ts); a number a proof item holds is labelled by how it is known, with its link; and
+ *   `proof` lists the record's proof in `proofOrder`, each marked `used` when the draft cites its figure or link.
+ *
  * Honest limit: it catches unsupported numbers and links, length, the listed phrases and the contradictions it can
  * place. It cannot tell whether a sentence of prose is true.
  */
 import { createHash } from 'node:crypto';
 import type { Program } from '../v5/program-file';
 import type { BuilderRecord } from './record';
-import { contradictions, isAskField, ownHandles, ownLink, statedRanges } from './draft-facts';
+import { flagOn } from '../v5/flags';
+import { contradictions, isAskField, ownHandles, ownLink, statedRanges, unprovenClaims } from './draft-facts';
+import { proofOrder, type HowKnown, type ProofKind } from './proof';
 
 export type DraftProblem = {
-  kind: 'missing' | 'too_long' | 'too_many_words' | 'unknown_field' | 'unsupported_number' | 'unsupported_link' | 'filler' | 'program_not_named' | 'never_claim' | 'contradicts_record';
+  kind: 'missing' | 'too_long' | 'too_many_words' | 'unknown_field' | 'unsupported_number' | 'unsupported_link' | 'filler' | 'program_not_named' | 'never_claim' | 'contradicts_record' | 'unproven_claim';
   field?: string;
   detail: string;
   /** v3.8 G-B N, `contradicts_record` only: the record's path and its value the claim contradicts. */
   record_field?: string;
   record_fact?: string;
+  /** v3.9 proof-first, `unproven_claim` only: the kind of proof the claim needs. */
+  proof_kind?: ProofKind;
 };
-export type TractionLabel = { field: string; value: string; label: 'verified' | 'builder_stated' };
-export type DraftCheck = { pass: boolean; problems: DraftProblem[]; traction: TractionLabel[]; hash: string; checked_at: string };
+/** v3.9 proof-first: a number a proof item holds is labelled by how it is known, with its link and id. */
+export type TractionLabel = { field: string; value: string; label: HowKnown | 'verified'; source_url?: string; proof_id?: string };
+export type DraftProof = { id: string; kind: ProofKind; claim: string; source_url?: string; how_known: HowKnown; used: boolean };
+export type DraftCheck = { pass: boolean; problems: DraftProblem[]; traction: TractionLabel[]; hash: string; checked_at: string; proof?: DraftProof[] };
 
 /** Phrases a judge reads as filler (lower case). */
 export const FILLER = [
@@ -138,6 +148,10 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
     ...[program.source_url, program.submission_url, program.official_url].filter((x): x is string => !!x).map(normLink),
   ]);
   const traction: TractionLabel[] = [];
+  const proofOn = flagOn('proof_first');
+  const proof = proofOn ? proofOrder(record.proof) : [];
+  /** The first proof item, in proofOrder, holding the number `v`: its value, or with none, a number in its claim. */
+  const proofFor = (v: number) => proof.find((p) => (p.value !== undefined ? p.value === v : numbersIn(p.claim).includes(v)));
   const never = (record.policy.never_claim ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean);
   for (const [key, text] of Object.entries(fields)) {
     for (const m of text.matchAll(URL_RE))
@@ -152,7 +166,9 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
       if (!Number.isFinite(v)) continue;
       if (fieldOk.has(v) || (isYear(m[0].trim()) && years.has(v))) continue;
       if (ranges.some(([lo, hi]) => v >= lo && v <= hi) && v <= askCap) continue;
-      if (known.has(v)) traction.push({ field: key, value: m[0].trim(), label: verified.has(v) ? 'verified' : 'builder_stated' });
+      const item = !verified.has(v) ? proofFor(v) : undefined;
+      if (item) traction.push({ field: key, value: m[0].trim(), label: item.how_known, ...(item.source_url ? { source_url: item.source_url } : {}), proof_id: item.id });
+      else if (known.has(v)) traction.push({ field: key, value: m[0].trim(), label: verified.has(v) ? 'verified' : 'builder_stated' });
       else if (!programFigures.has(v)) problems.push({ kind: 'unsupported_number', field: key, detail: m[0].trim() });
     }
     const lower = text.toLowerCase();
@@ -162,10 +178,19 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
   }
   for (const c of contradictions(fields, form, record))
     problems.push({ kind: 'contradicts_record', field: c.field, detail: `${c.detail}, the record says ${c.record_fact}`, record_field: c.record_field, record_fact: c.record_fact });
+  if (proofOn)
+    for (const c of unprovenClaims(fields, record.proof))
+      problems.push({ kind: 'unproven_claim', field: c.field, detail: `${c.detail} has no ${c.proof_kind.replace(/_/g, ' ')} proof in the record`, proof_kind: c.proof_kind });
   const all = Object.values(fields).join(' ').toLowerCase();
   if (Object.keys(fields).length > 0 && !programTerms(program).some((t) => all.includes(t)))
     problems.push({ kind: 'program_not_named', detail: `name ${program.title}, ${program.organizer} or what it asks for` });
-  return { pass: problems.length === 0, problems, traction, hash: draftHash(fields), checked_at: o.now.toISOString() };
+  const draftNumbers = new Set(Object.values(fields).flatMap(numbersIn));
+  const draftLinks = new Set(Object.values(fields).flatMap((t) => [...t.matchAll(URL_RE)].map((m) => normLink(m[0]))));
+  const cited = proof.map((p) => ({
+    id: p.id, kind: p.kind, claim: p.claim, ...(p.source_url ? { source_url: p.source_url } : {}), how_known: p.how_known,
+    used: (p.source_url !== undefined && draftLinks.has(normLink(p.source_url))) || traction.some((t) => t.proof_id === p.id) || (p.value !== undefined && draftNumbers.has(p.value)),
+  }));
+  return { pass: problems.length === 0, problems, traction, hash: draftHash(fields), checked_at: o.now.toISOString(), ...(proofOn ? { proof: cited } : {}) };
 }
 
 /**

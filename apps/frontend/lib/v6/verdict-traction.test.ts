@@ -15,6 +15,7 @@ import { programFixture } from '../v5/fixtures/program';
 import { detectCode } from '../v5/repo-facts';
 import { checkDraft } from './draft-check';
 import { BuilderRecord } from './record';
+import { flagOn } from '../v5/flags';
 
 after(() => sql().end());
 const NOW = new Date('2026-11-30T00:50:00Z');
@@ -51,7 +52,8 @@ test("G-B repro: a number in the program's own name is not traction; the same nu
   assert.equal(named.pass, true, JSON.stringify(named.problems));
   assert.deepEqual(named.traction, []);
   const claim = checkDraft(program, { pitch: 'For soonami Venturethon 11: we have 11 users.' }, record, { now: NOW });
-  assert.deepEqual(claim.problems.map((p) => `${p.kind}:${p.detail}`), ['unsupported_number:11']);
+  // v3.9 proof-first: with proof_first on, the users claim also needs proof.
+  assert.deepEqual(claim.problems.map((p) => `${p.kind}:${p.detail}`), ['unsupported_number:11', ...(flagOn('proof_first') ? ['unproven_claim:"11 users" has no users proof in the record'] : [])]);
   // The program's reward is its figure, not the builder's traction.
   const reward = checkDraft(program, { pitch: 'soonami Venturethon 11 offers up to $5,000 per grant.' }, record, { now: NOW });
   assert.deepEqual([reward.pass, reward.traction], [true, []]);

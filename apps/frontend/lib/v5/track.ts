@@ -134,13 +134,19 @@ export const V2_TRACK_TEXT =
 export const DRAFT_TRACK_TEXT =
   ' Before an agent sends, call track with action check, program_id and fields (form key to text); it lists unsupported numbers and links, claims the builder record contradicts, length, filler and never-claim phrases. An agent\'s applied then needs final, the same text the check passed.';
 
+/** v3.9 proof-first (#159): the words `proof_first` adds to the check's. */
+export const PROOF_TRACK_TEXT =
+  ' The check also lists a traction or team claim the record holds no proof for (unproven_claim): record the proof with record set proof, or cut the sentence. Its proof list is the record\'s proof, the strongest first; lead with it.';
+/** v3.9 proof-first: the check's agent line when a claim has no proof. */
+export const UNPROVEN_NOTE = 'For each unproven claim, collect its proof from the repo or environment and save it with record set proof, or cut the sentence.';
+
 /** v3.8 E8: the words `private_rows` adds. */
 export const PRIVATE_TRACK_TEXT =
   " With action add_private and private { title, url, organizer, reward, ends_at, tz, note }, save a program the catalog cannot list, for this builder only; track it by the id the reply gives. A private program is never sent by an agent: record the builder's own send with submitted_by builder.";
 
 /** The track description by the flags on (`trackAdvertised`). Pure given `env`. */
 export const trackDescription = (env: Record<string, string | undefined> = process.env): string =>
-  TRACK_DESCRIPTION + (flagOn('private_rows', env) ? PRIVATE_TRACK_TEXT : '') + (flagOn('track_v2', env) ? V2_TRACK_TEXT : '') + (flagOn('draft_check', env) ? DRAFT_TRACK_TEXT : '');
+  TRACK_DESCRIPTION + (flagOn('private_rows', env) ? PRIVATE_TRACK_TEXT : '') + (flagOn('track_v2', env) ? V2_TRACK_TEXT : '') + (flagOn('draft_check', env) ? DRAFT_TRACK_TEXT + (flagOn('proof_first', env) ? PROOF_TRACK_TEXT : '') : '');
 
 /** `application_id` (L13-1, T5-F1 v6.1.14): on a claim and on a send recorded, the application's own id; a program's screen matches its outcome by it. */
 type Result = {
@@ -772,6 +778,7 @@ async function checkAction(ctx: TrackContext, owner: string, args: Record<string
     agent_note: [
       check.pass ? 'The draft passed the check.' : `The draft did not pass: ${listed}${check.problems.length > 8 ? `; and ${check.problems.length - 8} more` : ''}.`,
       'It reads numbers, links, length and listed phrases only, not whether prose is true.',
+      ...(check.problems.some((p) => p.kind === 'unproven_claim') ? [UNPROVEN_NOTE] : []),
       stored ? 'Stored on the application.' : `Not stored: the application could not be started here. ${notStarted ?? ''}`.trim(),
     ].join(' '),
     ledger: await summary(owner, programs, ctx.now), check,

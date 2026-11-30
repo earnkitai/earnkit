@@ -2,6 +2,7 @@
  * The server's own words to the agent: the session order, the server instructions and the four tool descriptions.
  * mcp.ts registers them and llms.txt quotes them, so the two never disagree (v6.1.15, #2). Pure constants.
  */
+import { flagOn } from './flags';
 
 /** The session order, the instructions' first sentences and llms.txt's first session step. */
 export const SESSION_START =
@@ -19,3 +20,10 @@ export const RECORD_DESCRIPTION =
   "The builder's record: facts, links, documents and answers, kept once and read by every agent of theirs. Call it with get after find, once find's reply has linked true: get true reads the facts and each answer kind's length and start, and get with an answer kind reads that kind's answers in full, a page at a time (page, from 1); call it with set for every new fact the builder gives (a partial record: person, company, traction, answers keyed by kind, each { text }, and projects); with brief for the question and facts behind one answer kind. Standing approval (policy) is set on earnkit.com/me only, never here.";
 export const SCREEN_DESCRIPTION =
   "For a program's reviewer: hand EarnKit the applicant list, each { ref (your id for them, required), name, repo_url, live_url, contracts: [{ chain, address }], pitch, application_id (the EarnKit id the applicant gave you, if any), requeue ({ job_id, ref } of the earlier row this one replaces, when you queue an applicant again; that row must be in this program's screens with the same application_id) }, and get it back in named tiers with public evidence; with job_id, progress and results, 10 applicants a page (page, from 1; next_page names the next, null on the last); with outcomes, who won (amount_usd, or amount with a three-letter currency code; cents allowed; a further payment of one win: won again with that payment's amount and payment: { key }, a key of your own that a retry repeats; it adds once; won again without payment corrects the amount). Every reviewer of the program reads and continues its screens, for 180 days.";
+
+/** v3.9 proof-first (#159): the words `proof_first` adds to the record description. */
+export const PROOF_RECORD_TEXT =
+  " Set proof, a list of { kind, claim, source_url, project_id, member, value, unit, as_of }, for traction and team proof you collect from the repo and environment (deploy URLs, analytics you can read, package downloads, releases), each with the link that shows it; an item is replaced by the same kind, project, member and link, and { id, remove: true } removes one. Ask the builder only for what neither you nor a public source can give, and record that with how_known builder_stated.";
+/** The record description by the flags on. Pure given `env`. */
+export const recordDescription = (env: Record<string, string | undefined> = process.env): string =>
+  RECORD_DESCRIPTION + (flagOn('proof_first', env) ? PROOF_RECORD_TEXT : '');
