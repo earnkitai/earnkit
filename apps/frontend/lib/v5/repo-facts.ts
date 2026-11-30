@@ -8,7 +8,7 @@ import { detectIntegrations } from '../v6/integrations';
 import { builderCodesIn, KNOWN_TOKEN_ADDRESSES } from './code-signals';
 import { CHAIN_REGISTRY, chainOfId } from './chains';
 import { sql } from './db';
-import { GitHubError, GitHubSlow, RepoPrivateError, gh, isPublicMember, readBudget, readRepo, readRepoObject, type RepoRead } from './github';
+import { GitHubError, GitHubSlow, RepoPrivateError, TEST_PATH, gh, isPublicMember, readBudget, readRepo, readRepoObject, type RepoRead } from './github';
 import { LIMITS, hit, uncountHit } from './rate-limit';
 import { publicTie, type TieWho } from './repo-public-tie';
 import { addressKey, canonicalRepoLink, type Project } from './project-input';
@@ -168,11 +168,12 @@ function deployFolderChains(paths: string[]): string[] {
   return out;
 }
 
-/** Chains and contract addresses from the picked files plus the tree's deploy folders. Pure. */
+/** Chains and contract addresses from the picked files plus the tree's deploy folders; a test or a fixture
+ *  (`TEST_PATH`, M1) is never one. Pure. */
 export function detectCode(files: { path: string; text: string }[], paths: string[]) {
   const chains = new Map<string, Hit>();
   const found: { chain: string; address: string }[] = [];
-  for (const f of files) {
+  for (const f of files.filter((x) => !TEST_PATH.test(x.path))) {
     const here = chainsInFile(f.path, f.text);
     for (const [chain, hit] of here) chains.set(chain, { mainnet: hit.mainnet || chains.get(chain)?.mainnet === true });
     // An address belongs to the file's own signalled chain; a chain slug as a whole word of the path

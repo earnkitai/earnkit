@@ -165,9 +165,15 @@ export async function ghPage<T>(path: string, token: string | undefined, f: Fetc
 }
 
 /**
+ * v3.8 G-B verification M1: tests, fixtures and mocks name chains (EarnKit's own bnb-chain.test.ts, another repo's
+ * recorded read) without the project deploying there: never read for chain signals.
+ */
+export const TEST_PATH = /(^|\/)(tests?|__tests__|specs?|fixtures?|__fixtures__|mocks?|__mocks__|testdata)\/|\.(test|spec)\.[cm]?[jt]sx?$|\.t\.sol$/i;
+
+/**
  * The files worth reading for chain signals, best first: deploy configs and the root manifest, then
  * files named for chains or contracts, then other manifests and constants. Tool configs, vendored
- * libraries and submodule folders are skipped. Pure.
+ * libraries, submodule folders, tests and fixtures (`TEST_PATH`) are skipped. Pure.
  */
 export function pickFiles(paths: { path: string; size: number }[], limit = 12, submodules: string[] = []): string[] {
   const skip = /(^|\/)(node_modules|dist|build|out|\.next|vendor|target|coverage)\/|(^|\/)lib\/(forge-std|openzeppelin-contracts[\w-]*|solmate|solady)\//;
@@ -183,7 +189,7 @@ export function pickFiles(paths: { path: string; size: number }[], limit = 12, s
           ? 2
           : 3;
   return paths
-    .filter((p) => p.size < 200_000 && !skip.test(p.path) && !noise.test(p.path) && !submodules.some((m) => p.path.startsWith(`${m}/`)) && interesting.test(p.path))
+    .filter((p) => p.size < 200_000 && !skip.test(p.path) && !noise.test(p.path) && !TEST_PATH.test(p.path) && !submodules.some((m) => p.path.startsWith(`${m}/`)) && interesting.test(p.path))
     .sort((a, b) => rank(a.path) - rank(b.path) || a.path.split('/').length - b.path.split('/').length)
     .slice(0, limit)
     .map((p) => p.path);
