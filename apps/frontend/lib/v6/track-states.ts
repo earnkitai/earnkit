@@ -118,13 +118,17 @@ export function splitV2(args: Record<string, unknown>): { base: Record<string, u
     v2.stage = status as Stage;
     base.status = 'held';
   } else if ((AFTER_SEND as readonly unknown[]).includes(status)) v2.stage = status as Stage;
+  // v3.8 G-B F: a builder-recorded rejection of a send never tracked here carries the send's proof (and sent_at): one
+  // call records the send and its result.
+  const builder = String(base.submitted_by ?? 'agent').trim().toLowerCase() === 'builder';
+  const sentAndRejected = status === 'rejected' && builder;
   if (status === 'applied' && !v2.proof) return { base, v2, error: PROOF_NEEDED };
   // v3.8 G-B D: a hold with no reason is settled once the program is known (`deadline_timezone_unknown`, else REASON_NEEDED).
   if (status === 'held' && !v2.held_reason) v2.reason_missing = true;
-  if (v2.sent_at && status !== 'applied') return { base, v2, error: 'Nothing was recorded. sent_at goes with applied only.' };
-  if (v2.sent_at && String(base.submitted_by ?? 'agent').trim().toLowerCase() !== 'builder')
+  if (v2.sent_at && status !== 'applied' && status !== 'rejected') return { base, v2, error: 'Nothing was recorded. sent_at goes with applied only.' };
+  if (v2.sent_at && !builder)
     return { base, v2, error: "Nothing was recorded. sent_at goes with submitted_by builder only: an agent's send is recorded as now." };
-  if (v2.proof && status !== 'applied') return { base, v2, error: 'Nothing was recorded. proof goes with applied only.' };
+  if (v2.proof && status !== 'applied' && !sentAndRejected) return { base, v2, error: 'Nothing was recorded. proof goes with applied only, or with rejected and submitted_by builder.' };
   if (v2.held_reason && status !== 'held') return { base, v2, error: 'Nothing was recorded. held_reason goes with held only.' };
   if (v2.application_id && !(AFTER_SEND as readonly unknown[]).includes(status))
     return { base, v2, error: 'Nothing was recorded. application_id goes with interview or delivered only.' };

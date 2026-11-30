@@ -2187,6 +2187,16 @@ deadline with no time zone (`deadlineZoneUnknown`: a catalog `ends_at` with no `
 private row's date-only `ends_on` with no `tz`), EarnKit sets that reason itself and says `HELD_NO_ZONE`. Any other
 hold with no reason is still refused (`REASON_NEEDED`). Design: `v3.8-g-b-d-sent-at-held-reason.md`.
 
+v3.8 G-B F (`private_rows`, `track_v2`): track with a name no catalog program matches and `program_url` (https) saves
+the builder's private row (`savePrivate`, as `add_private` would; the same title finds the same row) and tracks it in
+the one call. A builder's record with no link (`submitted_by: builder`, no near match) is refused, naming
+`program_url`, since a private row needs its https page. `rejected` with `submitted_by: builder` and `proof` (and
+`sent_at`) on a send never tracked here first records the send (applied, with the proof and date), then the result,
+for catalog and private rows alike. An agent's rejected with proof is still refused. The import script
+(`track-import.ts main`) runs in its owner's flag context (`withCallerFlags` with `previewForBuilder` or
+`previewForInstallation`), so an owner or test account gets private rows with `EARNKIT_FLAGS` unset. Design:
+`v3.8-g-b-f-import-private.md`.
+
 ## v3.8 E10: the track import
 
 `scripts/track-import.mts` (lib/v6/track-import.ts) imports the Jenil AI ledger export into one owner's track rows in

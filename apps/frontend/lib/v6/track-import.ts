@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { type Db, sql } from '../v5/db';
 import { flagOn } from '../v5/flags';
+import { previewForBuilder, previewForInstallation, withCallerFlags } from './flag-preview';
 import { PRIVATE_PREFIX } from '../v5/program-file';
 import { privateIdOf, privateRowsIn, putPrivate, type PrivateProgramIn } from './private-programs';
 import { newApplicationId } from './claims';
@@ -155,7 +156,8 @@ export async function plan(db: Db, owner: string, file: z.infer<typeof ExportFil
     if (!programId) {
       // v3.8 E8: no catalog program, so a private row from what the export gives (its name, link, organizer, reward).
       if (!url || !/^https:\/\//i.test(url)) {
-        lines.push({ grant: it.id, name: it.name, program_id: null, action: 'unresolved', why: 'no catalog program and no https link: pass --map', ...hardMark });
+        // A private row needs the program's https page (PrivateProgramInput.url), so the name alone is not one.
+        lines.push({ grant: it.id, name: it.name, program_id: null, action: 'unresolved', why: 'no catalog program, and a private row needs its https page: pass --map grant=https://...', ...hardMark });
         continue;
       }
       programId = privateIdOf(it.name);
@@ -231,6 +233,15 @@ class DryRun extends Error {}
 
 /** `--file <export.json> --owner <b:id | i:id> [--map grant=program_id|https-link]... [--apply]`. */
 export async function main(argv: string[], out: (s: string) => void = console.log, now: Date = new Date()): Promise<{ summary: Summary; lines: Line[] }> {
+  // v3.8 G-B F: the import runs in its owner's flag context, as their own track calls do: an owner or test account gets
+  // the preview (private rows for programs the catalog lacks) with EARNKIT_FLAGS unset; anyone else follows it.
+  const owner = argv[argv.indexOf('--owner') + 1] ?? '';
+  const id = /^[bi]:\d+$/.test(owner) ? Number(owner.slice(2)) : null;
+  if (id === null) return run(argv, out, now);
+  return withCallerFlags(() => (owner.startsWith('b:') ? previewForBuilder(id) : previewForInstallation(id)), () => run(argv, out, now));
+}
+
+async function run(argv: string[], out: (s: string) => void, now: Date): Promise<{ summary: Summary; lines: Line[] }> {
   const arg = (name: string) => {
     const i = argv.indexOf(name);
     return i >= 0 ? argv[i + 1] : undefined;
