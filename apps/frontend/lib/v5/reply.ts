@@ -958,6 +958,14 @@ export function replyText(r: R, first: boolean, now: Date = new Date(), lastOffe
 export const DEFAULT_LINES = 10;
 /** L29-26: the most ready lines the default view shows; the heading keeps the whole count. */
 const READY_SHOWN = 3;
+/** v3.8 G-B H (copy_v38): the ready block has no cap of its own, so the yes never covers a ready program the builder was
+ *  not shown while the view's room holds it (G-B named 3 of 6, then 3 step rows); past the room, the more line counts
+ *  the rest. Off, main's READY_SHOWN. */
+const readyShown = (): number => (copy() === COPY_V37 ? READY_SHOWN : Infinity);
+/** v3.8 G-B H: the rank at which ready rows past READY_SHOWN take the room: after the lines that report what happened
+ *  (applications, sends, the repo report), ahead of the Before line (each ready row says its own setup) and of the step
+ *  rows' growth (5.7). */
+const READY_GROW = 5.52;
 
 /**
  * The builder text, the kind of the one `Say` it offers (L24-2) and (L29-26) the lines the default view left out.
@@ -1127,9 +1135,9 @@ export function replyParts(r: R, first: boolean, now: Date = new Date(), lastOff
     ? doUsersFound : null;
   // L38-30 (v6.1.18): the one ready program's own setup steps go in the closing (not with a yes that already stands).
   const stepsFirst = tonight === 0 && unsaid.length === 1 && free.length === 1 && !mixed ? ownSteps(unsaid[0]) : [];
-  // L35-8 (v6.1.17, fix round 1 I1): the default view shows at most READY_SHOWN ready rows; the And-more line counts the
+  // L35-8 (v6.1.17, fix round 1 I1): the default view shows at most readyShown() ready rows; the And-more line counts the
   // rest once, and the yes says "ready".
-  const readyHidden = !o.all && free.length > READY_SHOWN;
+  const readyHidden = !o.all && free.length > readyShown();
   const closingOf: Closing =
     tonight > 0
       // L23-1 (v6.1.16): nothing runs at night; the agent applies the next time it checks.
@@ -1273,7 +1281,7 @@ export function replyParts(r: R, first: boolean, now: Date = new Date(), lastOff
   const readyOf = (ps: ReadyProgram[], strip = false): Block => {
     const said = readySentences(ps);
     const agent = readyLines(ps, strip);
-    return { ids: ps.map((p) => p.program_id), line: (i) => said[i], hide: (i) => agent[i], cap: READY_SHOWN };
+    return { ids: ps.map((p) => p.program_id), line: (i) => said[i], hide: (i) => agent[i], cap: readyShown() };
   };
   const readyBlock: Block | null = free.length > 0 ? readyOf(free) : heldReady.length > 0 ? readyOf(heldReady, true) : onHold.length > 0 ? readyOf(onHold) : null;
   // L1h-8 (v6.1.16 Task 15): the gap line the closing speaks to (its do offer, its rule, its step), else the first.
@@ -1320,7 +1328,7 @@ export function replyParts(r: R, first: boolean, now: Date = new Date(), lastOff
     : null;
   const before = beforeLine(r, waitingClauses(r, yesNeeds), yesNeeds);
   const slots: Slot[] = [
-    { block: readyBlock, lines: [], rank: 1 },
+    { block: readyBlock, lines: [], rank: 1, ...(readyShown() > READY_SHOWN ? { min: READY_SHOWN, grow: READY_GROW } : {}) },
     // L38 big 3 (v6.1.18 Task 10): the one-step rows, then those with more to do; only the block holding the row the
     // closing speaks to keeps a row at rank 2.
     { block: oneBlock, lines: [], ...(shownInMore ? { rank: 5.7 } : { rank: 2, min: 1, grow: 5.7 }) },
