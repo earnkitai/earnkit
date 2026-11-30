@@ -84,11 +84,15 @@ function ownPlaceField(r: SubmissionRequirement): boolean {
     && !/organi[sz]ation|company|incorporat|registered|entity|business|legal|team|project|event|hackathon|target|users|market|customers|citizenship|nationality/i.test(label);
 }
 
-/** A name field the builder answers with their own name (not the company's, project's or a teammate's). */
-function ownNameField(r: SubmissionRequirement): 'full' | 'first' | 'last' | null {
+/**
+ * A name field the builder answers with their own name (not the company's, project's or a teammate's; "Founder 1" is
+ * the builder, "Founder 2" or a second founder is not). Pure.
+ */
+export function ownNameField(r: SubmissionRequirement): 'full' | 'first' | 'last' | null {
   if (r.from !== 'builder' || r.kind !== 'contact') return null;
   const label = `${r.label} ${r.key.replace(/_/g, ' ')}`;
-  if (!/\bname\b/i.test(label) || /user ?name|company|project|organi[sz]ation|team|co-?founder|other|business|entity|legal|email/i.test(label)) return null;
+  if (!/\bname\b/i.test(label) || /user ?name|company|project|organi[sz]ation|team|co-?founder|other|business|entity|legal|email|member|partner|reference|contact person/i.test(label)) return null;
+  if (/\b(?:founder|member|person)\s*#?\s*[2-9]\b|\b(?:second|2nd|third|3rd|fourth|4th)\b/i.test(label)) return null;
   return /\bfirst\b/i.test(label) ? 'first' : /\b(last|sur)/i.test(label) ? 'last' : 'full';
 }
 

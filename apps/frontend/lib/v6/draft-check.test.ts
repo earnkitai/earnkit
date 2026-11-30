@@ -170,6 +170,13 @@ test('G-B N (a): a name, stage, raised amount or team size the record contradict
   assert.deepEqual([name?.field, name?.record_field, name?.record_fact], ['full_name', 'person.name', 'Jenil Thakker']);
   assert.ok(kinds(ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. My name is John Smith.' })).some((k) => k.startsWith('contradicts_record')));
   assert.deepEqual(kinds(ownerCheck({ full_name: 'Jenil Thakker', pitch: 'EarnKit for Orbit Builder Grants. My name is Jenil.' })), []);
+  // Another founder's name field is not the builder's.
+  const founders = programFixture({ ...ownerProgram, id: 'dc-founders', submission_requirements: [
+    { key: 'founder_name', label: 'Founder 1: Name', type: 'text', required: false, from: 'builder', kind: 'contact' },
+    { key: 'founder_2_name', label: 'Founder 2: Name', type: 'text', required: false, from: 'builder', kind: 'contact' },
+  ] as never });
+  const f = checkDraft(founders, { founder_name: 'Ada Lovelace', founder_2_name: 'Grace Hopper' }, owner, { now: NOW });
+  assert.deepEqual(f.problems.filter((p) => p.kind === 'contradicts_record').map((p) => p.field), ['founder_name']);
 
   const stage = ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. We are at the idea stage.' }).problems.find((p) => p.kind === 'contradicts_record');
   assert.deepEqual([stage?.record_field, stage?.record_fact], ['company.stage', 'pre_launch']);
