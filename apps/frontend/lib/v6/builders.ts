@@ -122,69 +122,84 @@ export async function touchBuilder(id: number, now: Date): Promise<void> {
  * result beats an application, which beats a claim or a skip; won beats rejected beats no_result whatever the time
  * (v6.1.9 N3); of two equal ones the newer `at` stays. History is
  * all kept; duplicate gap items are dropped. `migrated`: the applications moved. Linked to another
- * builder: LinkRefused and nothing changes; to this one again: only stray i: rows move.
+ * builder: LinkRefused and nothing changes; to this one again: only stray i: rows move. Linked to a builder id with no
+ * builders row (v3.8 G-B I A): linked again, that id's b: ledger merged in first.
  */
 export async function linkInstallation(installationId: number, builderId: number, now: Date, db?: Db): Promise<{ migrated: number }> {
-  const from = ownerKey(installationId, null);
   const to = ownerKey(installationId, builderId);
   return inTx(db, async (tx) => {
-    const [inst] = await tx<{ builder_id: number | null }[]>`SELECT builder_id FROM installations WHERE id = ${installationId} FOR UPDATE`;
-    if (inst?.builder_id != null && inst.builder_id !== builderId) throw new LinkRefused('other_builder');
-    if (inst?.builder_id == null)
+    const [inst] = await tx<{ builder_id: number | null; live: boolean }[]>`
+      SELECT i.builder_id, EXISTS (SELECT 1 FROM builders b WHERE b.id = i.builder_id) AS live FROM installations i WHERE i.id = ${installationId} FOR UPDATE OF i`;
+    // v3.8 G-B I A: a link to a builder row that no longer exists is no link: the installation links again, and that
+    // builder's ledger (its rows were this installation's to read) merges into the new one before the installation's own.
+    const dangling = inst?.builder_id != null && !inst.live ? inst.builder_id : null;
+    if (inst?.builder_id != null && dangling === null && inst.builder_id !== builderId) throw new LinkRefused('other_builder');
+    if (inst?.builder_id == null || dangling !== null)
       // Task 9 fix round 1 (N5): a promise kept before the link was never this builder's.
       await tx`UPDATE installations SET builder_id = ${builderId}, linked_at = ${now}, unlinked_at = NULL, unlinked_reason = NULL, promised = NULL, promised_at = NULL, former_builder_id = NULL WHERE id = ${installationId}`;
     // v6.1.21: the installation's person joins the builder's (carrying a test reason); never undone by an unlink.
     await linkPerson(tx, installationId, builderId);
-    // Rows of both ledgers are locked in a stable order, so two links to one builder never interleave.
-    await tx`SELECT 1 FROM applications WHERE owner IN (${from}, ${to}) ORDER BY owner, program_id FOR UPDATE`;
-    // T5-F6 (v6.1.14): the dropped row's application id, carried onto the kept row when that one has none.
-    // L28-4 (v6.1.16 Task 14): rows are one per program and project, so only the same project's rows meet. L35-2
-    // (v6.1.16.1 Task 2): the same identity is the same project.
-    const both = await tx<{ program_id: string; project_id: string | null; i_id: string | null; b_id: string | null }[]>`
-      SELECT i.program_id, i.project_id, i.application_id AS i_id, b.application_id AS b_id FROM applications i JOIN applications b
-        ON b.owner = ${to} AND b.program_id = i.program_id AND (COALESCE(b.project_id, '') = COALESCE(i.project_id, '') OR b.identity = i.identity) WHERE i.owner = ${from}`;
-    // Final fix round (v6.1.22, C1): an earlier-round win is never lost in the merge. A claim or skip over it that meets
-    // only a claim or skip goes back to that win first (and then ranks as a win); a row holding one that still loses
-    // hands it, moved, to the kept row when that row holds none.
-    const pair = (x: string, y: string) => tx`x.owner = ${x} AND y.owner = ${y} AND x.program_id = y.program_id
-      AND (COALESCE(x.project_id, '') = COALESCE(y.project_id, '') OR x.identity = y.identity)`;
-    for (const [x, y] of [[from, to], [to, from]])
-      await tx`UPDATE applications x SET ${restoreEarlierSet(tx, 'x')} FROM applications y
-        WHERE ${pair(x, y)} AND x.status IN ('started', 'skipped') AND x.earlier_win IS NOT NULL AND y.status IN ('started', 'skipped')`;
-    for (const [x, y] of [[from, to], [to, from]])
-      await tx`UPDATE applications x SET earlier_win = y.earlier_win || '{"moved": true}'::jsonb FROM applications y
-        WHERE ${pair(x, y)} AND x.earlier_win IS NULL AND y.earlier_win IS NOT NULL`;
-    // A later skip or claim from the unlinked time never replaces a win or an application (lane 7 relink); among
-    // results, won beats rejected beats no_result whatever the time (v6.1.9 N3): a relink never loses a win.
-    await tx`DELETE FROM applications i USING applications b
-      WHERE i.owner = ${from} AND b.owner = ${to} AND i.program_id = b.program_id AND (COALESCE(i.project_id, '') = COALESCE(b.project_id, '') OR i.identity = b.identity)
-        AND ((CASE i.status WHEN 'won' THEN 5 WHEN 'rejected' THEN 4 WHEN 'no_result' THEN 3 WHEN 'applied' THEN 2 ELSE 1 END)
-          < (CASE b.status WHEN 'won' THEN 5 WHEN 'rejected' THEN 4 WHEN 'no_result' THEN 3 WHEN 'applied' THEN 2 ELSE 1 END)
-          OR ((CASE i.status WHEN 'won' THEN 5 WHEN 'rejected' THEN 4 WHEN 'no_result' THEN 3 WHEN 'applied' THEN 2 ELSE 1 END)
-            = (CASE b.status WHEN 'won' THEN 5 WHEN 'rejected' THEN 4 WHEN 'no_result' THEN 3 WHEN 'applied' THEN 2 ELSE 1 END) AND i.at <= b.at))`;
-    await tx`DELETE FROM applications b USING applications i
-      WHERE b.owner = ${to} AND i.owner = ${from} AND i.program_id = b.program_id AND (COALESCE(i.project_id, '') = COALESCE(b.project_id, '') OR i.identity = b.identity)`;
-    const moved = await tx`UPDATE applications SET owner = ${to} WHERE owner = ${from}`;
-    for (const p of both) {
-      const id = p.i_id ?? p.b_id;
-      if (id) await tx`UPDATE applications SET application_id = ${id} WHERE owner = ${to} AND program_id = ${p.program_id} AND COALESCE(project_id, '') = ${p.project_id ?? ''} AND application_id IS NULL`;
-    }
-    await tx`UPDATE application_history SET owner = ${to} WHERE owner = ${from}`;
-    // A done step keeps its project (v6.1.10 L1c-1): only the same project's repeat is merged.
-    await tx`DELETE FROM gaps_done i USING gaps_done b
-      WHERE i.owner = ${from} AND b.owner = ${to} AND i.project_key = b.project_key AND i.program_id = b.program_id AND i.item = b.item`;
-    await tx`UPDATE gaps_done SET owner = ${to} WHERE owner = ${from}`;
-    // The reported projects (v6.1.13): the newer report of one project stays.
-    await tx`DELETE FROM project_reports i USING project_reports b
-      WHERE i.owner = ${from} AND b.owner = ${to} AND i.project_key = b.project_key AND i.at <= b.at`;
-    await tx`DELETE FROM project_reports b USING project_reports i
-      WHERE b.owner = ${to} AND i.owner = ${from} AND i.project_key = b.project_key`;
-    await tx`UPDATE project_reports SET owner = ${to} WHERE owner = ${from}`;
-    // v3.8 E8: the private program rows go with the ledger; of one id in both, the builder's own stays.
-    await tx`DELETE FROM private_programs i USING private_programs b WHERE i.owner = ${from} AND b.owner = ${to} AND i.id = b.id`;
-    await tx`UPDATE private_programs SET owner = ${to} WHERE owner = ${from}`;
-    return { migrated: moved.count };
+    let migrated = 0;
+    if (dangling !== null && dangling !== builderId) migrated += await mergeLedger(tx, ownerKey(installationId, dangling), to);
+    return { migrated: migrated + (await mergeLedger(tx, ownerKey(installationId, null), to)) };
   });
+}
+
+/**
+ * Moves the ledger `from` into `to` in the caller's transaction (linkInstallation): applications, their history, done
+ * steps, reported projects and private program rows. On a program both hold, the stronger row stays (v6.1.8 B15).
+ * Returns the applications moved.
+ */
+async function mergeLedger(tx: Db, from: string, to: string): Promise<number> {
+  // Rows of both ledgers are locked in a stable order, so two links to one builder never interleave.
+  await tx`SELECT 1 FROM applications WHERE owner IN (${from}, ${to}) ORDER BY owner, program_id FOR UPDATE`;
+  // T5-F6 (v6.1.14): the dropped row's application id, carried onto the kept row when that one has none.
+  // L28-4 (v6.1.16 Task 14): rows are one per program and project, so only the same project's rows meet. L35-2
+  // (v6.1.16.1 Task 2): the same identity is the same project.
+  const both = await tx<{ program_id: string; project_id: string | null; i_id: string | null; b_id: string | null }[]>`
+    SELECT i.program_id, i.project_id, i.application_id AS i_id, b.application_id AS b_id FROM applications i JOIN applications b
+      ON b.owner = ${to} AND b.program_id = i.program_id AND (COALESCE(b.project_id, '') = COALESCE(i.project_id, '') OR b.identity = i.identity) WHERE i.owner = ${from}`;
+  // Final fix round (v6.1.22, C1): an earlier-round win is never lost in the merge. A claim or skip over it that meets
+  // only a claim or skip goes back to that win first (and then ranks as a win); a row holding one that still loses
+  // hands it, moved, to the kept row when that row holds none.
+  const pair = (x: string, y: string) => tx`x.owner = ${x} AND y.owner = ${y} AND x.program_id = y.program_id
+    AND (COALESCE(x.project_id, '') = COALESCE(y.project_id, '') OR x.identity = y.identity)`;
+  for (const [x, y] of [[from, to], [to, from]])
+    await tx`UPDATE applications x SET ${restoreEarlierSet(tx, 'x')} FROM applications y
+      WHERE ${pair(x, y)} AND x.status IN ('started', 'skipped') AND x.earlier_win IS NOT NULL AND y.status IN ('started', 'skipped')`;
+  for (const [x, y] of [[from, to], [to, from]])
+    await tx`UPDATE applications x SET earlier_win = y.earlier_win || '{"moved": true}'::jsonb FROM applications y
+      WHERE ${pair(x, y)} AND x.earlier_win IS NULL AND y.earlier_win IS NOT NULL`;
+  // A later skip or claim from the unlinked time never replaces a win or an application (lane 7 relink); among
+  // results, won beats rejected beats no_result whatever the time (v6.1.9 N3): a relink never loses a win.
+  await tx`DELETE FROM applications i USING applications b
+    WHERE i.owner = ${from} AND b.owner = ${to} AND i.program_id = b.program_id AND (COALESCE(i.project_id, '') = COALESCE(b.project_id, '') OR i.identity = b.identity)
+      AND ((CASE i.status WHEN 'won' THEN 5 WHEN 'rejected' THEN 4 WHEN 'no_result' THEN 3 WHEN 'applied' THEN 2 ELSE 1 END)
+        < (CASE b.status WHEN 'won' THEN 5 WHEN 'rejected' THEN 4 WHEN 'no_result' THEN 3 WHEN 'applied' THEN 2 ELSE 1 END)
+        OR ((CASE i.status WHEN 'won' THEN 5 WHEN 'rejected' THEN 4 WHEN 'no_result' THEN 3 WHEN 'applied' THEN 2 ELSE 1 END)
+          = (CASE b.status WHEN 'won' THEN 5 WHEN 'rejected' THEN 4 WHEN 'no_result' THEN 3 WHEN 'applied' THEN 2 ELSE 1 END) AND i.at <= b.at))`;
+  await tx`DELETE FROM applications b USING applications i
+    WHERE b.owner = ${to} AND i.owner = ${from} AND i.program_id = b.program_id AND (COALESCE(i.project_id, '') = COALESCE(b.project_id, '') OR i.identity = b.identity)`;
+  const moved = await tx`UPDATE applications SET owner = ${to} WHERE owner = ${from}`;
+  for (const p of both) {
+    const id = p.i_id ?? p.b_id;
+    if (id) await tx`UPDATE applications SET application_id = ${id} WHERE owner = ${to} AND program_id = ${p.program_id} AND COALESCE(project_id, '') = ${p.project_id ?? ''} AND application_id IS NULL`;
+  }
+  await tx`UPDATE application_history SET owner = ${to} WHERE owner = ${from}`;
+  // A done step keeps its project (v6.1.10 L1c-1): only the same project's repeat is merged.
+  await tx`DELETE FROM gaps_done i USING gaps_done b
+    WHERE i.owner = ${from} AND b.owner = ${to} AND i.project_key = b.project_key AND i.program_id = b.program_id AND i.item = b.item`;
+  await tx`UPDATE gaps_done SET owner = ${to} WHERE owner = ${from}`;
+  // The reported projects (v6.1.13): the newer report of one project stays.
+  await tx`DELETE FROM project_reports i USING project_reports b
+    WHERE i.owner = ${from} AND b.owner = ${to} AND i.project_key = b.project_key AND i.at <= b.at`;
+  await tx`DELETE FROM project_reports b USING project_reports i
+    WHERE b.owner = ${to} AND i.owner = ${from} AND i.project_key = b.project_key`;
+  await tx`UPDATE project_reports SET owner = ${to} WHERE owner = ${from}`;
+  // v3.8 E8: the private program rows go with the ledger; of one id in both, the builder's own stays.
+  await tx`DELETE FROM private_programs i USING private_programs b WHERE i.owner = ${from} AND b.owner = ${to} AND i.id = b.id`;
+  await tx`UPDATE private_programs SET owner = ${to} WHERE owner = ${from}`;
+  return moved.count;
 }
 
 /**

@@ -91,18 +91,24 @@ export async function revokeInstallation(token: string): Promise<void> {
   await sql()`UPDATE installations SET revoked_at = COALESCE(revoked_at, now()) WHERE token_hash = ${hash(token)}`;
 }
 
-/** The installation this token belongs to and its builder (its last_seen_at moves to now), or null (none, or revoked). */
+/**
+ * The installation this token belongs to and its builder (its last_seen_at moves to now), or null (none, or revoked).
+ * v3.8 G-B I A: a builder_id with no builders row (installations.builder_id has no foreign key) is no builder: the
+ * caller is unlinked, so record, find and track offer the sign-in link, and linkInstallation links it again.
+ */
 export async function connectInstallation(token: string): Promise<Caller | null> {
-  const [row] = await sql()<{ id: number; builder_id: number | null; audience: string | null }[]>`
-    UPDATE installations SET last_seen_at = now() WHERE token_hash = ${hash(token)} AND revoked_at IS NULL
-    RETURNING id, builder_id, audience`;
-  return row ? { id: row.id, builderId: row.builder_id, audience: row.audience } : null;
+  const [row] = await sql()<{ id: number; builder_id: number | null; live: boolean; audience: string | null }[]>`
+    UPDATE installations i SET last_seen_at = now() WHERE token_hash = ${hash(token)} AND revoked_at IS NULL
+    RETURNING id, builder_id, EXISTS (SELECT 1 FROM builders b WHERE b.id = i.builder_id) AS live, audience`;
+  if (!row) return null;
+  if (row.builder_id !== null && !row.live) console.warn(`[mcp] installation ${row.id} linked to missing builder ${row.builder_id}`);
+  return { id: row.id, builderId: row.live ? row.builder_id : null, audience: row.audience };
 }
 
-/** The builder this installation is linked to, or null. */
+/** The builder this installation is linked to, or null (a builder_id with no builders row is none, v3.8 G-B I A). */
 export async function builderOf(installationId: number): Promise<number | null> {
-  const [row] = await sql()<{ builder_id: number | null }[]>`SELECT builder_id FROM installations WHERE id = ${installationId}`;
-  return row?.builder_id ?? null;
+  const [row] = await sql()<{ id: number }[]>`SELECT b.id FROM installations i JOIN builders b ON b.id = i.builder_id WHERE i.id = ${installationId}`;
+  return row?.id ?? null;
 }
 
 /** A remembered gap: the first gap's what, its kind ('rule' for a rule to confirm) and its item (none in rows before v6.1.7). */

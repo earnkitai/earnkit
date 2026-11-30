@@ -27,12 +27,18 @@ type RawRow = Omit<ProgramRow, 'file'> & { file: unknown };
 
 function parseRows(rows: readonly RawRow[]): ProgramRow[] {
   const out: ProgramRow[] = [];
+  const skipped: string[] = [];
+  let firstPath = '';
   for (const r of rows) {
     const parsed = ProgramFile.safeParse(r.file);
     if (parsed.success) out.push({ ...r, file: parsed.data });
+    else {
+      if (skipped.length === 0) firstPath = parsed.error.issues[0]?.path.join('.') || 'root';
+      skipped.push(r.id);
+    }
   }
-  const skipped = rows.length - out.length;
-  if (skipped > 0) console.warn(`[programs] rows skipped, record does not parse: ${skipped}`);
+  // v3.8 G-B I A: the ids (at most 5) and the first one's failing field, so the row can be found and fixed.
+  if (skipped.length > 0) console.warn(`[programs] rows skipped, record does not parse: ${skipped.length}: ${skipped.slice(0, 5).join(', ')} (${skipped[0]} at ${firstPath})`);
   return out;
 }
 

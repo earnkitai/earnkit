@@ -57,8 +57,9 @@ const codeOf = (nonce: string) => createHmac('sha256', secret()).update(`link-co
  */
 export async function createLinkCode(installationId: number, now: Date): Promise<string> {
   return sql().begin(async (tx) => {
-    const [inst] = await tx<{ builder_id: number | null }[]>`SELECT builder_id FROM installations WHERE id = ${installationId} FOR UPDATE`;
-    if (inst?.builder_id != null) throw new LinkRefused('already_linked');
+    // v3.8 G-B I A: only a builder that exists makes the installation linked (a missing one links again).
+    const [inst] = await tx<{ live: boolean }[]>`SELECT EXISTS (SELECT 1 FROM builders b WHERE b.id = i.builder_id) AS live FROM installations i WHERE i.id = ${installationId} FOR UPDATE OF i`;
+    if (inst?.live) throw new LinkRefused('already_linked');
     const [live] = await tx<{ nonce: string }[]>`
       SELECT nonce FROM link_codes WHERE installation_id = ${installationId} AND nonce IS NOT NULL AND used_at IS NULL AND expires_at > ${now}
       ORDER BY created_at DESC LIMIT 1`;
@@ -85,11 +86,12 @@ export async function codeState(code: string, now: Date): Promise<'live' | 'used
   return r.expires_at.getTime() > now.getTime() ? 'live' : 'expired';
 }
 
-/** The unused, unexpired code's installation (with the builder it is already linked to, if any), or null. */
+/** The unused, unexpired code's installation (with the builder it is already linked to, if any and it exists), or null. */
 export async function liveCode(code: string, now: Date): Promise<Live | null> {
   if (!CODE_SHAPE.test(code)) return null;
   const [r] = await sql()<Live[]>`
-    SELECT l.installation_id, i.client_name, i.created_at, i.builder_id FROM link_codes l JOIN installations i ON i.id = l.installation_id
+    SELECT l.installation_id, i.client_name, i.created_at, b.id AS builder_id FROM link_codes l JOIN installations i ON i.id = l.installation_id
+      LEFT JOIN builders b ON b.id = i.builder_id
     WHERE l.code = ${hash(code)} AND l.used_at IS NULL AND l.expires_at > ${now}`;
   return r ?? null;
 }

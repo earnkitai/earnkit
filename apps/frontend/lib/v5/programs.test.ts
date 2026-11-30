@@ -270,3 +270,21 @@ test('L45-14 (v6.1.19): EarnKit\'s own program page link is the id; a long echo 
   assert.equal(echoName('https://example.org/programs/kiroween-2026-extra'), '"https://example.org/programs/kiroween..."');
   assert.equal(unknownProgramLine([], 'the very long program name that keeps going on and on'), 'I do not know a program called "the very long program name that keeps...". Say its full name.');
 });
+
+test('v3.8 G-B I A: a row whose record no longer parses is skipped, and the log names its id and failing field', async () => {
+  const id = `gbi-a-broken-${process.pid}`;
+  await upsertProgram(programFixture({ id, title: 'GBI A Broken' }), 'file', NOW);
+  await sql()`UPDATE programs SET file = file - 'title' WHERE id = ${id}`;
+  const lines: string[] = [];
+  const warn = console.warn;
+  console.warn = (...a: unknown[]) => void lines.push(a.map(String).join(' '));
+  try {
+    assert.equal((await listOpenPrograms(NOW)).some((r) => r.id === id), false);
+  } finally {
+    console.warn = warn;
+    await sql()`DELETE FROM programs WHERE id = ${id}`;
+  }
+  const line = lines.find((l) => l.startsWith('[programs] rows skipped'));
+  assert.ok(line?.includes(id), lines.join('\n'));
+  assert.match(line!, new RegExp(`\\(${id} at title\\)`));
+});

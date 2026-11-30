@@ -31,8 +31,16 @@ export const TIE_DAYS = 7;
 export const NONE_DAYS = 1;
 const DAY = 86_400_000;
 
-/** A failed read (rate limit, timeout, 5xx): not cached, never a tie. */
-class Unread extends Error {}
+/** A failed read (rate limit, timeout, 5xx): not cached, never a tie. `why`: the status and rate-limit left, for the log. */
+class Unread extends Error {
+  constructor(readonly why: string) {
+    super('repo tie: GitHub read failed');
+  }
+}
+
+/** What a failed GitHub read was, for the log line (no URL, no credentials). Pure. */
+const whyOf = (err: unknown): string =>
+  err instanceof GitHubError ? `status ${err.status ?? 'none'}, rate limit left ${err.remaining ?? 'unknown'}` : err instanceof Error ? err.name : typeof err;
 
 type Profile = { login: string; type: string | null; blog: string | null; bio: string | null; twitter: string | null };
 
@@ -43,7 +51,7 @@ async function profileOf(login: string, f: Fetch, signal: AbortSignal): Promise<
     return { login: str(u.login) ?? login, type: str(u.type), blog: str(u.blog), bio: str(u.bio), twitter: str(u.twitter_username) };
   } catch (err) {
     if (err instanceof GitHubError && err.status === 404) return null;
-    throw new Unread();
+    throw new Unread(whyOf(err));
   }
 }
 
@@ -86,11 +94,11 @@ async function loginTie(repo: string, login: string, x: string | null, homepage:
     commits = await gh<unknown>(`/repos/${repo}/commits?author=${encodeURIComponent(login)}&per_page=1`, undefined, f, signal);
   } catch (err) {
     // 409 is an empty repo, 404 a private or missing one: no commits by anyone, so no tie by commits.
-    if (!(err instanceof GitHubError && (err.status === 404 || err.status === 409))) throw new Unread();
+    if (!(err instanceof GitHubError && (err.status === 404 || err.status === 409))) throw new Unread(whyOf(err));
   }
   if (Array.isArray(commits) && commits.length > 0) return 'committer';
   const member = await isPublicMember(owner, login, { fetch: f, signal });
-  if (member === null) throw new Unread();
+  if (member === null) throw new Unread('org membership read failed');
   if (member) return 'member';
   const ownerProfile = await profileOf(owner, f, signal);
   if (!ownerProfile) return null;
@@ -141,7 +149,12 @@ export async function publicTie(repo: string, who: TieWho, deps: { gh?: Fetch; h
       ON CONFLICT (repo, who) DO UPDATE SET tie = EXCLUDED.tie, checked_at = EXCLUDED.checked_at`;
     return tie;
   } catch (err) {
-    if (err instanceof Unread) return null;
+    // v3.8 G-B I A: a failed read was silent, so a rate-limited GitHub (60 an hour per IP without GITHUB_TOKEN) looked
+    // like "no tie". One line names the repo and why; the next call reads again.
+    if (err instanceof Unread) {
+      console.warn(`[repo-tie] GitHub read failed for ${repo} (${err.why}; ${process.env.GITHUB_TOKEN ? 'authenticated' : 'unauthenticated'}); no tie, not cached`);
+      return null;
+    }
     throw err;
   }
 }
