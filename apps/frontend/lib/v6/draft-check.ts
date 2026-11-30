@@ -101,7 +101,11 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
   const verifiedText = record.projects.map((p) => p.last_tier?.usage ?? '').join(' ');
   const known = new Set(recordLeaves.flatMap(numbersIn));
   const verified = new Set(numbersIn(verifiedText));
-  for (const n of numbersIn([program.title, program.reward, program.summary].join(' '))) known.add(n);
+  // v3.8 G-B G: the program's own figures (its name's edition, its reward, its summary) are supported but are not the
+  // builder's traction, and a number inside the program's name ("soonami Venturethon 11") is never read at all.
+  const programFigures = new Set(numbersIn([program.reward, program.summary].join(' ')));
+  const names = [program.title, program.short_title].filter((x): x is string => !!x && /\d/.test(x)).sort((a, b) => b.length - a.length);
+  const nameRe = names.length > 0 ? new RegExp(names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi') : null;
   const links = new Set([
     ...recordLeaves.flatMap((s) => [...s.matchAll(URL_RE)].map((m) => normLink(m[0]))),
     ...(o.proof_links ?? []).map(normLink),
@@ -112,11 +116,12 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
   for (const [key, text] of Object.entries(fields)) {
     for (const m of text.matchAll(URL_RE))
       if (!links.has(normLink(m[0]))) problems.push({ kind: 'unsupported_link', field: key, detail: m[0] });
-    for (const m of text.replace(URL_RE, ' ').matchAll(NUM_RE)) {
+    const plain = text.replace(URL_RE, ' ');
+    for (const m of (nameRe ? plain.replace(nameRe, ' ') : plain).matchAll(NUM_RE)) {
       const v = numberValue(m[0]);
       if (!Number.isFinite(v)) continue;
-      if (!known.has(v)) problems.push({ kind: 'unsupported_number', field: key, detail: m[0].trim() });
-      else traction.push({ field: key, value: m[0].trim(), label: verified.has(v) ? 'verified' : 'builder_stated' });
+      if (known.has(v)) traction.push({ field: key, value: m[0].trim(), label: verified.has(v) ? 'verified' : 'builder_stated' });
+      else if (!programFigures.has(v)) problems.push({ kind: 'unsupported_number', field: key, detail: m[0].trim() });
     }
     const lower = text.toLowerCase();
     for (const f of FILLER) if (lower.includes(f)) problems.push({ kind: 'filler', field: key, detail: f });
