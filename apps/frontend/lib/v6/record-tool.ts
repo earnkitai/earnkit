@@ -11,7 +11,7 @@ import { replyFieldsBudget } from '../v5/reply-fields';
 import { nextNeedsOf, type NextNeed } from '../v5/installations';
 import { recordValue } from '../v5/prefill';
 import { ANSWER_KINDS, type AnswerKind } from '../v5/program-file';
-import { getProgram, listOpenPrograms } from '../v5/programs';
+import { getProgram } from '../v5/programs';
 import { answerBrief } from './answer-brief';
 import { LinkRefused, readStoredRecord, takeUnlinkedNotice, unlinkedReason, withRecord } from './builders';
 import { oauthConfigured } from './github-auth';
@@ -19,7 +19,7 @@ import { createLinkCode } from './link-routes';
 import { DELETED_NOTICE, listWords } from './reply-words';
 
 export { listWords };
-import { APPROVABLE, type Answer, type BuilderRecord, EMPTY, KIND_WORDS, allowedKey, heldWords, isApproved, mergeRecord, recordItems, savedIsUsable, TRACTION_APPROVE } from './record';
+import { APPROVABLE, type Answer, type BuilderRecord, EMPTY, KIND_WORDS, allowedKey, heldWords, filledItems, isApproved, mergeRecord, savedIsUsable, TRACTION_APPROVE } from './record';
 import { cleanText, quoteName } from '../v5/controls';
 import { ME_VALUE_WORDS } from '../v5/site-copy';
 
@@ -256,20 +256,6 @@ function setsPolicy(set: unknown): boolean {
     || ((set as Record<string, unknown>)[k] && typeof (set as Record<string, unknown>)[k] === 'object' && Object.keys((set as Record<string, object>)[k]).some((j) => /policy|auto_apply/i.test(j))));
 }
 
-/** What the open programs ask: their needs, and the answer kinds their forms ask. */
-async function programAsks(now: Date): Promise<{ needs: string[]; kinds: string[] }> {
-  const needs = new Set<string>();
-  const kinds = new Set<string>();
-  for (const p of await listOpenPrograms(now)) {
-    for (const n of p.file.needs) needs.add(n);
-    for (const r of p.file.submission_requirements) {
-      const k = r.kind === 'how_it_works' ? 'solution' : r.kind;
-      if ((ANSWER_KINDS as readonly string[]).includes(k)) kinds.add(k);
-    }
-  }
-  return { needs: [...needs], kinds: [...kinds] };
-}
-
 /** The brief for one kind, with the first project's links and chains as the repo facts (no commit date: the record holds none). */
 function briefFor(kind: AnswerKind, record: BuilderRecord) {
   const p = record.projects[0];
@@ -467,7 +453,6 @@ async function recordReply(ctx: { installationId: number; builderId: number | nu
   if (i.page !== undefined && typeof i.get !== 'string') return { ...inputError(`Nothing was saved. ${PAGE_WITHOUT_KIND}.`), linked: ctx.builderId !== null };
   if (i.get !== undefined && i.get !== false && i.brief !== undefined) return { ...inputError(`Nothing was saved. ${GET_AND_BRIEF}.`), linked: ctx.builderId !== null };
   if (ctx.builderId === null) return unlinked(ctx.installationId, ctx.now, i.set !== undefined, i.set !== undefined && setsPolicy(i.set));
-  const asks = await programAsks(ctx.now);
   let record: BuilderRecord;
   let m: ReturnType<typeof mergeRecord> | null = null;
   const problems: string[] = [];
@@ -493,8 +478,6 @@ async function recordReply(ctx: { installationId: number; builderId: number | nu
   // L26-2 (v6.1.16 Task 12): get reads the summary, get with a kind that kind in full; a brief carries no record.
   const read = i.get === true ? { summary: recordSummary(record) } : typeof i.get === 'string' ? { answers: kindAnswers(record, i.get) } : {};
 
-  // L26-7: an answer saved and waiting for approval counts as there; only a kind with no answer at all is missing.
-  const items = recordItems(record, { ...asks, anyAnswer: true });
   const waiting = waitingAnswers(record);
   const { stored, needs } = await missingOf(ctx.installationId, record);
   const missing = needs ?? [];
@@ -544,8 +527,9 @@ async function recordReply(ctx: { installationId: number; builderId: number | nu
 
   // One sentence (v6.1.8): how much the record holds (C50), then (L29-11) what the next application needs, at most two.
   // L38-15 (v6.1.18): with something missing, no count: what the next application needs and the one action.
-  const have = items.total - items.missing.length;
-  const holds = [`Your record has ${have} of ${items.total} ${items.total === 1 ? 'item' : 'items'}.`, waitingLine(waiting)].filter(Boolean).join(' ');
+  // G-B verification M2: what the record holds, each filled field and answer one item; what is missing is `missing`.
+  const have = filledItems(record);
+  const holds = [have === 0 ? 'Your record is empty.' : `Your record has ${have} ${have === 1 ? 'item' : 'items'}.`, waitingLine(waiting)].filter(Boolean).join(' ');
   return {
     show_to_builder: !brief && missing.length > 0 ? [waitingLine(waiting), nextNeedsLine(missing)].filter(Boolean).join(' ')
       : !brief && allMet ? [waitingLine(waiting), NOTHING_MORE].filter(Boolean).join(' ') : holds,

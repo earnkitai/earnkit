@@ -2621,3 +2621,11 @@ The repo read's chain signals come only from the project's own code. `TEST_PATH`
 A `chain` item still reads app config (viem/wagmi imports, explorer hosts, chain ids) as being on the chain; a program
 that needs a deployed contract says so with `needs_contract` (the `contract_on` item), which the Agent ID Hackathon's row
 lacks. Design: `docs/design-docs-and-implementation-plans/v3.8-g-b-m1-chain-mentions-not-deploys.md`.
+
+## v3.8 G-B M2: record get counts what the record holds
+`record get` with nothing missing says `Your record has {n} items.` (`Your record is empty.` at none): `filledItems`
+(record.ts) counts each filled field (about you, the company, each project's own fields, documents, traction), each team
+member and each saved answer; policy, meta, consent and EarnKit's read stamps are not items. The old line was "{have} of
+{total}" over what open programs ask (`recordItems` with every open form's kinds), so a full record with no answers read
+"3 of 20". What is missing is only the reply's `missing` (the next application's needs). Design:
+`docs/design-docs-and-implementation-plans/v3.8-g-b-m2-record-count.md`.
