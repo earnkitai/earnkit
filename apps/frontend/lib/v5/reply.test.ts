@@ -8,6 +8,7 @@ import { DELETED_NOTICE, shortTitle } from '../v6/reply-words';
 import { builderRules } from './fixtures/builder-rules';
 import { copy } from './copy';
 import { flagOn } from './flags';
+import { withoutFlag } from './fixtures/flags';
 
 type R = Omit<FindReply, 'show_to_builder' | 'agent_note'>;
 
@@ -369,7 +370,8 @@ const LINKED = base({
 
 // Re-pinned by L29-18, L29-26, L29-27 and L29-22 (v6.1.16 Task 15): one line each, "Before applying:" the one label,
 // "Applying now to", no second Say.
-test('the "Before applying" line groups the sign-ins, names the clicks and the first three missing; the standing line only when the agent sends', () => {
+test('the "Before applying" line groups the sign-ins, names the clicks and the first three missing; the standing line only when the agent sends', () => withoutFlag('copy_v38', () => {
+  // v3.8 G-B H: pins main's three ready rows (a hidden ready row); copy_v38's every-ready-row view is ready-shown.test.ts.
   const text = replyText(LINKED, false);
   const before = text.split('\n').find((b) => b.startsWith('Before applying: '))!;
   assert.equal(
@@ -413,7 +415,7 @@ test('the "Before applying" line groups the sign-ins, names the clicks and the f
   assert.ok(note.includes('Ask for the missing record items once, all together, and save each with record.'));
   assert.ok(!note.includes('Standing approval is on'));
   assert.ok(!agentNote(MONDAY, { more: 0 }).includes('Fit approved answers'));
-});
+}));
 
 // L29-6 (v6.1.16 Task 15): the note names the programs the approval covers, and only these.
 test('standing approval: the closing line counts what an agent can send alone, and the note names only those', () => {
@@ -1523,13 +1525,14 @@ test('L1i-2 (v6.1.16.1, Review Focus 1): the default view shows every step row t
   assert.ok(p.text.split('\n').includes('Also open: Y Combinator ($500K) and Alliance ($400K), both in person. 2 more in the full list, any time you ask.'), p.text);
 });
 
-test('L1i-6 (v6.1.16.1): the full view carries closes and in person; a hidden ready row leaves no gap in the shown numbers', () => {
+test('L1i-6 (v6.1.16.1): the full view carries closes and in person; a hidden ready row leaves no gap in the shown numbers', () => withoutFlag('copy_v38', () => {
+  // v3.8 G-B H: pins main's three ready rows (a hidden ready row); copy_v38's every-ready-row view is ready-shown.test.ts.
   const rs = ['A', 'B', 'C', 'D', 'E'].map((t) => ready({ title: `${t} Grant`, closes_in: t === 'A' ? 'Dec 6' : null }));
   const r = base({ ready: rs, gaps: [gap({ title: 'Step Grant' })] });
   const text = replyText(r, true);
   assert.match(text, /^4\. Step Grant \(\$1K\) needs you to deploy the contract on Arc first\.$/m);
   assert.match(replyText(r, true, new Date(), null, { all: true }), /^1\. A Grant \(\$1K, closes Dec 6\)\.$/m);
-});
+}));
 
 test('Fix round 1 (I1, v6.1.16.1): the line carrying the only link outranks every line but the Say; since, results, then extra rows give way', async () => {
   const { unlinkedNoticeLine } = await import('../v6/reply-words');
@@ -1564,14 +1567,14 @@ test('L35-8 (v6.1.17, lane 35 C.2 and C.3): a ready row closing within a day is 
   const soon = ready({ title: 'L35 Closing Soon', closes_at: '2026-11-12T08:40:00Z', closes_in: 'today' });
   const r = base({ ready: [...later, minutes, soon] });
   const p = replyParts(r, true, NOW);
+  // v3.8 G-B H: with copy_v38 every ready row the yes covers is shown (ready-shown.test.ts).
   assert.equal(p.text, [
     '6 programs are ready to send now; I apply once you say yes.',
     '',
     '1. L35 Closes In 2 Min ($1K, closes today).',
     '2. L35 Closing Soon ($1K, closes today).',
     '3. Dec One ($1K, closes Dec 12).',
-    '',
-    'Also: 3 more in the full list, any time you ask.',
+    ...(flagOn('copy_v38') ? ['4. Dec Two ($1K, closes Dec 12).', '5. Dec Three ($1K, closes Dec 12).', '6. Dec Four ($1K, closes Dec 12).'] : ['', 'Also: 3 more in the full list, any time you ask.']),
     '',
     'Say yes and I apply to all 6.',
   ].join('\n'));
@@ -2098,7 +2101,8 @@ test('L1k-3: an in-person row under its heading has no in-person suffix', () => 
   for (const l of lines.slice(ip + 1).filter((x) => /^\d+\. /.test(x))) assert.doesNotMatch(l, /in person/, l);
 });
 
-test('L1k-5: the And-more line is the line after its block; the repo note follows it', () => {
+test('L1k-5: the And-more line is the line after its block; the repo note follows it', () => withoutFlag('copy_v38', () => {
+  // v3.8 G-B H: pins main's three ready rows (a hidden ready row); copy_v38's every-ready-row view is ready-shown.test.ts.
   const rs = Array.from({ length: 5 }, (_, k) => ready({ title: `Fund ${k + 1}` }));
   const r = base({ ready: rs, gaps: [gap({ title: 'Circle Developer Grants' })], repo_notes: ['other_host'] });
   const lines = replyText(r, false).split('\n');
@@ -2121,7 +2125,7 @@ test('L1k-5: the And-more line is the line after its block; the repo note follow
     '',
     'Your applications: A (sent Nov 3, waiting).',
   ], t.join('\n'));
-});
+}));
 
 test('Task 7 (Task 1 review minors): the more line drops a shown program by id, not title, and names two of what is left', () => {
   const shown = gap({ title: 'Twin Grant', program_id: 'twin-a', closes_at: plusDays(L18_NOW, 1), closes_in: 'tomorrow' });

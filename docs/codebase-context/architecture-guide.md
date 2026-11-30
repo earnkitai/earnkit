@@ -150,7 +150,7 @@ whose capitalised part is a keyword (`AR/VR`, `VR-ready`, `Uniswap-based`; fix r
 7. `ledger.ts` summarises the installation's applications; results past due become `ask_outcome`. A program with no
    results date is asked about 30 days after the send (`sent_at`, else `at`; `ASK_AFTER_DAYS`, v6.1.9), so "I'll ask
    how it went when results are due." is always kept.
-8. `find` caps the lists (every remote ready program since v6.1.17, 3 gaps, then at most 2 in person) and `reply.ts` writes `show_to_builder` and `agent_note`. The default view shows at most `READY_SHOWN` (3) ready rows and splits the gap rows into `One step away` and `More to do first` (v6.1.18 Task 10); `And {n} more in the full list.` counts the rest (v6.1.18 Task 1). In-person
+8. `find` caps the lists (every remote ready program since v6.1.17, 3 gaps, then at most 2 in person) and `reply.ts` writes `show_to_builder` and `agent_note`. The default view shows at most `READY_SHOWN` (3) ready rows (with `copy_v38`, v3.8 G-B H: every ready row the room holds, rows past 3 at rank `READY_GROW`) and splits the gap rows into `One step away` and `More to do first` (v6.1.18 Task 10); `And {n} more in the full list.` counts the rest (v6.1.18 Task 1). In-person
    programs get their own block (one line in the default view since v6.1.18 Task 10, its setup in the agent's lines and the one-program reply; never in "apply to all N"), and the reply ends with
    exactly one closing line. `find` caps remote and in-person ready apart, so an in-person program never takes a remote slot.
    The caps live in `shownReadyOf` (`find.ts`, pure): with no remote ready it shows only the 2 in-person slots.
@@ -2502,3 +2502,11 @@ The draft check (draft-check.ts) removes the program's own name (title, short ti
 reading numbers, so "soonami Venturethon 11" is never traction; the program's reward and summary figures are supported
 but are never labelled the builder's traction; the same number written as a claim ("11 users") still needs support.
 Design: `docs/design-docs-and-implementation-plans/v3.8-g-b-g-verdict-traction.md`.
+
+## v3.8 G-B H: the default view names every ready program the yes covers
+
+Behind `copy_v38`. `reply.ts` `readyShown()` lifts the ready block's `READY_SHOWN` (3) cap: the first 3 ready rows keep
+rank 1 and the rest take the room at `READY_GROW` (5.52), after the applications, sends and repo report lines and ahead
+of the Before line and the step rows' growth, so a yes never covers a ready program the builder did not read while the
+10 lines hold it (G-B: 3 of 6 named, 3 step rows shown). Past the room the more line counts them. Off: main's 3 rows.
+Design: `docs/design-docs-and-implementation-plans/v3.8-g-b-h-ready-shown.md`.
