@@ -19,7 +19,7 @@ import { createLinkCode } from './link-routes';
 import { DELETED_NOTICE, listWords } from './reply-words';
 
 export { listWords };
-import { APPROVABLE, type Answer, type BuilderRecord, EMPTY, KIND_WORDS, allowedKey, heldWords, isApproved, mergeRecord, recordItems, TRACTION_APPROVE } from './record';
+import { APPROVABLE, type Answer, type BuilderRecord, EMPTY, KIND_WORDS, allowedKey, heldWords, isApproved, mergeRecord, recordItems, savedIsUsable, TRACTION_APPROVE } from './record';
 import { cleanText, quoteName } from '../v5/controls';
 import { ME_VALUE_WORDS } from '../v5/site-copy';
 
@@ -135,7 +135,9 @@ export const kindAnswers = (record: BuilderRecord, kind: AnswerKind): KindAnswer
   answersOf(record).filter((a) => a.kind === kind).map((a) => ({ kind, project: a.project, text: a.answer.text, short: a.answer.short ?? null, approved: isApproved(record, a.path) }));
 
 /** Answers saved with no approval yet (L26-7). Pure. */
-export const waitingAnswers = (record: BuilderRecord): number => answersOf(record).filter((a) => !isApproved(record, a.path)).length;
+export const waitingAnswers = (record: BuilderRecord): number =>
+  // v3.8 G-B A: none waits when saved answers are usable at once.
+  savedIsUsable() ? 0 : answersOf(record).filter((a) => !isApproved(record, a.path)).length;
 
 /** L26-7: `{n} answers wait for your approval.`; null at none. Pure. */
 export const waitingLine = (n: number): string | null => (n === 0 ? null : n === 1 ? '1 answer waits for your approval.' : `${n} answers wait for your approval.`);
@@ -203,14 +205,20 @@ export const PAGES_OF = (n: number, kind: string): string => `There ${n === 1 ? 
 /** L29-5: what stop is. */
 export const STOP_HELD_NOTE = 'On stop, call track with status held for each program named.';
 const NOT_READY = "I can't save that yet, so I keep it for this chat.";
-const APPROVAL_NOTE = 'Approved answers come from earnkit.com/me, where the builder reads and approves each one; an unapproved answer is never used in a form.';
+const APPROVAL_NOTE_ME = 'Approved answers come from earnkit.com/me, where the builder reads and approves each one; an unapproved answer is never used in a form.';
+/** v3.8 G-B A: the agent line on a set that saved an answer, when saved answers are usable at once. */
+export const USABLE_NOTE = 'Saved answers go into drafts and forms at once; the builder can read and change them on earnkit.com/me. Sending still waits for the builder\'s yes.';
+const approvalNote = () => (savedIsUsable() ? USABLE_NOTE : APPROVAL_NOTE_ME);
 const BROKEN = 'Your record could not be read; nothing was saved.';
 const BROKEN_NOTE = 'Tell the builder to open earnkit.com/me; the owner can inspect the stored row.';
-const BRIEF_NOTE = 'Draft the answer from the brief and save it with record set; the builder approves it on earnkit.com/me before any form uses it.';
+const BRIEF_NOTE_ME = 'Draft the answer from the brief and save it with record set; the builder approves it on earnkit.com/me before any form uses it.';
+/** v3.8 G-B A: the brief's agent line when saved answers are usable at once. */
+export const BRIEF_NOTE_USABLE = 'Draft the answer from the brief and save it with record set; forms use it at once.';
+const briefNoteOf = () => (savedIsUsable() ? BRIEF_NOTE_USABLE : BRIEF_NOTE_ME);
 /** The kind's saved answer has a text but no short form (the builder rewrote it on /me, v6.1.8 B17): redraft the short. Pure. */
 const shortNote = (kind: AnswerKind, record: BuilderRecord): string | null =>
   [record.answers[kind], ...record.projects.map((p) => p.answers[kind])].some((a) => a && !a.short)
-    ? `This answer has no short form: draft one of at most 280 characters from its text and save it as the answer's short with record set (answers.${kind}.short); the builder approves text and short together on earnkit.com/me.`
+    ? `This answer has no short form: draft one of at most 280 characters from its text and save it as the answer's short with record set (answers.${kind}.short)${savedIsUsable() ? '.' : '; the builder approves text and short together on earnkit.com/me.'}`
     : null;
 
 const origin = () => (process.env.EARNKIT_URL?.trim() || 'http://localhost:3000').replace(/\/$/, '');
@@ -332,7 +340,8 @@ export function savedLine(saved: { answers: number; facts: number }, problems: s
   const parts = [saved.answers > 0 ? count(saved.answers, 'answer') : null, saved.facts > 0 ? count(saved.facts, 'fact') : null].filter(Boolean);
   if (parts.length === 0) return refused > 0 ? `Not saved: ${listWords(reasons)}.` : 'Nothing new to save.';
   const kept = `Saved ${parts.join(' and ')}`;
-  const approve = saved.answers === 0 ? '' : saved.answers === 1 ? ' Approve the answer at earnkit.com/me and it goes into drafts.' : ' Approve the answers at earnkit.com/me and they go into drafts.';
+  // v3.8 G-B A: with saved answers usable at once there is nothing to approve.
+  const approve = saved.answers === 0 || savedIsUsable() ? '' : saved.answers === 1 ? ' Approve the answer at earnkit.com/me and it goes into drafts.' : ' Approve the answers at earnkit.com/me and they go into drafts.';
   return `${refused > 0 ? `${kept}; ${refused} not saved: ${listWords(reasons)}.` : `${kept}.`}${approve}`;
 }
 
@@ -483,7 +492,7 @@ async function recordReply(ctx: { installationId: number; builderId: number | nu
   const missing = needs ?? [];
   /** L45-1: the next application asked for something and the record now holds all of it. */
   const allMet = stored !== null && stored.length > 0 && missing.length === 0;
-  const briefNote = i.brief ? [BRIEF_NOTE, shortNote(i.brief, record)].filter(Boolean).join(' ') : '';
+  const briefNote = i.brief ? [briefNoteOf(), shortNote(i.brief, record)].filter(Boolean).join(' ') : '';
   // v6.1.9: every get and set says what to do next.
   const next = needs === null
     ? 'Call find with the project; it names what the next application needs.'
@@ -514,7 +523,7 @@ async function recordReply(ctx: { installationId: number; builderId: number | nu
     const r: RecordReply = {
       // L26-7: answers already waiting are named when this set saved none (its own line says to approve them).
       show_to_builder: [head, answers === 0 ? waitingLine(waiting) : null, missingLine(missing)].filter(Boolean).join(' '),
-      agent_note: [m.changed.some(APPROVABLE) ? APPROVAL_NOTE : briefNote, answerShapeNote(m.problems), next].filter(Boolean).join(' '),
+      agent_note: [m.changed.some(APPROVABLE) ? approvalNote() : briefNote, answerShapeNote(m.problems), next].filter(Boolean).join(' '),
       linked: true,
       missing,
       ...(m.problems.length > 0 ? { problems: m.problems } : {}),

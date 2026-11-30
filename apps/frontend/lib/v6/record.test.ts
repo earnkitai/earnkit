@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { withoutFlag } from '../v5/fixtures/flags'; // v3.8 G-B A: these pin the per-answer approval, `form` off
 import {
   APPROVABLE, BuilderRecord, EMPTY_RECORD, KIND_WORDS, answerFor, approvePath, completeness, isApproved, mergeRecord, parseRecord,
   recordItems, recordMissing, unapprovePath,
@@ -61,16 +62,16 @@ test('invalid leaves: caps, email, https, IANA, country, chains; never a whole-p
     assert.ok(problems.some((l) => l.startsWith(`${p}: `) || l.startsWith(`${p}.`)), `${p} in ${problems.join('|')}`);
 });
 
-test('mergeRecord by agent on answers.traction: set_by agent, no approved_at', () => {
+test('mergeRecord by agent on answers.traction: set_by agent, no approved_at', () => withoutFlag('form', () => {
   const { record, changed } = merge({ answers: { traction: { text: '140 on the waitlist since 2026-10-01.' } } });
   assert.deepEqual(record.meta['answers.traction'], { set_by: 'agent', set_at: NOW.toISOString() });
   assert.equal(record.answers.traction!.written_by, 'agent');
   assert.deepEqual(changed, ['answers.traction']);
   assert.equal(isApproved(record, 'answers.traction'), false);
   assert.equal(answerFor(record, null, 'traction'), null);
-});
+}));
 
-test('approvePath then answerFor returns the text; a later agent set unapproves it; the same value again does not', () => {
+test('approvePath then answerFor returns the text; a later agent set unapproves it; the same value again does not', () => withoutFlag('form', () => {
   const drafted = merge({ answers: { traction: { text: '140 on the waitlist.', short: '140 waitlist.' } } }).record;
   const approved = approvePath(drafted, 'answers.traction', LATER);
   assert.equal(approved.meta['answers.traction'].approved_at, LATER.toISOString());
@@ -82,7 +83,7 @@ test('approvePath then answerFor returns the text; a later agent set unapproves 
   assert.equal(isApproved(redone.record, 'answers.traction'), false);
   assert.equal(answerFor(redone.record, null, 'traction'), null);
   assert.equal(isApproved(unapprovePath(approved, 'answers.traction'), 'answers.traction'), false);
-});
+}));
 
 test('APPROVABLE: answers, project answers, the traction line and raised; raised_usd and raised_from share company.raised', () => {
   for (const p of ['answers.traction', 'projects.p1.answers.problem', 'traction.line_pre_launch', 'company.raised']) assert.ok(APPROVABLE(p), p);
@@ -146,7 +147,7 @@ test('recordMissing names "your founder video link" when needs has founder_video
   assert.ok(!recordMissing(withDoc, { needs: ['founder_video'], kinds: [] }).includes('your founder video link'));
 });
 
-test('recordMissing in builder words: name and email, a project, the traction line, unapproved answers, docs', () => {
+test('recordMissing in builder words: name and email, a project, the traction line, unapproved answers, docs', () => withoutFlag('form', () => {
   const m = recordMissing(EMPTY_RECORD, { needs: ['resume', 'deck', 'pitch_pdf', 'demo_video'], kinds: ['problem', 'how_it_works'] });
   assert.deepEqual(m, [
     'your name',
@@ -164,7 +165,7 @@ test('recordMissing in builder words: name and email, a project, the traction li
   r = approvePath(approvePath(r, 'traction.line_pre_launch', NOW), 'answers.problem', NOW);
   assert.deepEqual(recordMissing(r, { needs: [], kinds: ['problem'] }), []);
   for (const line of m) assert.doesNotMatch(line, /—|score|rank|grade|points|coin|token|streak|_/);
-});
+}));
 
 test('KIND_WORDS covers every answer kind', () => {
   assert.deepEqual(Object.keys(KIND_WORDS).sort(), [...ANSWER_KINDS].sort());
@@ -253,7 +254,7 @@ test('inherited-key names in a patch are the normal problem line, never a throw 
   assert.equal(({} as { name?: unknown }).name, undefined, 'Object.prototype is untouched');
 });
 
-test('B17: a new text drops the old short form (the builder\'s edit leaves no approved short); a short alone keeps the text', () => {
+test('B17: a new text drops the old short form (the builder\'s edit leaves no approved short); a short alone keeps the text', () => withoutFlag('form', () => {
   let r = merge({ answers: { problem: { text: 'Teams lose time on payouts.', short: 'Payouts; we serve 5,000 paying customers.' } } }).record;
   r = approvePath(r, 'answers.problem', NOW);
   const edited = merge({ answers: { problem: { text: 'Teams lose time on payouts. We have no customers yet.' } } }, 'builder', r, LATER).record;
@@ -267,7 +268,7 @@ test('B17: a new text drops the old short form (the builder\'s edit leaves no ap
   // The same text sent again with a new short keeps both.
   const both = merge({ answers: { problem: { text: 'Teams lose time on payouts. We have no customers yet.', short: 'Short.' } } }, 'agent', redrafted, LATER).record;
   assert.equal(both.answers.problem?.short, 'Short.');
-});
+}));
 
 test('C48: an agent change that drops an approval stamps when; approving again clears it', () => {
   let r = merge({ answers: { problem: { text: 'Fees.' } } }).record;
@@ -348,7 +349,7 @@ test('L35-15 (v6.1.17): lengths count code points, so 1,996 emoji save and 2,001
   assert.deepEqual(over.problems, ['answers.risks.text: Too big: expected string to have <=2000 characters']);
 });
 
-test('L46-7 (v6.1.20): the traction line is asked only for a form that reads it; once typed, only its approval is named, with /me', () => {
+test('L46-7 (v6.1.20): the traction line is asked only for a form that reads it; once typed, only its approval is named, with /me', () => withoutFlag('form', () => {
   const asks = { needs: [], kinds: [] };
   assert.ok(recordMissing(EMPTY_RECORD, asks).includes('one line on traction'));
   assert.ok(!recordMissing(EMPTY_RECORD, { ...asks, traction: false }).some((m) => /traction/.test(m)));
@@ -357,7 +358,7 @@ test('L46-7 (v6.1.20): the traction line is asked only for a form that reads it;
     'your traction line approved',
   ]);
   assert.ok(!recordMissing(approvePath(typed, 'traction.line_pre_launch', NOW), asks).some((m) => /traction/.test(m)));
-});
+}));
 
 test('L46-6 (v6.1.20): record get names two of what the next application needs, never "and N more"', async () => {
   const { nextNeedsLine } = await import('./record-tool');

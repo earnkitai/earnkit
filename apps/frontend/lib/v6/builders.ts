@@ -75,12 +75,14 @@ export async function getRecord(builderId: number, db?: Db): Promise<BuilderReco
 }
 
 export async function saveRecord(builderId: number, record: BuilderRecord, now: Date, db: Db = sql()): Promise<void> {
-  await db`UPDATE builders SET record = ${sql().json(JSON.parse(JSON.stringify(record)))}, record_updated_at = ${now} WHERE id = ${builderId}`;
+  const r = await db`UPDATE builders SET record = ${sql().json(JSON.parse(JSON.stringify(record)))}, record_updated_at = ${now} WHERE id = ${builderId}`;
+  // v3.8 G-B A: a save that wrote no row never passes as saved.
+  if (r.count === 0) throw new Error('record save: no builder row');
 }
 
 /**
  * Runs `fn` on the record under the row's lock (one transaction) and saves the record it returns,
- * unless that is null. An unreadable row is never passed to `fn` nor saved over: `broken` is true.
+ * unless that is null. An unreadable row, or no row at all, is never passed to `fn` nor saved over: `broken` is true.
  */
 export async function withRecord<T>(
   builderId: number,
@@ -89,7 +91,9 @@ export async function withRecord<T>(
 ): Promise<{ broken: true } | { broken: false; record: BuilderRecord; result: T }> {
   return inTx(undefined, async (tx) => {
     const [r] = await tx<{ record: unknown }[]>`SELECT record FROM builders WHERE id = ${builderId} FOR UPDATE`;
-    const read = readRecord(r?.record ?? {}, builderId);
+    // v3.8 G-B A: no row to save into is never read as an empty record a set then "saves" over (nothing would be written).
+    if (!r) return { broken: true as const };
+    const read = readRecord(r.record ?? {}, builderId);
     if (read.broken) return { broken: true as const };
     const out = fn(read.record);
     if (out.record) await saveRecord(builderId, out.record, now, tx);

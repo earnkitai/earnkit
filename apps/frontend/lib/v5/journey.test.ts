@@ -12,7 +12,7 @@ import { mcpCall } from './fixtures/mcp-call';
 import { registerClient } from './oauth';
 import { connectInstallation, saveInstallation } from './installations';
 import { getRecord, linkInstallation, saveRecord, upsertBuilder } from '../v6/builders';
-import { approvePath, mergeRecord } from '../v6/record';
+import { approvePath, mergeRecord, savedIsUsable } from '../v6/record';
 import { evidence, liveRows } from '../v6/fixtures/evidence-builder';
 import { flagOn } from './flags';
 import { TEST_PROOF } from './fixtures/send';
@@ -176,13 +176,15 @@ test('the owner, linked: record set, approved on /me, find fills from it, starte
       traction: { line_pre_launch: 'Pre-launch, launching 2026-12-01.' },
     },
   });
-  assert.equal(set.show_to_builder, 'Saved 1 answer and 6 facts. Approve the answer at earnkit.com/me and it goes into drafts.');
+  // v3.8 G-B A: with `form` on, what the agent saved is usable at once, so there is nothing to approve.
+  assert.equal(set.show_to_builder, savedIsUsable() ? 'Saved 1 answer and 6 facts.' : 'Saved 1 answer and 6 facts. Approve the answer at earnkit.com/me and it goes into drafts.');
   // v6.1.4: Z Fellows is the fourth in-person program, past the default two, so the full list shows it.
   const before = await call(NOW, 'find', { project: { ...p, live_url: 'https://earnkit.com', users: true }, filter: { all: true } });
   assert.ok((allReady(before) as { program_id: string }[]).some((x) => x.program_id === 'z-fellows'));
   // L26-4 (v6.1.16 Task 12): a program's fields in full come with its own find.
   const zFields = async (now: Date) => ((await call(now, 'find', { program_id: 'z-fellows', project: { ...p, live_url: 'https://earnkit.com', users: true } })).fields as { key: string; from: string; value: string | null }[]);
-  assert.notEqual((await zFields(NOW)).find((f) => f.key === 'problem')!.from, 'record');
+  if (!savedIsUsable()) assert.notEqual((await zFields(NOW)).find((f) => f.key === 'problem')!.from, 'record');
+  else assert.equal((await zFields(NOW)).find((f) => f.key === 'problem')!.value, 'Builders lose weeks on grant forms.');
 
   // The builder approves on /me and turns standing approval on there.
   let record = mergeRecord(await getRecord(b.id), { policy: { auto_apply: true, max_per_night: 3 } }, 'builder', NOW).record;
