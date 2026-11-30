@@ -411,6 +411,30 @@ async function applyUpsert(p: Program, deps: Deps, mode: Mode, checked: Checked 
   });
 }
 
+/**
+ * v3.8 G-B I F2: a catalog date a builder reported, once the official page states it word for word (lib/v6/date-reports.ts),
+ * written through the automated lane's own path: `writeRefusal` (rules, curated ids, links load), then `applyUpsert`
+ * as a checked write (audited, never held), then `onChange`. A curated file row is never written here: `curated`, so
+ * the report waits for the operator.
+ */
+export async function writeReportedDate(p: Program, reason: string, deps: WriteDeps = {}): Promise<{ result: Exclude<Result, 'closed'> } | { problems: string[]; curated: boolean }> {
+  const d = fullDeps(deps);
+  const refusal = await writeRefusal(p, d, d.now, 'refuse', officialPageOf(p));
+  if (refusal) {
+    await auditRefusal('upsert', p.id, refusal.result, refusal.problems);
+    return { problems: refusal.problems, curated: refusal.result === 'curated' };
+  }
+  try {
+    const out = await applyUpsert(p, d, { kind: 'write' }, { live: p, reason });
+    const result = out.kind === 'applied' ? out.result : 'unchanged';
+    if (result !== 'unchanged') d.onChange(p.id);
+    return { result };
+  } catch (err) {
+    if (err instanceof Curated) return { problems: [curatedLine(p.id)], curated: true };
+    throw err;
+  }
+}
+
 /** Listed to builders now: open, or upcoming. */
 const live = (p: Program, now: Date) => p.status === 'upcoming' || isOpenAt(p, now);
 

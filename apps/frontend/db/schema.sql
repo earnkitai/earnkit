@@ -769,3 +769,22 @@ CREATE TABLE IF NOT EXISTS private_programs (
   updated_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (owner, id)
 );
+
+-- v3.8 G-B I F2: a builder's report that a catalog program's date is wrong (track action report_date,
+-- lib/v6/date-reports.ts): the field, the date they see, the official page's own words for it, their source link, and
+-- what EarnKit did (`applied`: the official page states it word for word and the API row was written through the
+-- checked path; `kept`: left for the operator, named in the daily digest; `same`: the catalog already says it).
+-- Additive and idempotent: one new table and one index, no backfill.
+CREATE TABLE IF NOT EXISTS date_reports (
+  id          bigserial PRIMARY KEY,
+  owner       text NOT NULL,
+  program_id  text NOT NULL,
+  field       text NOT NULL,
+  reported    text NOT NULL,
+  quote       text NOT NULL,
+  source_url  text NOT NULL,
+  result      text NOT NULL,
+  note        text,
+  at          timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS date_reports_at ON date_reports (at);

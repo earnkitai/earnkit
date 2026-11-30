@@ -474,6 +474,12 @@ async function gatherDigest(now: Date, asWrite: boolean): Promise<Gathered> {
   const writes = await digestWrites(since, now, links, failures, asWrite);
   if (failures.size > 0) console.error(`[owner-digest] revert links failed: ${[...failures].join(', ')}`);
 
+  // v3.8 G-B I F2: a builder's date reports EarnKit could not settle itself, since the last digest.
+  const reports = await db<{ id: string; file: unknown; field: string; reported: string; source_url: string; note: string | null }[]>`
+    SELECT r.program_id AS id, p.file, r.field, r.reported, r.source_url, r.note FROM date_reports r LEFT JOIN programs p ON p.id = r.program_id
+    WHERE r.result = 'kept' AND r.at > ${since} AND r.at <= ${now} ORDER BY r.id`;
+  for (const r of reports)
+    (health.toFix ??= []).push({ id: r.id, title: titleOf(r), fix: `a builder reports ${r.field} ${r.reported} (${r.source_url}): ${r.note ?? 'kept for you'}` });
   const applications = await digestApplications(dayStart, last?.day ?? null);
   const results = await digestResults(since, now);
   return { day, text: dailyOwnerText(day, changes, health, applications, results, writes), changes, health, applications, results, writes };
