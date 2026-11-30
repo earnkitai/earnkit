@@ -21,7 +21,7 @@ import { type Builder, getRecord, handleOf } from './builders';
 import { LINK_STATES, OTHER, codeShaped, codeState, deniedCode, linkedBy, liveCode } from './link-routes';
 import type { Draft } from './sessions';
 import { reviewerPrograms } from './reviewers';
-import { APPROVABLE, type BuilderRecord, isApproved, KIND_WORDS } from './record';
+import { APPROVABLE, type BuilderRecord, isApproved, KIND_WORDS, savedIsUsable } from './record';
 
 export type FieldKind = 'text' | 'long' | 'url' | 'bool' | 'number' | 'choice';
 export type BlockKey = 'person' | 'team' | 'projects' | 'company' | 'docs' | 'traction' | 'answers' | 'policy';
@@ -244,9 +244,13 @@ export function firstLineOf(text: string, max = 60): string {
   return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}\u2026`;
 }
 
-/** Approvable paths holding a value the builder has not approved, with the text they would approve. Pure. */
+/**
+ * Approvable paths holding a value the builder has not approved, with the text they would approve. v3.8 G-B A: none
+ * with `savedIsUsable` (what is saved is used at once, so nothing waits). Pure given the flags.
+ */
 export function pendingApprovals(record: BuilderRecord): MeData['pending_approvals'] {
   const out: MeData['pending_approvals'] = [];
+  if (savedIsUsable()) return out;
   const add = (path: string, labelText: string, text: string | undefined, short?: string) => {
     if (text && APPROVABLE(path) && !isApproved(record, path)) out.push({ path, label: labelText, text, seen: seenOf(record, path), ...(short ? { short } : {}) });
   };

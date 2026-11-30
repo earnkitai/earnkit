@@ -1,5 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { withoutFlag } from '../v5/fixtures/flags'; // v3.8 G-B A: these pin the per-answer approval, `form` off
 import { sql } from '../v5/db';
 import { getBuilder, getRecord, linkInstallation, saveRecord, upsertBuilder } from './builders';
 import { csrfToken, problemShown, seenOf } from './me-view';
@@ -158,7 +159,7 @@ test('editPost on a project field and a project answer', async () => {
   refused(b.id, await editPost(post('/me/edit', { csrf, path: 'projects.nope.name', value: 'x' }, { cookie }), deps), FIELD);
 });
 
-test('approvePost sets approved_at and answerFor then returns the text', async () => {
+test('approvePost sets approved_at and answerFor then returns the text', () => withoutFlag('form', async () => {
   const { b, cookie, csrf } = await signedIn();
   await saveRecord(b.id, mergeRecord(await getRecord(b.id), { answers: { problem: { text: 'Builders miss grants.' } } }, 'agent', NOW).record, NOW);
   assert.equal(answerFor(await getRecord(b.id), null, 'problem'), null);
@@ -172,9 +173,9 @@ test('approvePost sets approved_at and answerFor then returns the text', async (
   await approvePost(post('/me/approve', { csrf, path: 'answers.problem', action: 'unapprove' }, { cookie }), deps);
   assert.equal(answerFor(await getRecord(b.id), null, 'problem'), null);
   refused(b.id, await approvePost(post('/me/approve', { csrf, path: 'person.name', action: 'approve' }, { cookie }), deps), FIELD);
-});
+}));
 
-test('an approval is bound to the text seen: an agent write since the render is not approved', async () => {
+test('an approval is bound to the text seen: an agent write since the render is not approved', () => withoutFlag('form', async () => {
   const { b, cookie, csrf } = await signedIn();
   const t1 = new Date(NOW.getTime() - 60_000);
   await saveRecord(b.id, mergeRecord(await getRecord(b.id), { answers: { team: { text: 'Two founders.' } } }, 'agent', t1).record, t1);
@@ -193,7 +194,7 @@ test('an approval is bound to the text seen: an agent write since the render is 
   const ok = await approvePost(post('/me/approve', { csrf, path: 'answers.team', action: 'approve', seen: fresh }, { cookie }), deps);
   assert.equal(ok.headers.get('location'), '/me#approvals');
   assert.deepEqual(answerFor(await getRecord(b.id), null, 'team'), { text: 'Ten founders, trust me.', short: null });
-});
+}));
 
 test('policy changes only through /me/policy; the skip list is the one edit row', async () => {
   const { b, cookie, csrf } = await signedIn();
@@ -708,14 +709,14 @@ test('L35-24 (v6.1.17 Task 4): the open answer stays open after its section save
   assert.match(refused.headers.get('location') ?? '', /&open=answers\.risks&at=answers\.risks#a-answers\.risks$/);
 });
 
-test('L35-24 (v6.1.17 Task 4): approving an answer opens the next one waiting; the last goes back to Waiting for you', async () => {
+test('L35-24 (v6.1.17 Task 4): approving an answer opens the next one waiting; the last goes back to Waiting for you', () => withoutFlag('form', async () => {
   const { b, cookie, csrf } = await signedIn();
   await saveRecord(b.id, mergeRecord(await getRecord(b.id), { answers: { problem: { text: 'Builders miss grants.' }, risks: { text: 'Few programs.' } } }, 'agent', NOW).record, NOW);
   const approve = async (path: string) =>
     (await approvePost(post('/me/approve', { csrf, path, action: 'approve', seen: seenOf(await getRecord(b.id), path) }, { cookie }), deps)).headers.get('location');
   assert.equal(await approve('answers.problem'), '/me?open=answers.risks#a-answers.risks');
   assert.equal(await approve('answers.risks'), '/me#approvals');
-});
+}));
 
 // v6.1.19 Task 2 (lane 43).
 const agentAnswer = async (b: { id: number }, answers: Record<string, string>, at = NOW) =>

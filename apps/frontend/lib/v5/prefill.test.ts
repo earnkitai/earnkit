@@ -1,5 +1,6 @@
 import { after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { withoutFlag } from './fixtures/flags'; // v3.8 G-B A: these pin the per-answer approval, `form` off
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sql } from './db';
@@ -195,7 +196,7 @@ test('an approved answer fills a prose field from the record, with the style con
   assert.deepEqual(out.need_you, []);
 });
 
-test('unapproved answers are not fitted', async () => {
+test('unapproved answers are not fitted', () => withoutFlag('form', async () => {
   const facts = await factsOf('earnkit');
   const out = prefill(problemRow(), facts, rec(recordWith(PROBLEM)));
   const f = out.fields[0];
@@ -211,7 +212,7 @@ test('unapproved answers are not fitted', async () => {
   assert.deepEqual(unvouchedRequired(prefill(problemRow(), facts, rec(recordWith(PROBLEM, ['answers.problem']))).fields), []);
   // Unlinked (no record): v5's agent field, without the ask-once source.
   assert.ok(!prefill(problemRow(), facts).fields[0].sources?.some((x) => x.includes('store the answer')));
-});
+}));
 
 test('max_chars under 300 picks the short answer; above it the full text', async () => {
   const facts = await factsOf('earnkit');
@@ -220,7 +221,7 @@ test('max_chars under 300 picks the short answer; above it the full text', async
   assert.equal(prefill(problemRow({ max_chars: 500 }), facts, r).fields[0].value, PROBLEM.answers.problem.text);
 });
 
-test('traction: verified usage wins over the pre-launch line; neither leaves it to the builder', async () => {
+test('traction: verified usage wins over the pre-launch line; neither leaves it to the builder', () => withoutFlag('form', async () => {
   const facts = await factsOf('earnkit');
   const row = rowWith([req({ key: 'traction', label: 'Traction', type: 'text', kind: 'traction', todo: 'your traction' })]);
   const withLine = recordWith({ traction: { line_pre_launch: 'Pre-launch, launching 2026-12-01, 140 on the waitlist.' } }, ['traction.line_pre_launch']);
@@ -234,7 +235,7 @@ test('traction: verified usage wins over the pre-launch line; neither leaves it 
   // An unapproved line is not used either.
   const unapproved = recordWith({ traction: { line_pre_launch: 'Pre-launch.' } });
   assert.equal(prefill(row, facts, rec(unapproved)).fields[0].from, 'builder');
-});
+}));
 
 test('person facts fill contact fields; other handles and files stay the builder', async () => {
   const facts = await factsOf('earnkit');
@@ -426,14 +427,14 @@ test('C42: a record value longer than the field is marked to cut, with the note;
   assert.equal(overE.fit, 'cut');
 });
 
-test('B16: a short form whose text is not approved is never used; an agent\'s new short drops the approval', async () => {
+test('B16: a short form whose text is not approved is never used; an agent\'s new short drops the approval', () => withoutFlag('form', async () => {
   const facts = await factsOf('earnkit');
   const approved = recordWith(PROBLEM, ['answers.problem']);
   const changed = mergeRecord(approved, { answers: { problem: { short: 'Builders serve 5,000 paying customers.' } } }, 'agent', NOW).record;
   const f = prefill(problemRow({ max_chars: 200 }), facts, rec(changed)).fields[0];
   assert.notEqual(f.from, 'record');
   assert.equal(f.value, null);
-});
+}));
 
 test('S12 (v6.1.9): with no repo read to confirm them, what the agent reported is the agent\'s to draft, never EarnKit\'s', () => {
   const read: RepoFacts = {

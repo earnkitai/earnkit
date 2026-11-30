@@ -1,5 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { withoutFlag } from './fixtures/flags'; // v3.8 G-B A: these pin the per-answer approval, `form` off
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as React from 'react';
 import { sql } from './db';
@@ -532,7 +533,7 @@ test('v6.1.17 Task 4: /api/me/signed-in answers only { signedIn } and is never s
   assert.ok(!html(Header()).includes('Your record'));
 });
 
-test('L35-24 (v6.1.17 Task 4): /me collapses each answer to its first line, one open at a time, and a 154-answer record stays under 500 KB', async () => {
+test('L35-24 (v6.1.17 Task 4): /me collapses each answer to its first line, one open at a time, and a 154-answer record stays under 500 KB', () => withoutFlag('form', async () => {
   process.env.EARNKIT_AUTH_SECRET ??= 'pages-secret-0123456789abcdef0123456789';
   const { ANSWER_KINDS } = await import('./program-file');
   const { firstLineOf } = await import('../v6/me-view');
@@ -575,7 +576,7 @@ test('L35-24 (v6.1.17 Task 4): /me collapses each answer to its first line, one 
   assert.equal(firstLineOf('\n  First one.\nSecond.'), 'First one.');
   assert.equal(firstLineOf(`${'word '.repeat(40)}`), `${'word '.repeat(12).trim()}…`);
   assert.equal(Array.from(firstLineOf('\u{1F600}'.repeat(300))).length, 61);
-});
+}));
 
 test('v6.1.16 Task 13 N2 (v6.1.17 Task 4): /link pages send form-action self and GitHub, after the site-wide CSP so theirs wins, frame-ancestors kept', async () => {
   const rules = await nextConfig.headers!();

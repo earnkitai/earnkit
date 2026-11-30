@@ -3,6 +3,7 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import MeView from '../../app/me/MeView';
 import assert from 'node:assert/strict';
+import { withoutFlag } from '../v5/fixtures/flags'; // v3.8 G-B A: these pin the per-answer approval, `form` off
 import { sql } from '../v5/db';
 import { getRecord, saveRecord, upsertBuilder } from './builders';
 import { createLinkCode } from './link-routes';
@@ -19,7 +20,7 @@ const SECRET = process.env.EARNKIT_AUTH_SECRET;
 const NOW = new Date('2026-11-06T12:00:00Z');
 const DAYMS = 86_400_000;
 
-test('labels have no path or dot; every pending approval is an approvable path', async () => {
+test('labels have no path or dot; every pending approval is an approvable path', () => withoutFlag('form', async () => {
   const b = await upsertBuilder({ github_id: 810_001, login: 'viewer', name: 'Viewer', avatar_url: null }, NOW);
   const patch = {
     person: { name: 'Vi', technical: true },
@@ -55,7 +56,7 @@ test('labels have no path or dot; every pending approval is an approvable path',
   assert.equal(fields.find((f) => f.path === 'company.stage')!.kind, 'choice');
   assert.deepEqual(d.ledger, []);
   assert.deepEqual(d.installations, []);
-});
+}));
 
 test('the csrf verifies for today and yesterday and not two days ago', () => {
   const day = (ms: number) => new Date(NOW.getTime() - ms).toISOString().slice(0, 10);
@@ -177,7 +178,7 @@ test('a note is shown plainly, apart from a refusal, and several refusal lines k
   assert.ok(/<p role="alert" class="[^"]*whitespace-pre-line[^"]*">Most a day: a whole number from 1 to 20\.\nCategories: pick one of the options\.<\/p>/.test(bad), bad);
 });
 
-test('B16 and B19: each answer shows its short form, pending and approved; the team list shows under About you', async () => {
+test('B16 and B19: each answer shows its short form, pending and approved; the team list shows under About you', () => withoutFlag('form', async () => {
   const b = await upsertBuilder({ github_id: 810_050, login: 'shorty', name: 'S', avatar_url: null }, NOW);
   const patch = {
     answers: { problem: { text: 'Teams lose time on payouts.', short: 'Payouts; we serve 5,000 paying customers.' } },
@@ -210,7 +211,7 @@ test('B16 and B19: each answer shows its short form, pending and approved; the t
   assert.ok(html.includes('5,000 paying customers'));
   assert.ok(html.includes('Hidden Partner'));
   assert.ok(html.indexOf('Your team') > html.indexOf('About you') && html.indexOf('Your team') < html.indexOf('Your projects'));
-});
+}));
 
 test('v6.1.9 N6 and N10: an old empty category list with standing approval on shows every box ticked; the add row has no remove hint', async () => {
   const b = await upsertBuilder({ github_id: 810_061, login: 'oldpolicy', name: 'O', avatar_url: null }, NOW);
@@ -383,13 +384,13 @@ test('L43-2: a held claim reads "On hold since Nov 11; say go to your agent to s
   assert.ok(!page(await meData(b, at, 'sess')).includes('Started, not sent'));
 });
 
-test('L43-7: the first waiting answer is the first in page order', async () => {
+test('L43-7: the first waiting answer is the first in page order', () => withoutFlag('form', async () => {
   const b = await upsertBuilder({ github_id: 943_007, login: 'l43order', name: null, avatar_url: null }, NOW);
   await saveRecord(b.id, mergeRecord(await getRecord(b.id), { answers: { one_liner: { text: 'Global.' } }, projects: [{ id: 'kit', name: 'Kit', answers: { risks: { text: 'Project.' } } }] }, 'agent', NOW).record, NOW);
   const d = await meData(b, NOW, 'sess');
   assert.deepEqual(d.pending_approvals.map((p) => p.path), ['projects.kit.answers.risks', 'answers.one_liner']);
   assert.ok(page(d).includes('href="/me?open=projects.kit.answers.risks#a-projects.kit.answers.risks"'));
-});
+}));
 
 test('L43-15 and L43-16: a new record shows one "Not set yet: 14 answers." row with 14 open links; an open answer shows its label only', async () => {
   const b = await upsertBuilder({ github_id: 943_016, login: 'l43empty', name: null, avatar_url: null }, NOW);

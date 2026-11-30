@@ -5,7 +5,7 @@
  */
 import { moneyText } from './programs-read';
 import { STYLE_CONTRACT } from '../v6/answer-brief';
-import { answerFor, isApproved, type BuilderRecord } from '../v6/record';
+import { answerFor, isUsable, type BuilderRecord } from '../v6/record';
 import { chainName } from './chains';
 import { ANSWER_KINDS, TEAM_KINDS, teamKindOf, type SubmissionRequirement, type TeamKind } from './program-file';
 import type { ProgramRow } from './programs';
@@ -330,7 +330,7 @@ function teamFact(kind: TeamKind, r: SubmissionRequirement, record: BuilderRecor
   }
 }
 
-/** The record's value for a field (step 1 of the order), or null. Unapproved answers are never used. */
+/** The record's value for a field (step 1 of the order), or null. An answer not usable yet (`isUsable`) is never used. */
 export function recordValue(r: SubmissionRequirement, rec: RecordContext): FromRecord {
   const { record, projectId } = rec;
   // L28-8 (v6.1.16 Task 14): a team question reads its own fact, a choice of count or yes/no included.
@@ -351,13 +351,13 @@ export function recordValue(r: SubmissionRequirement, rec: RecordContext): FromR
     }
     case 'demo_video': return fact(record.docs.demo_video_url);
     case 'raised': {
-      if (!isApproved(record, 'company.raised')) return null;
+      if (!isUsable(record, 'company.raised')) return null;
       const { raised_usd, raised_from } = record.company;
       return fact([raised_usd !== undefined ? moneyText(raised_usd) : null, raised_from ? `from ${raised_from}` : null].filter(Boolean).join(' ') || null);
     }
     case 'traction':
       if (rec.verifiedUsage) return { value: rec.verifiedUsage, prose: false };
-      return isApproved(record, 'traction.line_pre_launch') ? { value: record.traction.line_pre_launch!, prose: true } : null;
+      return isUsable(record, 'traction.line_pre_launch') ? { value: record.traction.line_pre_launch!, prose: true } : null;
     case 'team': {
       // L28-8 (v6.1.16 Task 14): the names, or the approved team answer, only where the field asks who is on the team.
       if (!asksWho(r.label)) return null;

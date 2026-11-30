@@ -1,5 +1,6 @@
 import { after, afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { withoutFlag } from '../v5/fixtures/flags'; // v3.8 G-B A: these pin the per-answer approval, `form` off
 import { sql } from '../v5/db';
 import { copy } from '../v5/copy'; // v3.8 flags-on suite: the sign-in line is in the copy table (E14/E15)
 import { programFixture } from '../v5/fixtures/program';
@@ -115,14 +116,14 @@ test('L29-11 (v6.1.16 Task 15): after a find, record get and set ask for at most
   assert.equal(none.reply!.agent_note, 'Nothing more is needed for the next application; call find with the project for what it can apply to now.');
 });
 
-test('the Saved line: three missing items, then "and n more"; the approval note only when an approvable path changed', async () => {
+test('the Saved line: three missing items, then "and n more"; the approval note only when an approvable path changed', () => withoutFlag('form', async () => {
   const c = await linked();
   const plain = await mcpCall(c, 'record', { set: { person: { location: 'London' } } });
   assert.equal(plain.reply!.show_to_builder, 'Saved 1 fact.');
   assert.equal(plain.reply!.agent_note, 'Call find with the project; it names what the next application needs.');
   const ans = await mcpCall(c, 'record', { set: { answers: { problem: { text: 'Fees are high.' } } } });
   assert.match(ans.reply!.agent_note as string, /^Approved answers come from earnkit\.com\/me, where the builder reads and approves each one; an unapproved answer is never used in a form\. Call find with the project/);
-});
+}));
 
 test('set with meta or evidence_read_at: a problem line and no change', async () => {
   const c = await linked();
@@ -313,7 +314,7 @@ test('C51: after the account is deleted, the next record call of a linked agent 
   assert.equal(second.reply!.show_to_builder, 'Sign in once and I remember you.');
 });
 
-test('C50 and B17: a brief counts items, not blocks; an answer the builder rewrote (no short) asks the agent to redraft its short', async () => {
+test('C50 and B17: a brief counts items, not blocks; an answer the builder rewrote (no short) asks the agent to redraft its short', () => withoutFlag('form', async () => {
   const c = await linked();
   await mcpCall(c, 'record', { set: { answers: { problem: { text: 'Fees.' } } } });
   const r = await mcpCall(c, 'record', { brief: 'problem' });
@@ -323,7 +324,7 @@ test('C50 and B17: a brief counts items, not blocks; an answer the builder rewro
   await mcpCall(c, 'record', { set: { answers: { problem: { short: 'Fees.' } } } });
   const again = await mcpCall(c, 'record', { brief: 'problem' });
   assert.doesNotMatch(again.reply!.agent_note as string, /no short form/);
-});
+}));
 
 test('v6.1.9: record get and set always say what to do next', async () => {
   const c = await linked();
@@ -333,7 +334,7 @@ test('v6.1.9: record get and set always say what to do next', async () => {
   assert.equal(nothing.reply!.agent_note, 'Call find with the project; it names what the next application needs.');
 });
 
-test('#8 (v6.1.15), L26-7 (v6.1.16): one save verb, Saved, answers and facts counted apart; the refusals keep Not saved', () => {
+test('#8 (v6.1.15), L26-7 (v6.1.16): one save verb, Saved, answers and facts counted apart; the refusals keep Not saved', () => withoutFlag('form', () => {
   assert.equal(savedLine({ answers: 154, facts: 22 }, [], 0), 'Saved 154 answers and 22 facts. Approve the answers at earnkit.com/me and they go into drafts.');
   assert.equal(savedLine({ answers: 154, facts: 0 }, [], 0), 'Saved 154 answers. Approve the answers at earnkit.com/me and they go into drafts.');
   assert.equal(savedLine({ answers: 1, facts: 3 }, [], 0), 'Saved 1 answer and 3 facts. Approve the answer at earnkit.com/me and it goes into drafts.');
@@ -344,7 +345,7 @@ test('#8 (v6.1.15), L26-7 (v6.1.16): one save verb, Saved, answers and facts cou
   assert.equal(savedLine({ answers: 0, facts: 2 }, ['person.email: not valid'], 1), 'Saved 2 facts; 2 not saved: email was not valid and one looked like a secret.');
   assert.equal(savedLine({ answers: 0, facts: 0 }, ['person.email: not valid'], 0), 'Not saved: email was not valid.');
   assert.equal(savedLine({ answers: 0, facts: 0 }, [], 0), 'Nothing new to save.');
-});
+}));
 
 // v6.1.16 Task 11 (lane 24).
 
@@ -400,7 +401,7 @@ test('L29-4, L29-5, L29-20 (v6.1.16 Task 15): an agent\'s policy set, linked and
   assert.equal(u.reply!.show_to_builder, 'There is no standing approval on this agent.');
 });
 
-test('Review Focus 17 (L26-2, L26-7): a 154-answer record: get under 20 KB, brief under 8 KB, get with a kind in full; the save line counts answers', async () => {
+test('Review Focus 17 (L26-2, L26-7): a 154-answer record: get under 20 KB, brief under 8 KB, get with a kind in full; the save line counts answers', () => withoutFlag('form', async () => {
   const c = await linked();
   await markNextNeeds(c.installationId, ['the problem', 'your email']);
   const text = (k: string, i: number) => (`${k} ${i}: ` + 'We build a timer that keeps teams on track and ships weekly. ').repeat(40).slice(0, 2000);
@@ -449,7 +450,7 @@ test('Review Focus 17 (L26-2, L26-7): a 154-answer record: get under 20 KB, brie
   // The summary still points at one kind at a time when it is cut; a page past the end is empty.
   const past = await mcpCall(c, 'record', { get: 'problem', page: pages + 1 });
   assert.deepEqual(past.reply!.answers, []);
-});
+}));
 
 test('L26-2: recordReplyCap cuts the longest texts first, never the builder or agent lines, and says so once', () => {
   const r = { show_to_builder: 'x'.repeat(300), agent_note: 'Note.', a: 'a'.repeat(5_000), b: ['b'.repeat(3_000), 'c'.repeat(200)] };
@@ -484,13 +485,13 @@ test('v6.1.17 fix round 1 (N2): a policy set that saved facts while approval is 
   assert.match(r.reply!.show_to_builder as string, /Standing approval is yours to turn on at earnkit\.com\/me\.$/);
 });
 
-test('L35-15 (v6.1.17): characters are code points, so 1,996 emoji (3,992 UTF-16 units) save and get counts 1,996', async () => {
+test('L35-15 (v6.1.17): characters are code points, so 1,996 emoji (3,992 UTF-16 units) save and get counts 1,996', () => withoutFlag('form', async () => {
   const c = await linked();
   const wide = await mcpCall(c, 'record', { set: { answers: { traction: { text: '\u{1F680}'.repeat(1_996) } } } });
   assert.equal(wide.reply!.show_to_builder, 'Saved 1 answer. Approve the answer at earnkit.com/me and it goes into drafts.');
   const got = await mcpCall(c, 'record', { get: true });
   assert.equal((got.reply!.summary as { answers: { kind: string; length: number }[] }).answers.find((a) => a.kind === 'traction')?.length, 1_996);
-});
+}));
 
 test('L45-1 (v6.1.19): a fact the next form needs, once saved, leaves the missing list at once; get says nothing more is needed', async () => {
   const c = await linked();

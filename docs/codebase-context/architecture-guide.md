@@ -901,6 +901,15 @@ only the builder approves, on `/me` (`approvePath`), and `answerFor` returns onl
 answer is never fitted into a form. `policy` (standing approval: `auto_apply`, `max_per_night`, `categories`,
 `max_ask_usd`, `never`, `agent_may_submit`) is the builder's only. Writes go through `withRecord` (row lock).
 
+v3.8 G-B A (`form` on): what the builder's own agents save is usable at once. `isUsable(record, path)` is approved, or
+saved while the builder has not said no to filling on the form (`consent.fill !== false`); `answerFor`, `prefill`'s
+raised and traction values and `recordItems` read it, so `waitingAnswers`, `unapprovedSince` and the save line's
+"Approve ... at earnkit.com/me" sentence all go to nothing. Every record write is the builder's (on `/me`) or an agent
+linked to their own account, so there is no answer by someone else to hold; plan v3.8 decision 33 and section 23.3
+rule 4 keep only the form's consent and the one-tap approve before a send. `/me` lists nothing under Waiting for
+you (`pendingApprovals` empty); approving there still works, as a reviewed mark. Off, the per-answer approval gates every use, as before. `withRecord` with no builder row is `broken` and
+`saveRecord` throws when it updated no row, so a set never answers "Saved" for a write that did not happen.
+
 The short form (v6.1.8 B16, B17): an answer's `short` is a cut of its `text` that fields under 300 characters carry.
 `/me` shows it under the answer ("Short form, for fields under 300 characters."), pending and approved, and approving
 the answer approves both (one path). A new text drops the old short unless a new one comes with it, so the builder's

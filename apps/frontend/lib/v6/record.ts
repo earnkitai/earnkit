@@ -6,6 +6,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { isKnownChain } from '../v5/chains';
+import { flagOn } from '../v5/flags';
 import { cleanProse, cleanText } from '../v5/controls';
 import { githubRepoLink } from '../v5/project-input';
 import { ANSWER_KINDS, PROGRAM_CATEGORIES, type AnswerKind, type FieldKind } from '../v5/program-file';
@@ -409,6 +410,8 @@ export function unapprovePath(record: BuilderRecord, path: string): BuilderRecor
  * builder's other agents say on their next find (v6.1.8 C48). Pure.
  */
 export function unapprovedSince(record: BuilderRecord, since: Date | null): number {
+  // v3.8 G-B A: nothing waits for an approval when saved answers are usable at once.
+  if (savedIsUsable()) return 0;
   return Object.entries(record.meta).filter(
     ([path, m]) => m.unapproved_at && (!since || Date.parse(m.unapproved_at) > since.getTime()) && !isApproved(record, path) && valueAt(record, path) !== undefined,
   ).length;
@@ -417,17 +420,32 @@ export function unapprovedSince(record: BuilderRecord, since: Date | null): numb
 export const isApproved = (record: BuilderRecord, path: string): boolean =>
   APPROVABLE(path) && Boolean(record.meta[path]?.approved_at) && valueAt(record, path) !== undefined;
 
+/**
+ * v3.8 G-B A (`form` on): what the builder's own agents save is theirs to use at once. Every write to a record comes
+ * from the builder on /me or an agent linked to the builder's own account, so there is no answer "by someone else" to
+ * hold back; plan v3.8 decision 33 and section 23.3 rule 4 leave the one-time form (its `fill` consent) and the one-tap
+ * approve before a send as the only approvals. Off, the per-answer approval on /me gates every use, as before.
+ */
+export const savedIsUsable = (): boolean => flagOn('form');
+
+/**
+ * Whether drafts and forms may use the value at an approvable path: approved, or (`savedIsUsable`) saved while the
+ * builder has not said no to filling on the form. Pure given the flags.
+ */
+export const isUsable = (record: BuilderRecord, path: string): boolean =>
+  isApproved(record, path) || (savedIsUsable() && APPROVABLE(path) && valueAt(record, path) !== undefined && record.consent?.fill !== false);
+
 /** The answer kind a field kind reads from the bank: how_it_works reads solution; fact kinds none. */
 const answerKindOf = (kind: FieldKind | AnswerKind): AnswerKind | null =>
   kind === 'how_it_works' ? 'solution' : (ANSWER_KINDS as readonly string[]).includes(kind) ? (kind as AnswerKind) : null;
 
-/** The project's approved answer for the kind, else the record's; null when none is approved. */
+/** The project's usable (approved, or saved with `savedIsUsable`) answer for the kind, else the record's; null when none. */
 export function answerFor(record: BuilderRecord, projectId: string | null, kind: FieldKind): { text: string; short: string | null } | null {
   const k = answerKindOf(kind);
   if (!k) return null;
   const pick = (path: string) => {
     const a = valueAt(record, path) as Answer | undefined;
-    return a && isApproved(record, path) ? { text: a.text, short: a.short ?? null } : null;
+    return a && isUsable(record, path) ? { text: a.text, short: a.short ?? null } : null;
   };
   return (projectId !== null ? pick(`projects.${projectId}.answers.${k}`) : null) ?? pick(`answers.${k}`);
 }
@@ -486,14 +504,17 @@ function itemsOf(record: BuilderRecord, o: Asks): [boolean, string][] {
   if (o.contact !== false) items.push([Boolean(record.person.name), 'your name'], [Boolean(record.person.email), 'your email']);
   items.push([record.projects.some((p) => p.repo_url || p.live_url), PROJECT_ITEM]);
   // L46-7 (v6.1.20): asked only for a form that reads traction; once typed it is used, and only its approval is named.
-  if (!o.verifiedUsage && o.traction !== false)
-    items.push([isApproved(record, 'traction.line_pre_launch'), record.traction.line_pre_launch ? TRACTION_APPROVE : 'one line on traction']);
+  if (!o.verifiedUsage && o.traction !== false) {
+    const usable = isUsable(record, 'traction.line_pre_launch');
+    items.push([usable, record.traction.line_pre_launch && !savedIsUsable() ? TRACTION_APPROVE : 'one line on traction']);
+  }
   const kinds = [...new Set(o.kinds.map((k) => answerKindOf(k as FieldKind)).filter((k): k is AnswerKind => k !== null && k !== 'traction'))];
   for (const k of ANSWER_KINDS.filter((x) => kinds.includes(x))) {
     const any = o.anyAnswer
       ? record.answers[k] ?? record.projects.find((p) => p.answers[k])
       : answerFor(record, null, k) ?? record.projects.map((p) => answerFor(record, p.id, k)).find(Boolean);
-    items.push([Boolean(any), `${o.anyAnswer ? 'an answer' : 'an approved answer'} on ${KIND_WORDS[k]}`]);
+    // v3.8 G-B A: with saved answers usable at once, a missing one is just an answer.
+    items.push([Boolean(any), `${o.anyAnswer || savedIsUsable() ? 'an answer' : 'an approved answer'} on ${KIND_WORDS[k]}`]);
   }
   for (const d of NEED_DOCS) if (o.needs.includes(d.need)) items.push([d.has(record), d.words]);
   return items;
