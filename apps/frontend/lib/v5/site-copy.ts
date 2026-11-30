@@ -215,6 +215,20 @@ export const ME_APPROVE = 'Approve';
 export const ME_UNAPPROVE = 'Unapprove';
 export const ME_APPROVED = (day: string): string => `Approved ${day}.`;
 export const ME_BY_AGENT = 'From your agent';
+/** v3.8 G-B I G (`form`): About you shows what is known and where it came from, then what is missing; the form is secondary. */
+export const ME_ABOUT = {
+  known: 'What we know',
+  none: 'Nothing yet.',
+  missing: 'Still missing',
+  asks: 'Your agent asks for these in chat.',
+  nothing: 'Nothing is missing right now.',
+  edit: 'Edit these yourself',
+  github: 'GitHub',
+  fromGithub: 'From GitHub sign-in',
+  fromX: 'From X sign-in',
+  byYou: 'You added this',
+  onRecord: 'On your record',
+} as const;
 export const ME_PENDING_TITLE = 'Waiting for you';
 export const ME_PENDING_LINE = 'Read these, then approve each: an unapproved answer is never sent.';
 /**
