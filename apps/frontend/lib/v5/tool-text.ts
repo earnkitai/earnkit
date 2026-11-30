@@ -27,3 +27,9 @@ export const PROOF_RECORD_TEXT =
 /** The record description by the flags on. Pure given `env`. */
 export const recordDescription = (env: Record<string, string | undefined> = process.env): string =>
   RECORD_DESCRIPTION + (flagOn('proof_first', env) ? PROOF_RECORD_TEXT : '');
+/** v3.9 proof-first: the words `proof_first` adds to the server instructions. */
+export const PROOF_INSTRUCTIONS =
+  ' Collect proof of traction and team from the repo and environment you can read and save it with record. Ask the builder only for what neither you nor a public source can give.';
+/** The server instructions by the flags on. Pure given `env`. */
+export const serverInstructions = (env: Record<string, string | undefined> = process.env): string =>
+  SERVER_INSTRUCTIONS + (flagOn('proof_first', env) ? PROOF_INSTRUCTIONS : '');

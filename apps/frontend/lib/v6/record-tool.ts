@@ -24,6 +24,7 @@ import { cleanText, quoteName } from '../v5/controls';
 import { ME_VALUE_WORDS } from '../v5/site-copy';
 import { flagOn } from '../v5/flags';
 import { PROOF_KINDS, proofOrder } from './proof';
+import { collectHints, type CollectHint } from './proof-collect';
 
 export const RecordInput = z
   .object({
@@ -96,6 +97,8 @@ export type RecordReply = {
   missing?: string[];
   problems?: string[];
   brief?: ReturnType<typeof answerBrief>;
+  /** v3.9 proof-first: the proof kinds the record lacks and what the agent can collect for each (`collectHints`). */
+  collect?: CollectHint[];
 };
 
 /** The facts of a record: everything but the answers (and the answers' approval rows). */
@@ -387,7 +390,10 @@ export function withoutSecrets(value: unknown, depth = 0): { value: unknown; ski
 }
 
 export async function recordTool(ctx: { installationId: number; builderId: number | null; now: Date }, input: unknown): Promise<RecordReply> {
-  const r = await recordReply(ctx, input);
+  const full = await recordReply(ctx, input);
+  // v3.9 proof-first: a linked get or set (never a brief or a refusal) lists the proof still to collect.
+  const { collect, ...rest } = full;
+  const r = collect && collect.length > 0 && !full.refused && !full.brief ? full : rest;
   const i = RecordInput.safeParse(input);
   const kind = i.success && typeof i.data.get === 'string' ? i.data.get : null;
   // v3.8 E13 fix: room for the `status` and `state` mcp.ts adds after (0 with `reply_fields` off).
@@ -493,6 +499,7 @@ async function recordReply(ctx: { installationId: number; builderId: number | nu
     if (read.broken) problems.push('stored record could not be read');
   }
   const brief = i.brief ? briefFor(i.brief, record) : undefined;
+  const collect = flagOn('proof_first') ? { collect: collectHints(record) } : {};
   // L26-2 (v6.1.16 Task 12): get reads the summary, get with a kind that kind in full; a brief carries no record.
   const read = i.get === true ? { summary: recordSummary(record) } : typeof i.get === 'string' ? { answers: kindAnswers(record, i.get) } : {};
 
@@ -538,6 +545,7 @@ async function recordReply(ctx: { installationId: number; builderId: number | nu
       ...(m.problems.length > 0 ? { problems: m.problems } : {}),
       ...read,
       ...(brief ? { brief } : {}),
+      ...collect,
     };
     // L29-9: a set that saved nothing and refused a part is a refusal.
     return facts.length === 0 && (m.problems.length > 0 || secrets > 0) ? refuse(r) : r;
@@ -557,5 +565,6 @@ async function recordReply(ctx: { installationId: number; builderId: number | nu
     missing,
     ...(problems.length > 0 ? { problems } : {}),
     ...(brief ? { brief } : {}),
+    ...collect,
   };
 }

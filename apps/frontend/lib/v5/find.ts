@@ -869,7 +869,8 @@ const noticeTaken = async (ctx: FindContext, notice: string | null) => {
 };
 
 /** The builder's own evidence reader: the context's, else the live read. */
-const readerOf = (ctx: FindContext) => ctx.evidence ?? ((s: Subject) => readEvidence(s, { now: ctx.now, ...(ctx.gh ? { gh: ctx.gh } : {}) }));
+// v3.9 proof-first: with `proof_first` the read takes the repo's own package downloads too (at most 3 registry calls).
+const readerOf = (ctx: FindContext) => ctx.evidence ?? ((s: Subject) => readEvidence(s, { now: ctx.now, ...(ctx.gh ? { gh: ctx.gh } : {}), ...(flagOn('proof_first') ? { packages: true } : {}) }));
 
 /** The unlinked installation's sign-in link, or null (never a failure). */
 const linkOf = (ctx: FindContext) => (ctx.linkUrl ?? (() => signInLink(ctx.installationId, ctx.now)))().catch(() => null);

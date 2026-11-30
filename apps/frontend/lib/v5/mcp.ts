@@ -16,7 +16,7 @@ import { track, trackAdvertised, trackDescription } from './track';
 import { withCatalog } from './catalog-page';
 import { recordAdvertised, recordTool } from '../v6/record-tool';
 import { ScreenInput, screenTool } from '../v6/screen-tool';
-import { SERVER_INSTRUCTIONS, recordDescription } from './tool-text';
+import { recordDescription, serverInstructions } from './tool-text';
 import { findDescription, screenDescription } from './proof-copy';
 import { errorReply, replyFieldsOn, withReplyFields, type ToolName } from './reply-fields';
 
@@ -106,7 +106,7 @@ async function run(ctx: McpContext, name: ToolName, args: unknown, fn: () => Pro
 }
 
 export function createMcpServer(ctx: McpContext): McpServer {
-  const server = new McpServer({ name: 'earnkit', version: pkg.version }, { instructions: SERVER_INSTRUCTIONS });
+  const server = new McpServer({ name: 'earnkit', version: pkg.version }, { instructions: serverInstructions() });
   const now = () => ctx.now ?? new Date();
   server.registerTool(
     'find',

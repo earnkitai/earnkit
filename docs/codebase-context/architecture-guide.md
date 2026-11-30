@@ -2700,3 +2700,13 @@ of a kind that holds it), labels a number a proof item holds by its `how_known` 
 returns `proof` (each `used`); `answerBrief` leads traction, team, why_you and past_work with `proofLine`s, 40 to 80
 words, `PROOF_STYLE`; `trackDescription` appends `PROOF_TRACK_TEXT`. Off, every reply, description and schema is main's.
 Design: `docs/design-docs-and-implementation-plans/v3.9-proof-first.md`.
+
+## v3.9 proof-first PR3: how proof is gathered (#159, `proof_first`)
+EarnKit's own read: with the flag, `recordSide` (find-record.ts) also writes `proofFromEvidence` (proof-collect.ts, pure)
+into `record.proof` inside the same `withRecord` lock as `last_tier`, once a day with the existing read: `live_site`,
+`release`, `repo`, `downloads` (npm and PyPI linked back to the repo; `readerOf` turns on `packages`) and `onchain` (a
+counted mainnet contract, explorer page; no contract, no item), all `source_checked`, each checked by `parseProofItem`.
+`withCheckedProof` replaces only that project's checked items of the kinds read; a failed read writes nothing. The
+agent's part: record get and set carry `collect` (`collectHints`: kinds with no proof and what the agent can read for
+each, never a question for the builder), `serverInstructions()` appends `PROOF_INSTRUCTIONS`, and traction proof counts
+as the traction item in `itemsOf`.

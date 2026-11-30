@@ -15,6 +15,9 @@ import type { Evidence, Subject } from './evidence';
 import { githubLogins } from './applicants';
 import { evidenceSummary, ownEvidence, usageLine } from './own-evidence';
 import { PROJECT_ITEM, hasDoc, recordMissing, type BuilderRecord, type Project } from './record';
+import { flagOn } from '../v5/flags';
+import { MAX_PROOF } from './proof';
+import { proofFromEvidence, withCheckedProof } from './proof-collect';
 import { ADD_PROJECT, ADD_PROJECT_USED, confirmLine, EVIDENCE_NOT_READ, NO_RECORD_PROJECT, PROOF_READING } from './reply-words';
 import { currentBuilderLine, UNVERIFIED_READ } from './tier-words';
 import { DEFAULT_THRESHOLDS, TIERS, place, type Tier } from './tiers';
@@ -151,6 +154,8 @@ export async function recordSide(
     if (!mine) return { record: null, result: null };
     mine.evidence_read_at = at;
     if (summary?.tier) mine.last_tier = { tier: summary.tier, line: summary.line.slice(0, 280), read_at: at, ...(usage ? { usage: usage.slice(0, 280) } : {}), ...(subject.repo_url ? { repo_url: subject.repo_url.slice(0, 300) } : {}) };
+    // v3.9 proof-first: the same read as source-checked proof, replacing this project's earlier checked items of the kinds read.
+    if (evidence && flagOn('proof_first')) cur.proof = withCheckedProof(cur.proof, project.id, proofFromEvidence(evidence, project.id, o.now), MAX_PROOF);
     return { record: cur, result: null };
   });
   return { ...side, tier: summary?.tier ?? side.tier, summary: summary ?? side.summary, verifiedUsage: summary ? usage : side.verifiedUsage };
