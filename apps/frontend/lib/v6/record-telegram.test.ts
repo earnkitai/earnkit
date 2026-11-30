@@ -93,10 +93,10 @@ test('prefill: each catalog Telegram field fills from the record, in the shape t
 const field = (label: string, o: Partial<SubmissionRequirement> = {}) =>
   ({ key: label.toLowerCase().replace(/\W+/g, '_'), label, type: 'text', required: true, from: 'builder', kind: 'contact', ...o }) as SubmissionRequirement;
 
-test('prefill: a TG handle field fills; another founder\'s or the team\'s Telegram never does; none without a handle', () => {
+test('prefill: a TG handle field fills; another founder\'s, the team\'s or a group\'s Telegram never does; none without a handle', () => {
   assert.deepEqual(recordValue(field('TG handle'), rec), { value: '@jenil04', prose: false });
   assert.deepEqual(recordValue(field('Telegram', { kind: 'links', type: 'url' }), rec), { value: 'https://t.me/jenil04', prose: false });
-  for (const label of ['Co-founder Telegram', 'Founder 2: Telegram', 'Team members\' Telegram handles']) assert.equal(recordValue(field(label), rec), null, label);
+  for (const label of ['Co-founder Telegram', 'Founder 2: Telegram', 'Team members\' Telegram handles', 'Project Telegram group', 'Telegram channel link']) assert.equal(recordValue(field(label), rec), null, label);
   assert.equal(recordValue(field('Telegram'), { ...rec, record: parseRecord({ person: { name: 'Jenil Thakker' } }) }), null);
 });
 

@@ -338,10 +338,11 @@ function asksOwnLinkedIn(r: SubmissionRequirement): boolean {
   return /\blinked ?in\b/i.test(label) && !/\b(2nd|second|3rd|third|other|co-?founders?|team|members?)\b/i.test(label);
 }
 
-/** #159: a field asking the builder's own Telegram (or TG handle), never another founder's or the team's. Pure. */
+/** #159: a field asking the builder's own Telegram (or TG handle), never another founder's, the team's or a
+ *  project's group or channel. Pure. */
 function asksOwnTelegram(r: SubmissionRequirement): boolean {
   const label = `${r.label} ${r.key.replace(/_/g, ' ')}`;
-  return /\b(telegram|tg)\b/i.test(label) && !/\b(2nd|second|3rd|third|other|co-?founders?|team|members?|founder [2-9])\b/i.test(label);
+  return /\b(telegram|tg)\b/i.test(label) && !/\b(2nd|second|3rd|third|other|co-?founders?|team|members?|founder [2-9]|group|channel|community|chat)\b/i.test(label);
 }
 
 /** #159: the record's bare Telegram handle as the field takes it: a t.me link for a url field or one asking a link
