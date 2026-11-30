@@ -107,7 +107,7 @@ test('/me?link=<code> with a live code shows the link banner with the agent name
   // L21-6, L21-17 (v6.1.16): a dead code's title says what it is: expired, or not one of ours (malformed, or a
   // code-shaped one EarnKit never made).
   const dead: [MeData, string, string][] = [
-    [await meData(b, new Date(NOW.getTime() + 16 * 60_000), 'sess', code), 'This link has expired.', 'Ask your agent for a new one.'],
+    [await meData(b, new Date(NOW.getTime() + 24 * 3_600_000 + 60_000), 'sess', code), 'This link has expired.', 'Ask your agent for a new one.'],
     [await meData(b, NOW, 'sess', 'not-a-code'), 'This link is not one of ours.', 'Ask your agent for a new link.'],
     [await meData(b, NOW, 'sess', 'x'.repeat(1024)), 'This link is not one of ours.', 'Ask your agent for a new link.'],
     [await meData(b, NOW, 'sess', '<script>'), 'This link is not one of ours.', 'Ask your agent for a new link.'],

@@ -880,7 +880,7 @@ Solana project with no repo sees Solana Foundation Grants as its step; any other
 `gap_done` takes the code step (`repo`) on any program (fix round 1, T7-F2), answered "Tracked. Tell me when it is live
 and I look again." with no repo; the read settles it. The unlinked path names `blockersOf` against `EMPTY_RECORD` under
 "Before applying:" as one sentence naming the programs per thing the builder does ("you sign in by email and press submit yourself on X"; under standing approval the answers a send waits on are a clause of the same line, v6.1.16 Task 15 L29-18: one label), and keeps the closing line as the one action with the sign-in as its second sentence (v6.1.8: "Say yes and I apply to all n. Or say the numbers to skip.", "Say yes and I apply." (v6.1.16 L16-11: "Say yes and I apply to {title}." for the one ready program, `closingLine`'s `title`, also after a yes that stands or waits; a program with a result shows its title and money, then "Won $3,000." / "Rejected." / "No result." and no yes, step or sign-in, from `resultOf` in `ledger.ts`, L16-7), "Nothing is ready yet." with the first rule's yes (v6.1.9: also the rule of the only step program shown, "if that rule fits you"; else, from v6.1.16 L1g-5, "Tell me when {step} and I look again." through `singleStepClosing`), "Applying now to {titles} under your standing approval. Say stop and I hold any of them." (`standingLine`; v6.1.16 Tasks 9 and 11, ruling 32); each gap line carries its own "Say \"do n\"" only when EarnKit can make every real gap, and each rule-only line its own "Say \"yes n\" if that is you."). The first `find` (and `record`) on an unlinked installation carries a one-time link
-`earnkit.com/link/<code>` (15 minutes, hash stored, `link-routes.ts`); the builder continues, signs in with GitHub
+`earnkit.com/link/<code>` (24 hours or until used, `CODE_TTL_MS` since v3.8 G-B J A; hash stored, `link-routes.ts`); the builder continues, signs in with GitHub
 (`read:user`, `github-auth.ts`), and the callback only starts a 30-day session (`sessions.ts`; v6.1.16 Task 17, L31-6:
 the cookie is `__Host-ek_me` in production, so Secure, Path=/ and no Domain, and `ek_me` on local http; for one
 release a session under the old `ek_me` is still read (`sessionToken`), the callback expires any old one, and sign-out
@@ -2572,3 +2572,12 @@ correction alone ("Corrected: you sent {title} on {day}."). A result is written 
 ledger's "Already tracked" for the same result is no refusal then. Design:
 `docs/design-docs-and-implementation-plans/v3.8-g-b-i-f-sent-at-fix.md`.
 
+## v3.8 G-B J A: the sign-in link lasts 24 hours
+A sign-in code (`createLinkCode`, the `/link/<code>` an agent's `record` or `find` shows) lives `CODE_TTL_MS`, 24 hours,
+or until used, whichever is first (it was 15 minutes, which expired before a builder opened it). The GitHub round trip
+from the /link button keeps its own 15 minutes (`SIGN_IN_TTL_MS`: the signed state and the `ek_link` nonce cookie). What
+still bounds the longer bearer: single use (`consumeLinkCode` marks it used in the linking transaction), one live code
+per installation (a live one is returned again, never a second one), the confirm on /me after a fresh GitHub sign-in
+(the callback links nothing), Not me ends it at once (`denyLinkCode`), and the per-IP `linkGet` limit (60 an hour). No
+schema change; the cron sweep still deletes codes a day past expiry. Design:
+`docs/design-docs-and-implementation-plans/v3.8-g-b-j-a-link-lifetime.md`.
