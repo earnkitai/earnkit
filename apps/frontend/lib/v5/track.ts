@@ -94,7 +94,11 @@ export function trackAdvertised(env: Record<string, string | undefined> = proces
       ...(v2 ? ['list: every tracked application, limit at a time; pass next_cursor as cursor until it is null'] : []),
       ...(draft ? ['check: the draft check on fields (form key to text) for program_id, before an agent sends'] : []),
     ].join('. ')),
-    ...(priv ? { private: PrivateProgramInput.optional() } : {}),
+    ...(priv ? {
+      private: PrivateProgramInput.optional(),
+      // v3.8 G-B F
+      program_url: z.string().url().max(500).optional().describe("A program the catalog lacks: its https page; with the program's name as program_id, it is saved as the builder's private program and tracked"),
+    } : {}),
     ...(draft ? {
       fields: DraftFields.optional().describe('check only: the draft, form key to text'),
       proof_links: z.array(z.string().url().max(500)).max(20).optional().describe('check only: links the draft may cite beyond the record'),
@@ -499,6 +503,14 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   // v3.8 E8: a private program save (`private_rows` on). Off, `action` is an unknown key and refused as before.
   const privateOn = flagOn('private_rows');
   if (privateOn && loose.args.action === 'add_private') return addPrivate(ctx, owner, loose.args, programs);
+  // v3.8 G-B F: a program the catalog lacks, with its https page, becomes the builder's private row in the same call.
+  let programUrl: string | undefined;
+  if (privateOn && loose.args.program_url !== undefined) {
+    const u = PrivateProgramInput.shape.url.safeParse(loose.args.program_url);
+    if (!u.success) return { ...inputError(`Nothing was recorded. program_url: ${u.error.issues[0].message}`), ledger: await summary(owner, programs, ctx.now) };
+    programUrl = u.data;
+    delete loose.args.program_url;
+  }
   let v2: V2 | null = null;
   if (flagOn('track_v2')) {
     if (loose.args.action === 'list') return listAction(ctx, owner, loose.args, programs);
@@ -584,8 +596,19 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   };
   // v3.8 E8: one of this owner's private rows by its id; by its title further down, when no catalog program fits.
   // Another owner's private id reads as an unknown program, word for word. No catalog id starts with PRIVATE_PREFIX.
-  const onPrivate = async (p: PrivateProgram): Promise<Result> =>
-    (await settleV2(p)) ?? withV2({ ...(await trackPrivate(ctx, owner, p, given)), ledger: await summary(owner, programs, ctx.now) }, p.id, p.title);
+  const onPrivate = async (p: PrivateProgram): Promise<Result> => {
+    const unsettled = await settleV2(p);
+    if (unsettled) return unsettled;
+    // v3.8 G-B F: a builder's rejection with the send's proof, on a send not tracked here: the send first, then the result.
+    if (sendFirst() && !(await sentHere(owner, p.id, '', true))) {
+      const sent = await trackPrivate(ctx, owner, p, { ...given, status: 'applied' });
+      if (sent.refused) return { ...sent, ledger: await summary(owner, programs, ctx.now) };
+      await afterWrite(owner, p.id, 'applied', v2!);
+    }
+    return withV2({ ...(await trackPrivate(ctx, owner, p, given)), ledger: await summary(owner, programs, ctx.now) }, p.id, p.title);
+  };
+  /** v3.8 G-B F: a rejected with proof by the builder records the send (applied, with the proof and sent_at) first. */
+  const sendFirst = () => !!v2?.proof && given.status === 'rejected' && given.submitted_by === 'builder';
   const mine = privateOn && given.program_id.toLowerCase().startsWith(PRIVATE_PREFIX) ? await privateProgramOf(owner, given.program_id) : null;
   if (mine) return onPrivate(mine);
   const listed = (await getProgram(given.program_id)) ? null : listRef(given.program_id, await lastListIds(ctx.installationId));
@@ -617,6 +640,24 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   if (mineByTitle) return onPrivate(mineByTitle);
   const unsettled = row || sentRow ? await settleV2(row?.file ?? null) : null;
   if (unsettled) return unsettled;
+  // v3.8 G-B F: no catalog program by that name: with its https page it is saved as a private row and tracked there;
+  // with none, the agent hears what a private row needs.
+  if (privateOn && !row && !sentRow && !numberish && hole === null) {
+    if (programUrl) {
+      const saved = await savePrivate(owner, { title: cleanText(raw, 120), url: programUrl }, ctx.now);
+      if ('limited' in saved) return refused({ show_to_builder: PRIVATE_LIMIT, agent_note: 'Nothing was recorded: the daily limit of new private programs is spent.', ledger: await summary(owner, programs, ctx.now) });
+      const r = await onPrivate(saved.program);
+      return { ...r, program_id: saved.program.id, agent_note: `${saved.created ? 'Saved' : 'Found'} ${saved.program.id} as a private program. ${r.agent_note}`.trim() };
+    }
+    // A builder's own record of a send (an import) is where a program the catalog lacks turns up.
+    if (given.submitted_by === 'builder' && suggest.length === 0)
+      return refuse(unknownProgramLine(suggest, raw), `${WHICH_PROGRAM_NOTE} Not in the catalog: to keep it as the builder's private program, pass program_url (its https page) with the name as program_id.`);
+  }
+  if (row && sendFirst() && !(await sentHere(owner, row.id, '', true))) {
+    const sent = await act(ctx, owner, programs, refuse, { ...(known ? data : rest), status: 'applied' });
+    if (sent.refused) return sent;
+    await afterWrite(owner, row.id, 'applied', v2!, sent.application_id);
+  }
   const acted = !row && !sentRow
     ? await refuse(hole !== null ? LIST_GONE(hole) : unknownProgramLine(suggest, raw), WHICH_PROGRAM_NOTE)
     : await withV2(await act(ctx, owner, programs, refuse, known ? data : rest, draftOn ? () => sendGate(row, data) : undefined), row?.id ?? raw, row ? shortTitle(row.file.title, row.file.short_title) : raw);
