@@ -50,6 +50,14 @@ test('it lists unsupported numbers and links, length, missing fields, filler, ne
   assert.equal(checkDraft(program(), { project_name: 'Pip', pitch: 'Orbit Labs: see https://pip.example/deck' }, record, { proof_links: ['https://pip.example/deck/'], now: NOW }).pass, true);
 });
 
+test('v3.9.1: a license or software version and an ISO date are not figures to support; a real figure still is', () => {
+  const c = checkDraft(program(), { project_name: 'Pip', pitch: 'Pip for Orbit Builder Grants, under Apache-2.0 and GPL-3.0, on v2.1 (1.4.2), sent 2026-11-20.' }, record, { now: NOW });
+  assert.deepEqual(c.problems, []);
+  assert.deepEqual(c.traction, []);
+  const bad = checkDraft(program(), { project_name: 'Pip', pitch: 'Pip for Orbit Builder Grants, under Apache-2.0, with 2.5k users, top-1.5% and MoM-12.5 growth.' }, record, { now: NOW });
+  assert.deepEqual(bad.problems.map((p) => `${p.kind}:${p.detail}`), ['unsupported_number:2.5k', 'unsupported_number:1.5%', 'unsupported_number:12.5']);
+});
+
 test('numberValue reads written numbers', () => {
   assert.equal(numberValue('$5k'), 5000);
   assert.equal(numberValue('1,240'), 1240);

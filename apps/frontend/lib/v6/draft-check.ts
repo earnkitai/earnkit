@@ -70,6 +70,13 @@ const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may
 /** The day in a written date ("March 10", "10 March", "10th of March"): not a number to support. */
 const DAY_RE = new RegExp(String.raw`\b(${MONTH})\s+\d{1,2}(?:st|nd|rd|th)?\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(${MONTH})(?=\W|$)`, 'gi');
 const dropDays = (text: string) => text.replace(DAY_RE, (_m, a?: string, b?: string) => ` ${a ?? b} `);
+/**
+ * v3.9.1 (dogfood 2026-12-06): not figures to support. An ISO date ("2026-12-06") reads as its year only, so the year
+ * rule applies; a version tied to a name or a v ("Apache-2.0", "GPL-3.0", "CC-BY-4.0", "v2.1", "1.4.2") is dropped.
+ */
+const ISO_DATE_RE = /\b((?:19|20)\d\d)-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?:T[\d:.]+(?:Z|[+-]\d\d:?\d\d)?)?\b/g;
+const VERSION_RE = /\b[A-Za-z][A-Za-z.+]*-\d\.\d+(?:\.\d+)*\b(?!\s?%)|\bv\d+(?:\.\d+)+\b(?!\s?%)|\b\d+\.\d+\.\d+\b(?!\s?%)/g;
+const dropDates = (text: string) => dropDays(text.replace(ISO_DATE_RE, ' $1 ').replace(VERSION_RE, ' '));
 /** Dashes compared as one ("1–10" and "1-10"). */
 const dashes = (s: string) => s.replace(/[‐-―−]/g, '-');
 
@@ -156,7 +163,7 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
   for (const [key, text] of Object.entries(fields)) {
     for (const m of text.matchAll(URL_RE))
       if (!links.has(normLink(m[0])) && !ownLink(normLink(m[0]), own)) problems.push({ kind: 'unsupported_link', field: key, detail: m[0] });
-    const plain = dropDays(text.replace(URL_RE, ' '));
+    const plain = dropDates(text.replace(URL_RE, ' '));
     const r = form.get(key);
     const fieldOk = fieldNumbers(r, plain, teamCount);
     // An ask is the builder's choice: inside a range the program states (at least 100, an amount), and their own cap.
