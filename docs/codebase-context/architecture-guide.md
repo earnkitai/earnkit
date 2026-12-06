@@ -2543,6 +2543,10 @@ record fact or the program's text holds, and an ask (requested amount field) ins
 ("United States; also works from India") passes saying either; a country in none is still flagged. A single-country
 use (prefill's country field) still reads `based_country` alone. Design:
 `docs/design-docs-and-implementation-plans/v3.8-multi-country-location.md`.
+v3.9.1 (dogfood 2026-12-06): an ISO date ("2026-12-06", with or without a time) reads as its year only, so the year
+rule above applies, and a version tied to a name or a v ("Apache-2.0", "GPL-3.0", "v2.1", "1.4.2") is not read at
+all (`dropDates`). A first real send to an email-only grant was refused for "2.0" in "Apache-2.0". Design:
+`docs/design-docs-and-implementation-plans/v3.9.1-draft-check-dates-versions.md`.
 
 ## v3.8 G-B H: the default view names every ready program the yes covers
 
