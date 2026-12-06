@@ -7,7 +7,7 @@
 import { NEEDS_CODE, NEEDS_PUBLIC_CODE, evaluate, keywordHit, rulesOnly, type Gap, type Verdict } from '../v5/eligibility';
 import { categoryOf } from '../v5/program-file';
 import { dayWords } from '../v5/deadline';
-import type { RecordContext } from '../v5/prefill';
+import { proseToAgent, type RecordContext } from '../v5/prefill';
 import type { ProgramRow } from '../v5/programs';
 import type { RepoFacts } from '../v5/repo-facts';
 import { withRecord, readStoredRecord } from './builders';
@@ -317,21 +317,41 @@ export const readyAtSend = (row: ProgramRow, facts: RepoFacts, done: Set<string>
 export const requiredLeftOut = (row: ProgramRow, fieldsUsed: string[] | undefined): string[] =>
   row.file.submission_requirements.filter((r) => r.required && !(fieldsUsed ?? []).includes(r.key)).map((r) => r.key);
 
+/** v3.9.2 (dogfood 2026-12-06): an email address in a program's steps or form, the address an application goes to. */
+const EMAIL_IN = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
+/** v3.9.2: a program applied to by email: one of its each-time steps, or a required field's label or description,
+ *  names the address (FUTO's "an email describing the project to grantapps@futo.org"). Pure. */
+export const byEmail = (file: ProgramRow['file']): boolean =>
+  file.each_time.some((t) => EMAIL_IN.test(t)) || file.submission_requirements.some((r) => r.required && EMAIL_IN.test(`${r.label} ${r.description ?? ''}`));
+
+/**
+ * Whether the builder presses submit: the program says so (`submit: builder`), or the record says the agent may not
+ * submit. v3.9.2 (`apply_ready`, review NB1): an email program is the agent's to send when the record's
+ * `agent_may_submit` is true; "The builder presses submit" was only true without it. Flag off, or no record (unlinked),
+ * keeps the program's word. Under standing approval it stays outside the approval all the same (`outsideApproval`). Pure.
+ */
+export const builderPresses = (file: ProgramRow['file'], policy: { agent_may_submit?: boolean } | null | undefined): boolean =>
+  policy?.agent_may_submit === false || (file.submit === 'builder' && !(flagOn('apply_ready') && byEmail(file) && policy?.agent_may_submit === true));
+
 /** The sign-in a blocker names: the kind, or the platform's name. Pure. */
 const signInOf = (row: ProgramRow): string | null =>
   row.file.sign_in === 'none' ? null : row.file.sign_in === 'platform' ? (row.file.platform_name ?? 'platform') : row.file.sign_in;
 
 /** One blocker per ready program that needs a sign-in, a click or a document the record lacks, or
- *  (with auto_apply) falls outside the standing approval's limits. Pure. */
-export function blockersOf(rows: ProgramRow[], record: BuilderRecord): Blocker[] {
+ *  (with auto_apply) falls outside the standing approval's limits. `linked` false: the empty record of an unlinked
+ *  find, whose policy nobody set (v3.9.2). Pure. */
+export function blockersOf(rows: ProgramRow[], record: BuilderRecord, linked = true): Blocker[] {
   const out: Blocker[] = [];
   const within = withinApproval(record);
   for (const row of rows) {
-    const needs_click = row.file.submit === 'builder' || record.policy.agent_may_submit === false;
+    // v3.9.2: an email program the record lets the agent send is no click of the builder's.
+    const needs_click = builderPresses(row.file, linked ? record.policy : null);
     const needs = row.file.needs.filter((n) => !hasDoc(record, n));
     const sign_in = signInOf(row);
-    const outside = record.policy.auto_apply && !within(row);
-    const overLimit = outside && categoryIn(record, row) && record.policy.max_ask_usd !== undefined;
+    // v3.9.2 review B2: an email program the agent may send (no click) is still `submit: builder`, outside the standing
+    // approval as track's `outsideApproval` says: never on the unattended list, sent only on the builder's yes.
+    const outside = record.policy.auto_apply && (!within(row) || (row.file.submit === 'builder' && !needs_click));
+    const overLimit = record.policy.auto_apply && categoryIn(record, row) && !moneyIn(record, row);
     if (sign_in || needs_click || needs.length > 0 || outside)
       out.push({
         program_id: row.id, sign_in, needs_click, needs,
@@ -352,7 +372,9 @@ const readsNameOrEmail = (q: { kind: string; key: string; label: string }): bool
 export function missingFor(rows: ProgramRow[], record: BuilderRecord, verifiedUsage: boolean, repoPassed = false): string[] {
   const missing = recordMissing(record, {
     needs: [...new Set(rows.flatMap((r) => r.file.needs))],
-    kinds: [...new Set(rows.flatMap((r) => r.file.submission_requirements.map((q) => q.kind)))].filter((k) => k !== 'traction'),
+    // v3.9.2 (`apply_ready` with `draft_check`): the agent drafts the prose answers, so none is missing (`optionalFor`
+    // names them); a builder-only one still reads in the program's need_you.
+    kinds: proseToAgent() ? [] : formKinds(rows),
     verifiedUsage,
     // L46-7 (v6.1.20): the traction line only for a form that reads it.
     traction: rows.some((r) => r.file.submission_requirements.some((q) => q.kind === 'traction')),
@@ -362,3 +384,14 @@ export function missingFor(rows: ProgramRow[], record: BuilderRecord, verifiedUs
   });
   return repoPassed ? missing.filter((m) => m !== PROJECT_ITEM) : missing;
 }
+
+/** The answer kinds these programs' forms ask, traction aside (a traction field reads the usage or its line). Pure. */
+const formKinds = (rows: ProgramRow[]): string[] =>
+  [...new Set(rows.flatMap((r) => r.file.submission_requirements.map((q) => q.kind)))].filter((k) => k !== 'traction');
+
+/**
+ * v3.9.2 (`apply_ready`): the answers these forms ask that the record does not hold, as optional hints: the agent
+ * drafts each from the record and the repo, and one the builder approves is saved for next time. Never missing. Pure.
+ */
+export const optionalFor = (rows: ProgramRow[], record: BuilderRecord): string[] =>
+  recordMissing(record, { needs: [], kinds: formKinds(rows), traction: false, contact: false }).filter((m) => m !== PROJECT_ITEM);

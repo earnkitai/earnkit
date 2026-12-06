@@ -1,4 +1,5 @@
 import { after, before, beforeEach, test } from 'node:test';
+import { withoutFlag } from './fixtures/flags';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { shortTitle } from '../v6/reply-words';
@@ -776,7 +777,8 @@ test('L38 big 1 (v6.1.18 Task 10): project C (no repo) gets no sign-in sentence;
   assert.doesNotMatch(show, /Sign in|remember you|read your repo/);
 }));
 
-test('linked: record fields, what the record lacks, blockers, and the own tier read once a day', async () => {
+test('linked: record fields, what the record lacks, blockers, and the own tier read once a day', () => withoutFlag('apply_ready', async () => {
+  // v3.9.2: pins main's prose routing (the builder's answer); with `apply_ready` the agent drafts it (apply-flow-friction.test.ts).
   const { id, builderId } = await linkedWith(OWNER_RECORD, ['projects.earnkit.answers.problem']);
   let reads = 0;
   const evidence = async () => {
@@ -836,7 +838,7 @@ test('linked: record fields, what the record lacks, blockers, and the own tier r
   assert.ok((broken.reply!.problems as string[]).includes('evidence not read'));
   assert.doesNotMatch(broken.reply!.agent_note as string, /evidence not read/);
   assert.equal((await getRecord(b2)).projects[0].evidence_read_at, undefined);
-});
+}));
 
 test('min_tier above the project tier moves the program to gaps with kind tier; unknown tier passes', async () => {
   const { programFixture } = await import('./fixtures/program');
@@ -1263,6 +1265,118 @@ test('max_ask_usd keeps a larger ask out of tonight and names it; a program with
     await sql()`DELETE FROM programs WHERE id IN ('f-big', 'f-open')`;
   }
 });
+
+// v3.9.2 review (B2, NB1, NB2, NB4, NB9): the apply-flow rows at the find level.
+/** Runs `fn` with EARNKIT_FLAGS exactly `flags`, put back after, so both suites read the same. */
+async function withFlags<T>(flags: string, fn: () => Promise<T>): Promise<T> {
+  const saved = process.env.EARNKIT_FLAGS;
+  process.env.EARNKIT_FLAGS = flags;
+  try {
+    return await fn();
+  } finally {
+    if (saved === undefined) delete process.env.EARNKIT_FLAGS;
+    else process.env.EARNKIT_FLAGS = saved;
+  }
+}
+/** FUTO, applied to by email (`submit: builder`), with its rule taken as confirmed so it reads ready. */
+const futoCopy = async (id: string) => upsertProgram({ ...openCatalogProgram('futo-microgrants'), id, eligibility: [] }, 'file', NOW);
+type SendRow = { program_id: string; ready?: boolean; blockers?: { kind: string; text: string }[]; next?: string; claimed_since?: string; held?: true };
+
+test('v3.9.2 B2: with auto_apply, an email program the agent may send is never on tonight\'s list; it waits for the builder\'s yes', () =>
+  withFlags('apply_ready,draft_check', async () => {
+    await futoCopy('af-futo-b2');
+    try {
+      const { id, builderId } = await linkedWith({ ...OWNER_RECORD, policy: { auto_apply: true, max_per_night: 20 } });
+      const r = await mcpCall({ ...ctx(id), builderId, evidence: LIVE }, 'find', { project: PROJECT, filter: { all: true } });
+      assert.equal(r.isError, false, r.text);
+      const row = (r.reply!.ready as SendRow[]).find((p) => p.program_id === 'af-futo-b2');
+      assert.ok(row, JSON.stringify(ids(allReady(r.reply!))));
+      // No click (item 6), but outside the standing approval, as track's outsideApproval says.
+      const b = (r.reply!.blockers as B[]).find((x) => x.program_id === 'af-futo-b2');
+      assert.deepEqual([b?.needs_click, b?.outside_approval], [false, true]);
+      const tonight = (r.reply!.tonight as { programs: { program_id: string }[] } | undefined)?.programs ?? [];
+      assert.ok(!ids(tonight).includes('af-futo-b2'), JSON.stringify(ids(tonight)));
+      assert.ok(!ids(freeOf(r.reply!, true)).includes('af-futo-b2'));
+    } finally {
+      await sql()`DELETE FROM programs WHERE id = 'af-futo-b2'`;
+    }
+  }));
+
+test('v3.9.2 NB1, NB2: one email program reads "Your agent sends it." only with apply_ready on and the record letting the agent submit', () =>
+  withFlags('apply_ready,draft_check', async () => {
+    await futoCopy('af-futo-one');
+    try {
+      const { id, builderId } = await linkedWith(OWNER_RECORD);
+      const one = async () => (await mcpCall({ ...ctx(id), builderId, evidence: LIVE }, 'find', { program_id: 'af-futo-one', project: PROJECT })).reply!;
+      const on = await one();
+      assert.equal((on.guide as { submit: string }).submit, 'Your agent sends it.', on.show_to_builder as string);
+      // Flag off: production wording, the program's own word.
+      const off = await withoutFlag('apply_ready', one);
+      assert.equal((off.guide as { submit: string }).submit, 'You send it.');
+      const no = await linkedWith({ ...OWNER_RECORD, policy: { agent_may_submit: false } });
+      const never = (await mcpCall({ ...ctx(no.id), builderId: no.builderId, evidence: LIVE }, 'find', { program_id: 'af-futo-one', project: PROJECT })).reply!;
+      assert.equal((never.guide as { submit: string }).submit, 'You send it.');
+    } finally {
+      await sql()`DELETE FROM programs WHERE id = 'af-futo-one'`;
+    }
+  }));
+
+test('v3.9.2 NB9: with apply_ready, list rows carry ready, blockers and next and the reply record_optional; flag off, none of the four', async () => {
+  const { programFixture } = await import('./fixtures/program');
+  await upsertProgram(programFixture({ id: 'af-plain', title: 'Plain Grant' }), 'file', NOW);
+  try {
+    const { id, builderId } = await linkedWith(OWNER_RECORD);
+    const call = async () => (await mcpCall({ ...ctx(id), builderId, evidence: LIVE }, 'find', { project: PROJECT, filter: { all: true } })).reply!;
+    const on = await withFlags('apply_ready,draft_check', call);
+    const rows = allReady(on) as SendRow[];
+    assert.ok(rows.length > 0);
+    for (const p of rows) {
+      assert.equal(typeof p.ready, 'boolean', p.program_id);
+      assert.ok(Array.isArray(p.blockers) && typeof p.next === 'string', p.program_id);
+    }
+    assert.deepEqual(rows.find((p) => p.program_id === 'af-plain'), { ...rows.find((p) => p.program_id === 'af-plain'), ready: true, blockers: [], next: 'Draft from the fields, run track check, then send.' });
+    assert.ok(Array.isArray(on.record_optional), JSON.stringify(Object.keys(on)));
+    const off = await withoutFlag('apply_ready', call);
+    for (const p of allReady(off) as SendRow[]) assert.deepEqual([p.ready, p.blockers, p.next], [undefined, undefined, undefined], p.program_id);
+    assert.equal(off.record_optional, undefined);
+  } finally {
+    await sql()`DELETE FROM programs WHERE id = 'af-plain'`;
+  }
+});
+
+test('v3.9.2 NB4: a row another agent of the builder claimed, or the builder held, is never ready nor "then send"', () =>
+  withFlags('apply_ready,draft_check', async () => {
+    const { programFixture } = await import('./fixtures/program');
+    const { saveInstallation, connectInstallation } = await import('./installations');
+    const { linkInstallation } = await import('../v6/builders');
+    for (const x of ['af-claimed', 'af-held']) await upsertProgram(programFixture({ id: x, title: x === 'af-claimed' ? 'Claimed Grant' : 'Held Grant' }), 'file', NOW);
+    try {
+      const { id, builderId } = await linkedWith(OWNER_RECORD);
+      const token = 'find-second-' + Math.random();
+      await saveInstallation(token, 'Claude Code');
+      const other = (await connectInstallation(token))!.id;
+      await linkInstallation(other, builderId, NOW);
+      const a = { ...ctx(id), builderId, evidence: LIVE };
+      const started = await mcpCall({ ...ctx(other), builderId, evidence: LIVE }, 'track', { program_id: 'af-claimed', status: 'started', project: PROJECT });
+      assert.equal(started.isError, false, started.text);
+      const held = await mcpCall(a, 'track', { program_id: 'af-held', status: 'held', project: PROJECT });
+      assert.equal(held.isError, false, held.text);
+      const r = (await mcpCall(a, 'find', { project: PROJECT, filter: { all: true } })).reply!;
+      const rows = allReady(r) as SendRow[];
+      const claimed = rows.find((p) => p.program_id === 'af-claimed');
+      assert.ok(claimed?.claimed_since, JSON.stringify(ids(rows)));
+      assert.equal(claimed.ready, false);
+      assert.equal(claimed.blockers![0].kind, 'claimed');
+      assert.doesNotMatch(claimed.next!, /send/);
+      const hold = rows.find((p) => p.program_id === 'af-held');
+      assert.equal(hold?.held, true, JSON.stringify(ids(rows)));
+      assert.equal(hold.ready, false);
+      assert.equal(hold.blockers![0].kind, 'held');
+      assert.doesNotMatch(hold.next!, /send/);
+    } finally {
+      await sql()`DELETE FROM programs WHERE id IN ('af-claimed', 'af-held')`;
+    }
+  }));
 
 test('never removes a program from the list entirely', async () => {
   const { id, builderId } = await linkedWith({ ...OWNER_RECORD, policy: { never: ['z-fellows'] } });

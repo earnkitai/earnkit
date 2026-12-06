@@ -355,7 +355,7 @@ export const ME_BLOCKS = {
   policy: 'Standing approval',
 } as const;
 export const ME_LABELS = {
-  'person.name': 'Name', 'person.email': 'Email', 'person.x': 'X handle', 'person.linkedin': 'LinkedIn', 'person.telegram': 'Telegram', 'person.location': 'Location',
+  'person.name': 'Name', 'person.email': 'Email', 'person.x': 'X handle', 'person.linkedin': 'LinkedIn', 'person.website': 'Website', 'person.telegram': 'Telegram', 'person.location': 'Location',
   'person.timezone': 'Time zone', 'person.phone': 'Phone', 'person.bio': 'Short bio', 'person.technical': 'Technical founder', 'person.based_country': 'Country',
   'project.name': 'Name', 'project.one_liner': 'One line', 'project.description': 'Description', 'project.goals': 'Goals', 'project.repo_url': 'Repo link',
   'project.live_url': 'Live link', 'project.demo_url': 'Demo link', 'project.category': 'Category', 'project.chains_claimed': 'Chains',

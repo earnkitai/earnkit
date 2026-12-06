@@ -4,11 +4,11 @@
  */
 import { COPY_V37, copy } from './copy';
 import { z } from 'zod';
-import { getRecord, ownerKey, takeUnlinkedNotice, tieWhoOf, unlinkedReason, withRecord } from '../v6/builders';
+import { getBuilder, getRecord, ownerKey, takeUnlinkedNotice, tieWhoOf, unlinkedReason, withRecord } from '../v6/builders';
 import { DELETED_NOTICE, shortTitle } from '../v6/reply-words';
 import { CLAIM_HOURS, UNLINKED_MEANWHILE, UNLINKED_SEND_NOTE, claim, stillLinked } from '../v6/claims';
 import { INFO_ONLY_SEND, NEW_ORGANIZER_SEND } from './official-page';
-import { APPROVAL_OFF, HAD_CLOSED, NIGHT_LIMIT, NOT_OPENED, REQUIRED_MISSING, STEP_AWAY, blockersOf, outsideApproval, readyAtSend, requiredLeftOut, storedRecordContext, storedSide } from '../v6/find-record';
+import { APPROVAL_OFF, HAD_CLOSED, NIGHT_LIMIT, NOT_OPENED, REQUIRED_MISSING, STEP_AWAY, blockersOf, builderPresses, outsideApproval, readyAtSend, requiredLeftOut, storedRecordContext, storedSide } from '../v6/find-record';
 import { prefill, unvouchedRequired } from './prefill';
 import { wantsManifest } from './funding-manifest';
 import { cachedRepoFacts, cachedRepoMiss, cachedRepoId, cachedRepoLink, cachedRepoParent, repoEvidence, repoKey, repoTie, reportOnlyFacts, type RepoTie } from './repo-facts';
@@ -474,11 +474,14 @@ async function gapItemRefusal(owner: string, i: TrackIn, projectKey: string, not
 
 /** The agent's next step on a program the builder presses submit on (in person, or builder-only; v6.1.9). */
 export const BUILDER_SUBMITS = 'The builder presses submit; prepare the answers and hand them over.';
-/** After track started: fill and submit, or (`builderSubmits`) fill and hand over. */
-const sendNote = (builderSubmits: boolean) =>
+/** v3.9.2 (review NB2): an email program the agent sends (`builderPresses` false): there is no form to submit, and
+ *  it is outside any standing approval, so it goes only on the builder's yes. */
+export const AGENT_EMAILS = 'Draft the email from the fields, run track check, and send it to the address once the builder says yes; then call track with applied, submitted_by agent and fields_used.';
+/** After track started: fill and submit, or (`builderSubmits`) fill and hand over, or (`email`) the agent's email. */
+const sendNote = (builderSubmits: boolean, email = false) =>
   builderSubmits
     ? `Fill the form from the fields. ${BUILDER_SUBMITS} Once it is sent, call track with applied, submitted_by builder and fields_used.`
-    : 'Fill the form from the fields, submit, then call track with applied, submitted_by and fields_used.';
+    : email ? AGENT_EMAILS : 'Fill the form from the fields, submit, then call track with applied, submitted_by and fields_used.';
 
 export async function track(ctx: TrackContext, input: unknown): Promise<Result> {
   // v6.1.9: a send tracked as the first call after the account was deleted writes nothing; the notice alone answers.
@@ -757,7 +760,9 @@ async function checkAction(ctx: TrackContext, owner: string, args: Record<string
   const row = (await getProgram(name)) ?? (await programByName(name, ctx.now, { strict: true })).row;
   if (!row) return refused({ show_to_builder: '', agent_note: 'Nothing was checked: no catalog program by that id or name.', ledger });
   const record = ctx.builderId !== null ? await getRecord(ctx.builderId) : EMPTY_RECORD;
-  const { clean, check } = runCheck(row.file, parsed.data.fields, record, { proof_links: parsed.data.proof_links, now: ctx.now });
+  // v3.9.2 (review NB5): the signed-in GitHub login is the builder's own GitHub profile in a draft.
+  const login = ctx.builderId !== null ? ((await getBuilder(ctx.builderId))?.login ?? null) : null;
+  const { clean, check } = runCheck(row.file, parsed.data.fields, record, { proof_links: parsed.data.proof_links, now: ctx.now, login });
   // v3.8 G-B E: the draft goes on the program's row in whatever state it is (an application in interview keeps its
   // draft); with no row, the check starts one itself, through track's own started path and every gate it runs.
   const project = parsed.data.project ? parseProject(parsed.data.project, ctx.now, { partial: true }) : null;
@@ -1147,17 +1152,20 @@ async function act(
     // The last find called this one a gap: the agent hears what was still missing, so it is fixed before the form goes
     // in. Not when the builder (through any of their agents) has since closed that item (v6.1.7, C23). A rule gap never
     // reaches here (`ruleFirst`).
-    const builderSubmits = program.file.in_person || program.file.submit === 'builder';
+    // v3.9.2: an email program the record lets the agent send is the agent's (and a record that says the agent may not
+    // submit makes every program the builder's), so "The builder presses submit" is said only when it is true.
+    const builderSubmits = program.file.in_person || builderPresses(program.file, ctx.builderId === null ? null : (await getRecord(ctx.builderId)).policy);
+    const agentEmails = !builderSubmits && program.file.submit === 'builder';
     const gap = sameAsLast ? (await lastGaps(ctx.installationId))[program.id] : undefined;
     if (gap && gap.kind !== 'rule' && !(gap.item && (await doneItems(owner, program.id, project.key)).has(gap.item)))
       return started({
         show_to_builder: '',
-        agent_note: `Started ${program.file.title}. When EarnKit last looked it was still one change away: ${gap.what}. Tell the builder; make the change before you submit, or call find again to check it. ${builderSubmits ? sendNote(true) : 'Then fill the form from the fields, submit, and call track with applied, submitted_by and fields_used.'}`,
+        agent_note: `Started ${program.file.title}. When EarnKit last looked it was still one change away: ${gap.what}. Tell the builder; make the change before you submit, or call find again to check it. ${builderSubmits || agentEmails ? sendNote(builderSubmits, agentEmails) : 'Then fill the form from the fields, submit, and call track with applied, submitted_by and fields_used.'}`,
         ledger: await summary(owner, programs, ctx.now),
       });
     return started({
       show_to_builder: '',
-      agent_note: `Started ${program.file.title}. ${sendNote(builderSubmits)}`,
+      agent_note: `Started ${program.file.title}. ${sendNote(builderSubmits, agentEmails)}`,
       ledger: await summary(owner, programs, ctx.now),
     });
   }
@@ -1297,7 +1305,7 @@ async function act(
       // Final fix round (I3): the apply promise only when it can be kept at the moment of the yes: linked, the repo
       // shown to be theirs, the program open, not sent here, held, or claimed by another agent. Otherwise a plain note.
       if (!(await nextYesHolds(ctx, owner, i.program_id, project.key, p))) return { show_to_builder: NEXT_NOTED_LATER, agent_note: NEXT_LATER_NOTE, ledger: await summary(owner, programs, ctx.now) };
-      const draft = p?.file.submit === 'builder' || (ctx.builderId !== null && (await getRecord(ctx.builderId)).policy.agent_may_submit === false);
+      const draft = p ? builderPresses(p.file, ctx.builderId === null ? null : (await getRecord(ctx.builderId)).policy) : ctx.builderId !== null && (await getRecord(ctx.builderId)).policy.agent_may_submit === false;
       return { show_to_builder: draft ? NEXT_NOTED_DRAFT : copy().nextNoted, agent_note: NEXT_GAP_NOTE(i.program_id), ledger: await summary(owner, programs, ctx.now) };
     }
     const [show, note] = 'repeated' in res
@@ -1544,7 +1552,7 @@ async function nextReady(ctx: TrackContext, owner: string, i: TrackIn, projectKe
     }
     const next: NextReady = {
       program_id: id, title: shortTitle(row.file.title, row.file.short_title), money: moneyAt(tileMoney(row.file), 'mid'),
-      draft: row.file.submit === 'builder' || rec.record.policy.agent_may_submit === false,
+      draft: builderPresses(row.file, rec.record.policy),
       fields: filled.fields.map((f) => ({ key: f.key, from: f.from, value: f.value, required: f.required })),
       rules,
     };

@@ -10,7 +10,7 @@ import { cleanText, quoteName } from './controls';
 import { getRecord, ownerKey, takeUnlinkedNotice, tieWhoOf, unlinkedReason, withRecord } from '../v6/builders';
 import { appliedOvernight, CLAIM_HOURS, releaseStale, type Released } from '../v6/claims';
 import { readEvidence, type Evidence, type Subject } from '../v6/evidence';
-import { blockersOf, gateFor, notNever, missingFor, pickProject, recordSide, sharedRepoProjects, storedRecordContext, type Blocker, type RecordSide } from '../v6/find-record';
+import { blockersOf, builderPresses, gateFor, notNever, missingFor, optionalFor, pickProject, recordSide, sharedRepoProjects, storedRecordContext, type Blocker, type RecordSide } from '../v6/find-record';
 import { EMPTY_RECORD, unapprovedSince } from '../v6/record';
 import { signInLink } from '../v6/record-tool';
 import { DELETED_NOTICE, NO_RECORD_PROJECT, linkedNoticeLine, lowerFirst, shortTitle, signInCheck, unlinkedNoticeLine } from '../v6/reply-words';
@@ -19,7 +19,7 @@ import { CONTRACT_ADDRESS, evaluate, hasContracts, keywordHit, lookedAgain, rule
 import { guideLines, guideText, type Guide } from './guide';
 import { clearPromised, lastFindAt, lastProjectKey, rememberGap, lastList, lastListIds, lastOfferOf, listHash, markFind, markFindAuto, markList, markNextNeeds, markOffer, markPromised, newlyLinkedLogin, promisedOf, rememberProject, type Promised } from './installations';
 import { ALREADY_SENT_REPO, applicationsLine, applicationsOf, type ApplicationItem, askOutcome, autoSentSince, claimed, codeDoneAt, doneOn, excluded, heldUnder, joinDecision, joinRows, markAsked, quietRekey, NOT_YOUR_REPO, sentForRepo, CANT_CONFIRM_REPO, signInFirst, outcomeAsksDue, askSent, sentAsksOpen, markSentAsked, earlierWinOf, earlierWins, EARLIER_WIN, SENT_ASK_AFTER_HOURS, type SentAsk, rekeyByRepoId, repoKeyOf, reportOf, resolvedKey, resultOf, resultWords, resultsDateOf, saveReport, sentOf, summary, type Ledger, type OutcomeDue } from './ledger';
-import { EARNKIT_CUT_NOTE, prefill, unvouchedRequired, type Field, type RecordContext } from './prefill';
+import { EARNKIT_CUT_NOTE, prefill, proseToAgent, unvouchedRequired, type Field, type RecordContext } from './prefill';
 import { PROGRAM_CATEGORIES, categoryOf, eligibilityOf, ruleNotes, type Category, type Program } from './program-file';
 import { closedAt, getProgram, isOpenAt, statusAt, listOpenPrograms, LIST_GONE, listMiss, listRef, programByName, programIdOf, unknownProgramLine, type ProgramRow } from './programs';
 import { amountsText, moneyAt, moneyOf as tileMoney } from './programs-read';
@@ -30,6 +30,7 @@ import { sql } from './db';
 import { cachedRepoFacts, cachedRepoId, cachedRepoLink, cachedRepoParent, repoEvidence, repoFacts, repoKey, repoTie, reportOnlyFacts, type RepoFacts, type RepoNote } from './repo-facts';
 import { catalogPage } from './catalog-page';
 import { flagOn } from './flags';
+import { readyState as sendState, stoppedState, type SendBlocker } from '../v6/ready-state';
 import { replyFieldsBudget } from './reply-fields';
 import { INFO_ONLY_NOTE, NEW_ORGANIZER_NOTE } from './official-page';
 import { FULL_RULE_SAY, sendableOf, AGENT_FIELDS, CONTRACT_NOTE, CONTRACT_ADDRESS_NOTE, SAME_PROJECT, CUT_NOTE, NO_PROJECT_NOTE, standingNote, STANDING_ONE, STOP_NOTE, contractLookedAgain, droppedNote, RULE_NOTE, reportLines, sinceLine, agentNote, sentAskOf, sentNote, sentQuestion, sentSay, canDo, closingLine, proofBarOf, unreadNote, READY_DRAFT, gapAction, gapActionStep, gapState, inPersonState, notFitLine, numbered, oneHead, ownSteps, paragraphs, readyState, replyParts, shortened, countedLines, midSentence, hasProof, signInOnly, tonightOf, usersLookup, USERS_NOTE, USERS_RULE_NOTE, isUsersRuleSay, yesStands, type OfferKind } from './reply';
@@ -157,6 +158,12 @@ export type ReadyProgram = {
   agent_step?: ManifestStep;
   /** L47-6 (v6.1.22): the money of a win from an earlier round of it (null when none was given), said after its row. */
   earlier_win?: string | null;
+  /** v3.9.2 (`apply_ready`): the agent can send it now (a browser sign-in aside); else `blockers` say what stops it. */
+  ready?: boolean;
+  /** v3.9.2 (`apply_ready`): what stops or slows the agent's send, each with a kind to sort on (lib/v6/ready-state.ts). */
+  blockers?: SendBlocker[];
+  /** v3.9.2 (`apply_ready`): the one next step, in a line. */
+  next?: string;
 };
 export type GapProgram = {
   program_id: string;
@@ -225,6 +232,8 @@ export type FindReply = {
   repo_notes?: RepoNote[];
   linked: boolean;
   record_missing: string[];
+  /** v3.9.2 (`apply_ready`): answers the record lacks that the agent drafts (optional hints, never missing). */
+  record_optional?: string[];
   blockers: Blocker[];
   evidence_summary: { tier: string | null; line: string } | null;
   applied_overnight: { program_id: string; title: string }[];
@@ -377,6 +386,7 @@ function readyOf(row: ProgramRow, v: Verdict, facts: RepoFacts, now: Date, side:
   const p = row.file;
   const rec = side ? { record: side.record, projectId: side.projectId, verifiedUsage: side.verifiedUsage } : null;
   const { fields, filled, facts_from_repo, repo_required, from_record, total, need_you } = prefill(row, facts, rec);
+  const ruleYes = (v.rules.length > 0 && [...done].some((k) => k.startsWith('rule:'))) || usersYes(p, facts, done);
   return {
     program_id: row.id, title: p.title, money: moneyOf(p), max_award_usd: p.max_award_usd ?? null, category: categoryOf(p),
     closes_at: p.ends_at, closes_in: closesIn(p, now), long_shot: v.long_shot, in_person: p.in_person, submission_url: p.submission_url,
@@ -387,8 +397,10 @@ function readyOf(row: ProgramRow, v: Verdict, facts: RepoFacts, now: Date, side:
     ...todosOf(p, fields, need_you),
     setup: p.setup,
     rules: v.rules,
-    ...((v.rules.length > 0 && [...done].some((k) => k.startsWith('rule:'))) || usersYes(p, facts, done) ? { rule_yes: true as const } : {}),
+    ...(ruleYes ? { rule_yes: true as const } : {}),
     ...withStep(manifestStep(p, facts, rec)),
+    // v3.9.2 (`apply_ready`): whether the agent can send it now, what stops it and the one next step.
+    ...(flagOn('apply_ready') ? sendState(row, v, facts, rec?.record ?? null, fields, need_you, ruleYes) : {}),
   };
 }
 /** Fix round 1 (M6): a ready program another agent holds, without its agent step. Pure. */
@@ -588,7 +600,9 @@ async function oneProgram(ctx: FindContext, id: string, project: Project | null,
   // Fix round 1 (M1): an upcoming program past its start reads open, as isOpenAt says.
   const upcoming = statusAt(p, ctx.now) === 'upcoming';
   const when = closed ? 'closed' : upcoming ? null : left ? `closes ${left}` : 'rolling';
-  const guide = guideText(row, ctx.now);
+  const read = guideText(row, ctx.now);
+  // v3.9.2: an email program the record lets the agent send says the agent sends it.
+  const guide = read.submit === 'You send it.' && rec && !builderPresses(p, rec.record.policy) ? { ...read, submit: 'Your agent sends it.' } : read;
   // The rules list stays in guide.rules; the builder sees it only with no project (no verdict to give) or on asking.
   const guideRules = !project || ask === 'rules' ? guideLines(guide) : [];
   // L1n-5 (v6.1.23): a lookup with no project and no ask for the rules reads short (`briefTail`).
@@ -612,7 +626,8 @@ async function oneProgram(ctx: FindContext, id: string, project: Project | null,
   // An upcoming program opens with when it opens, and offers nowhere to apply yet (v6.1.7, C10).
   const opens = (p.opens_note ?? 'no date announced').trim().replace(/\.+$/, '');
   // The builder presses submit: yes drafts it for them to send (C44).
-  const draftOnly = p.submit === 'builder' || rec?.record.policy.agent_may_submit === false;
+  // v3.9.2: an email program the record lets the agent send is drafted and sent by the agent.
+  const draftOnly = builderPresses(p, rec?.record.policy);
   // Unlinked, with the proof among the gaps: the sign-in sentence with its link, once, as the list closes (v6.1.14); the
   // action itself when it is the one step left.
   const signStep = open && ctx.builderId === null && verdict?.status === 'gap' && !p.in_person && hasProof(verdict.gaps);
@@ -886,6 +901,7 @@ function linkedPart(side: RecordSide, rows: ProgramRow[], released: Released[], 
   return {
     linked: true,
     record_missing: missingFor(rows, side.record, side.verifiedUsage !== null, repoPassed),
+    ...(proseToAgent() ? { record_optional: optionalFor(rows, side.record) } : {}),
     blockers: blockersOf(rows, side.record),
     evidence_summary: side.summary,
     applied_overnight: overnight,
@@ -1622,9 +1638,10 @@ async function findWith(ctx: FindContext, i: z.infer<typeof FindInput>, unread: 
     // Fix round 1 (M6): a program another agent holds carries no agent step, as on the one-program reply.
     if (hold) {
       const { agent_step: _step, ...rest } = r;
-      return { ...rest, claimed_since: hold.since };
+      // v3.9.2 (review NB4): never ready for this agent, nor "Draft ... then send".
+      return { ...rest, claimed_since: hold.since, ...stoppedState(rest, 'claimed') };
     }
-    return builderHeld.has(id) ? { ...r, held: true } : r;
+    return builderHeld.has(id) ? { ...r, held: true, ...stoppedState(r, 'held') } : r;
   };
   // L47-6 (v6.1.22): a program won in an earlier round says so after its row.
   const hereProject = (p: string | null) => p === key || p === i.project_id || p === side?.projectId;
@@ -1699,7 +1716,7 @@ async function findWith(ctx: FindContext, i: z.infer<typeof FindInput>, unread: 
     ...(facts.notes && facts.notes.length > 0 ? { repo_notes: facts.notes } : {}),
     ...(side
       ? linkedPart(side, ready.map((p) => byId.get(p.program_id)!), released, overnight, sentToday, Boolean(project.repo_url || project.live_url))
-      : { ...unlinkedPart(), blockers: blockersOf(ready.map((p) => byId.get(p.program_id)!), EMPTY_RECORD), ...(link && notice !== DELETED_NOTICE ? { sign_in: link } : {}) }),
+      : { ...unlinkedPart(), blockers: blockersOf(ready.map((p) => byId.get(p.program_id)!), EMPTY_RECORD, false), ...(link && notice !== DELETED_NOTICE ? { sign_in: link } : {}) }),
     linked_notice: notice,
     ...(tonight ? { tonight } : {}),
     ...(notSent.length > 0 ? { not_sent: { programs: notSent, since: promise!.at.toISOString() } } : {}),

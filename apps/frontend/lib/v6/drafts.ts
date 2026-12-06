@@ -30,7 +30,7 @@ export const CheckInput = z
   .strict();
 
 /** Runs the check on the draft (cleaned as stored). Pure. */
-export function runCheck(program: Program, fields: Record<string, string>, record: BuilderRecord, o: { proof_links?: string[]; now: Date }): { clean: Record<string, string>; check: DraftCheck } {
+export function runCheck(program: Program, fields: Record<string, string>, record: BuilderRecord, o: { proof_links?: string[]; now: Date; login?: string | null }): { clean: Record<string, string>; check: DraftCheck } {
   const clean = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, cleanText(v, DRAFT_FIELD_CHARS)]));
   return { clean, check: checkDraft(program, clean, record, o) };
 }

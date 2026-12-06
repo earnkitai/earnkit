@@ -66,7 +66,7 @@ function kindFacts(kind: AnswerKind, r: BuilderRecord): [string, unknown][] {
   const company: [string, unknown][] = [['Stage', r.company.stage && STAGE[r.company.stage]], ['Raised in USD', r.company.raised_usd], ['Raised from', r.company.raised_from]];
   switch (kind) {
     case 'traction': return traction;
-    case 'team': case 'why_you': case 'past_work': return [...people, ['LinkedIn', r.person.linkedin]];
+    case 'team': case 'why_you': case 'past_work': return [...people, ['LinkedIn', r.person.linkedin], ['Website', r.person.website]];
     case 'use_of_funds': case 'milestones': case 'what_next': case 'help_needed': return [...company, ['Launch date', r.company.launch_date]];
     case 'risks': case 'competitors': return company;
     default: return [];

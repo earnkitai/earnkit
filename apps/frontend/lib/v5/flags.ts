@@ -18,6 +18,8 @@ export const FLAGS = [
   'install_signin',
   // v3.9 proof-first (#159): proof in the record, the check and the brief; the pitch copy.
   'proof_first',
+  // v3.9.2 (dogfood 2026-12-06): a ready row says what still stops the agent's send; prose answers are the agent's.
+  'apply_ready',
 ] as const;
 export type Flag = (typeof FLAGS)[number];
 
@@ -26,7 +28,7 @@ export type Flag = (typeof FLAGS)[number];
  * caller's program adds through the automated check; normal callers keep main's approval path. `private_rows` (E8r)
  * lets an owner/test caller save and track private program rows.
  */
-export const PREVIEW_FLAGS: readonly Flag[] = ['auto_live', 'private_rows', 'install_signin', 'x_signin', 'track_v2', 'draft_check', 'form', 'reply_fields', 'copy_v38', 'screen_v2', 'proof_first'];
+export const PREVIEW_FLAGS: readonly Flag[] = ['auto_live', 'private_rows', 'install_signin', 'x_signin', 'track_v2', 'draft_check', 'form', 'reply_fields', 'copy_v38', 'screen_v2', 'proof_first', 'apply_ready'];
 
 const preview = new AsyncLocalStorage<boolean>();
 /** Runs `fn` with the preview on or off for everything it awaits (the request's flag context). */

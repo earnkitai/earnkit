@@ -12,6 +12,7 @@ import { ANSWER_KINDS, TEAM_KINDS, teamKindOf, type SubmissionRequirement, type 
 import type { ProgramRow } from './programs';
 import type { Basis, RepoFacts } from './repo-facts';
 import { MANIFEST_FIELD, manifestUrl } from './funding-manifest';
+import { isAskField } from '../v6/draft-facts';
 
 export type Field = {
   key: string;
@@ -442,6 +443,34 @@ export const TOLD_SOURCE = 'what the builder told you';
 /** L13-20 (v6.1.14): only the places a contact (an email, a name) can sit; never the repo link, chains or commit dates. */
 const CONTACT_SOURCES = ['git config and the environment', TOLD_SOURCE, 'the README', 'the package manifests', 'the GitHub profile'];
 const ASK_ONCE = 'the builder, once: store the answer with record before using it';
+/** v3.9.2 (`apply_ready`): the source of a prose answer the agent drafts while linked. */
+export const RECORD_DRAFT = 'the record (record get) and the repo: draft it, then run track check; save an answer the builder approves with record';
+
+/** v3.9.2 review B1: a field the file marks the builder's that asks an amount, a count, a date or a span, a name or a
+ *  contact, a place or a company fact: never the agent's to write, whatever its kind. */
+const FACT_ASK = /\b(?:how (?:much|many|long)|cost|budget|hours|dates?|deadline|when|timelines?|estimat\w*|target|amount|names?|e-?mails?|telegram|linkedin|github|twitter|phone|city|country|based|location|where|equity|split|breakdown|organi[sz]ations?|school|training|repositor(?:y|ies))\b/i;
+/** v3.9.2 review B1: a team question that asks for the team's story (background, experience), not its facts. */
+const TEAM_STORY = /background|experience|about|skills|\bbio\b|yourself|worked on|introduce/i;
+/** v3.9.2 review B1: an `other` answer naming accounts or addresses (on-chain accounts, a wallet) or a code count: the builder's. */
+const OTHER_FACT = /\b(?:accounts?|address(?:es)?|wallets?|program[ _]id|lines of code|sloc)\b/i;
+
+/** v3.9.2: the agent drafts narrative answers only with `apply_ready` and `draft_check` both on (review NB8). */
+export const proseToAgent = (): boolean => flagOn('apply_ready') && flagOn('draft_check');
+
+/**
+ * v3.9.2 (`apply_ready` with `draft_check`): linked, a narrative answer the record lacks is the agent's to draft from
+ * the record and the repo, then track check. Review B1: only real narrative. The ask amount (`isAskField`), a builder
+ * field asking a fact (`FACT_ASK`), a builder team question that is not the team's story, an `other` answer the file
+ * marks the builder's or that names accounts or a code count, all stay the builder's. Without `draft_check` nothing checks the drafted
+ * text, so the old routing holds (review NB8). The catalog set this flips is pinned in apply-flow-friction.test.ts. Pure.
+ */
+export function agentDrafts(r: SubmissionRequirement): boolean {
+  if (!proseToAgent() || isAskField(r)) return false;
+  const label = `${r.label} ${r.key.replace(/_/g, ' ')}`;
+  if (r.kind === 'other') return r.from !== 'builder' && !OTHER_FACT.test(label);
+  if (!isProse(r.kind) || (r.from === 'builder' && FACT_ASK.test(label))) return false;
+  return !(r.kind === 'team' && r.from === 'builder' && !TEAM_STORY.test(r.label));
+}
 
 /**
  * `facts_from_repo`: every field the code read filled (v5's count); `repo_required`, `from_record` and
@@ -526,6 +555,9 @@ export function prefill(
     // An 'other' answer with nothing to draft from is the builder's, never the agent's with no sources (v6.1.6); so is
     // one the program file marks the builder's (L1e-3, v6.1.13: Thiel's application answers, whatever the repo holds).
     if (r.kind === 'other' && (sources.length === 0 || (r.from === 'builder' && !rec))) return { ...base, value: null, from: 'builder' };
+    // v3.9.2 (`apply_ready`): EarnKit never asks the builder for what an agent can write. Linked, a narrative answer the
+    // record does not hold is the agent's to draft from the record and the repo, then track check (`agentDrafts`).
+    if (rec && agentDrafts(r)) return { ...base, value: null, from: 'agent', sources: [...sources, RECORD_DRAFT] };
     // Lane 8 #1 (v6.1.10): linked, a prose answer the record does not hold is the builder's to give once and store
     // with record; the agent may help word it from the sources, but it is never sent as the agent's own.
     if (rec && (isProse(r.kind) || r.kind === 'other')) return { ...base, value: null, from: 'builder', sources: [...sources, ASK_ONCE] };

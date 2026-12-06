@@ -2147,7 +2147,7 @@ the script always exits 0, so it can never fail a deploy. Find it in the deploy 
 
 Design: `design-docs-and-implementation-plans/v3.8-owner-test-flag-preview.md`. With `EARNKIT_FLAGS` unset, an owner or
 test caller's request runs with every shipping flag on (`PREVIEW_FLAGS`: auto_live, private_rows, install_signin,
-x_signin, track_v2, draft_check, form, reply_fields, copy_v38, screen_v2: every flag). `private_rows` (E8r) lets their
+x_signin, track_v2, draft_check, form, reply_fields, copy_v38, screen_v2, proof_first, apply_ready: every flag). `private_rows` (E8r) lets their
 track save and list private program rows. `auto_live` (E6r)
 sends an owner/test session's program writes through the automated check; `/api/programs/write` resolves the caller by
 the /me session. `flags.ts`
@@ -2714,3 +2714,38 @@ counted mainnet contract, explorer page; no contract, no item), all `source_chec
 agent's part: record get and set carry `collect` (`collectHints`: kinds with no proof and what the agent can read for
 each, never a question for the builder), `serverInstructions()` appends `PROOF_INSTRUCTIONS`, and traction proof counts
 as the traction item in `itemsOf`.
+
+## v3.9.2: apply-flow friction (dogfood 2026-12-06)
+
+Design: `design-docs-and-implementation-plans/v3.9.2-apply-flow-friction.md`. Behind `apply_ready` (in `PREVIEW_FLAGS`,
+so the owner sees it with `EARNKIT_FLAGS` unset): each ready row in find's list carries `ready`, `blockers`
+(`[{ kind, text }]`) and `next` (`lib/v6/ready-state.ts`, pure). `ready` is true only when no hard blocker remains:
+`in_person`, `builder_click` (`builderPresses`), `asset` (a `needs` document or a required video or file field the
+record lacks), `builder_input` (`need_you` past the assets), `loose_fit` (`looseFit`: rule keywords named nowhere in
+the project unless the builder confirmed the rule, `rule_yes`; or a long shot), and `claimed` / `held` (another of
+the builder's agents started it, or the builder held it; find's list marking adds them through `stoppedState`). A
+sign-in is `browser`, a soft blocker: an agent with a browser signs in and sends. The JSON lists (`ready`, `you_send`,
+`in_person`) are unchanged.
+
+With `apply_ready` and `draft_check` both on (`proseToAgent`; without the check nothing reads the drafted text),
+prefill's `agentDrafts` routes a linked narrative answer the record lacks to `from: agent` with `RECORD_DRAFT`, so it
+leaves `need_you` (and record get's `missing`); `record_missing` drops the answer kinds and `record_optional` names
+them as hints. Narrative only: the ask amount (`isAskField`), a `from: builder` field asking an amount, count, date,
+span, name, contact, place or organisation (`FACT_ASK`), a builder team field that is not the team's story
+(`TEAM_STORY`), and an `other` field naming accounts, addresses or a code count (`OTHER_FACT`) stay the builder's, as
+do contacts, team facts, videos, files, traction, money raised and `other` fields the file marks `builder`. The exact
+catalog set that moves (130 fields, 34 programs) is pinned in `apply-flow-friction.test.ts` (`AGENT_DRAFTED`).
+
+Also behind `apply_ready`: an email program (`byEmail`: a step or a required field names an email address) marked
+`submit: builder` is the agent's to send when the record's `agent_may_submit` is true (`builderPresses`,
+find-record.ts): `blockersOf` (`needs_click`, unlinked keeps the program's word), find's one-program draft wording and
+guide `submit` ("Your agent sends it."), and track's started note (`AGENT_EMAILS`) say so. It stays outside standing
+approval: track's `outsideApproval` says "only you may apply to it", and `blockersOf` agrees by setting
+`outside_approval` on such a row under `auto_apply`, so it is never on the unattended `tonight` list.
+
+Unflagged: `person.website` (an https link) in the record, the record tool, /me and the team/why_you/past_work
+brief; the draft check already supports every URL a record leaf holds. `ownLink` accepts a GitHub profile only of a
+team member's `github`, the signed-in login (track check passes `login`) or the owner of a record project's GitHub
+repo; X/Telegram handles and name guesses count for X and Telegram profiles only. The ledger's `asked_usd` is what the
+sent drafts asked (`requestedUsd`: the requested-amount field of the row's stored draft); a send that asked nothing
+adds its program's maximum to `applied_up_to_usd` (left out at 0), never to `asked_usd` (`docs/stats-definitions.md`).

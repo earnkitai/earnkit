@@ -115,7 +115,7 @@ function programTerms(p: Program): string[] {
  * Checks `fields` (form key to draft text) for `program` against `record`, the builder's `proof_links`, and the
  * program's own links. `pass` when nothing is listed. Pure.
  */
-export function checkDraft(program: Program, fields: Record<string, string>, record: BuilderRecord, o: { proof_links?: string[]; now: Date }): DraftCheck {
+export function checkDraft(program: Program, fields: Record<string, string>, record: BuilderRecord, o: { proof_links?: string[]; now: Date; login?: string | null }): DraftCheck {
   const problems: DraftProblem[] = [];
   const form = new Map(program.submission_requirements.map((r) => [r.key, r]));
   for (const [key, text] of Object.entries(fields)) {
@@ -144,7 +144,7 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
   const programText = [program.title, program.description, program.reward, program.summary,
     ...program.submission_requirements.flatMap((r) => [r.label, r.description, r.guidance?.pattern])].filter((x): x is string => !!x).join(' ');
   const years = new Set([...recordLeaves, programText].flatMap((s) => [...s.matchAll(/\b(?:19|20)\d\d\b|\b2100\b/g)].map((m) => Number(m[0]))));
-  const own = ownHandles(record);
+  const own = ownHandles(record, o.login);
   const teamCount = record.team.length > 0 ? record.team.length : 1;
   const askCap = record.policy.max_ask_usd ?? Number.POSITIVE_INFINITY;
   const names = [program.title, program.short_title].filter((x): x is string => !!x && /\d/.test(x)).sort((a, b) => b.length - a.length);
