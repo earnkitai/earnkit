@@ -17,7 +17,7 @@ bounties. EarnKit is the brain; the builder's AI agent is the hands.
   builder who they are. Install is one MCP URL and an anonymous OAuth approval; with `EARNKIT_FLAGS=install_signin`
   (v3.8 E4) it is a GitHub sign-in and an EarnKit consent page instead.
 
-One Next.js app (`apps/frontend`) on Railway, one Postgres database, one daily job. Nothing else runs.
+One Next.js app (`apps/frontend`) on Railway, one Postgres database, one daily job (the owner's digest email is weekly, v3.9.1). Nothing else runs.
 
 ## The two tools
 
@@ -474,7 +474,7 @@ on a held line.
 
 ## Freshness and the daily job
 
-`.github/workflows/earnkit-cron.yml` posts to `/api/cron` once a day with `CRON_SECRET` (v6.1.14 L13-11: a secret under
+`.github/workflows/earnkit-cron.yml` posts to `/api/cron` (intended 06:15 UTC / 11:45 AM IST, with backup slots at 09:15, 12:15, 15:15, 18:15 and 21:15 UTC because GitHub `schedule` is late or skipped; v3.9.1) with `CRON_SECRET` (v6.1.14 L13-11: a secret under
 32 characters answers 503 "cron is not set up" with one `[cron]` ops log line, never 401; v6.1.16 Task 17: in
 production such a secret stops the server at start, `instrumentation.ts` `register()` logging `[boot] CRON_SECRET
 must be at least 32 characters.` and exiting 1, because a throw alone left `next start` up answering 500; unset still
@@ -486,7 +486,7 @@ date, each program's probe-and-write and its status move in separate tries), the
 link codes and sessions expired over a day, spent OAuth codes over a day and registered OAuth clients over 30 days
 that never exchanged a code (`oauth_clients.used_at`), `sweep_evidence` the evidence cache read over 180 days,
 `sweep_windows` rate windows started over 2 days ago; the per-hit random sweep is gone), `screen` (`workQueue` with
-`SCREEN_BATCH` 200 until `min(start + 300 s, deadline - 20 s)`), then `digest`. One `deadline = start +
+`SCREEN_BATCH` 200 until `min(start + 300 s, deadline - 20 s)`), then `digest`. v3.9.1: an empty-body run whose link check already finished today returns 200 immediately (`skipped: 'already ran'`, no probe, sweep, screen or digest); a `{ job_id }` trigger never skips; a later failed check still runs. One `deadline = start +
 RUN_BUDGET_MS` (420 s; curl waits 540), the walk's own share `HEALTH_BUDGET_MS` 180 s (fix round 1, so the queue keeps at least 220 s): health and the queue start only before it, else they are listed with error
 `budget`; a probe starts only when it can finish before it; the sweeps and the digest always run. The answer is
 `{ health: { checked, stale, changed, closed, opened, unreadable, form_unread }, swept: { repo_cache, reports, screens, link_codes,
@@ -509,16 +509,16 @@ before the day's start (`cron_state.prev_run_at`, kept when a run crosses into a
 540 s, or `failed` is not empty, one `::error::` line per entry; a 5xx or a timeout is tried once more after 10 minutes
 (`RETRY_AFTER_S`, job timeout 30 minutes); a missing `CRON_SECRET` fails the job unless the repo variable
 `EARNKIT_CRON_PAUSED` is `true` (v6.1.17 Task 3, L30-14); the next run retries. The owner's digest
-(`owner-digest.ts`: programs closed by deadline, programs opened by start date, failed links, changed pages and every
+(`owner-digest.ts`, v3.9.1: one email per ISO week, on the first successful digest-eligible run after Monday 00:00 UTC,
+intended Monday 06:15 UTC / 11:45 AM IST; programs closed by deadline, programs opened by start date, failed links, changed pages and every
 change to live programs since the last digest, with revert links; nothing happened, nothing sent; v6.1.18 Task 5,
-L18-5, v6.1.19 L42-7: when the previous UTC day had sends, a `{n} sent yesterday: {a} by agents, {d} drafted here,
-{r} from outside. {total} to date.` line (`total` the dated sends through the end of yesterday) with one
-`- {title}: {k} sent` line per program (L44-18; `- {title} ({id}): {k}` before v6.1.19), most first; a day with none
-adds nothing (v6.1.19 L44-9 carries in missed days, below); a send is dated by `sendTime` in
-`stats.ts`, so a result on an older send is not a send that day and an undated send counts in neither number) answers `sent`,
-`none` (nothing, or this body already sent today) or `mail off` (`RESEND_API_KEY` unset); its idempotency key is
-`owner-digest:{day}:{first 16 hex of the body's sha256}` and `owner_digests.body_hash` keeps the last body sent that
-day. v3.8 G-A (item 8): a create writes no `program_changes` row, so the digest also reads `program_writes` over the
+L18-5, v6.1.19 L42-7, v3.9.1: when the window since the last digest had sends, a `{n} sent since the last digest: {a} by agents, {d} drafted here,
+{r} from outside. {total} to date.` line (`total` the dated sends through the start of the send's UTC day), with a per-day breakdown when that window covers more than one day, and one
+`- {title}: {k} sent` line per program (L44-18), most first; a window with none
+adds nothing; a send is dated by `sendTime` in
+`stats.ts`, so a result on an older send is not a send in the window and an undated send counts in neither number) answers `sent`,
+`none` (nothing, or a digest already sent this ISO week) or `mail off` (`RESEND_API_KEY` unset); its idempotency key is
+`owner-digest:{YYYY-Www}:{first 16 hex of the body's sha256}` and `owner_digests` keeps one row per send (`day` the UTC date of the send). v3.8 G-A (item 8): a create writes no `program_changes` row, so the digest also reads `program_writes` over the
 same window (`digestWrites`): `New live programs` (still listed, with labels and revert), `Organizers confirmed`, and
 one `Writes since the last digest:` line (refused and held counts, handles recorded); the read returns them as
 `writes`. Mail is `mail.ts` over Resend, to the owner only. The owner triggers one screen job with the same route and a
@@ -536,9 +536,9 @@ could not read`; an upcoming program at its start with no form, by title, under 
 - `The link check failed on {Nov 12}; this digest covers {two} days.` when the last failed check was on an earlier UTC
   day with no digest and after the last digest sent (L44-10);
 - the gap line, only when the true hours (rounded to the nearest) are over 26 (L44-12);
-- the sends line, with the days since the last digest's day that no digest reported carried in, at most `MISSED_DAYS`
-  (14) back: `{n} sent yesterday: {a} by agents, {d} drafted here, {r} from outside (and {k} on {Nov 10}, missed).
-  {total} to date.` (`0 sent yesterday (and ...).` when only missed days had sends; L44-9), then `- {title}: {k} sent`
+- the sends line, with the days since the last digest's day (the previous UTC day when there has never been a digest), at most `MISSED_DAYS`
+  (14) back: `{n} sent since the last digest: {a} by agents, {d} drafted here, {r} from outside ({k} on {Nov 10}).
+  {total} to date.` (the per-day breakdown only when that window covers more than one day; L44-9 / v3.9.1), then `- {title}: {k} sent`
   per program (L44-18); an outside win has no send time, so it is never a send on any day (L44-2);
 - `Results: $5,000 won at {title}; {title} said no.` from `application_history` wins and rejections since the last
   digest (a further payment adds its money again; money as given, `2,000 EUR` for another currency; never who; L44-11).
@@ -559,7 +559,7 @@ could not read`; an upcoming program at its start with no form, by title, under 
   earlier the next day reads `1 day`;
 - a program no longer on the builders' list (`listListedPrograms`: stale over `STALE_DAYS`, unverified) reads
   `{title} (not listed)` in both blocks (L44-8);
-- the changed pages and the changes to live programs as before.
+- the changed pages (v3.9.1: `changed_at` since the last digest, not only today's UTC day) and the changes to live programs as before.
 The workflow removes `body.json` before each try, so a failed retry never prints the first try's body (L44-14).
 `sweepAsks` (step `sweep_asks`) drops `sent_asks` rows with the same 30-day cutoff as `outcome_asks` (v6.1.19 Task 4).
 The run reads `CRON_SECRET` trimmed, so a trailing newline neither fails its 32-character check nor the bearer match
@@ -1881,7 +1881,7 @@ by task.
   time, an undated one by `at`; rows by send time, undated last; each row has `reported`; a stored null `submitted_by`
   lists as `agent`.
 - `EARNKIT_PROGRAMS_TOKEN` and `CRON_SECRET` are read trimmed (`programsApiOn`, `secretMatches` and its length rule).
-- The digest's sends line: `{n} sent yesterday: {a} by agents, {d} drafted here, {r} from outside. {total} to date.`
+- The digest's sends line: `{n} sent since the last digest: {a} by agents, {d} drafted here, {r} from outside. {total} to date.` (v3.9.1; weekly mail).
   (`total` the dated sends before the day's start; undated rows in neither number); Task 6 adds the missed days.
 
 ### Task 2: /me keeps what the builder typed and says the true state (lane 43)

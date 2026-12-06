@@ -21,8 +21,8 @@ const mailer: Mailer = async (m) => {
 };
 const deps = { link: async () => ({ ok: true as const, page: '<p>x</p>' }), mailer, now: new Date('2026-11-04T06:15:00Z') };
 type Body = {
-  health: Record<string, number> | null; swept: Record<string, number | null>; screen: { read: number; requeued: number; left: number; jobs_finished: string[] } | null;
-  digest: string | null; failed: { id: string | null; step: string; error: string }[];
+  health: Record<string, number> | null; swept: Record<string, number | null> | null; screen: { read: number; requeued: number; left: number; jobs_finished: string[] } | null;
+  digest: string | null; failed: { id: string | null; step: string; error: string }[]; skipped?: string;
 };
 const quietHealth = async () => ({ checked: 0, stale: [], changed: [], closed: [], opened: [], unreadable: [], failed: [], form_unread: [] });
 const idleQueue = async () => ({ read: 0, requeued: 0, left: 0, jobs_finished: [] });
@@ -42,10 +42,11 @@ const quietLog = async <T>(run: () => Promise<T>): Promise<T> => {
   }
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   sent = [];
   process.env.CRON_SECRET = SECRET;
   process.env.RESEND_API_KEY = 're_test';
+  await sql()`DELETE FROM cron_state`;
 });
 afterEach(() => {
   delete process.env.CRON_SECRET;
@@ -80,8 +81,8 @@ test('cronPost: runs every step and answers the counts, the swept counts per tab
   assert.deepEqual(Object.keys(body), ['health', 'swept', 'screen', 'digest', 'failed']);
   // v6.1.19 (L44-16): form_unread counts the forms whose landing page could not be read.
   assert.deepEqual(Object.keys(body.health!), ['checked', 'stale', 'changed', 'closed', 'opened', 'unreadable', 'form_unread']);
-  assert.deepEqual(Object.keys(body.swept), ['repo_cache', 'reports', 'screens', 'link_codes', 'sessions', 'oauth_codes', 'oauth_clients', 'evidence', 'windows', 'outcome_asks', 'sent_asks']);
-  assert.ok(Object.values(body.swept).every((n) => typeof n === 'number'));
+  assert.deepEqual(Object.keys(body.swept!), ['repo_cache', 'reports', 'screens', 'link_codes', 'sessions', 'oauth_codes', 'oauth_clients', 'evidence', 'windows', 'outcome_asks', 'sent_asks']);
+  assert.ok(Object.values(body.swept!).every((n) => typeof n === 'number'));
   assert.deepEqual(Object.keys(body.screen!), ['read', 'requeued', 'left', 'jobs_finished']);
   assert.ok(['sent', 'none'].includes(body.digest!));
   assert.deepEqual(body.failed, []);
@@ -97,7 +98,7 @@ test('cronPost: the digest says mail off when RESEND_API_KEY is unset (L30-5)', 
 test('cronPost: the sweep after health drops a repo_cache row over 30 days old and answers swept', async () => {
   await sql()`INSERT INTO repo_cache (repo, facts, fetched_at) VALUES ('c/old', '{}', ${new Date(deps.now.getTime() - 40 * 86_400_000)}), ('c/new', '{}', ${deps.now})`;
   const body = (await (await cronPost(req(`Bearer ${SECRET}`), deps)).json()) as Body;
-  assert.equal(body.swept.repo_cache, 1);
+  assert.equal(body.swept!.repo_cache, 1);
   assert.deepEqual((await sql()`SELECT repo FROM repo_cache`).map((r) => r.repo), ['c/new']);
 });
 
@@ -108,7 +109,7 @@ test('W3 (v6.1.13 final round), re-pinned by L23-12 (v6.1.16): the 180-day sweep
   await sql()`INSERT INTO gaps_done (owner, installation_id, project_key, program_id, item, at) VALUES ('i:1', 1, 'name:old', 'p', 'rule:abc', ${new Date(deps.now.getTime() - 181 * day)})`;
   await sql()`INSERT INTO evidence_cache (key, kind, rows, read_at) VALUES ('w3:old', 'repo', '[]', ${new Date(deps.now.getTime() - 181 * day)})`;
   const body = (await (await cronPost(req(`Bearer ${SECRET}`), { ...deps, runHealth: quietHealth, workQueue: idleQueue })).json()) as Body;
-  assert.equal(body.swept.reports, 1);
+  assert.equal(body.swept!.reports, 1);
   assert.deepEqual((await sql()`SELECT project_key FROM project_reports WHERE owner = 'i:1' ORDER BY 1`).map((r) => r.project_key), ['name:old', 'name:recent']);
   assert.equal((await sql()`SELECT 1 FROM gaps_done WHERE owner = 'i:1' AND project_key = 'name:old'`).length, 1);
   assert.equal((await sql()`SELECT 1 FROM evidence_cache WHERE key = 'w3:old'`).length, 0);
@@ -145,9 +146,9 @@ test('L30-4: a sweep error still lets the screen step and the digest run, with f
     const body = (await res.json()) as Body;
     // L23-12 (v6.1.16): the 180-day sweep of cached evidence reads repo_cache too, so it fails with it; the rest run.
     assert.deepEqual(body.failed, [{ id: null, step: 'sweep_repo', error: 'db' }, { id: null, step: 'sweep_reports', error: 'db' }]);
-    assert.equal(body.swept.repo_cache, null);
-    assert.equal(body.swept.reports, null);
-    assert.equal(typeof body.swept.screens, 'number');
+    assert.equal(body.swept!.repo_cache, null);
+    assert.equal(body.swept!.reports, null);
+    assert.equal(typeof body.swept!.screens, 'number');
     assert.deepEqual([queued, digests, body.screen!.read, body.digest], [1, 1, 5, 'none']);
   } finally {
     await allowDeletes('repo_cache');
@@ -208,9 +209,11 @@ test('budget: RUN_BUDGET_MS is 420 s; the queue gets min(300 s, the deadline les
   const q = async (o: { deadline?: number }) => (calls.push(o), { read: 0, requeued: 0, left: 0, jobs_finished: [] });
   await cronPost(req(`Bearer ${SECRET}`), { ...deps, clock: () => t, runHealth: slowHealth(45_000), workQueue: q });
   assert.equal(calls[0].deadline, 1_000_000 + 45_000 + 300_000);
+  await sql()`DELETE FROM cron_state`;
   t = 1_000_000;
   await cronPost(req(`Bearer ${SECRET}`), { ...deps, clock: () => t, runHealth: slowHealth(200_000), workQueue: q });
   assert.equal(calls[1].deadline, 1_000_000 + 420_000 - 20_000);
+  await sql()`DELETE FROM cron_state`;
   t = 1_000_000;
   let digests = 0;
   const res = await cronPost(req(`Bearer ${SECRET}`), {
@@ -222,7 +225,7 @@ test('budget: RUN_BUDGET_MS is 420 s; the queue gets min(300 s, the deadline les
   assert.deepEqual(body.failed, [{ id: null, step: 'screen', error: 'budget' }]);
   assert.equal(body.screen, null);
   assert.equal(digests, 1);
-  assert.equal(typeof body.swept.repo_cache, 'number');
+  assert.equal(typeof body.swept!.repo_cache, 'number');
 });
 
 test('budget: a share of 600 queued after a 200 s walk stops at the deadline, the run returns before 420 s and answers read and left', async () => {
@@ -261,7 +264,7 @@ test('sweeps: evidence past 180 days, rate windows past 2 days, and OAuth client
     await sql()`INSERT INTO oauth_clients (client_id, redirect_uris, created_at, used_at) VALUES (${id}, ${['https://c.example/cb']}, ${new Date(now.getTime() - ms)}, ${used})`;
   const body = (await (await cronPost(req(`Bearer ${SECRET}`), { ...deps, runHealth: quietHealth, workQueue: idleQueue })).json()) as Body;
   // L23-12 (v6.1.16): the cached evidence past 180 days goes in the reports step, which runs first.
-  assert.deepEqual([body.swept.reports, body.swept.evidence, body.swept.windows, body.swept.oauth_clients], [1, 0, 1, 1]);
+  assert.deepEqual([body.swept!.reports, body.swept!.evidence, body.swept!.windows, body.swept!.oauth_clients], [1, 0, 1, 1]);
   assert.deepEqual((await sql()`SELECT key FROM evidence_cache WHERE key LIKE 'cr:%'`).map((r) => r.key), ['cr:new']);
   assert.deepEqual((await sql()`SELECT key FROM rate_windows WHERE key LIKE 'cr-%'`).map((r) => r.key), ['cr-new']);
   assert.deepEqual((await sql()`SELECT client_id FROM oauth_clients WHERE client_id LIKE 'cr-c-%' ORDER BY 1`).map((r) => r.client_id), ['cr-c-edge', 'cr-c-used', 'cr-c-young']);
@@ -294,6 +297,7 @@ test('cronPost: a plain run works the queue with SCREEN_BATCH after the sweeps a
   assert.deepEqual(calls.map((c) => [c.limit, c.jobId]), [[200, undefined]]);
   // The daily share is 300 s at most.
   assert.ok(calls[0].deadline! > Date.now() + 290_000 && calls[0].deadline! <= Date.now() + 300_000);
+  await sql()`DELETE FROM cron_state`;
   const boom = await quietLog(() => cronPost(req(`Bearer ${SECRET}`), { ...deps, workQueue: async () => { throw new Error('x'); } }));
   assert.equal(boom.status, 200);
   assert.deepEqual(((await boom.json()) as Body).failed, [{ id: null, step: 'screen', error: 'error' }]);
@@ -313,7 +317,7 @@ test('cronPost: the plain run sweeps the rows of screen jobs over 180 days old (
   await cronPost(jsonReq({ job_id: 'old-job' }), idle);
   assert.equal((await sql()`SELECT 1 FROM screen_jobs WHERE id = 'old-job'`).length, 1);
   const body = (await (await cronPost(req(`Bearer ${SECRET}`), idle)).json()) as Body;
-  assert.equal(body.swept.screens, 2);
+  assert.equal(body.swept!.screens, 2);
   for (const t of ['screen_jobs', 'screen_applicants', 'screen_outcomes']) {
     const col = t === 'screen_jobs' ? 'id' : 'job_id';
     const ids = (await sql()`SELECT ${sql()(col)} AS id FROM ${sql()(t)} ORDER BY 1`).map((r) => r.id);
@@ -359,7 +363,7 @@ test('cronPost: the plain run sweeps link codes, sessions and spent OAuth codes 
   const res = await cronPost(req(`Bearer ${SECRET}`), quiet);
   assert.equal(res.status, 200);
   const body = (await res.json()) as Body;
-  assert.deepEqual([body.swept.link_codes, body.swept.sessions, body.swept.oauth_codes], [1, 1, 1]);
+  assert.deepEqual([body.swept!.link_codes, body.swept!.sessions, body.swept!.oauth_codes], [1, 1, 1]);
   assert.deepEqual((await sql()`SELECT nonce FROM oauth_codes_spent WHERE nonce LIKE 'cr-%' ORDER BY nonce`).map((r) => r.nonce), ['cr-grace', 'cr-live']);
   await sql()`DELETE FROM oauth_codes_spent WHERE nonce LIKE 'cr-%'`;
   assert.deepEqual((await sql()`SELECT code FROM link_codes WHERE code LIKE 'cr-%' ORDER BY code`).map((r) => r.code), ['cr-grace', 'cr-live']);
@@ -516,7 +520,7 @@ test('sweep: sent_asks rows 31 days old go, 29 days stay', async () => {
   const res = await cronPost(req(`Bearer ${SECRET}`), { ...deps, now, runHealth: quietHealth, workQueue: idleQueue, sendDigest: async () => 'none' as const });
   const body = (await res.json()) as Body;
   assert.deepEqual(body.failed, []);
-  assert.equal(body.swept.sent_asks, 1);
+  assert.equal(body.swept!.sent_asks, 1);
   assert.deepEqual((await sql()<{ k: string }[]>`SELECT program_id AS k FROM sent_asks WHERE installation_id = 992`).map((r) => r.k), ['cr98-young']);
   await sql()`DELETE FROM sent_asks WHERE installation_id = 992`;
   await sql()`DELETE FROM cron_state`;
@@ -599,7 +603,7 @@ test('fix round 1 (M2): two runs on a day after a gap send one email: the second
 });
 
 // v6.1.19 Task 6 (lane 44): a run whose link check failed.
-test('L44-3: a same-day rerun whose link check fails mails nothing and moves no day; the next good run mails once, so A, fail, A is one email', async () => {
+test('L44-3 / v3.9.1: a same-day backup slot skips after a finished check; a failed first run the next day still runs, then the good run mails once', async () => {
   const db = sql();
   await db`DELETE FROM cron_state`;
   await db`DELETE FROM owner_digests`;
@@ -618,14 +622,12 @@ test('L44-3: a same-day rerun whose link check fails mails nothing and moves no 
     assert.match(sent[0].text, /- Down Grants: down since today \(https:\/\/down\.example\/a\)/);
     const [s1] = await db`SELECT last_run_at, day_first_at, last_check_failed_at FROM cron_state`;
     const g2 = await run(new Date(deps.now.getTime() + H), true);
-    assert.deepEqual([g2.digest, g2.failed], ['no check', [{ id: null, step: 'health', error: 'error' }]]);
+    assert.deepEqual([g2.skipped, g2.digest, g2.failed, g2.health], ['already ran', 'none', [], null]);
     const [s2] = await db`SELECT last_run_at, day_first_at, last_check_failed_at FROM cron_state`;
-    assert.deepEqual([s2.last_run_at, s2.day_first_at, s2.last_check_failed_at], [s1.last_run_at, s1.day_first_at, new Date(deps.now.getTime() + H)]);
-    const g3 = await run(new Date(deps.now.getTime() + 2 * H));
-    assert.equal(g3.digest, 'none');
+    assert.deepEqual([s2.last_run_at, s2.day_first_at, s2.last_check_failed_at], [s1.last_run_at, s1.day_first_at, s1.last_check_failed_at]);
     assert.equal(sent.length, 1);
-    // The next day's first run fails: no mail and no day; the good run after it starts the day and mails once.
-    const d2 = new Date(deps.now.getTime() + 24 * H);
+    // The next day's first run fails: no skip (yesterday's run), no mail and no new day; the good run after it starts the day and mails once.
+    const d2 = new Date('2026-11-09T06:15:00Z');
     assert.equal((await run(d2, true)).digest, 'no check');
     assert.equal((await db`SELECT day_first_at FROM cron_state`)[0].day_first_at.getTime(), deps.now.getTime());
     assert.equal((await run(new Date(d2.getTime() + H))).digest, 'sent');
@@ -650,24 +652,54 @@ test('L44-10: a day whose only run failed its check: /api/stats says last_check_
   })).json() as Promise<Body>);
   try {
     // A first run ever that fails its check stores only the failure.
-    const d0 = new Date(deps.now.getTime() - 48 * H);
+    const d0 = new Date('2026-11-01T05:15:00Z');
     assert.equal((await run(d0, true)).digest, 'no check');
     assert.deepEqual([(await readStats(d0)).last_run_at, (await readStats(d0)).last_check_ok], [null, false]);
-    // Nov 2 good (mails, the gap line needs a run before it: none), Nov 3 fails, Nov 4 good.
-    const nov2 = new Date(deps.now.getTime() - 48 * H + H);
-    await db`INSERT INTO owner_digests (day, sent_at) VALUES ('2026-11-02', ${nov2})`;
-    await run(nov2);
-    assert.equal((await readStats(nov2)).last_check_ok, true);
-    const nov3 = new Date(deps.now.getTime() - 24 * H);
-    await run(nov3, true);
-    const st = await readStats(nov3);
-    assert.deepEqual([st.last_run_at, st.last_check_ok], [nov2.toISOString(), false]);
-    const nov4 = await run(deps.now);
-    assert.equal(nov4.digest, 'sent');
-    assert.equal(sent.at(-1)!.text.split('\n\n')[1], 'The link check failed on Nov 3; this digest covers two days.');
-    assert.equal((await readStats(deps.now)).last_check_ok, true);
+    // Nov 1 (previous ISO week) good, Nov 2 fails, Nov 3 (new week) good.
+    const nov1 = new Date('2026-11-01T06:15:00Z');
+    await db`INSERT INTO owner_digests (day, sent_at) VALUES ('2026-11-01', ${nov1})`;
+    await run(nov1);
+    assert.equal((await readStats(nov1)).last_check_ok, true);
+    const nov2 = new Date('2026-11-02T06:15:00Z');
+    await run(nov2, true);
+    const st = await readStats(nov2);
+    assert.deepEqual([st.last_run_at, st.last_check_ok], [nov1.toISOString(), false]);
+    const nov3 = await run(new Date('2026-11-03T06:15:00Z'));
+    assert.equal(nov3.digest, 'sent');
+    assert.equal(sent.at(-1)!.text.split('\n\n')[1], 'The link check failed on Nov 2; this digest covers two days.');
+    assert.equal((await readStats(new Date('2026-11-03T06:15:00Z'))).last_check_ok, true);
   } finally {
     await db`DELETE FROM cron_state`;
     await db`DELETE FROM owner_digests`;
+  }
+});
+
+test('v3.9.1: a second empty-body run the same UTC day after a finished check skips; a job_id run never skips; a failed check still runs', async () => {
+  const db = sql();
+  await db`DELETE FROM cron_state`;
+  try {
+    const first = await (await cronPost(req(`Bearer ${SECRET}`), { ...deps, runHealth: quietHealth, workQueue: idleQueue, sendDigest: async () => 'none' as const })).json() as Body;
+    assert.equal(first.skipped, undefined);
+    assert.equal(first.digest, 'none');
+    assert.ok(first.swept && typeof first.swept.repo_cache === 'number');
+    const skip = await (await cronPost(req(`Bearer ${SECRET}`), { ...deps, runHealth: async () => { throw new Error('should not run'); }, workQueue: idleQueue })).json() as Body;
+    assert.deepEqual({ skipped: skip.skipped, digest: skip.digest, failed: skip.failed, health: skip.health, swept: skip.swept, screen: skip.screen },
+      { skipped: 'already ran', digest: 'none', failed: [], health: null, swept: null, screen: null });
+    // Owner trigger still works after a finished daily run.
+    const trig = await cronPost(jsonReq({ job_id: 'job-skip' }), { ...deps, workQueue: async (o) => {
+      assert.equal(o.jobId, 'job-skip');
+      return { read: 0, requeued: 0, left: 0, jobs_finished: [] };
+    } });
+    assert.equal(trig.status, 200);
+    assert.equal(((await trig.json()) as { screen: unknown }).screen != null, true);
+    // After a failed check, the next empty-body run is not skipped.
+    await db`UPDATE cron_state SET last_check_failed_at = ${new Date(deps.now.getTime() + 60_000)}`;
+    const again = await quietLog(() => cronPost(req(`Bearer ${SECRET}`), { ...deps, now: new Date(deps.now.getTime() + 120_000), runHealth: quietHealth, workQueue: idleQueue, sendDigest: async () => 'none' as const }));
+    const body = (await again.json()) as Body;
+    assert.equal(body.skipped, undefined);
+    assert.equal(body.digest, 'none');
+    assert.ok(body.swept && typeof body.swept!.repo_cache === 'number');
+  } finally {
+    await db`DELETE FROM cron_state`;
   }
 });

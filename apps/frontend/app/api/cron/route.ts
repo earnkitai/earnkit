@@ -1,7 +1,7 @@
 import { cronPost } from '../../../lib/v5/cron';
 import { refuseFor } from '../../../lib/v5/route-methods';
 
-// The daily job: .github/workflows/earnkit-cron.yml calls this with CRON_SECRET.
+// The daily job (weekly owner email, v3.9.1): .github/workflows/earnkit-cron.yml calls this with CRON_SECRET.
 export const dynamic = 'force-dynamic';
 
 /** The freshness probe and the owner's digest; Bearer CRON_SECRET only. */

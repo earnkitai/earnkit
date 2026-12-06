@@ -1,7 +1,7 @@
 import { digestGet } from '../../../../lib/v5/programs-api';
 import { refuseFor } from '../../../../lib/v5/route-methods';
 
-/** The owner's daily digest as a read (v3.8 E7, Bearer EARNKIT_PROGRAMS_TOKEN): plain data plus one line per item. No email. */
+/** The owner's digest as a read (v3.8 E7, Bearer EARNKIT_PROGRAMS_TOKEN): plain data plus one line per item. No email. `sent` is this ISO week's mail (v3.9.1). */
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
