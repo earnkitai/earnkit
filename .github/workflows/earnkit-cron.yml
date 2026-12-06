@@ -1,10 +1,13 @@
 # EarnKit's one daily job: the freshness probe of every listed program (links, page changes,
-# status moves by date), the sweeps, the screen queue's share and the owner's daily digest email. Free tier: one short job a day.
-# Needs the repo secret CRON_SECRET (same value as on Railway).
+# status moves by date), the sweeps, the screen queue's share and the owner's weekly digest email.
+# GitHub `schedule` on this repo starts hours late and can skip a day, so 06:15 UTC is the intended
+# run (11:45 AM IST) and the later slots are backups. A slot after a successful check the same UTC
+# day returns 200 `{ skipped: 'already ran' }` without doing the work again. Needs the repo secret
+# CRON_SECRET (same value as on Railway).
 name: EarnKit cron
 on:
   schedule:
-    - cron: '15 6 * * *'
+    - cron: '15 6,9,12,15,18,21 * * *'
   workflow_dispatch:
 permissions: {}
 concurrency:

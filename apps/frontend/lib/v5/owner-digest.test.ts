@@ -2,7 +2,7 @@ import { after, afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from './db';
 import type { Mailer } from './mail';
-import { dailyOwnerText, digestKey, sendOwnerDigest } from './owner-digest';
+import { dailyOwnerText, digestKey, digestSentThisWeek, isoWeek, sendOwnerDigest, weekStartUtc } from './owner-digest';
 import { runHealth, type LinkCheck } from './health';
 import { cimdFixture } from './fixtures/cimd';
 import { programFixture } from './fixtures/program';
@@ -16,11 +16,13 @@ let sent: Parameters<Mailer>[0][] = [];
 const mailer: Mailer = async (m) => {
   sent.push(m);
 };
-beforeEach(() => {
+beforeEach(async () => {
   sent = [];
   process.env.RESEND_API_KEY = 're_test';
   process.env.EARNKIT_AUTH_SECRET = 's'.repeat(40);
   process.env.EARNKIT_URL = 'https://earnkit.test';
+  await sql()`DELETE FROM owner_digests`;
+  await sql()`DELETE FROM cron_state`;
 });
 afterEach(() => {
   delete process.env.RESEND_API_KEY;
@@ -30,6 +32,23 @@ afterEach(() => {
 
 test('dailyOwnerText: null when all four lists are empty', () => {
   assert.equal(dailyOwnerText('2026-11-04', [], { closed: [], failing: [], changed: [] }), null);
+});
+
+
+test('v3.9.1: isoWeek and weekStartUtc are Monday-based ISO weeks', () => {
+  assert.equal(isoWeek(new Date('2026-11-04T06:15:00Z')), '2026-W45');
+  assert.equal(weekStartUtc(new Date('2026-11-04T06:15:00Z')).toISOString(), '2026-11-02T00:00:00.000Z');
+  assert.equal(isoWeek(new Date('2026-01-01T00:00:00Z')), '2026-W01');
+  assert.equal(isoWeek(new Date('2025-12-31T12:00:00Z')), '2026-W01');
+  assert.equal(isoWeek(new Date('2026-12-20T06:15:00Z')), '2026-W51');
+});
+
+test('v3.9.1: a Saturday digest blocks Sunday and is released on Monday 00:00 UTC', async () => {
+  await sql()`INSERT INTO owner_digests (day, sent_at) VALUES ('2026-12-05', '2026-12-05T15:38:00Z')`;
+  assert.equal(await digestSentThisWeek(new Date('2026-12-05T16:00:00Z')), true);
+  assert.equal(await digestSentThisWeek(new Date('2026-12-06T23:59:00Z')), true);
+  assert.equal(await sendOwnerDigest(new Date('2026-12-06T08:00:00Z'), mailer), 'none');
+  assert.equal(await digestSentThisWeek(new Date('2026-12-07T00:00:00Z')), false);
 });
 
 test('dailyOwnerText: lists each group in plain words, with revert links', () => {
@@ -55,7 +74,7 @@ test('sendOwnerDigest: nothing happened sends nothing', async () => {
   assert.equal(sent.length, 0);
 });
 
-test('sendOwnerDigest: a page change appears, once per day, with the day key', async () => {
+test('sendOwnerDigest: a page change appears, once per ISO week, with the week key', async () => {
   await upsertProgram(programFixture({ id: 'od-page', title: 'Page Grants', source_url: 'https://od.example/p' }), 'file', NOW);
   await runHealth(new Date(NOW.getTime() - 86_400_000), { link: pageOf('<p>one</p>') });
   await runHealth(NOW, { link: pageOf('<p>two</p>') });
@@ -64,8 +83,8 @@ test('sendOwnerDigest: a page change appears, once per day, with the day key', a
   assert.equal(await sendOwnerDigest(NOW, mailer), 'none');
   assert.equal(sent.length, 1);
   assert.equal((await sql()`SELECT count(*)::int AS n FROM owner_digests WHERE day = '2026-11-04'`)[0]!.n, 1);
-  assert.equal(sent[0]!.idempotencyKey, digestKey('2026-11-04', sent[0]!.text));
-  assert.match(sent[0]!.idempotencyKey, /^owner-digest:2026-11-04:[0-9a-f]{16}$/);
+  assert.equal(sent[0]!.idempotencyKey, digestKey('2026-W45', sent[0]!.text));
+  assert.match(sent[0]!.idempotencyKey, /^owner-digest:2026-W45:[0-9a-f]{16}$/);
   assert.equal(sent[0]!.subject, 'EarnKit programs: 2026-11-04');
   assert.match(sent[0]!.text, /Page Grants.*https:\/\/od\.example\/p/);
 });
@@ -98,7 +117,7 @@ test('sendOwnerDigest: no RESEND_API_KEY sends nothing and says mail off (L30-5)
 });
 
 test('sendOwnerDigest: covers changes since the last digest, not the UTC day', async () => {
-  const later = new Date('2026-11-06T06:15:00Z');
+  const later = new Date('2026-11-09T06:15:00Z');
   const at = (iso: string) => new Date(iso);
   await upsertProgram(programFixture({ id: 'od-win-a', title: 'Covered Grants' }), 'file', at('2026-11-05T01:00:00Z'));
   await upsertProgram({ ...programFixture({ id: 'od-win-a', title: 'Covered Grants' }), ends_at: '2027-01-01T00:00:00Z' }, 'file', at('2026-11-05T05:00:00Z'));
@@ -111,7 +130,7 @@ test('sendOwnerDigest: covers changes since the last digest, not the UTC day', a
 });
 
 test('sendOwnerDigest: marks a missing secret and an old write on the change line', async () => {
-  const when = new Date('2026-11-08T06:15:00Z');
+  const when = new Date('2026-11-09T06:15:00Z');
   const api = programFixture({ id: 'od-rl', title: 'Link Grants' });
   await upsertProgram(api, 'api', new Date('2026-11-07T08:00:00Z'));
   const ins = (b: unknown, res: string) => sql()`INSERT INTO program_writes (program_id, action, result, reason, body) VALUES ('od-rl', 'upsert', ${res}, '', ${sql().json(JSON.parse(JSON.stringify(b)))})`;
@@ -123,28 +142,26 @@ test('sendOwnerDigest: marks a missing secret and an old write on the change lin
   assert.equal(await sendOwnerDigest(when, mailer), 'sent');
   assert.match(sent[0]!.text, /Link Grants: deadline \(no revert link\)/);
   // A file program has no applied write to revert.
-  await upsertProgram(programFixture({ id: 'od-file', title: 'File Grants' }), 'file', new Date('2026-11-09T01:00:00Z'));
-  await upsertProgram({ ...programFixture({ id: 'od-file', title: 'File Grants' }), ends_at: '2027-01-01T00:00:00Z' }, 'file', new Date('2026-11-09T02:00:00Z'));
+  await upsertProgram(programFixture({ id: 'od-file', title: 'File Grants' }), 'file', new Date('2026-11-16T01:00:00Z'));
+  await upsertProgram({ ...programFixture({ id: 'od-file', title: 'File Grants' }), ends_at: '2027-01-01T00:00:00Z' }, 'file', new Date('2026-11-16T02:00:00Z'));
   process.env.EARNKIT_AUTH_SECRET = 's'.repeat(40);
   sent = [];
-  assert.equal(await sendOwnerDigest(new Date('2026-11-09T06:15:00Z'), mailer), 'sent');
+  assert.equal(await sendOwnerDigest(new Date('2026-11-16T06:15:00Z'), mailer), 'sent');
   assert.match(sent[0]!.text, /File Grants: deadline \(not revertable\)/);
 });
 
-test('v6.1.16 Task 16: two runs on one UTC day: the same body sends once, a changed body sends again under a new key', async () => {
-  const day = new Date('2026-11-20T06:15:00Z');
-  await upsertProgram(programFixture({ id: 'od-k1', title: 'Key One Grants' }), 'file', new Date('2026-11-19T01:00:00Z'));
-  await upsertProgram({ ...programFixture({ id: 'od-k1', title: 'Key One Grants' }), ends_at: '2027-01-01T00:00:00Z' }, 'file', new Date('2026-11-20T01:00:00Z'));
-  await sql()`INSERT INTO owner_digests (day, sent_at) VALUES ('2026-11-19', '2026-11-19T06:15:00Z')`;
+test('v3.9.1: two runs in one ISO week: the same body and a changed body both send once', async () => {
+  const day = new Date('2026-11-16T06:15:00Z');
+  await upsertProgram(programFixture({ id: 'od-k1', title: 'Key One Grants' }), 'file', new Date('2026-11-15T01:00:00Z'));
+  await upsertProgram({ ...programFixture({ id: 'od-k1', title: 'Key One Grants' }), ends_at: '2027-01-01T00:00:00Z' }, 'file', new Date('2026-11-16T01:00:00Z'));
+  await sql()`INSERT INTO owner_digests (day, sent_at) VALUES ('2026-11-15', '2026-11-15T06:15:00Z')`;
   assert.equal(await sendOwnerDigest(day, mailer), 'sent');
-  assert.equal(await sendOwnerDigest(new Date('2026-11-20T07:00:00Z'), mailer), 'none');
+  assert.equal(await sendOwnerDigest(new Date('2026-11-16T07:00:00Z'), mailer), 'none');
   assert.equal(sent.length, 1);
-  await upsertProgram(programFixture({ id: 'od-k2', title: 'Key Two Grants' }), 'file', new Date('2026-11-20T07:10:00Z'));
-  await upsertProgram({ ...programFixture({ id: 'od-k2', title: 'Key Two Grants' }), ends_at: '2027-02-01T00:00:00Z' }, 'file', new Date('2026-11-20T07:20:00Z'));
-  assert.equal(await sendOwnerDigest(new Date('2026-11-20T08:00:00Z'), mailer), 'sent');
-  assert.equal(sent.length, 2);
-  assert.notEqual(sent[1]!.idempotencyKey, sent[0]!.idempotencyKey);
-  assert.match(sent[1]!.text, /Key One Grants[\s\S]*Key Two Grants/);
+  await upsertProgram(programFixture({ id: 'od-k2', title: 'Key Two Grants' }), 'file', new Date('2026-11-16T07:10:00Z'));
+  await upsertProgram({ ...programFixture({ id: 'od-k2', title: 'Key Two Grants' }), ends_at: '2027-02-01T00:00:00Z' }, 'file', new Date('2026-11-16T07:20:00Z'));
+  assert.equal(await sendOwnerDigest(new Date('2026-11-16T08:00:00Z'), mailer), 'none');
+  assert.equal(sent.length, 1);
 });
 
 test('v6.1.16 Task 16 (L30-1): a program the run opened at its start date is named in its own block, not again as a change', async () => {
@@ -221,7 +238,7 @@ test("L18-5c: the digest's applications block counts the previous UTC day's send
     byProgram: [{ id: 'od-b', title: 'Beta  Prize', sent: 1 }, { id: 'od-a', title: 'Alpha Grants', sent: 2 }],
   });
   // v6.1.19 (L44-18): each program by its title and `sent`.
-  assert.equal(block, 'EarnKit programs: 2026-12-20\n\n3 sent yesterday: 1 by agents, 1 drafted here, 1 from outside. 7 to date.\n- Alpha Grants: 2 sent\n- Beta Prize: 1 sent\n');
+  assert.equal(block, 'EarnKit programs: 2026-12-20\n\n3 sent since the last digest: 1 by agents, 1 drafted here, 1 from outside. 7 to date.\n- Alpha Grants: 2 sent\n- Beta Prize: 1 sent\n');
   assert.equal(dailyOwnerText('2026-12-20', [], { closed: [], failing: [], changed: [] }, { sent: 0, agent: 0, drafted: 0, reported: 0, total: 7, byProgram: [] }), null);
 
   const db = sql();
@@ -250,7 +267,7 @@ test("L18-5c: the digest's applications block counts the previous UTC day's send
     // L42-1: a result yesterday on a send from November is not a send yesterday (it counts to date).
     await ins(`i:${ia.id}`, ia.id, 'od-f', 'won', y(7), new Date('2026-11-02T00:00:00Z'), 'agent', 'Older', 'app_od9');
     const day = new Date('2026-12-20T06:15:00Z');
-    const want = 'EarnKit programs: 2026-12-20\n\n4 sent yesterday: 2 by agents, 1 drafted here, 1 from outside. 6 to date.\n- Alpha Grants: 2 sent\n- Beta Prize: 1 sent\n- Delta Fund: 1 sent\n';
+    const want = 'EarnKit programs: 2026-12-20\n\n4 sent since the last digest: 2 by agents, 1 drafted here, 1 from outside. 6 to date.\n- Alpha Grants: 2 sent\n- Beta Prize: 1 sent\n- Delta Fund: 1 sent\n';
     assert.equal(await sendOwnerDigest(day, mailer), 'sent');
     assert.equal(sent[0].text, want);
     // A send today changes neither yesterday's block nor the all-time number: the same-day rerun builds the same hash.
@@ -260,7 +277,7 @@ test("L18-5c: the digest's applications block counts the previous UTC day's send
     // Two days on with no digest between (none on Dec 21 or 22): v6.1.19 (L44-9) the Dec 20 send no digest reported is
     // carried in. Before, it was never reported.
     assert.equal(await sendOwnerDigest(new Date('2026-12-23T06:15:00Z'), mailer), 'sent');
-    assert.equal(sent[1].text, 'EarnKit programs: 2026-12-23\n\n0 sent yesterday (and 1 on Dec 20, missed). 7 to date.\n');
+    assert.equal(sent[1].text, 'EarnKit programs: 2026-12-23\n\n1 sent since the last digest: 1 by agents, 0 drafted here, 0 from outside. 7 to date.\n- Today: 1 sent\n');
     // The next day, nothing new: nothing to say.
     assert.equal(await sendOwnerDigest(new Date('2026-12-24T06:15:00Z'), mailer), 'none');
     assert.equal(sent.length, 2);
@@ -342,7 +359,7 @@ test('L39-5 fix round 1: a forms.gle-style link that redirects to a closed form 
 test('L42-7: the digest line', () => {
   const health = { closed: [], failing: [], changed: [] };
   const text = dailyOwnerText('2026-11-13', [], health, { sent: 6, agent: 3, drafted: 2, reported: 1, total: 8, byProgram: [{ id: 'futo', title: 'FUTO Microgrants', sent: 6 }] })!;
-  assert.ok(text.includes('6 sent yesterday: 3 by agents, 2 drafted here, 1 from outside. 8 to date.\n- FUTO Microgrants: 6 sent'));
+  assert.ok(text.includes('6 sent since the last digest: 3 by agents, 2 drafted here, 1 from outside. 8 to date.\n- FUTO Microgrants: 6 sent'));
   assert.doesNotMatch(text, /[\u2014\u2013]/);
 });
 
@@ -375,12 +392,12 @@ test('L44-2, L44-11: an outside win is a result, never a send on any day, and a 
     await db`INSERT INTO application_history (owner, installation_id, program_id, status, at, source) VALUES (${owner}, ${inst.id}, 'od-bare', 'won', ${at('2026-11-10T11:00:00Z')}, 'screen')`;
     const out = await record(owner, 'od-out', 'won', { installationId: inst.id, amount_usd: 2000, outsideWin: true, now: at('2026-11-10T12:00:00Z') });
     assert.equal(out.ok && out.outside, true);
-    assert.equal(await sendOwnerDigest(at('2026-11-11T06:15:00Z'), mailer), 'sent');
-    assert.equal(sent[0].text, 'EarnKit programs: 2026-11-11\n\nResults: won at Bare Award; $2,000 won at Outside Grants; $5,000 won at Won Prize; No Fund said no.\n');
+    assert.equal(await sendOwnerDigest(at('2026-11-16T06:15:00Z'), mailer), 'sent');
+    assert.equal(sent[0].text, 'EarnKit programs: 2026-11-16\n\nResults: won at Bare Award; $2,000 won at Outside Grants; $5,000 won at Won Prize; No Fund said no.\n');
     // A further payment a week later: a result again, still no send.
     assert.equal((await record(owner, 'od-out', 'won', { installationId: inst.id, amount_usd: 500, payment: { key: 'od-pay-1' }, now: at('2026-11-17T12:00:00Z') })).ok, true);
-    assert.equal(await sendOwnerDigest(at('2026-11-18T06:15:00Z'), mailer), 'sent');
-    assert.equal(sent[1].text, 'EarnKit programs: 2026-11-18\n\nResults: $500 won at Outside Grants.\n');
+    assert.equal(await sendOwnerDigest(at('2026-11-23T06:15:00Z'), mailer), 'sent');
+    assert.equal(sent[1].text, 'EarnKit programs: 2026-11-23\n\nResults: $500 won at Outside Grants.\n');
     assert.doesNotMatch(sent.map((m) => m.text).join('\n'), /sent yesterday|\bi:\d|od-l44/);
   } finally {
     await db`DELETE FROM application_history WHERE owner = ${owner}`;
@@ -409,7 +426,7 @@ const resultsCase = async (name: string, steps: (rec: (status: 'won' | 'rejected
       assert.equal(r.ok, true, JSON.stringify(r));
       return r;
     });
-    assert.equal(await sendOwnerDigest(new Date('2026-11-11T06:15:00Z'), mailer), 'sent');
+    assert.equal(await sendOwnerDigest(new Date('2026-11-16T06:15:00Z'), mailer), 'sent');
     return sent.at(-1)!.text;
   } finally {
     await db`DELETE FROM application_history WHERE owner = ${owner}`;
@@ -425,7 +442,7 @@ test('final fix I1: a screen win of another amount kept beside the builder\'s wi
     await rec('won', { amount_usd: 5000 });
     assert.equal(((await rec('won', { amount_usd: 6000, fromScreen: true })) as { beside?: true }).beside, true);
   });
-  assert.equal(text, 'EarnKit programs: 2026-11-11\n\nResults: $5,000 won at Stand Grants.\n');
+  assert.equal(text, 'EarnKit programs: 2026-11-16\n\nResults: $5,000 won at Stand Grants.\n');
 });
 
 test('final fix I1: a screen rejection kept beside a win is not reported as said no', async () => {
@@ -433,7 +450,7 @@ test('final fix I1: a screen rejection kept beside a win is not reported as said
     await rec('won', { amount_usd: 5000 });
     assert.equal(((await rec('rejected', { fromScreen: true })) as { beside?: true }).beside, true);
   });
-  assert.equal(text, 'EarnKit programs: 2026-11-11\n\nResults: $5,000 won at Stand Grants.\n');
+  assert.equal(text, 'EarnKit programs: 2026-11-16\n\nResults: $5,000 won at Stand Grants.\n');
   assert.doesNotMatch(text, /said no/);
 });
 
@@ -443,7 +460,7 @@ test('final fix I1: a correction that replaced an older amount counts the new am
     assert.equal(((await rec('won', { amount_usd: 6000 })) as { corrected?: true }).corrected, true);
     await rec('won', { amount_usd: 500, payment: { key: 'od-i1-pay' } });
   });
-  assert.equal(text, 'EarnKit programs: 2026-11-11\n\nResults: $6,500 won at Stand Grants.\n');
+  assert.equal(text, 'EarnKit programs: 2026-11-16\n\nResults: $6,500 won at Stand Grants.\n');
 });
 
 test('L44-9: sends on days no digest went out are carried into the next line; at most 14 days back', async () => {
@@ -453,14 +470,16 @@ test('L44-9: sends on days no digest went out are carried into the next line; at
   const send = (program: string, at: string) => db`INSERT INTO applications (owner, installation_id, program_id, status, at, sent_at, submitted_by, title, application_id)
     VALUES (${`i:${inst.id}`}, ${inst.id}, ${program}, 'applied', ${new Date(at)}, ${new Date(at)}, 'agent', ${program}, ${`app_l44${program}`})`;
   try {
-    // The last digest went out Nov 9 (it covered Nov 8). Nov 9 and 10 had no digest; today is Nov 12.
-    await db`INSERT INTO owner_digests (day, sent_at) VALUES ('2026-11-09', ${new Date('2026-11-09T06:15:00Z')})`;
+    // The last digest went out Sunday Nov 8 (previous ISO week). Today is Thursday Nov 12.
+    await db`INSERT INTO owner_digests (day, sent_at) VALUES ('2026-11-08', ${new Date('2026-11-08T06:15:00Z')})`;
     await send('od-m1', '2026-11-08T12:00:00Z');
     await send('od-m2', '2026-11-09T12:00:00Z');
     for (const p of ['od-m3', 'od-m4', 'od-m5']) await send(p, '2026-11-10T12:00:00Z');
     for (const p of ['od-m6', 'od-m7']) await send(p, '2026-11-11T12:00:00Z');
     assert.equal(await sendOwnerDigest(new Date('2026-11-12T06:15:00Z'), mailer), 'sent');
-    assert.ok(sent[0].text.includes('2 sent yesterday: 2 by agents, 0 drafted here, 0 from outside (and 1 on Nov 9, 3 on Nov 10, missed). 7 to date.\n- od-m6: 1 sent\n- od-m7: 1 sent'), sent[0].text);
+    assert.ok(sent[0].text.includes('7 sent since the last digest: 7 by agents, 0 drafted here, 0 from outside (1 on Nov 8, 1 on Nov 9, 3 on Nov 10, 2 on Nov 11). 7 to date.'), sent[0].text);
+    assert.ok(sent[0].text.includes('- od-m6: 1 sent'), sent[0].text);
+    assert.ok(sent[0].text.includes('- od-m7: 1 sent'), sent[0].text);
     // The same day: the same body.
     assert.equal(await sendOwnerDigest(new Date('2026-11-12T09:00:00Z'), mailer), 'none');
     // A last digest 20 days back carries only the 14 days before today.
@@ -468,7 +487,7 @@ test('L44-9: sends on days no digest went out are carried into the next line; at
     await db`INSERT INTO owner_digests (day, sent_at) VALUES ('2026-10-23', ${new Date('2026-10-23T06:15:00Z')})`;
     await send('od-m0', '2026-10-25T12:00:00Z');
     assert.equal(await sendOwnerDigest(new Date('2026-11-12T06:15:00Z'), mailer), 'sent');
-    assert.match(sent[1].text, /\(and 1 on Nov 8, 1 on Nov 9, 3 on Nov 10, missed\)\. 8 to date\./);
+    assert.match(sent[1].text, /7 sent since the last digest: 7 by agents, 0 drafted here, 0 from outside \(1 on Nov 8, 1 on Nov 9, 3 on Nov 10, 2 on Nov 11\)\. 8 to date\./);
   } finally {
     await db`DELETE FROM applications WHERE installation_id = ${inst.id}`;
     await db`DELETE FROM installations WHERE id = ${inst.id}`;
@@ -480,10 +499,10 @@ test('L44-10: after a day whose link check failed with no digest, the next diges
   const db = sql();
   await resetDigest();
   try {
-    await db`INSERT INTO owner_digests (day, sent_at) VALUES ('2026-11-11', ${new Date('2026-11-11T06:15:00Z')})`;
-    await db`INSERT INTO cron_state (id, last_run_at, last_check_failed_at) VALUES (true, ${new Date('2026-11-11T06:15:00Z')}, ${new Date('2026-11-12T06:15:00Z')})`;
-    assert.equal(await sendOwnerDigest(new Date('2026-11-13T06:20:00Z'), mailer), 'sent');
-    assert.equal(sent[0].text.split('\n\n')[1], 'The link check failed on Nov 12; this digest covers two days.');
+    await db`INSERT INTO owner_digests (day, sent_at) VALUES ('2026-11-08', ${new Date('2026-11-08T06:15:00Z')})`;
+    await db`INSERT INTO cron_state (id, last_run_at, last_check_failed_at) VALUES (true, ${new Date('2026-11-08T06:15:00Z')}, ${new Date('2026-11-09T06:15:00Z')})`;
+    assert.equal(await sendOwnerDigest(new Date('2026-11-10T06:20:00Z'), mailer), 'sent');
+    assert.equal(sent[0].text.split('\n\n')[1], 'The link check failed on Nov 9; this digest covers two days.');
     // A failure on a day a digest already went out (a rerun after it) says nothing.
     await resetDigest();
     await db`INSERT INTO owner_digests (day, sent_at) VALUES ('2026-11-12', ${new Date('2026-11-12T06:15:00Z')})`;
@@ -511,9 +530,9 @@ test('L44-7, L44-8: one round closed is named on its first day only; a failing l
     assert.ok(sent[0].text.includes('Forms that say they are closed\n- Round Grants: the form says one round is closed (https://round.example/form); check it.'), sent[0].text);
     assert.ok(sent[0].text.includes('- Dead Grants: down since today (https://dead.example/about)'), sent[0].text);
     // Thirteen days on: the round line is gone; the dead program has left the list.
-    await db`UPDATE program_health SET first_failed_at = ${new Date(NOW.getTime() - 13 * 86_400_000)} WHERE program_id = 'od-dead'`;
-    await db`UPDATE programs SET stale_since = ${new Date(NOW.getTime() - 13 * 86_400_000)} WHERE id = 'od-dead'`;
-    const later = new Date(NOW.getTime() + 86_400_000);
+    const later = new Date('2026-11-09T06:15:00Z');
+    await db`UPDATE program_health SET first_failed_at = ${new Date('2026-10-26T00:00:00Z')} WHERE program_id = 'od-dead'`;
+    await db`UPDATE programs SET stale_since = ${new Date('2026-10-26T00:00:00Z')} WHERE id = 'od-dead'`;
     await runHealth(later, { link });
     assert.equal(await sendOwnerDigest(later, mailer), 'sent');
     assert.doesNotMatch(sent[1].text, /Round Grants/);
@@ -536,8 +555,9 @@ test('fix round 1 (I1): the round line never comes back on a later day when a do
     await runHealth(NOW, { link: async (u) => ({ ok: true, page: u.endsWith('/form') ? form : '<p>About</p>' }) });
     assert.equal(await sendOwnerDigest(NOW, mailer), 'sent');
     assert.match(sent[0].text, /one round is closed/);
-    await runHealth(day(3), { link: async (u) => (u.endsWith('/about') ? { ok: false, why: '4xx' } : { ok: true, page: form }) });
-    assert.equal(await sendOwnerDigest(day(3), mailer), 'sent');
+    const nextWeek = new Date('2026-11-09T06:15:00Z');
+    await runHealth(nextWeek, { link: async (u) => (u.endsWith('/about') ? { ok: false, why: '4xx' } : { ok: true, page: form }) });
+    assert.equal(await sendOwnerDigest(nextWeek, mailer), 'sent');
     assert.match(sent[1].text, /Links that did not load\n- Round Four Grants: down since today \(https:\/\/r4\.example\/about\)/);
     assert.doesNotMatch(sent[1].text, /one round is closed|Forms that say/);
   } finally {
@@ -577,11 +597,11 @@ test('fix round 2: a round that began on a day no digest covered is named once i
     // A digest went out the day before D; on D the walk sees the round but no digest goes out.
     await db`INSERT INTO owner_digests (day, sent_at) VALUES ('2026-11-03', ${new Date('2026-11-03T06:15:00Z')})`;
     await runHealth(NOW, { link });
-    await runHealth(day(1), { link });
-    assert.equal(await sendOwnerDigest(day(1), mailer), 'sent');
+    await runHealth(day(5), { link });
+    assert.equal(await sendOwnerDigest(day(5), mailer), 'sent');
     assert.equal(sent[0].text.match(/Round Day Grants: the form says one round is closed \(https:\/\/rd\.example\/form\); check it\./g)?.length, 1, sent[0].text);
-    await runHealth(day(2), { link });
-    assert.equal(await sendOwnerDigest(day(2), mailer), 'none');
+    await runHealth(day(6), { link });
+    assert.equal(await sendOwnerDigest(day(6), mailer), 'none');
     assert.equal(sent.length, 1);
   } finally {
     await db`DELETE FROM programs WHERE id LIKE 'od-%'`;

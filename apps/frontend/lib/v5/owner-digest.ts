@@ -1,8 +1,9 @@
 /**
- * The owner's one email a day: programs closed by their deadline, programs opened by their start date, links that
- * failed, source pages that changed, and the day's changes to live programs, each with a revert link when one can be
- * made. Nothing happened, nothing sent; mail not set up (RESEND_API_KEY unset), 'mail off'. The idempotency key is the
- * UTC day and the body's hash (v6.1.16 Task 16): the same body is sent once a day, a changed one again. v6.1.17 Task 3:
+ * The owner's one email a week (v3.9.1): programs closed by their deadline, programs opened by their start date, links that
+ * failed, source pages that changed, and changes to live programs since the last digest, each with a revert link when one can be
+ * made. Sent on the first successful digest-eligible run of each ISO week (Monday 00:00 UTC; intended clock Monday 06:15 UTC /
+ * 11:45 AM IST). Nothing happened, nothing sent; already sent this ISO week, 'none'; mail not set up (RESEND_API_KEY unset),
+ * 'mail off'. The idempotency key is the ISO week and the body's hash: one mail per week, a changed body waits. v6.1.17 Task 3:
  * first, a gap of over GAP_HOURS since the last daily run that finished (L30-14); and the programs the walk could not
  * read, each `{id}: {fix}` (L30-18, L35-18). v6.1.18 Task 5 (L18-5): the previous UTC day's sends, by agents, drafted here, from outside (v6.1.19 L42-7: one line).
  * v6.1.18 (L39-5): a submission page that answers but says it is closed. v6.1.19 (lane 44): built only by a run that
@@ -53,13 +54,14 @@ export type DigestHealth = {
 export type DigestResults = { won: { title: string; amounts: { currency: string; amount: number }[] }[]; rejected: string[] };
 
 /**
- * v6.1.18 Task 5 (L18-5, L36-3): the previous UTC day's sends (`sent`: by agents, drafted here and sent by builders, from
- * outside), every dated send before the digest's day, and each program with sends that day.
+ * v6.1.18 Task 5 (L18-5, L36-3), v3.9.1: sends since the last digest (`sent`: by agents, drafted here and sent by builders, from
+ * outside; the day before this one when there has never been a digest), every dated send before the digest's day, and each
+ * program with sends in that window.
  */
 export type DigestApplications = {
   sent: number; agent: number; drafted: number; reported: number; total: number;
   byProgram: { id: string; title: string; sent: number }[];
-  /** v6.1.19 (L44-9): sends on the days since the last digest that no digest reported (a UTC date and its count). */
+  /** v6.1.19 (L44-9), v3.9.1: per-day counts in the window (a UTC date and its count), shown when that covers more than one day. */
   missed?: { day: string; sent: number }[];
 };
 
@@ -94,6 +96,29 @@ export function runGap(last: Date | null, now: Date): { hours: number; last: Dat
 }
 
 const DAY_MS = 86_400_000;
+
+/** Monday 00:00 UTC of the ISO week that contains `now`. Pure. */
+export function weekStartUtc(now: Date): Date {
+  const day = new Date(`${now.toISOString().slice(0, 10)}T00:00:00Z`);
+  const back = (day.getUTCDay() + 6) % 7;
+  return new Date(day.getTime() - back * DAY_MS);
+}
+
+/** ISO week `YYYY-Www` (week 1 is the week with the year's first Thursday). Pure. */
+export function isoWeek(now: Date): string {
+  const mon = weekStartUtc(now);
+  const year = new Date(mon.getTime() + 3 * DAY_MS).getUTCFullYear();
+  const week1 = weekStartUtc(new Date(Date.UTC(year, 0, 4)));
+  const week = Math.round((mon.getTime() - week1.getTime()) / (7 * DAY_MS)) + 1;
+  return `${year}-W${String(week).padStart(2, '0')}`;
+}
+
+/** The Monday 00:00 UTC start and next Monday 00:00 UTC end of `now`'s ISO week. Pure. */
+export function weekBounds(now: Date): { start: Date; end: Date; week: string } {
+  const start = weekStartUtc(now);
+  return { start, end: new Date(start.getTime() + 7 * DAY_MS), week: isoWeek(now) };
+}
+
 /** A UTC date (`2026-11-12`, or a time) as the owner reads it: `Nov 12`. Pure. */
 export const shortDay = (d: string | Date): string =>
   new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(typeof d === 'string' ? new Date(`${d.slice(0, 10)}T00:00:00Z`) : d);
@@ -137,17 +162,14 @@ export function dailyOwnerText(
     const at = health.gap.last.toISOString().slice(0, 16).replace('T', ' ');
     blocks.push(`No daily run finished for ${health.gap.hours} hours before this one; the last was ${at} UTC.`);
   }
-  // L18-5 (v6.1.18 Task 5): the previous UTC day's sends, most sent program first; a day with none adds nothing.
-  // L42-7, L42-10 (v6.1.19): one line, the day first; `total` is every dated send through the end of yesterday.
-  // L44-9: sends on days no digest reported are carried in; L44-18: each program by its title.
+  // L18-5 / L42-7 / L44-9 / v3.9.1: sends since the last digest (the day before this one when there has never been
+  // a digest), most sent program first; a window with none adds nothing. A per-day breakdown when that covers more than one day.
   const missed = (apps?.missed ?? []).filter((m) => m.sent > 0);
   if (apps && (apps.sent > 0 || missed.length > 0)) {
     const programs = [...apps.byProgram].sort((a, b) => b.sent - a.sent || a.id.localeCompare(b.id));
-    const carried = missed.length > 0 ? ` (and ${missed.map((m) => `${m.sent} on ${shortDay(m.day)}`).join(', ')}, missed)` : '';
+    const breakdown = missed.length > 1 ? ` (${missed.map((m) => `${m.sent} on ${shortDay(m.day)}`).join(', ')})` : '';
     blocks.push([
-      apps.sent > 0
-        ? `${apps.sent} sent yesterday: ${apps.agent} by agents, ${apps.drafted} drafted here, ${apps.reported} from outside${carried}. ${apps.total} to date.`
-        : `0 sent yesterday${carried}. ${apps.total} to date.`,
+      `${apps.sent} sent since the last digest: ${apps.agent} by agents, ${apps.drafted} drafted here, ${apps.reported} from outside${breakdown}. ${apps.total} to date.`,
       ...programs.map((p) => `- ${oneLine(p.title)}: ${p.sent} sent`),
     ].join('\n'));
   }
@@ -241,22 +263,21 @@ async function revertLinkFor(id: string, now: Date, failures: Set<string>, asWri
 const PRIVATE_LIKE = `${PRIVATE_PREFIX}%`;
 
 /**
- * L18-5 (v6.1.18 Task 5, fix round 1): the sends of the UTC day before `dayStart` (by `sendTime`, stats.ts), and
- * every send before `dayStart`, so the block never changes within the digest's day (a same-day rerun builds the same body).
- * v6.1.19 (L42-1, L42-2): a result on an older send is not a send that day; an undated send (outside EarnKit) counts in
- * neither number.
+ * L18-5 (v6.1.18 Task 5, fix round 1), v3.9.1: the sends since the last digest's UTC day (by `sendTime`, stats.ts), or
+ * the UTC day before `dayStart` when there has never been a digest, and every send before `dayStart`, so the block never
+ * changes within the digest's day (a same-day rerun builds the same body). At most MISSED_DAYS back. v6.1.19 (L42-1,
+ * L42-2): a result on an older send is not a send in the window; an undated send (outside EarnKit) counts in neither number.
  */
 async function digestApplications(dayStart: Date, lastDay: string | null): Promise<DigestApplications> {
   const db = sql();
-  const from = new Date(dayStart.getTime() - 86_400_000);
-  // L44-9 (v6.1.19): the days from the last digest's day up to yesterday went unreported (that digest covered the day
-  // before it); at most MISSED_DAYS back.
-  const missedFrom = lastDay ? new Date(Math.max(Date.parse(`${lastDay}T00:00:00Z`), dayStart.getTime() - MISSED_DAYS * DAY_MS)) : null;
-  const missed = missedFrom && missedFrom < from
+  const from = lastDay
+    ? new Date(Math.max(Date.parse(`${lastDay}T00:00:00Z`), dayStart.getTime() - MISSED_DAYS * DAY_MS))
+    : new Date(dayStart.getTime() - DAY_MS);
+  const missed = from < dayStart
     ? await db<{ day: string; sent: string }[]>`
       WITH s AS (${sendRows(db)})
       SELECT to_char(sent_time AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, count(*) AS sent FROM s
-      WHERE sent_time >= ${missedFrom} AND sent_time < ${from} GROUP BY 1 ORDER BY 1`
+      WHERE sent_time >= ${from} AND sent_time < ${dayStart} GROUP BY 1 ORDER BY 1`
     : [];
   const [t] = await db<{ all: string; agent: string; drafted: string; reported: string; total: string }[]>`
     WITH s AS (${sendRows(db)}), d AS (SELECT * FROM s WHERE sent_time >= ${from} AND sent_time < ${dayStart})
@@ -362,8 +383,8 @@ function needsOwner(rows: TitleRow[], now: Date): { unreadable: Unreadable[]; to
   return { unreadable, toFix };
 }
 
-/** The digest's idempotency key: the UTC day and the first 16 hex of the body's sha256. Pure. */
-export const digestKey = (day: string, body: string) => `owner-digest:${day}:${createHash('sha256').update(body).digest('hex').slice(0, 16)}`;
+/** The digest's idempotency key: the ISO week (`YYYY-Www`) and the first 16 hex of the body's sha256. Pure. */
+export const digestKey = (week: string, body: string) => `owner-digest:${week}:${createHash('sha256').update(body).digest('hex').slice(0, 16)}`;
 
 /** The day's digest as built: the text (null when there is nothing to say) and the parts it was built from. */
 type Gathered = {
@@ -377,7 +398,6 @@ type Gathered = {
 async function gatherDigest(now: Date, asWrite: boolean): Promise<Gathered> {
   const day = now.toISOString().slice(0, 10);
   const dayStart = new Date(`${day}T00:00:00Z`);
-  const dayEnd = new Date(dayStart.getTime() + 86_400_000);
   const db = sql();
   // Changes since the last digest of an earlier day (a re-send the same day keeps its window); 24 h with none.
   const [last] = await db<{ day: string; sent_at: Date }[]>`SELECT day, sent_at FROM owner_digests WHERE day < ${day} ORDER BY day DESC LIMIT 1`;
@@ -398,11 +418,11 @@ async function gatherDigest(now: Date, asWrite: boolean): Promise<Gathered> {
     closed_since: Date | null; first_failed_at: Date | null; changed_day: boolean;
   })[]>`
     SELECT p.id, p.file, p.status, h.source_ok, h.submit_ok, h.submit_closed, h.closed_round, h.closed_on, h.closed_since, h.first_failed_at,
-           (h.changed_at >= ${dayStart} AND h.changed_at < ${dayEnd}) AS changed_day
+           (h.changed_at > ${since} AND h.changed_at <= ${now}) AS changed_day
     FROM program_health h JOIN programs p ON p.id = h.program_id
-    WHERE p.status IN ('active', 'upcoming') AND h.checked_at >= ${dayStart} AND h.checked_at < ${dayEnd}
+    WHERE p.status IN ('active', 'upcoming')
       AND (NOT h.source_ok OR NOT h.submit_ok OR (h.submit_closed AND p.status = 'active')
-        OR (h.closed_round AND p.status = 'active' AND h.closed_since > ${roundFrom}) OR h.changed_at >= ${dayStart})
+        OR (h.closed_round AND p.status = 'active' AND h.closed_since > ${roundFrom}) OR h.changed_at > ${since})
     ORDER BY p.id`;
   const openedRows = await db<TitleRow[]>`
     SELECT DISTINCT p.id, p.file FROM program_changes c JOIN programs p ON p.id = c.program_id
@@ -485,33 +505,38 @@ async function gatherDigest(now: Date, asWrite: boolean): Promise<Gathered> {
   return { day, text: dailyOwnerText(day, changes, health, applications, results, writes), changes, health, applications, results, writes };
 }
 
-/** v3.8 E7r: the owner's digest as a read (GET /api/programs/digest), plus whether the daily email already sent it. */
+/** Whether an owner digest was already mailed in the ISO week that contains `now`. */
+export async function digestSentThisWeek(now: Date): Promise<boolean> {
+  const { start, end } = weekBounds(now);
+  const [row] = await sql()`SELECT 1 FROM owner_digests WHERE day >= ${start.toISOString().slice(0, 10)} AND day < ${end.toISOString().slice(0, 10)} LIMIT 1`;
+  return Boolean(row);
+}
+
+/** v3.8 E7r: the owner's digest as a read (GET /api/programs/digest), plus whether this ISO week's email already sent it. */
 export type OwnerDigest = Gathered & { sent: boolean };
 
 /**
- * v3.8 E7r (plan 23.2): the UTC day's digest, read only: the same window and blocks as the email, each revertable
+ * v3.8 E7r (plan 23.2): the digest, read only: the same window and blocks as the email, each revertable
  * change naming its write id for POST /api/programs/revert. Changes nothing, so it may be called any number of times.
  */
 export async function ownerDigest(now: Date): Promise<OwnerDigest> {
   const d = await gatherDigest(now, true);
-  // The email's body carries signed links, so its hash is not this text's: `sent` says only that today's mail went.
-  const [sent] = await sql()<{ day: string }[]>`SELECT day FROM owner_digests WHERE day = ${d.day}`;
-  return { ...d, sent: Boolean(sent) };
+  // The email's body carries signed links, so its hash is not this text's: `sent` says only that this week's mail went.
+  return { ...d, sent: await digestSentThisWeek(now) };
 }
 
 /**
- * Gathers the UTC day's events, mails the digest if there is one: 'sent', 'none' (nothing to say, or this body was
- * already sent today), or 'mail off' (RESEND_API_KEY unset, checked first, nothing read or sent).
+ * Gathers events since the last digest, mails if there is one: 'sent', 'none' (nothing to say, or a digest was already
+ * sent this ISO week), or 'mail off' (RESEND_API_KEY unset, checked first, nothing read or sent).
  */
 export async function sendOwnerDigest(now: Date, mailer?: Mailer): Promise<'sent' | 'none' | 'mail off'> {
   if (!process.env.RESEND_API_KEY?.trim()) return 'mail off';
+  if (await digestSentThisWeek(now)) return 'none';
   const { day, text } = await gatherDigest(now, false);
   if (text === null) return 'none';
   const db = sql();
-  const key = digestKey(day, text);
+  const key = digestKey(isoWeek(now), text);
   const hash = key.slice(key.lastIndexOf(':') + 1);
-  const [sent] = await db<{ body_hash: string | null }[]>`SELECT body_hash FROM owner_digests WHERE day = ${day}`;
-  if (sent?.body_hash === hash) return 'none';
   if (!(await ownerMail(`EarnKit programs: ${day}`, text, key, mailer))) return 'mail off';
   await db`INSERT INTO owner_digests (day, sent_at, body_hash) VALUES (${day}, ${now}, ${hash})
     ON CONFLICT (day) DO UPDATE SET sent_at = EXCLUDED.sent_at, body_hash = EXCLUDED.body_hash`;

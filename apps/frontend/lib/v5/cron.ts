@@ -4,8 +4,8 @@
  * over 180, screen jobs over 180 and those no reviewer can read, link codes, sessions and spent OAuth codes over a day,
  * OAuth clients over 30 days that never exchanged a code, the evidence cache over 180 days, rate windows over 2 days,
  * results-question markers over 30 days), the queue's share (5 minutes at most, within the run's budget), then the
- * owner's digest; a run that answers 200 stores its time (`cron_state`, v6.1.17 L30-14), which /api/stats shows and the
- * next digest checks for a gap. One `deadline = start + RUN_BUDGET_MS`; the walk has its own
+ * owner's digest (v3.9.1: mailed at most once per ISO week); a run that answers 200 stores its time (`cron_state`, v6.1.17 L30-14), which /api/stats shows and the
+ * next digest checks for a gap. v3.9.1: an empty-body run whose link check already finished today returns 200 immediately (`skipped: 'already ran'`). One `deadline = start + RUN_BUDGET_MS`; the walk has its own
  * share (HEALTH_BUDGET_MS); health and the queue start only before the deadline (else `failed` with `budget`); the
  * sweeps and the digest always run. Every failure is in `failed: [{ id, step, error }]` (a program's id, or null for a
  * whole step; `error` one of db, fetch, timeout, budget, catalog, error by the error's class, the message only
@@ -144,6 +144,19 @@ export async function lastRunAt(): Promise<Date | null> {
   return r?.last_run_at ?? null;
 }
 
+/**
+ * v3.9.1: a successful daily run already finished its link check on this UTC day, and no later failed check
+ * superseded it. Used to skip backup schedule slots. False when cron_state has no finished run today.
+ */
+export async function alreadyRanToday(now: Date): Promise<boolean> {
+  const dayStart = new Date(`${now.toISOString().slice(0, 10)}T00:00:00Z`);
+  const [r] = await sql()<{ last_run_at: Date | null; last_check_failed_at: Date | null }[]>`
+    SELECT last_run_at, last_check_failed_at FROM cron_state WHERE id`;
+  if (!r?.last_run_at || r.last_run_at < dayStart) return false;
+  if (r.last_check_failed_at && r.last_check_failed_at > r.last_run_at) return false;
+  return true;
+}
+
 export async function cronPost(request: Request, deps: CronDeps = {}): Promise<Response> {
   // L42-3 (v6.1.19): read trimmed, as secretMatches does, so a secret pasted with a newline works and its length rule
   // reads the same value.
@@ -170,6 +183,16 @@ export async function cronPost(request: Request, deps: CronDeps = {}): Promise<R
     } catch (err) {
       return failed('screen', err);
     }
+  }
+
+  // v3.9.1: backup GitHub slots no-op when today's daily run already finished its link check. A later failed
+  // check (last_check_failed_at after last_run_at) still runs. A missing or unreadable cron_state does not skip.
+  try {
+    if (await alreadyRanToday(now)) {
+      return json({ skipped: 'already ran', health: null, swept: null, screen: null, digest: 'none', failed: [] }, 200);
+    }
+  } catch (err) {
+    console.error(`[cron] already-ran check failed: ${errorWords(err)}`);
   }
 
   const start = clock();
