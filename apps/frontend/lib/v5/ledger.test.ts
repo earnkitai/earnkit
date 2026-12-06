@@ -6,7 +6,7 @@ import { programFixture } from './fixtures/program';
 import { claim } from '../v6/claims';
 import { copy } from './copy';
 import { flagOn } from './flags';
-import { BESIDE_NOTE, CONFIRMED, EARLIER_RESULT, WIN_KEPT, paymentKeyOf, storedPaymentKeys, askOutcome, askSent, sentAsksDue, SENT_ASK_AFTER_HOURS, SENT_ASK_EVERY_DAYS, outcomeAsksDue, codeDoneAt, doneItems, doneOn, excluded, markAsked, record, resultOf, summary, titleOf, applicationsLine, CANT_CONFIRM_REPO } from './ledger';
+import { BESIDE_NOTE, CONFIRMED, EARLIER_RESULT, WIN_KEPT, paymentKeyOf, storedPaymentKeys, askOutcome, askSent, sentAsksDue, SENT_ASK_AFTER_HOURS, SENT_ASK_EVERY_DAYS, outcomeAsksDue, codeDoneAt, doneItems, doneOn, excluded, markAsked, record, requestedUsd, resultOf, summary, titleOf, applicationsLine, CANT_CONFIRM_REPO } from './ledger';
 
 after(() => sql().end());
 
@@ -56,14 +56,17 @@ test('applied then won: summary counts', async () => {
   let s = await summary(o(i), [p], NOW);
   assert.equal(s.applied, 1);
   assert.equal(s.pending, 1);
-  assert.equal(s.asked_usd, 5000);
+  // v3.9.2: nothing was asked, so the program's maximum is "up to", never in asked_usd.
+  assert.equal(s.asked_usd, 0);
+  assert.equal(s.applied_up_to_usd, 5000);
   assert.equal((await record(o(i), 'l-aw', 'won', { amount_usd: 3000, now: NOW })).ok, true);
   s = await summary(o(i), [p], NOW);
   assert.equal(s.applied, 1);
   assert.equal(s.won, 1);
   assert.equal(s.won_usd, 3000);
   assert.equal(s.pending, 0);
-  assert.equal(s.asked_usd, 5000);
+  assert.equal(s.asked_usd, 0);
+  assert.equal(s.applied_up_to_usd, 5000);
 });
 
 test('applied twice is one row and one history row: the second is refused (v6.1.7, B13)', async () => {
@@ -343,7 +346,8 @@ test('a closed program still counts: asked_usd, closing_soon and askOutcome read
   await record(o(i), 'l-closed', 'applied', { now: NOW });
   await upsertProgram(programFixture({ id: 'l-closed', max_award_usd: 5000, results_due: { date: '2026-11-08' }, ends_at: new Date(NOW.getTime() - 3 * DAY).toISOString() }), 'file', NOW);
   const s = await summary(o(i), [], NOW);
-  assert.equal(s.asked_usd, 5000);
+  assert.equal(s.asked_usd, 0);
+  assert.equal(s.applied_up_to_usd, 5000);
   // L23-6 (v6.1.16): sent and closed, so never closing soon; its results date is due soon.
   assert.deepEqual(s.closing_soon, []);
   assert.deepEqual(s.results_soon!.map((x) => x.program_id), ['l-closed']);
@@ -389,7 +393,7 @@ test('won above the program max is refused and writes nothing; with no max and n
   assert.equal((await record(o(i), 'l-pool', 'won', { amount_usd: 20_000, now: NOW })).ok, true);
 });
 
-test('asked_usd leaves out investment programs', async () => {
+test('asked_usd and applied_up_to_usd leave out investment programs', async () => {
   const i = await install();
   const g = await prog('l-ask-g', { max_award_usd: 5000 });
   const inv = await prog('l-ask-inv', { max_award_usd: 500_000, investment: true });
@@ -397,7 +401,39 @@ test('asked_usd leaves out investment programs', async () => {
   for (const id of ['l-ask-g', 'l-ask-inv', 'l-ask-cat']) await record(o(i), id, 'applied', { now: NOW });
   const s = await summary(o(i), [g, inv, cat], NOW);
   assert.equal(s.applied, 3);
-  assert.equal(s.asked_usd, 5000);
+  assert.equal(s.asked_usd, 0);
+  assert.equal(s.applied_up_to_usd, 5000);
+});
+
+test('v3.9.2: asked_usd is what the sent draft requested; a send that asked nothing is "up to" its maximum, apart', async () => {
+  const i = await install();
+  const ask = [{ key: 'amount', label: 'Requested grant amount (USD)', type: 'text', required: true, from: 'builder', kind: 'other', todo: 'the amount' }];
+  const futo = await prog('l-up-email', { max_award_usd: 5000 });
+  const asked = await prog('l-up-ask', { max_award_usd: 50_000, submission_requirements: ask });
+  const won = await prog('l-up-won', { max_award_usd: 20_000, submission_requirements: ask });
+  for (const id of ['l-up-email', 'l-up-ask', 'l-up-won']) await record(o(i), id, 'applied', { now: NOW });
+  await sql()`UPDATE applications SET draft_text = ${sql().json({ amount: 'We request $15,000 for six months.' })} WHERE owner = ${o(i)} AND program_id = 'l-up-ask'`;
+  await sql()`UPDATE applications SET draft_text = ${sql().json({ amount: '8k USD' })} WHERE owner = ${o(i)} AND program_id = 'l-up-won'`;
+  assert.equal((await record(o(i), 'l-up-won', 'won', { amount_usd: 6000, now: NOW })).ok, true);
+  const s = await summary(o(i), [futo, asked, won], NOW);
+  assert.equal(s.asked_usd, 15_000 + 8000);
+  assert.equal(s.applied_up_to_usd, 5000);
+  // Won stays the awarded amount.
+  assert.equal(s.won_usd, 6000);
+});
+
+test('v3.9.2: requestedUsd reads the ask field only, in the shapes a draft writes', () => {
+  const ask = programFixture({ id: 'l-req', submission_requirements: [
+    { key: 'amount', label: 'Requested grant amount (USD)', type: 'text', required: true, from: 'builder', kind: 'other', todo: 'the amount' },
+    { key: 'pitch', label: 'Pitch', type: 'text', required: true, from: 'project', kind: 'one_liner', todo: 'a pitch' },
+  ] as never });
+  assert.equal(requestedUsd(ask, { amount: '$25,000' }), 25_000);
+  assert.equal(requestedUsd(ask, { amount: '12500' }), 12_500);
+  assert.equal(requestedUsd(ask, { amount: 'USDC 2.5k over three milestones' }), 2500);
+  assert.equal(requestedUsd(ask, { amount: 'Whatever you think is fair.' }), null);
+  // A figure elsewhere in the draft is never the ask.
+  assert.equal(requestedUsd(ask, { pitch: 'We want $90,000.' }), null);
+  assert.equal(requestedUsd(ask, null), null);
 });
 
 test('a record under one b: owner from two installations is one row, written by the last installation', async () => {

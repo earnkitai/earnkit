@@ -81,7 +81,8 @@ export const telegramHandle = (s: string): string =>
 const telegram = z.string().overwrite(cleanLine).overwrite(telegramHandle).regex(/^[A-Za-z0-9_]{5,32}$/, 'a Telegram handle, like @name or https://t.me/name');
 
 const Person = z.object({
-  name: line(80), email, x: line(40), linkedin: https, telegram, location: line(80),
+  // v3.9.2: `website`, the builder's personal site (an https link, like linkedin).
+  name: line(80), email, x: line(40), linkedin: https, website: https, telegram, location: line(80),
   timezone: line(64).refine(isTimeZone, 'must be an IANA time zone'), phone: line(30), bio: prose(280),
   technical: z.boolean(), based_country: line(2).regex(/^[A-Z]{2}$/, 'two capital letters, like US'),
 }).partial().strip();

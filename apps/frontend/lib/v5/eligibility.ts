@@ -363,6 +363,14 @@ export function unlikely(program: ProgramRow, facts: RepoFacts, gaps: Gap[]): bo
  *  rule is likely the project's, so the program competes for a slot like a rule-free one (rank.ts). Pure. */
 export const keywordHit = (program: ProgramRow, facts: RepoFacts, gaps: Gap[]): boolean => keywordsNamed(program, facts, gaps) === true;
 
+/**
+ * v3.9.2 (`apply_ready`, dogfood 2026-12-06): a loose fit: the program's rules carry keywords and the project names
+ * none of them, whether the rule was confirmed or not (a yes to a rule is no topic match: a game hackathon read ready
+ * for EarnKit). Pure.
+ */
+export const looseFit = (program: ProgramRow, facts: RepoFacts): boolean =>
+  keywordsNamed(program, facts, eligibilityOf(program.file).filter((i) => i.kind === 'rule').map((i) => ({ kind: 'rule', item: itemKey(i) }) as Gap)) === false;
+
 /** null when no rule still to confirm carries keywords; else whether the project names one of the program's keywords. Pure. */
 function keywordsNamed(program: ProgramRow, facts: RepoFacts, gaps: Gap[]): boolean | null {
   const pending = new Set(gaps.filter((g) => g.kind === 'rule').map((g) => g.item));

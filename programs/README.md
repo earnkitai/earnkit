@@ -66,7 +66,13 @@ One item per form field: `key` (snake_case), `label` (the question as asked), `t
 drafted from the project; `builder`: only the builder can answer) and `kind` (`name`,
 `one_liner`, `problem`, `solution`, `how_it_works`, `traction`, `team`, `why_you`,
 `use_of_funds`, `milestones`, `competitors`, `risks`, `ecosystem_fit`, `what_next`, `past_work`,
-`help_needed`, `demo_video`, `links`, `contact`, `raised`, `other`). A required item
+`help_needed`, `demo_video`, `links`, `contact`, `raised`, `other`). Write `from` as the source
+says; find routes narrative answers to the agent too (v3.9.2, `apply_ready` with `draft_check`):
+a prose answer kind is the agent's to draft, except a requested amount, a `builder` field asking an
+amount, count, date, name, contact or place, a `builder` team field that is not the team's story,
+and an `other` field marked `builder` or naming accounts (they stay the builder's). A new program
+whose fields move to the agent fails `AGENT_DRAFTED` in `apps/frontend/lib/v6/apply-flow-friction.test.ts`:
+add them there only if each is real narrative. A required item
 also needs `todo`: a short noun phrase for what the builder gives, lowercase start, at most 40
 characters, no trailing punctuation or links (`"a live link on Arc mainnet"`, `"the YC application
 answers"`). It reads after "Needs your", so never start it with a verb or a question word

@@ -45,6 +45,17 @@ each test reason), so a test win never hides a real one.
 Applications and wins are therefore split: real (`applications`, `won`) and owner (`*_owner`). Other test classes are
 in neither.
 
+## The builder's own ledger money (find and track `ledger`, v3.9.2)
+
+Per owner key (`summary` in `apps/frontend/lib/v5/ledger.ts`), over every sent row (applied or any result). Investment
+programs count in neither money field.
+
+| Key | Counts |
+|---|---|
+| `asked_usd` | The dollars the sends asked for: the first amount in the form's requested-amount field (`isAskField`) of the row's stored draft (`requestedUsd`). A program's maximum is never added. Before v3.9.2 it added each sent program's `max_award_usd`. |
+| `applied_up_to_usd` | The sends that asked no amount (no such field, no stored draft, or no figure in it), at their programs' `max_award_usd`: "up to $X", never a headline total. Left out at 0. |
+| `won_usd`, `won_other`, `won_no_amount` | The awarded amounts as recorded with `track won` (unchanged). |
+
 ## Existing identity columns on `owner_people` (unchanged)
 
 - `identity_source`: `github_signin` (a builder is linked: they once signed in with GitHub), `x_signin_legacy` (a v4 X

@@ -196,7 +196,8 @@ test('an approved answer fills a prose field from the record, with the style con
   assert.deepEqual(out.need_you, []);
 });
 
-test('unapproved answers are not fitted', () => withoutFlag('form', async () => {
+test('unapproved answers are not fitted', () => withoutFlag('form', () => withoutFlag('apply_ready', async () => {
+  // v3.9.2: pins main's prose routing (the builder's answer); with `apply_ready` the agent drafts it (apply-flow-friction.test.ts).
   const facts = await factsOf('earnkit');
   const out = prefill(problemRow(), facts, rec(recordWith(PROBLEM)));
   const f = out.fields[0];
@@ -212,7 +213,7 @@ test('unapproved answers are not fitted', () => withoutFlag('form', async () => 
   assert.deepEqual(unvouchedRequired(prefill(problemRow(), facts, rec(recordWith(PROBLEM, ['answers.problem']))).fields), []);
   // Unlinked (no record): v5's agent field, without the ask-once source.
   assert.ok(!prefill(problemRow(), facts).fields[0].sources?.some((x) => x.includes('store the answer')));
-}));
+})));
 
 test('max_chars under 300 picks the short answer; above it the full text', async () => {
   const facts = await factsOf('earnkit');
@@ -476,7 +477,8 @@ test('F1 fix round 2 (v6.1.10): unvouchedRequired is every required builder fiel
   assert.deepEqual(unvouchedRequired(fields).map((x: { key: string }) => x.key), ['d', 'e', 'linkedin', 'chains_and_tools']);
 });
 
-test('lane 8 #8 (v6.1.10): need_you is every required builder field without a record value, the same list the line names', async () => {
+test('lane 8 #8 (v6.1.10): need_you is every required builder field without a record value, the same list the line names', () => withoutFlag('apply_ready', async () => {
+  // v3.9.2: pins main's prose routing (the builder's answer); with `apply_ready` the agent drafts it (apply-flow-friction.test.ts).
   const facts = await factsOf('earnkit');
   const row = rowWith([
     req({ key: 'problem', label: 'Problem', type: 'text', kind: 'problem', todo: 'the problem' }),
@@ -487,7 +489,7 @@ test('lane 8 #8 (v6.1.10): need_you is every required builder field without a re
   assert.deepEqual(unlinked.need_you, ['your phone']);
   const linked = prefill(row, facts, rec(recordWith({ person: { email: 'a@example.com' } })));
   assert.deepEqual(linked.need_you, ['the problem', 'your phone']);
-});
+}));
 
 /** Words that end a clause, not a noun phrase, in the catalog's to-dos (M4, v6.1.15 fix round 1). */
 const CLAUSE_END = new Set(['want', 'target', 'solve', 'build', 'integrate', 'touch', 'compare', 'win', 'explore', 'deliver', 'found', 'apply',

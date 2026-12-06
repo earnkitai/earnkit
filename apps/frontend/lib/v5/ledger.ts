@@ -17,7 +17,8 @@
 import { COPY_V37, copy } from './copy';
 import { lowerFirst } from '../v6/reply-words';
 import { sql, type Db } from './db';
-import { categoryOf, eligibilityOf } from './program-file';
+import { categoryOf, eligibilityOf, type Program } from './program-file';
+import { isAskField } from '../v6/draft-facts';
 import { LICENSE_FILE, codeChecked, itemKey } from './eligibility';
 import { getProgram, isOpenAt, programsById, statusAt, type ProgramRow } from './programs';
 import { dayWords } from './deadline';
@@ -78,7 +79,11 @@ export const NOTHING_TO_HOLD = 'That one was already sent; nothing to hold.';
 export const HELD_SENT_NOTE = 'The builder held this one; tell them it went out.';
 export type Ledger = {
   applied: number;
+  /** v3.9.2: the dollars the sent drafts asked for (a requested-amount field's figure); never a program's maximum. */
   asked_usd: number;
+  /** v3.9.2: the sends that asked no amount, at their programs' maximum ("up to"); never in a headline total. Left
+   *  out at 0, so a reply under its byte cap stays under it. */
+  applied_up_to_usd?: number;
   won: number;
   /** The US dollar part of the wins (L22-1, v6.1.16). */
   won_usd: number;
@@ -809,9 +814,30 @@ export async function autoSentSince(owner: string, since: Date, db: Db = sql(), 
   return r.n;
 }
 
+/** An amount as a draft writes it: "$15,000", "15k USD", "USDC 2,500", or a bare figure filling the field. */
+const ASKED_RE = /(?:\$|\bUSDC?\s?)\s?(\d[\d,]*(?:\.\d+)?)\s?(k|m)?\b|\b(\d[\d,]*(?:\.\d+)?)\s?(k|m)?\s?(?:USDC?|USD|dollars)\b|^\s*(\d[\d,]*(?:\.\d+)?)\s*$/i;
+
+/**
+ * v3.9.2 (dogfood 2026-12-06): the dollars a sent draft asked for: the first amount in the text of the form's
+ * requested-amount field (`isAskField`), else null (no such field, no draft, or no figure: FUTO's email asks none).
+ * Pure.
+ */
+export function requestedUsd(file: Pick<Program, 'submission_requirements'>, draft: Record<string, string> | null): number | null {
+  if (!draft) return null;
+  for (const r of file.submission_requirements) {
+    const text = draft[r.key];
+    if (!isAskField(r) || typeof text !== 'string') continue;
+    const m = ASKED_RE.exec(text);
+    if (!m) continue;
+    const n = Number((m[1] ?? m[3] ?? m[5]).replace(/,/g, '')) * ({ k: 1e3, m: 1e6 }[(m[2] ?? m[4] ?? '').toLowerCase() as 'k' | 'm'] ?? 1);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+}
+
 export async function summary(owner: string, programs: ProgramRow[], now: Date): Promise<Ledger> {
-  const rows = await sql()<{ program_id: string; status: string; amount_usd: string | null; amounts: unknown; earlier_win: EarlierWin | null }[]>`
-    SELECT program_id, status, amount_usd, amounts, earlier_win FROM applications WHERE owner = ${owner}`;
+  const rows = await sql()<{ program_id: string; status: string; amount_usd: string | null; amounts: unknown; earlier_win: EarlierWin | null; draft_text: Record<string, string> | null }[]>`
+    SELECT program_id, status, amount_usd, amounts, earlier_win, draft_text FROM applications WHERE owner = ${owner}`;
   const byId = await withOwn(rows.map((r) => r.program_id), programs);
   const l: Ledger = { applied: 0, asked_usd: 0, won: 0, won_usd: 0, won_other: [], won_no_amount: 0, pending: 0, no_result: 0, rejected: 0, skipped: 0, closing_soon: [], results_soon: [] };
   let won: Amounts = {};
@@ -834,7 +860,12 @@ export async function summary(owner: string, programs: ProgramRow[], now: Date):
     }
     l.applied++;
     const p = byId.get(r.program_id);
-    if (p && !p.file.investment && categoryOf(p.file) !== 'investment') l.asked_usd += p.file.max_award_usd ?? 0;
+    // v3.9.2 (dogfood 2026-12-06): what the send asked for; with no ask, the program's maximum is "up to", apart.
+    if (p && !p.file.investment && categoryOf(p.file) !== 'investment') {
+      const asked = requestedUsd(p.file, r.draft_text);
+      if (asked !== null) l.asked_usd += asked;
+      else if (p.file.max_award_usd) l.applied_up_to_usd = (l.applied_up_to_usd ?? 0) + p.file.max_award_usd;
+    }
     if (r.status === 'won') {
       l.won++;
       // L22-1 (v6.1.16): every currency kept apart, never converted; a win with none is counted by itself.

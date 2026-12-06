@@ -201,30 +201,43 @@ export function contradictions(fields: Record<string, string>, form: Map<string,
   return out;
 }
 
-const PROFILE_RE = /^https:\/\/(?:www\.|mobile\.)?(x\.com|twitter\.com|t\.me|telegram\.me)\/@?([A-Za-z0-9_]{2,32})$/;
+// v3.9.2: a GitHub profile is the builder's own too, read only against `github` (review NB5).
+const PROFILE_RE = /^https:\/\/(?:www\.|mobile\.)?(x\.com|twitter\.com|t\.me|telegram\.me|github\.com)\/@?([A-Za-z0-9_-]{2,39})$/;
 const OWN_PREFIX = ['get', 'use', 'try', 'join', 'the'];
 const OWN_SUFFIX = ['ai', 'hq', 'app', 'labs', 'xyz', 'io', 'dao', 'fi', 'official', 'inc'];
 const LEGAL = /\b(inc|llc|ltd|limited|corp|corporation|gmbh|co)\.?$/i;
 
-/** The record's handles and own names an X or Telegram profile link may carry. Pure. */
-export function ownHandles(record: BuilderRecord): { handles: Set<string>; names: string[] } {
+/** v3.9.2 (review NB5): the owner segment of a GitHub repo link ("https://github.com/earnkitai/earnkit": earnkitai). */
+const GITHUB_OWNER_RE = /^https:\/\/(?:www\.)?github\.com\/([A-Za-z0-9-]{1,39})\/[^/\s]+/i;
+
+/**
+ * The record's handles and own names an X or Telegram profile link may carry, and (v3.9.2, review NB5) the GitHub
+ * accounts a GitHub profile link may name: the team's `github`, the signed-in `login`, and the owner of a record
+ * project's GitHub repo. GitHub names are their own namespace, so no X handle or name guess counts there. Pure.
+ */
+export function ownHandles(record: BuilderRecord, login?: string | null): { handles: Set<string>; names: string[]; github: Set<string> } {
   const handles = new Set(
     [record.person.x, record.person.telegram, ...record.team.flatMap((m) => [m.x, m.github])].filter((x): x is string => !!x).map((h) => h.trim().replace(/^@/, '').toLowerCase()),
   );
   const raw = [record.company.name, record.company.name?.replace(LEGAL, ''), ...record.projects.flatMap((p) => [p.name, p.id])];
   const names = [...new Set(raw.filter((x): x is string => !!x).map(squash).filter((x) => x.length >= 4))];
-  return { handles, names };
+  const github = new Set(
+    [...record.team.map((m) => m.github), login, ...record.projects.map((p) => (p.repo_url ? GITHUB_OWNER_RE.exec(p.repo_url)?.[1] : undefined))]
+      .filter((x): x is string => !!x).map((h) => h.trim().replace(/^@/, '').toLowerCase()),
+  );
+  return { handles, names, github };
 }
 
 /**
  * True when `link` (normalized: lower case, https, no query or trailing slash) is an X or Telegram profile of a record
  * handle, or the project's or company's own account: the handle is the name, or the name with one known prefix or
- * suffix ("earnkitai", "getearnkit"). A post link is not a profile. Pure.
+ * suffix ("earnkitai", "getearnkit"). A post link is not a profile. A GitHub profile only of an account in `github`. Pure.
  */
-export function ownLink(link: string, own: { handles: Set<string>; names: string[] }): boolean {
+export function ownLink(link: string, own: { handles: Set<string>; names: string[]; github?: Set<string> }): boolean {
   const m = PROFILE_RE.exec(link);
   if (!m) return false;
   const handle = m[2].toLowerCase();
+  if (m[1] === 'github.com') return own.github?.has(handle) ?? false;
   if (own.handles.has(handle)) return true;
   const h = squash(handle);
   return own.names.some((n) => h === n || OWN_PREFIX.some((p) => h === p + n) || OWN_SUFFIX.some((s) => h === n + s));

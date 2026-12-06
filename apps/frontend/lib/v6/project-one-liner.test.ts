@@ -3,6 +3,7 @@
  * already held `one_liner` (saved with record set projects[].one_liner), and a form's one-liner field was not filled
  * from it. The one-liner answer kind read only saved answers; the project's own one-liner is the same fact.
  */
+import { withoutFlag } from '../v5/fixtures/flags';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
@@ -51,7 +52,8 @@ test("the project's one-liner is the one-liner answer for that project; a saved 
   assert.ok(missing.some((m) => /on the problem$/.test(m)), missing.join(', '));
 });
 
-test('G-B repro M3: find never asks for the one-liner the project holds, and fills the form field from it', async () => {
+test('G-B repro M3: find never asks for the one-liner the project holds, and fills the form field from it', () => withoutFlag('apply_ready', async () => {
+  // v3.9.2: pins main's prose routing (the builder's answer); with `apply_ready` the agent drafts it (apply-flow-friction.test.ts).
   await upsertProgram(PROGRAM, 'api', NOW);
   const token = 'm3-' + Math.random();
   await saveInstallation(token, 'M3 Agent');
@@ -70,4 +72,4 @@ test('G-B repro M3: find never asks for the one-liner the project holds, and fil
   const one = (await mcpCall(ctx, 'find', { project: P, program_id: PROGRAM.id })).reply!;
   const tagline = (one.fields as { key: string; from: string; value: string | null }[]).find((f) => f.key === 'tagline')!;
   assert.deepEqual([tagline.from, tagline.value], ['record', ONE_LINER]);
-});
+}));

@@ -48,7 +48,7 @@ const AnswersSet = z.object(Object.fromEntries(ANSWER_KINDS.map((k) => [k, Answe
  */
 const RecordSet = z.object({
   person: z.object({
-    name: text(), email: text(), x: text('X handle'), linkedin: text(), telegram: text('Telegram handle, like @name or https://t.me/name'), location: text(), timezone: text('An IANA time zone'), phone: text(), bio: text(),
+    name: text(), email: text(), x: text('X handle'), linkedin: text(), website: text('Your personal site, an https link'), telegram: text('Telegram handle, like @name or https://t.me/name'), location: text(), timezone: text('An IANA time zone'), phone: text(), bio: text(),
     technical: z.boolean(), based_country: text('Two capital letters, like US'),
   }).partial(),
   team: z.array(z.object({ name: z.string(), role: z.string().optional(), github: z.string().optional(), x: z.string().optional(), email: z.string().optional() })),

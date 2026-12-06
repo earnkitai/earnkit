@@ -1,4 +1,5 @@
 import { after, test } from 'node:test';
+import { withoutFlag } from './fixtures/flags';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -668,7 +669,8 @@ test('C51 (v6.1.9): track as the first call after the account was deleted carrie
   assert.equal(second.show_to_builder, 'Sent C51 Grant.');
 });
 
-test('S6 (v6.1.9): a send under standing approval with a required answer left out is recorded as not approved', async () => {
+test('S6 (v6.1.9): a send under standing approval with a required answer left out is recorded as not approved', () => withoutFlag('apply_ready', async () => {
+  // v3.9.2: pins main's prose routing (the builder's answer); with `apply_ready` the agent drafts it (apply-flow-friction.test.ts).
   const { linkInstallation, saveRecord, upsertBuilder } = await import('../v6/builders');
   const { EMPTY_RECORD, mergeRecord } = await import('../v6/record');
   const c = await ctx();
@@ -701,7 +703,7 @@ test('S6 (v6.1.9): a send under standing approval with a required answer left ou
   const held = await track({ ...c, builderId: b.id }, { program_id: 's6-held', status: 'applied', submitted_by: 'agent', project: { name: 'App' }, fields_used: ['project_name', 'problem'] });
   assert.equal(held.show_to_builder, 'Sent s6-held.');
   assert.equal(await auto('s6-held'), true);
-});
+}));
 
 test('v6.1.9: started on an in-person or builder-only program tells the agent the builder presses submit', async () => {
   const c = await ctx();
@@ -852,7 +854,8 @@ test('started on the last find\'s project keeps the remembered remark (v6.1.10, 
   assert.equal(s.show_to_builder, '');
 });
 
-test('F1 fix round 2 (v6.1.10): five real programs, a send naming every key is outside approval; the field no record or project holds is the reason', async () => {
+test('F1 fix round 2 (v6.1.10): five real programs, a send naming every key is outside approval; the field no record or project holds is the reason', () => withoutFlag('apply_ready', async () => {
+  // v3.9.2: pins main's prose routing (the builder's answer); with `apply_ready` the agent drafts it (apply-flow-friction.test.ts).
   const { linkInstallation, saveRecord, upsertBuilder } = await import('../v6/builders');
   const { EMPTY_RECORD, mergeRecord } = await import('../v6/record');
   const { getProgram } = await import('./programs');
@@ -903,7 +906,7 @@ test('F1 fix round 2 (v6.1.10): five real programs, a send naming every key is o
     const r = await track(linked, { program_id: id, status: 'applied', submitted_by: 'agent', fields_used: row.file.submission_requirements.map((x) => x.key), project });
     assert.equal(r.show_to_builder, 'Sent, but outside your standing approval: a required answer was missing.', id);
   }
-});
+}));
 
 test('F1 fix round 2 (v6.1.10): an agent field with no sources holds a send; the same send with its project named is approved', async () => {
   const { linkInstallation, saveRecord, upsertBuilder } = await import('../v6/builders');
@@ -921,7 +924,8 @@ test('F1 fix round 2 (v6.1.10): an agent field with no sources holds a send; the
   assert.equal(named.show_to_builder, 'Sent Named Grant.');
 });
 
-test('F1 fix round 2 (v6.1.10): find and track judge one fixture by the same list', async () => {
+test('F1 fix round 2 (v6.1.10): find and track judge one fixture by the same list', () => withoutFlag('apply_ready', async () => {
+  // v3.9.2: pins main's prose routing (the builder's answer); with `apply_ready` the agent drafts it (apply-flow-friction.test.ts).
   const { linkInstallation, saveRecord, upsertBuilder } = await import('../v6/builders');
   const { EMPTY_RECORD, mergeRecord } = await import('../v6/record');
   const { find } = await import('./find');
@@ -952,7 +956,7 @@ test('F1 fix round 2 (v6.1.10): find and track judge one fixture by the same lis
   const i = { program_id: 'fr2-same', status: 'applied' as const, submitted_by: 'agent' as const, fields_used: fields.map((f) => f.key), project };
   assert.deepEqual(await unvouchedAtSend({ ...c, builderId: b.id }, i, row), fromFind);
   assert.equal((await track({ ...c, builderId: b.id }, i)).show_to_builder, 'Sent, but outside your standing approval: a required answer was missing.');
-});
+}));
 
 test('I3 final (v6.1.10): a required contract find filled from the cached repo read is vouched at send time; with no cached read it is not', async () => {
   const { linkInstallation, saveRecord, upsertBuilder } = await import('../v6/builders');
