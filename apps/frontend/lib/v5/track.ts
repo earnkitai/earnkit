@@ -15,7 +15,7 @@ import { cachedRepoFacts, cachedRepoMiss, cachedRepoId, cachedRepoLink, cachedRe
 import { findAutoWas, forgetGap, lastGaps, lastListIds, lastProjectKey, markOffer, rememberGap, unmarkNightFind } from './installations';
 import { PROJECT_DESCRIPTION, ProjectArg, identityOf, nameKeyOf, parseProject, projectKeyOf, unknownProjectKeys, type Project } from './project-input';
 import { UNKNOWN_PROJECT, pickProject, recordProjectKey, recordProjectOf } from './track-project';
-import { closedAt, isOpenAt, statusAt, getProgram, listOpenPrograms, LIST_GONE, listMiss, listRef, looksLikeListRef, programByName, programIdOf, unknownProgramLine } from './programs';
+import { CATALOG_ADD_NOTE, catalogMiss, closedAt, isOpenAt, statusAt, getProgram, listOpenPrograms, LIST_GONE, listMiss, listRef, looksLikeListRef, programByName, programIdOf, unknownProgramLine } from './programs';
 import { closeDay, dayWords } from './deadline';
 import { ALREADY_SENT_PROJECT, ALREADY_SENT_REPO, ALREADY_SENT_UNLINKED, CANT_CONFIRM_NAME_NOTE, COFOUNDER_CLAIM_NOTE, COFOUNDER_SENT_NOTE, COFOUNDER_STARTED, HELD_SENT_NOTE, OFF_HOST_SENT_NOTE, KEPT_APART, NAME_ONLY_NOTE, NAME_ONLY_SENT_NOTE, NOT_YOUR_REPO, OTHER_CLAIM_NOTE, OWN_CLAIM_NOTE, CANT_CONFIRM_REPO, SENT_TWICE, SIGN_IN_FIRST, SIGN_IN_USERS, SIGN_IN_USERS_NOTE, claimed, doneItems, gapItemOf, isEarlierRound, type EarlierWin, heldUnder, joinRows, pickRow, projectWords, rekeyByRepoId, repoKeyOf, record, reportOf, saveJoinDecision, saveReport, resolvedKey, resultOf, summary, titleOf, type Ledger, type ParentRepo, type Status } from './ledger';
 import { clock, midSentence, unreadNote } from './reply';
@@ -363,6 +363,9 @@ function caseFolded(args: Record<string, unknown>): Record<string, unknown> {
 export const WHICH_PROGRAM = unknownProgramLine([]);
 /** L29-15 (v6.1.16 Task 15): the agent note beside WHICH_PROGRAM. */
 export const WHICH_PROGRAM_NOTE = 'Nothing was recorded. program_id takes the id or the name; a list number maps to the id in the JSON.';
+/** v3.9.3: a builder's own send to a program the catalog lacks (`private_rows`): the catalog add (find) and the private
+ *  row (here) side by side, the catalog first. */
+export const PRIVATE_OR_CATALOG = `${CATALOG_ADD_NOTE} To keep it as the builder's private program now, pass program_url (its https page) with the name as program_id here.`;
 /** L29-23 (v6.1.16 Task 15): an applied with no fields_used is accepted, and the agent hears it. */
 export const NO_FIELDS_NOTE = 'Pass fields_used next time; nothing was checked against your record.';
 /** L29-7 (v6.1.16 Task 15): an agent's applied on an in-person program. */
@@ -712,7 +715,7 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
     }
     // A builder's own record of a send (an import) is where a program the catalog lacks turns up.
     if (given.submitted_by === 'builder' && suggest.length === 0)
-      return refuse(unknownProgramLine(suggest, raw), `${WHICH_PROGRAM_NOTE} Not in the catalog: to keep it as the builder's private program, pass program_url (its https page) with the name as program_id.`);
+      return refuse(unknownProgramLine(suggest, raw), `${WHICH_PROGRAM_NOTE} ${PRIVATE_OR_CATALOG}`);
   }
   let sentNow = false;
   if (row && sendFirst() && !(await sentHere(owner, row.id, '', true))) {
@@ -728,7 +731,7 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   const sentFix = (row || sentRow) && given.status === 'applied' ? await fixSent(fixId, known ? data : rest) : null;
   if (sentFix) return fixedReply(sentFix, fixId, fixTitle);
   const acted0 = !row && !sentRow
-    ? await refuse(hole !== null ? LIST_GONE(hole) : unknownProgramLine(suggest, raw), WHICH_PROGRAM_NOTE)
+    ? await refuse(hole !== null ? LIST_GONE(hole) : unknownProgramLine(suggest, raw), hole === null && catalogMiss(suggest, raw) ? `${WHICH_PROGRAM_NOTE} ${CATALOG_ADD_NOTE}` : WHICH_PROGRAM_NOTE)
     : await withV2(await act(ctx, owner, programs, refuse, known ? data : rest, draftOn ? () => sendGate(row, data) : undefined), row?.id ?? raw, row ? shortTitle(row.file.title, row.file.short_title) : raw);
   // v3.8 G-B I F: a builder's result with sent_at corrects the send's date as well (after the result is written).
   const resultFix = (row || sentRow) && given.status !== 'applied' && !sentNow ? await fixSent(fixId, known ? data : rest) : null;

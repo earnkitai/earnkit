@@ -140,9 +140,9 @@ test('first find has no since', async () => {
       // L1n-9 review I5 (v6.1.23): Arbitrum's address-only audit row ranks after the rows that state money, so it is in
       // the full list only.
       '3. Base Builder Grant Program (up to $5,000) needs you to add Base Builder Codes to the app, then 1 more step.',
-      '4. FLOSS/fund ($10,000 to $100,000) needs real users, then 1 more step.',
+      '4. Grok for Builders (an Ultra subscription, early access and a direct line to the Grok team) needs you to sign in with a Grok account, then 1 more step.',
       '',
-      'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 31 more in the full list, any time you ask.',
+      'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 32 more in the full list, any time you ask.',
       '',
       'Sign in so I know the repo is yours, then say yes and tell me the number of founders and your top 3 successes, and I apply to Arbitrum Mentorship Program.',
     ].join('\n'),
@@ -310,7 +310,7 @@ test('find with program_id: the fields and the verdict; no link and no rules lis
   // L29-9, L29-15 (v6.1.16 Task 15): a refusal, and a question.
   assert.equal(none.isError, true);
   // L1j-2 (v6.1.17): the name it was given.
-  assert.equal(none.reply!.show_to_builder, 'I do not know a program called "no-such-program". Say its full name.');
+  assert.equal(none.reply!.show_to_builder, '"no-such-program" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
   assert.ok((none.reply!.show_to_builder as string).length > 0);
 });
 
@@ -1535,7 +1535,7 @@ const CODE_STEP = (empty = false) => `Tell me when the code is in a${empty ? '' 
 // The And-more counts (`more`, here and in every pinned reply) cover the whole fixture catalog, so every program added
 // to it changes them.
 // v6.1.20: the opening, the row, the Also sentence, the notes, then the draft the builder can have now (L46-2).
-const IDEA_REPLY = (notes: string[] = [], more = 19, empty = false, name = empty ? 'LibreDesktop project list' : 'Rent Split') => paragraphs(OPEN_STEPS(name), [FUTO_CODE(empty), YC_ROW()], ALSO_IP(more), notes, STEP_OR_YC(CODE_STEP(empty)));
+const IDEA_REPLY = (notes: string[] = [], more = 20, empty = false, name = empty ? 'LibreDesktop project list' : 'Rent Split') => paragraphs(OPEN_STEPS(name), [FUTO_CODE(empty), YC_ROW()], ALSO_IP(more), notes, STEP_OR_YC(CODE_STEP(empty)));
 /** The closing on a rule-only program the reply lists first. */
 /** L1d-2 (v6.1.11, Review Focus 2): Colosseum's line names its account and sprint, never "a demo video" alone. */
 // L18-2 (v6.1.18): an idea has no repo, so Colosseum's code in a repo comes before the demo video.
@@ -1564,9 +1564,9 @@ test('R18e: project A (Base mainnet; its replayed repo also reads Arbitrum) gets
       // L1n-9 review I5 (v6.1.23): Arbitrum's address-only audit row ranks after the rows that state money, so it is in
       // the full list only.
       '3. Base Builder Grant Program (up to $5,000) needs you to add Base Builder Codes to the app, then 1 more step.',
-      '4. FLOSS/fund ($10,000 to $100,000) needs real users, then 1 more step.',
+      '4. Grok for Builders (an Ultra subscription, early access and a direct line to the Grok team) needs you to sign in with a Grok account, then 1 more step.',
       '',
-      'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 31 more in the full list, any time you ask.',
+      'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 32 more in the full list, any time you ask.',
       '',
       'Sign in so I know the repo is yours, then say yes and tell me the number of founders and your top 3 successes, and I apply to Arbitrum Mentorship Program.',
     ].join('\n'),
@@ -1592,7 +1592,7 @@ test('R18e, R18f, C54, B20, B20c, B20d: projects B (dotfiles, repo link answers 
       '',
       '1. FUTO Microgrants ($1,000 to $5,000) needs one yes from you: open source software from a small or early-stage project.',
       '',
-      'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 19 more in the full list, any time you ask.',
+      'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 20 more in the full list, any time you ask.',
       '',
       'I could not read the repo, so this is from what you told me.',
       '',
@@ -1614,7 +1614,7 @@ test('R18e, R18f, C54, B20, B20c, B20d: projects B (dotfiles, repo link answers 
       '',
       '1. FLOSS/fund ($10,000 to $100,000) needs real users first.',
       '',
-      'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 24 more in the full list, any time you ask.',
+      'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 25 more in the full list, any time you ask.',
       '',
       'Repo reads are paused until tomorrow, so this is from what you told me.',
       '',
@@ -1625,7 +1625,7 @@ test('R18e, R18f, C54, B20, B20c, B20d: projects B (dotfiles, repo link answers 
   // list of one (N-2 fix round 1), and the closing asks its rule first (I2, final).
   const c = await mcpCall(ctx(await installation()), 'find', { project: PROJECT_C });
   assert.equal(c.isError, false, c.text);
-  assert.equal(c.reply!.show_to_builder, IDEA_REPLY([], 19, false, 'My notes'));
+  assert.equal(c.reply!.show_to_builder, IDEA_REPLY([], 20, false, 'My notes'));
   for (const r of [b, c]) assert.doesNotMatch(r.reply!.show_to_builder as string, /FLOSS|real people use it/);
   for (const r of [b, c]) assert.match(r.reply!.agent_note as string, /^The full list holds \d+ more; show it when the builder asks for all, more or the full list\. Call find with filter\.all for it\.$/m);
   for (const project of [PROJECT_B, PROJECT_C]) {
@@ -1662,7 +1662,7 @@ test('L1i-3 (v6.1.16.1, Review Focus 2): signed out with a link, the users quest
     // L1n-8, review I1 (v6.1.23): signed out the row names the change plainly, never that EarnKit adds it.
     '1. FLOSS/fund ($10,000 to $100,000) needs real users and a license file.',
     '',
-    'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 22 more in the full list, any time you ask.',
+    'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 23 more in the full list, any time you ask.',
     '',
     usersSignIn('https://earnkit.com/link/abc', 'check'), // v3.8 flags-on suite: the copy table's line (E15).
   ].join('\n'));
@@ -1756,13 +1756,13 @@ test('L1h-8 (v6.1.17 Task 5, v6.1.16 Task 15 M5): lane 1h personas 8, 9, 12, 15,
   // L18-1 (v6.1.18): each persona's more count is the rows the rank cap left out. v6.1.20 (L46-2): with YC on the
   // screen the closing is its draft; the step is said once, in the row.
   const want: [number, string, string, number, string][] = [
-    [8, 'the code in a public repo', futo, 19, CODE_STEP()],
+    [8, 'the code in a public repo', futo, 20, CODE_STEP()],
     // L38-6 (v6.1.18): the gap names the private repo, so its note is left out (persona 9); so is the empty one (15).
-    [9, 'a public repo', '1. FLOSS/fund ($10,000 to $100,000) needs a public repo first.', 23, 'Tell me when the repo is public and I look again.'],
-    [12, 'a live repo (yours is archived)', '1. FLOSS/fund ($10,000 to $100,000) needs a live repo (yours is archived) first.', 22, 'Tell me the active repo and I look again.'],
-    [15, 'the code in a repo', FUTO_CODE(true), 17, CODE_STEP(true)],
-    [30, 'the code in a public repo', futo, 19, CODE_STEP()],
-    [31, 'the code in a repo', '1. Solana Foundation Grants (milestone grants) needs the code in a repo, then 1 more step.', 11, CODE_STEP(true)],
+    [9, 'a public repo', '1. FLOSS/fund ($10,000 to $100,000) needs a public repo first.', 24, 'Tell me when the repo is public and I look again.'],
+    [12, 'a live repo (yours is archived)', '1. FLOSS/fund ($10,000 to $100,000) needs a live repo (yours is archived) first.', 23, 'Tell me the active repo and I look again.'],
+    [15, 'the code in a repo', FUTO_CODE(true), 18, CODE_STEP(true)],
+    [30, 'the code in a public repo', futo, 20, CODE_STEP()],
+    [31, 'the code in a repo', '1. Solana Foundation Grants (milestone grants) needs the code in a repo, then 1 more step.', 12, CODE_STEP(true)],
   ];
   for (const [id, gap, row, more, step] of want) {
     const show = await lane1h(id);
@@ -1804,7 +1804,7 @@ test('C54 (v6.1.8, Review Focus 1): the web2 SaaS fixture\'s default and full re
       '',
       '1. FLOSS/fund ($10,000 to $100,000) needs real users and a license file.',
       '',
-      'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 22 more in the full list, any time you ask.',
+      'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 23 more in the full list, any time you ask.',
       '',
       copy().usersUnlinked, // v3.8 flags-on suite: the copy table's line (E15).
     ].join('\n'),
@@ -1841,7 +1841,7 @@ test('C60, C1, N-2 (v6.1.8, v6.1.9): the VR persona (a public repo with code, us
       '2. Meta VR Start Developer Competition 2026 ($1,000,000 in prizes, closes in 14 days) needs a demo video link (a short screen recording of it working), then 4 more steps.',
       '3. GitHub Secure Open Source Fund ($10,000 per project) needs a license file, then 2 more steps.',
       '',
-      'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 20 more in the full list, any time you ask.',
+      'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 21 more in the full list, any time you ask.',
       '',
       'Sign in so I know the repo is yours, then say do 1 and I add an MIT license file.',
     ].join('\n'),
@@ -1872,7 +1872,7 @@ test('C60, C1, N-2 (v6.1.8, v6.1.9): the VR persona (a public repo with code, us
       '3. GitHub Secure Open Source Fund ($10,000 per project) needs a public repo, then 2 more steps.',
       YC_ROW(4),
       '',
-      ALSO_IP(21),
+      ALSO_IP(22),
       '',
       STEP_OR_YC('Tell me when the repo is public and I look again.', 4),
     ].join('\n'),
@@ -1883,7 +1883,7 @@ test('C60, C1, N-2 (v6.1.8, v6.1.9): the VR persona (a public repo with code, us
   const full = await mcpCall(ctx(await installation()), 'find', { project: { ...VR, private: true }, filter: { all: true } });
   const fullShow = listText(full.reply!);
   // L46-2 (v6.1.20): the step stays its row's sentence; the closing drafts the in-person program the builder can send now.
-  assert.equal(fullShow.split('\n').at(-1), STEP_OR_YC('Tell me when the repo is public and I look again.', 21));
+  assert.equal(fullShow.split('\n').at(-1), STEP_OR_YC('Tell me when the repo is public and I look again.', 22));
   assert.doesNotMatch(fullShow, /Say "yes/);
   assert.ok((full.reply!.gaps as { public_first?: true }[]).some((g) => g.public_first), fullShow);
   const one = await mcpCall(ctx(await installation()), 'find', { program_id: 'floss', project: { ...VR, private: true } });
@@ -2161,7 +2161,7 @@ test('L12-7 (v6.1.14), Review Focus 9: a Solana project with no repo sees Solana
       '1. Solana Foundation Grants (milestone grants) needs the code in a repo, then 1 more step.',
       YC_ROW(2),
       '',
-      ALSO_IP(11),
+      ALSO_IP(12),
       '',
       STEP_OR_YC('Tell me when the code is in a repo and I look again.', 2),
     ].join('\n'),
@@ -2300,7 +2300,7 @@ test('L1f-3 (v6.1.14, persona 12): an archived repo is never asked the users que
     '1. FLOSS/fund ($10,000 to $100,000) needs a live repo (yours is archived) first.',
     YC_ROW(2),
     '',
-    ALSO_IP(22),
+    ALSO_IP(23),
     '',
     STEP_OR_YC('Tell me the active repo and I look again.', 2),
   ].join('\n'));
@@ -2332,7 +2332,7 @@ test('B20c (v6.1.9, Review Focus 1): a repo-less idea and an empty repo are neve
   assert.match(idea.reply!.show_to_builder as string, new RegExp(`^${yc!.n}\\. Y Combinator Winter 2027 Batch `, 'm'));
   const empty = await mcpCall(await emptyCtx(), 'find', { project: EMPTY });
   // L38-6 (v6.1.18): the code-in-a-repo gap names the empty repo, so its note is left out.
-  assert.equal(empty.reply!.show_to_builder, IDEA_REPLY([], 17, true));
+  assert.equal(empty.reply!.show_to_builder, IDEA_REPLY([], 18, true));
   for (const [mk, project] of [[ideaCtx, IDEA], [emptyCtx, EMPTY]] as const) {
     // Even after the builder says yes (users: true, or gap_done users): not a fit, never ready, never a step.
     const c = await mk();
@@ -2394,7 +2394,7 @@ test('L1c-2 (v6.1.10, Review Focus 3): an idea that names no VR word never opens
     '',
     '1. Meta VR Start Developer Competition 2026 ($1,000,000 in prizes, closes in 14 days) needs a demo video link (a short screen recording of it working), you to join the Meta VR Start program, you to turn on Developer Access for your Meta account and you to join the competition with a Devpost account first, and one yes from you: a hands-first experience for Meta VR devices.',
     '',
-    'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 19 more in the full list, any time you ask.',
+    'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 20 more in the full list, any time you ask.',
     '',
     'Say 1 if the Meta VR Start Developer Competition 2026 rule fits you and I draft it.',
   ].join('\n'));
@@ -2420,7 +2420,7 @@ test('N1 (v6.1.12, Review Focus 1): a Quest project with one other step sees Met
       '3. GitHub Secure Open Source Fund ($10,000 per project) needs real users, then 3 more steps.',
       YC_ROW(4),
       '',
-      ALSO_IP(20),
+      ALSO_IP(21),
       '',
       STEP_OR_YC(copy().demoClosing, 4), // v3.8 flags-on suite: the copy table's line (E15).
     ].join('\n'),
@@ -2961,13 +2961,13 @@ test('v6.1.9: find with program_id takes the id or the name in any case; L12-3 (
   }
   // L12-3 (v6.1.14): a word naming no program ("labs") is no program, never a guess from the other word.
   const near = await mcpCall(ctx(await installation()), 'find', { program_id: 'Combinator Labs' });
-  assert.equal(near.reply!.show_to_builder, 'I do not know a program called "Combinator Labs". Say its full name.');
+  assert.equal(near.reply!.show_to_builder, '"Combinator Labs" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
   for (const [name, id] of [['paypal hackathon', 'paypal-ai-hackathon'], ['thiel fellowship 2027', 'thiel-fellowship'], ['zerodha', 'floss-fund-zerodha']]) {
     const r = await mcpCall(ctx(await installation()), 'find', { program_id: name });
     assert.equal((r.reply!.program as { id: string }).id, id, name);
   }
   for (const name of ['l12-nope', 'base-nope', 'monad-xyz'])
-    assert.equal((await mcpCall(ctx(await installation()), 'find', { program_id: name })).reply!.show_to_builder, `I do not know a program called "${name}". Say its full name.`, name);
+    assert.equal((await mcpCall(ctx(await installation()), 'find', { program_id: name })).reply!.show_to_builder, `"${name}" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.`, name);
   // F4 (v6.1.12, Review Focus 3): the common names; one match resolves, several are asked about, three by rank (L1i-8, v6.1.16.1).
   // L1e-1 (v6.1.13, Review Focus 6): an organizer's first word that leads to one program resolves: floss, thiel.
   for (const [name, id] of [['ycombinator', 'y-combinator'], ['Thiel Foundation', 'thiel-fellowship'], ['monad blitz oregon', 'monad-blitz-oregon'], ['floss', 'floss-fund-zerodha'], ['thiel', 'thiel-fellowship']]) {
@@ -2981,15 +2981,15 @@ test('v6.1.9: find with program_id takes the id or the name in any case; L12-3 (
     ['Monad Blitz', "Which program do you mean: Monad Blitz @广州 (Guangzhou) or Monad Blitz Oregon?"],
     ['uniswap', "Which program do you mean: Uniswap Foundation Open Grants or Uniswap Foundation Security Fund (UFSF) Audit Subsidies?"],
     // Final fix (v6.1.12, I2): a bracketed parent organizer, two letters: no program.
-    ['aws', 'I do not know a program called "aws". Say its full name.'],
-    ['fi', 'I do not know a program called "fi". Say its full name.'],
+    ['aws', '"aws" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.'],
+    ['fi', '"fi" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.'],
   ]) assert.equal((await mcpCall(ctx(await installation()), 'find', { program_id: name })).reply!.show_to_builder, line, name);
   // Final fix (v6.1.12, I2): a loose name that is one program: the detail's first line names it.
   const kiro = await mcpCall(ctx(await installation()), 'find', { program_id: 'kiro' });
   assert.equal((kiro.reply!.program as { id: string }).id, 'kiroween-2026');
   assert.match(kiro.reply!.show_to_builder as string, /^Kiroween 2026 \(/);
   const none = await mcpCall(ctx(await installation()), 'find', { program_id: 'qqq-unknown' });
-  assert.equal(none.reply!.show_to_builder, 'I do not know a program called "qqq-unknown". Say its full name.');
+  assert.equal(none.reply!.show_to_builder, '"qqq-unknown" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
 });
 
 test('v6.1.9: after the builder says yes to the rule, the program comes back ready and the yes stands', async () => {
@@ -3120,7 +3120,7 @@ test('O3 (v6.1.10, Review Focus 4): a project with no first-commit date is asked
 test('O4 (v6.1.10), M4, L1i-6: the no-project open list names five programs with their money and close, then the count', async () => {
   const r = await mcpCall(ctx(await installation()), 'find', {});
   const lines = (r.reply!.show_to_builder as string).split('\n');
-  assert.equal(lines[0], 'Open now: 45 programs. The five nearest:');
+  assert.equal(lines[0], 'Open now: 46 programs. The five nearest:');
   assert.equal(lines[1], '');
   assert.ok(lines.slice(2, 7).every((l) => /^[^\n]+ \([^\n]+, closes [^\n]+\)\.$/.test(l)), lines.join('\n'));
   assert.doesNotMatch(lines.join('\n'), /And \d+ more/);
@@ -3134,7 +3134,7 @@ test('L1i-4, L1i-6 (v6.1.16.1): with filter.all, no project and a name only list
     assert.equal(r.isError, false, r.text);
     const show = r.reply!.show_to_builder as string;
     const lines = show.split('\n');
-    assert.equal(lines[0], 'Open now: 45 programs, nearest first:');
+    assert.equal(lines[0], 'Open now: 46 programs, nearest first:');
     assert.doesNotMatch(show, /^And \d+ more\.$/m);
     // L38-13 (v6.1.18): the full list numbers its rows 1..N, and the agent note maps each number to its program.
     assert.deepEqual(lines.slice(2, 2 + open.length).map((l) => Number(l.split('.')[0])), open.map((_, k) => k + 1), show);
@@ -3454,7 +3454,7 @@ test('L1h-1, L1h-2 (v6.1.16): the lookup JSON carries full figures; "otf" and "O
   for (const name of ['otf', 'OTF', 'internet freedom'])
     assert.equal(((await mcpCall(ctx(id), 'find', { program_id: name })).reply!.program as { id: string } | null)?.id, 'otf-internet-freedom-fund', name);
   // L1j-2 (v6.1.17, Review Focus 2): the name given, never a bare question.
-  assert.equal((await mcpCall(ctx(id), 'find', { program_id: 'zzqx' })).reply!.show_to_builder, 'I do not know a program called "zzqx". Say its full name.');
+  assert.equal((await mcpCall(ctx(id), 'find', { program_id: 'zzqx' })).reply!.show_to_builder, '"zzqx" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
 });
 
 test('L1h-1 (v6.1.16): EarnKit\'s own hint for the Solana Incubator reads in full figures', async () => {
@@ -3887,7 +3887,7 @@ test('Review Focus 15 (v6.1.16 Task 11): hidden characters in a name, a descript
 
 // v6.1.16 Task 15 (L29-26, Review Focus 21): the default find is at most ten lines with one Say, the last.
 const sayLines = (show: string) => show.split('\n').filter((l) => /(^|[.?!] )(Or )?[Ss]ay\b/.test(l));
-test('Review Focus 21: each of the 52 catalog programs as the only ready one, with every other line a reply can carry, reads at most 10 lines and one Say, last', async () => {
+test('Review Focus 21: each of the 54 catalog programs as the only ready one, with every other line a reply can carry, reads at most 10 lines and one Say, last', async () => {
   const { readdirSync, readFileSync } = await import('node:fs');
   const { ProgramFile } = await import('./program-file');
   const { prefill } = await import('./prefill');
@@ -3896,7 +3896,7 @@ test('Review Focus 21: each of the 52 catalog programs as the only ready one, wi
   const { replyParts, numbered, attendGap } = await import('./reply');
   const dir = new URL('../../../../programs/', import.meta.url);
   const files = readdirSync(dir).filter((f) => f.endsWith('.json'));
-  assert.equal(files.length, 52);
+  assert.equal(files.length, 54);
   const facts = reportOnlyFacts({ name: 'App', description: 'An app.' } as never);
   const gap = (n: string): GapProgram => ({
     program_id: n, title: `${n} Grant`, money: '$1,000', max_award_usd: 1000, category: 'grant', closes_at: null, rules: [], in_person: false, setup: [], n: 0,
@@ -4002,12 +4002,12 @@ const FULL_PROJECT = {
   chains: [{ chain: 'base', mainnet: true, contract: '0x1111111111111111111111111111111111111111' }, { chain: 'ethereum', mainnet: true, contract: '0x2222222222222222222222222222222222222222' }, { chain: 'solana', mainnet: true }],
 };
 const LANE_26_OVER = ['uniswap-foundation-security-fund', 'ethereum-security-subsidy-program', 'github-secure-open-source-fund', 'arbitrum-security-program', 'solana-incubator-cohort-6', 'sovereign-tech-fund', 'nlnet-open-call', 'z-fellows'];
-test('Review Focus 17 (L26-4): a one-program find is under 20 KB for each of the 52 programs, the full list under 30 KB, unlinked and linked', async () => {
+test('Review Focus 17 (L26-4): a one-program find is under 20 KB for each of the 54 programs, the full list under 30 KB, unlinked and linked', async () => {
   const { readdirSync } = await import('node:fs');
   const { FIND_CAP_ALL, FIND_CAP_ONE } = await import('./find');
   assert.deepEqual([FIND_CAP_ONE, FIND_CAP_ALL], [20_480, 30_720]);
   const ids = readdirSync(new URL('../../../../programs/', import.meta.url)).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, ''));
-  assert.equal(ids.length, 52);
+  assert.equal(ids.length, 54);
   for (const id of LANE_26_OVER) assert.ok(ids.includes(id), id);
   const linked = await linkedWith(OWNER_RECORD, ['projects.earnkit.answers.problem']);
   for (const c of [ctx(await installation()), { ...ctx(linked.id), builderId: linked.builderId, evidence: LIVE }]) {
@@ -4387,7 +4387,7 @@ test('v6.1.16 Task 15 N2 (v6.1.17): find never reads as, am or mm as initials; Y
   for (const w of ['as', 'am', 'mm', 'AS', 'MM']) {
     const r = await mcpCall(ctx(id), 'find', { program_id: w });
     assert.equal(r.isError, true, w);
-    assert.equal(r.reply!.show_to_builder, `I do not know a program called "${w}". Say its full name.`, w);
+    assert.equal(r.reply!.show_to_builder, `"${w}" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.`, w);
   }
   for (const w of ['YC', 'yc']) {
     const r = await mcpCall(ctx(id), 'find', { program_id: w });
@@ -5230,7 +5230,7 @@ test('L46-10 (v6.1.22, ruling 2): on a chain with no contract address, an audit 
     '2. FLOSS/fund ($10,000 to $100,000) needs real users and a license file.',
     '3. GitHub Secure Open Source Fund ($10,000 per project) needs real users, then 3 more steps.',
     '',
-    'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 31 more in the full list, any time you ask.',
+    'Also open: Y Combinator Winter 2027 Batch ($500,000) and Alliance ALL19 ($400,000, closes in 14 days), both in person with long odds. 32 more in the full list, any time you ask.',
     '',
     'Do real people use it? Say yes, sign in, and I check.',
   ].join('\n'));

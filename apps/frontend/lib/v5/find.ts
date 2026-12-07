@@ -21,7 +21,9 @@ import { clearPromised, lastFindAt, lastProjectKey, rememberGap, lastList, lastL
 import { ALREADY_SENT_REPO, applicationsLine, applicationsOf, type ApplicationItem, askOutcome, autoSentSince, claimed, codeDoneAt, doneOn, excluded, heldUnder, joinDecision, joinRows, markAsked, quietRekey, NOT_YOUR_REPO, sentForRepo, CANT_CONFIRM_REPO, signInFirst, outcomeAsksDue, askSent, sentAsksOpen, markSentAsked, earlierWinOf, earlierWins, EARLIER_WIN, SENT_ASK_AFTER_HOURS, type SentAsk, rekeyByRepoId, repoKeyOf, reportOf, resolvedKey, resultOf, resultWords, resultsDateOf, saveReport, sentOf, summary, type Ledger, type OutcomeDue } from './ledger';
 import { EARNKIT_CUT_NOTE, prefill, proseToAgent, unvouchedRequired, type Field, type RecordContext } from './prefill';
 import { PROGRAM_CATEGORIES, categoryOf, eligibilityOf, ruleNotes, type Category, type Program } from './program-file';
-import { closedAt, getProgram, isOpenAt, statusAt, listOpenPrograms, LIST_GONE, listMiss, listRef, programByName, programIdOf, unknownProgramLine, type ProgramRow } from './programs';
+import { CATALOG_ADD_NOTE, catalogMiss, closedAt, echoName, getProgram, isOpenAt, statusAt, listOpenPrograms, LIST_GONE, listMiss, listRef, programByName, programIdOf, unknownProgramLine, type ProgramRow } from './programs';
+import { requestProgram, requestUrlOf } from './program-requests';
+import { PrivateProgramInput } from '../v6/private-programs';
 import { amountsText, moneyAt, moneyOf as tileMoney } from './programs-read';
 import { ProjectArg, SHORT_LINK_NOTE, isShortener, nameKeyOf, parseProject, projectKeyOf, unknownProjectKeys, type Project } from './project-input';
 import { inputError, readLoosely, refuse, type LooseRules } from './tool-input';
@@ -44,6 +46,8 @@ import { MANIFEST_GIVE, MANIFEST_LINE, MANIFEST_NOTE, manifestStep, wantsManifes
 export const FindArgs = z.object({
   project: ProjectArg.optional(),
   program_id: z.string().max(100).optional().describe("One program's id or its name: its details, rules and form instead of the match"),
+  // v3.9.3
+  program_url: z.string().url().max(500).optional().describe("A program the catalog lacks: its official https page, which you find yourself; with the program's name as program_id, EarnKit records it to add to the catalog"),
   project_id: z.string().max(40).optional().describe("The record's project to match and fill from; omit to pick by the repo"),
   ask: z.string().max(40).optional().describe("With program_id: 'rules' when the builder asks for the program's rules"),
   filter: z
@@ -70,14 +74,22 @@ export function findInputOf(input: unknown): { i: z.infer<typeof FindInput>; unr
   // text, isError true, the note naming the field. A project fact passed beside project stays a problems line (below).
   const unknown = Object.keys(raw).filter((k) => !Object.hasOwn(FindArgs.shape, k) && !Object.hasOwn(ProjectArg.shape, k));
   if (unknown.length > 0)
-    return { i: {}, unread: [], error: `${unknown.map((k) => cleanText(k, 40)).join(', ')}: not a find argument (find takes project, program_id, project_id, ask and filter)` };
+    return { i: {}, unread: [], error: `${unknown.map((k) => cleanText(k, 40)).join(', ')}: not a find argument (find takes project, program_id, program_url, project_id, ask and filter)` };
   const p = raw.project;
   if (p && typeof p === 'object' && !Array.isArray(p)) {
     const named = parseProject(p);
     if (!named.ok && named.problem.startsWith('name: ')) return { i: {}, unread: [], error: `project.name: ${named.problem.slice('name: '.length)} (the project name is required)` };
   }
+  // v3.9.3: program_url as track reads its own (an https link, at most 500 characters); a bad one is an input error.
+  let programUrl: string | undefined;
+  if (raw.program_url !== undefined && raw.program_url !== null) {
+    const u = PrivateProgramInput.shape.url.safeParse(raw.program_url);
+    if (!u.success) return { i: {}, unread: [], error: `Nothing was recorded. program_url: ${u.error.issues[0].message}` };
+    programUrl = u.data;
+  }
   const read = readLoosely(input, FIND_LOOSE);
   const { args } = read;
+  delete args.program_url;
   // L29-13 (v6.1.16 Task 15): an unknown category is named with the four it can be.
   const category = (raw.filter as { category?: unknown } | undefined)?.category;
   const problems = read.problems.map((p) =>
@@ -98,12 +110,17 @@ export function findInputOf(input: unknown): { i: z.infer<typeof FindInput>; unr
     }
     r = FindInput.safeParse(args);
   }
-  return { i: r.success ? r.data : {}, unread: problems };
+  const i = r.success ? r.data : {};
+  // v3.9.3: a page with no name to add it under is named, never read.
+  if (programUrl !== undefined && !i.program_id) problems.push('program_url was not read: pass it with the name as program_id');
+  return { i: programUrl !== undefined && i.program_id ? { ...i, program_url: programUrl } : i, unread: problems };
 }
 
 export const FindInput = z.object({
   project: z.unknown().optional(),
   program_id: z.string().max(100).optional(),
+  /** v3.9.3: checked in findInputOf, kept only beside program_id. */
+  program_url: z.string().optional(),
   project_id: z.string().max(40).optional(),
   /** 'rules': the builder asked for the program's rules, so the one-program reply shows the list (v6.1.8, 1b). Any
    *  other value is ignored. */
@@ -535,6 +552,34 @@ export function briefTail(p: Pick<Program, 'title' | 'organizer' | 'description'
   return `${desc ? ` ${desc}` : ''}${short}`;
 }
 
+/** v3.9.3: the builder line once a program the catalog lacks is asked for. */
+export const ADD_ASKED = (name: string) => `I asked EarnKit to add ${echoName(name)} from its official page. It is listed once that page is checked.`;
+/** v3.9.3: the builder line when today's requests to add a program are spent. */
+export const ADD_LIMITED = (name: string) => `${echoName(name)} is not in the EarnKit catalog yet, and today's requests to add programs are used up. Try again tomorrow.`;
+/** v3.9.3: the agent note beside ADD_ASKED: nothing is guessed, find again later, and the private row meanwhile. */
+export const ADD_ASKED_NOTE = (already: boolean): string => [
+  already ? 'A request to add this page to the catalog was already recorded; nothing else was written.' : 'Recorded a request to add this page to the catalog; nothing else was written.',
+  'EarnKit adds it once the official page is verified, never guessing its reward, deadline or form. Call find with it again after it is in the catalog.',
+  ...(flagOn('private_rows') ? ["To track the builder's own send to it meanwhile, call track with the name as program_id and the same program_url (a private program, this builder only)."] : []),
+].join(' ');
+
+/**
+ * v3.9.3: find with a name the catalog lacks and its official page. An open program whose source or submission page
+ * is that page is that program (`{ id }`); otherwise the request is recorded (`requestProgram`) and said, or refused
+ * over the day's limit.
+ */
+async function askToAdd(ctx: FindContext, name: string, url: string): Promise<ProgramReply | { id: string }> {
+  const href = requestUrlOf(url);
+  const pageOf = (u: string | undefined) => { try { return u ? requestUrlOf(u) : null; } catch { return null; } };
+  const at = (await listOpenPrograms(ctx.now)).filter((r) => pageOf(r.file.source_url) === href || pageOf(r.file.submission_url) === href);
+  if (at.length === 1) return { id: at[0].id };
+  const out = await requestProgram(ownerOf(ctx), name, href, ctx.now);
+  const base = { program: null, fields: [], guide: null, rules: [], linked: ctx.builderId !== null };
+  if ('limited' in out)
+    return refuse({ ...base, show_to_builder: ADD_LIMITED(name), agent_note: "Nothing was recorded: today's limit of requests to add a program is spent. Try again tomorrow." });
+  return { ...base, show_to_builder: ADD_ASKED(name), agent_note: ADD_ASKED_NOTE('already' in out) };
+}
+
 /** Fix round 1 (I1, v6.1.18 Task 8): a verdict's rule items, as a remembered gap's `rules` (left out when none). Pure. */
 const ruleItemsOf = (gaps: Gap[]): { rules?: string[] } => {
   const items = gaps.filter((g) => g.kind === 'rule').map((g) => g.item);
@@ -542,7 +587,7 @@ const ruleItemsOf = (gaps: Gap[]): { rules?: string[] } => {
 };
 
 /** One program: its file, its fields (for the project, when given) and the verdict, said as the find line says it. */
-async function oneProgram(ctx: FindContext, id: string, project: Project | null, projectId: string | undefined, ask: string | undefined, key: string, given: string[] = []): Promise<ProgramReply> {
+async function oneProgram(ctx: FindContext, id: string, project: Project | null, projectId: string | undefined, ask: string | undefined, key: string, given: string[] = [], programUrl?: string): Promise<ProgramReply> {
   // v6.1.9: the id, or what the builder calls it ("yc", "Y Combinator"), when it names one program; F4 (v6.1.12): its
   // organizer too, and several are asked about. L35-6 (v6.1.16.1 Task 2): a list reference ("#3", "3.", "No. 3",
   // "three") is the last list's program; any other reference falls to the name lookup.
@@ -557,12 +602,20 @@ async function oneProgram(ctx: FindContext, id: string, project: Project | null,
   // L24-2 (v6.1.16 Task 11): the last offer this installation showed, read before this reply replaces it.
   const lastOffer = await lastOfferOf(ctx.installationId);
   await markOffer(ctx.installationId, null, ctx.now);
+  // v3.9.3: a name the catalog lacks, with its official page: a catalog program at that page is that program; else the
+  // request to add it is recorded.
+  const added = !row && miss === null && programUrl !== undefined && catalogMiss(suggest, id) ? await askToAdd(ctx, id, programUrl) : null;
+  if (added && 'id' in added) return oneProgram(ctx, added.id, project, projectId, ask, key, given);
+  if (added) return added;
   // L29-9, L29-15 (v6.1.16 Task 15): a refusal (isError), a question for the builder and the way on for the agent.
   if (!row)
     return refuse({
-      // L1j-2 (v6.1.17): with no program to offer, the name the builder gave.
+      // L1j-2 (v6.1.17), v3.9.3: with no program to offer, the name the builder gave is not in the catalog.
       show_to_builder: miss !== null ? LIST_GONE(miss) : unknownProgramLine(suggest, id),
-      agent_note: 'program_id takes the id or the name; a list number maps to the id in the JSON. Call find with the project for the programs it fits.', program: null, fields: [], guide: null, rules: [], linked: ctx.builderId !== null,
+      agent_note: [
+        ...(miss === null && catalogMiss(suggest, id) ? [CATALOG_ADD_NOTE] : []),
+        'program_id takes the id or the name; a list number maps to the id in the JSON. Call find with the project for the programs it fits.',
+      ].join(' '), program: null, fields: [], guide: null, rules: [], linked: ctx.builderId !== null,
     });
   // Final fix (v6.1.12, I2): matched by another name, the first line names the program (every line here leads with it).
   const renamed = row.id !== id;
@@ -1184,11 +1237,13 @@ export function findReplyCap<T extends FindReply | ProgramReply>(reply: T, cap: 
   const programs = LIST_KEYS.flatMap((k) => (lists[k] ?? []).map((p, at) => ({ k, at, n: p.n }))).sort((a, b) => b.n - a.n);
   for (const k of LIST_KEYS) if (lists[k]) lists[k] = lists[k]!.map((p) => ({ ...p }));
   const room = () => size(out) + Buffer.byteLength(`\n${MORE_THAN_FITS}`) <= cap;
-  type Row = { fields?: Field[]; also?: unknown[]; rules?: unknown[]; setup?: unknown[]; needs?: unknown[]; gap?: Record<string, unknown> };
-  // The lowest-ranked first, each step only as far as it must go: the fields, then the details past the money and the
-  // first gap (its other gaps, rules, setup and needs, and the gap's own docs).
+  type Row = { fields?: Field[]; also?: unknown[]; rules?: unknown[]; setup?: unknown[]; needs?: unknown[]; gap?: Record<string, unknown>; form?: { platform: string; url: string; fields?: unknown } };
+  // The lowest-ranked first, each step only as far as it must go: the fields, then (v3.9.3) the form's field ids, which
+  // the one-program find carries, then the details past the money and the first gap (its other gaps, rules, setup and
+  // needs, and the gap's own docs).
   const steps: ((row: Row) => void)[] = [
     (row) => { if (row.fields && row.fields.length > 0) row.fields = []; },
+    (row) => { if (row.form?.fields) row.form = { platform: row.form.platform, url: row.form.url }; },
     (row) => {
       for (const k of ['also', 'rules', 'setup', 'needs'] as const) if (Array.isArray(row[k]) && row[k]!.length > 0) row[k] = [];
       if (row.gap) row.gap = Object.fromEntries(Object.entries(row.gap).filter(([k]) => ['kind', 'item', 'what', 'effort', 'agent_can'].includes(k)));
@@ -1513,7 +1568,7 @@ async function findWith(ctx: FindContext, i: z.infer<typeof FindInput>, unread: 
     // L28-5: a name awaiting the join question keeps its own report, so it never resolves to the repo meanwhile.
     for (const k of new Set([key, projectKeyOf(project), ...(pre.join ? [] : [nameKeyOf(project)])])) await saveReport(ownerOf(ctx), k, report as Project, ctx.now, { clearDemo });
   }
-  if (i.program_id) return oneProgram(ctx, i.program_id, project, i.project_id, i.ask, key, problems);
+  if (i.program_id) return oneProgram(ctx, i.program_id, project, i.project_id, i.ask, key, problems, i.program_url);
   // L24-2 (v6.1.16 Task 11): the open list offers no yes.
   if (!project) await markOffer(ctx.installationId, null, ctx.now);
   if (!project) return openList(ctx, parsed && !parsed.ok ? parsed.problem : null, rawName(i.project), i.filter?.all === true);

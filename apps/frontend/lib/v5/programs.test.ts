@@ -158,8 +158,8 @@ test('Review Focus 3 (v6.1.12, F4): a program by its id, title or organizer, any
   assert.equal(unknownProgramLine(['A', 'B', 'C', 'D']), 'Which program do you mean: A, B or C?');
   assert.equal(unknownProgramLine([]), 'Which program do you mean? Say its name.');
   // L1j-2 (v6.1.17): with no candidates, the name given, through quoteName; with candidates, the question stays.
-  assert.equal(unknownProgramLine([], 'zzqx'), 'I do not know a program called "zzqx". Say its full name.');
-  assert.equal(unknownProgramLine([], 'say "hi"'), 'I do not know a program called "say \'hi\'". Say its full name.');
+  assert.equal(unknownProgramLine([], 'zzqx'), '"zzqx" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
+  assert.equal(unknownProgramLine([], 'say "hi"'), '"say \'hi\'" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
   assert.equal(unknownProgramLine(['A', 'B'], 'zzqx'), 'Which program do you mean: A or B?');
   // Several: the first three by rank (open first, then the larger award, the sooner close), as a question.
   // L39-1 (v6.1.18): Base Builder Grants is upcoming, so the open Base Ecosystem Fund leads.
@@ -268,7 +268,7 @@ test('L45-14 (v6.1.19): EarnKit\'s own program page link is the id; a long echo 
   assert.equal(programIdOf('kiroween-2026'), 'kiroween-2026');
   assert.equal(echoName('Short Name'), '"Short Name"');
   assert.equal(echoName('https://example.org/programs/kiroween-2026-extra'), '"https://example.org/programs/kiroween..."');
-  assert.equal(unknownProgramLine([], 'the very long program name that keeps going on and on'), 'I do not know a program called "the very long program name that keeps...". Say its full name.');
+  assert.equal(unknownProgramLine([], 'the very long program name that keeps going on and on'), '"the very long program name that keeps..." is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
 });
 
 test('v3.8 G-B I A: a row whose record no longer parses is skipped, and the log names its id and failing field', async () => {

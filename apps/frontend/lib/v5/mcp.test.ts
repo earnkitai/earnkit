@@ -47,7 +47,7 @@ test('four tools, their descriptions and the server instructions, verbatim', asy
   const props = (i: number) => (tools[i].inputSchema as { properties: Record<string, { enum?: string[] }> }).properties;
   assert.ok('project_id' in props(0));
   // v3.8 flags-on suite: track_v2 (E9) adds find's catalog page argument (withCatalog).
-  assert.deepEqual(Object.keys(props(0)), flagOn('track_v2') ? ['project', 'program_id', 'project_id', 'ask', 'filter', 'catalog'] : ['project', 'program_id', 'project_id', 'ask', 'filter']);
+  assert.deepEqual(Object.keys(props(0)), flagOn('track_v2') ? ['project', 'program_id', 'program_url', 'project_id', 'ask', 'filter', 'catalog'] : ['project', 'program_id', 'program_url', 'project_id', 'ask', 'filter']);
   assert.deepEqual(['project_id', 'submitted_by', 'fields_used'].filter((k) => k in props(1)), ['project_id', 'submitted_by', 'fields_used']);
   assert.ok(props(1).status.enum?.includes('started'));
   assert.equal(
@@ -91,7 +91,7 @@ test('find and track refuse unknown keys: no builder text, the keys named in the
   const f = await mcpCall(c, 'find', { project: { name: 'X', description: 'An app.' }, wallet: '0xabc', github_user: 'someone' });
   assert.equal(f.isError, true, f.text);
   assert.equal(f.reply!.show_to_builder, '');
-  assert.equal(f.reply!.agent_note, 'wallet, github_user: not a find argument (find takes project, program_id, project_id, ask and filter); fix it and call again.');
+  assert.equal(f.reply!.agent_note, 'wallet, github_user: not a find argument (find takes project, program_id, program_url, project_id, ask and filter); fix it and call again.');
   // L29-9, L29-10 (v6.1.16 Task 15): an input error is isError true, with no builder text and the fix in the note.
   const t = await mcpCall(c, 'track', { program_id: 'alliance-all19', status: 'skipped', extra: 1 });
   assert.equal(t.isError, true, t.text);
@@ -226,7 +226,7 @@ test('L26-5 (v6.1.16): the 121st tool call in an hour is the own-limit line, as 
   const c = await ctx();
   await seed(`mcp:${c.installationId}`, 119);
   const ok = await mcpCall(c, 'track', { program_id: 'no-such', status: 'skipped' });
-  assert.equal(ok.reply!.show_to_builder, 'I do not know a program called "no-such". Say its full name.', ok.text);
+  assert.equal(ok.reply!.show_to_builder, '"no-such" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.', ok.text);
   const busy = await mcpCall(c, 'track', { program_id: 'no-such', status: 'skipped' });
   assert.equal(busy.isError, true);
   assert.equal(busy.text, limitText(OWN_LIMIT, 3_600));
@@ -237,7 +237,7 @@ test('L26-5 (v6.1.16): the 121st tool call in an hour is the own-limit line, as 
   assert.equal(later.text, limitText("Your agent has used this hour's limit. Try again in about 12 minutes.", 720));
   assert.deepEqual(later.structured, { retry_after_seconds: 720 });
   const next = await mcpCall({ ...c, now: new Date(NOW.getTime() + 3_600_000) }, 'track', { program_id: 'no-such', status: 'skipped' });
-  assert.equal(next.reply!.show_to_builder, 'I do not know a program called "no-such". Say its full name.', next.text);
+  assert.equal(next.reply!.show_to_builder, '"no-such" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.', next.text);
 });
 
 test('the per-IP floor: the 601st call from one address in an hour is the address line, whatever the installation', async () => {
@@ -248,7 +248,7 @@ test('the per-IP floor: the 601st call from one address in an hour is the addres
   assert.equal(busy.text, limitText(ADDRESS_LIMIT, 3_600));
   assert.deepEqual(busy.structured, { retry_after_seconds: 3_600 });
   const other = await mcpCall({ ...c, ip: '203.0.113.10' }, 'track', { program_id: 'no-such', status: 'skipped' });
-  assert.equal(other.reply!.show_to_builder, 'I do not know a program called "no-such". Say its full name.', other.text);
+  assert.equal(other.reply!.show_to_builder, '"no-such" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.', other.text);
 });
 
 test('Review Focus 16 (L26-1): 600 calls from one installation; the 480 it refuses never count on the address, and a colleague is served', async () => {
@@ -274,7 +274,7 @@ test('Review Focus 16 (L26-1): 600 calls from one installation; the 480 it refus
   assert.equal(refused.text, limitText(OWN_LIMIT, 3_600));
   assert.deepEqual(refused.structured, { retry_after_seconds: 3_600 });
   const mate = await mcpCall({ ...b, ip }, 'track', { program_id: 'no-such', status: 'skipped' });
-  assert.equal(mate.reply!.show_to_builder, 'I do not know a program called "no-such". Say its full name.', mate.text);
+  assert.equal(mate.reply!.show_to_builder, '"no-such" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.', mate.text);
   const [w2] = await sql()`SELECT count FROM rate_windows WHERE key = ${'mcpIp:' + ip} AND window_start = ${windowStart(NOW, 3_600_000)}`;
   assert.equal(w2.count, 121);
 });
@@ -310,9 +310,9 @@ test('L13-4, L12-4 (v6.1.14): find and track read wrong-typed arguments lenientl
   const long = await mcpCall(c, 'find', { program_id: 'x'.repeat(200) });
   plain(long, true);
   // L1j-2 (v6.1.17): each names what it was given, through quoteName (cut to 40 characters).
-  assert.equal(num.reply!.show_to_builder, 'I do not know a program called "12345". Say its full name.');
+  assert.equal(num.reply!.show_to_builder, '"12345" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
   // L45-14 (v6.1.19): a cut echo is marked.
-  assert.equal(long.reply!.show_to_builder, `I do not know a program called "${'x'.repeat(40)}...". Say its full name.`);
+  assert.equal(long.reply!.show_to_builder, `"${'x'.repeat(40)}..." is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.`);
   // A string filter.all reads as the boolean; a category that is not one is dropped and named for the agent.
   const P = { name: 'Lenient App', description: 'An app for lenient tests.' };
   const all = await mcpCall(c, 'find', { project: P, filter: { all: 'true' } });

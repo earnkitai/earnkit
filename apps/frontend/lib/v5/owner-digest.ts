@@ -79,6 +79,8 @@ export type DigestWrites = {
   refused: number;
   pending: number;
   handles: string[];
+  /** v3.9.3: programs a builder's agent asked to add (find with program_url), `{title}: {url}`; left out when none. */
+  requested?: string[];
 };
 
 /** v6.1.17 Task 3 (L30-14): a gap over this many hours since the last daily run is named in the digest. */
@@ -225,6 +227,10 @@ export function dailyOwnerText(
   if (writes?.confirmed.length) {
     blocks.push(['Organizers confirmed', ...writes.confirmed.map((c) => `- ${oneLine(c.title)}: organizer confirmed (${oneLine(c.why)})`)].join('\n'));
   }
+  // v3.9.3: each is added from its official page (programs/README.md), or left out.
+  if (writes?.requested?.length) {
+    blocks.push(['Programs builders asked to add', ...writes.requested.map((r) => `- ${oneLine(r)}`)].join('\n'));
+  }
   if (writes && (writes.refused > 0 || writes.pending > 0 || writes.handles.length > 0)) {
     const parts = [`${writes.refused} refused`, `${writes.pending} held for approval`];
     if (writes.handles.length > 0) parts.push(`handles recorded: ${writes.handles.join(', ')}`);
@@ -324,6 +330,7 @@ async function digestWrites(since: Date, now: Date, links: Map<string, Link>, fa
     } else if (r.result === 'refused' || r.result === 'curated') out.refused++;
     else if (r.result === 'pending') out.pending++;
     else if (r.action === 'handle' && r.result === 'recorded' && r.reason) out.handles.push(r.reason);
+    else if (r.action === 'request' && r.result === 'requested' && r.reason) (out.requested ??= []).push(r.reason);
   }
   return out;
 }
