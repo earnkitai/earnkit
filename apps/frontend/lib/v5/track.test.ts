@@ -7,7 +7,7 @@ import { sql } from './db';
 import { closeDay } from './deadline';
 import { ProgramFile } from './program-file';
 import { findProgramsDir } from './programs-api';
-import { upsertProgram } from './programs';
+import { CATALOG_ADD_NOTE, upsertProgram } from './programs';
 import { programFixture } from './fixtures/program';
 import { namedFirst, track as rawTrack } from './track';
 import { checkDraft, track } from './fixtures/send';
@@ -149,10 +149,10 @@ test('a result for a program gone from the catalog uses the title stored when it
 test('refusals say so and record nothing', async () => {
   const c = await ctx();
   const r = await track(c, { program_id: 'nope-x', status: 'applied' });
-  assert.equal(r.agent_note, 'Nothing was recorded. program_id takes the id or the name; a list number maps to the id in the JSON.');
+  assert.equal(r.agent_note, `Nothing was recorded. program_id takes the id or the name; a list number maps to the id in the JSON. ${CATALOG_ADD_NOTE}`);
   assert.ok(r.show_to_builder.length > 0);
   const w = await track(c, { program_id: 'nope-x', status: 'won' });
-  assert.equal(w.agent_note, 'Nothing was recorded. program_id takes the id or the name; a list number maps to the id in the JSON.');
+  assert.equal(w.agent_note, `Nothing was recorded. program_id takes the id or the name; a list number maps to the id in the JSON. ${CATALOG_ADD_NOTE}`);
   const u = await track(c, { program_id: 'nope-x', status: 'applied', extra: 1 });
   assert.equal(u.show_to_builder, '');
   assert.equal(u.agent_note, 'Nothing was recorded. input: Unrecognized key: "extra"; fix it and call again.');
@@ -253,9 +253,9 @@ test('started on an application already sent says it was sent, for any installat
 test('started for an unknown program refuses and records nothing', async () => {
   const c = await ctx();
   const r = await track(c, { program_id: 'nope-started', status: 'started' });
-  assert.equal(r.agent_note, 'Nothing was recorded. program_id takes the id or the name; a list number maps to the id in the JSON.');
+  assert.equal(r.agent_note, `Nothing was recorded. program_id takes the id or the name; a list number maps to the id in the JSON. ${CATALOG_ADD_NOTE}`);
   // L1j-2 (v6.1.17): the name it was given.
-  assert.equal(r.show_to_builder, 'I do not know a program called "nope-started". Say its full name.');
+  assert.equal(r.show_to_builder, '"nope-started" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
   const bad = await track(c, { program_id: 't6-a', status: 'applied', submitted_by: 'robot' });
   // L29-10 (v6.1.16 Task 15): an input error has no builder text; the note says what to fix.
   assert.equal(bad.show_to_builder, '');
@@ -1086,8 +1086,8 @@ test('F4 (v6.1.12), re-pinned by L24-3 (v6.1.16 Task 11): track takes a program 
   // Fix round 1b: in any case; an English word never names a program.
   assert.match((await track(c, { program_id: 'YC', status: 'skipped' })).agent_note, /^Matched y-combinator\. /);
   await sql()`DELETE FROM applications WHERE program_id = 'y-combinator'`;
-  for (const w of ['as', 'am', 'mm']) assert.equal((await track(c, { program_id: w, status: 'skipped' })).show_to_builder, `I do not know a program called "${w}". Say its full name.`, w);
-  assert.equal((await track(c, { program_id: 'Thiel Foundation', status: 'skipped' })).show_to_builder, 'I do not know a program called "Thiel Foundation". Say its full name.');
+  for (const w of ['as', 'am', 'mm']) assert.equal((await track(c, { program_id: w, status: 'skipped' })).show_to_builder, `"${w}" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.`, w);
+  assert.equal((await track(c, { program_id: 'Thiel Foundation', status: 'skipped' })).show_to_builder, '"Thiel Foundation" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
   const started = await track(c, { program_id: 'Y Combinator Winter 2027 Batch', status: 'started' });
   assert.equal(started.show_to_builder, '');
   assert.match(started.agent_note, /^Matched y-combinator\. /);
@@ -1097,7 +1097,7 @@ test('F4 (v6.1.12), re-pinned by L24-3 (v6.1.16 Task 11): track takes a program 
   const several = await track(c, { program_id: 'uniswap', status: 'applied', submitted_by: 'builder' });
   assert.equal(several.show_to_builder, "Which program do you mean: Uniswap Foundation Open Grants or Uniswap Foundation Security Fund (UFSF) Audit Subsidies?");
   assert.equal(several.agent_note, 'Nothing was recorded. program_id takes the id or the name; a list number maps to the id in the JSON.');
-  assert.equal((await track(c, { program_id: 'qqq-zzz', status: 'skipped' })).show_to_builder, 'I do not know a program called "qqq-zzz". Say its full name.');
+  assert.equal((await track(c, { program_id: 'qqq-zzz', status: 'skipped' })).show_to_builder, '"qqq-zzz" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
   assert.equal((await sql()`SELECT count(*)::int AS n FROM applications WHERE installation_id = ${c.installationId}`)[0].n, 2);
 });
 
@@ -1120,7 +1120,7 @@ test('final fix (v6.1.12, I2), re-pinned by L24-3 (v6.1.16 Task 11): loose names
   const count = async () => (await sql()`SELECT count(*)::int AS n FROM applications WHERE installation_id = ${c.installationId}`)[0].n;
   // A parent organizer in brackets, two letters, the start of a title: no program, nothing written.
   for (const name of ['aws', 'fi', 'kiro'])
-    assert.equal((await track(c, { program_id: name, status: 'applied', submitted_by: 'builder' })).show_to_builder, `I do not know a program called "${name}". Say its full name.`, name);
+    assert.equal((await track(c, { program_id: name, status: 'applied', submitted_by: 'builder' })).show_to_builder, `"${name}" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.`, name);
   assert.equal(await count(), 0);
   // A whole title word that is one program resolves, and the line names it.
   const sent = await track(c, { program_id: 'kiroween', status: 'applied', submitted_by: 'builder' });
@@ -1649,7 +1649,7 @@ test('L24-3: next, build, start and first name no program on any status; nothing
   for (const word of ['next', 'build', 'start', 'first'])
     for (const status of ['applied', 'won', 'rejected', 'started']) {
       const r = await track(c, { program_id: word, status, ...(status === 'won' ? { amount_usd: 100 } : {}), project: { name: 'Neutral Tool' } });
-      assert.equal(r.show_to_builder, `I do not know a program called "${word}". Say its full name.`, `${word} ${status}`);
+      assert.equal(r.show_to_builder, `"${word}" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.`, `${word} ${status}`);
     }
   assert.equal((await sql()`SELECT count(*)::int AS n FROM applications WHERE installation_id = ${c.installationId}`)[0].n, 0);
   assert.equal((await sql()`SELECT count(*)::int AS n FROM application_history WHERE installation_id = ${c.installationId}`)[0].n, 0);
@@ -2520,7 +2520,7 @@ test('L35-22 (v6.1.17): a send on an in-person program carries no fields_used no
 test('L1j-2, L1j-5 (v6.1.17): track names the program it was given and the project keys it did not read', async () => {
   const c = await ctx();
   const r = await track(c, { program_id: 'zzqx', status: 'skipped' });
-  assert.equal(r.show_to_builder, 'I do not know a program called "zzqx". Say its full name.');
+  assert.equal(r.show_to_builder, '"zzqx" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
   await upsertProgram(programFixture({ id: 'l179-keys', title: 'L179 Keys' }), 'file', NOW);
   try {
     const k = await track(c, { program_id: 'l179-keys', status: 'skipped', project: { name: 'Keys', bogus: 1 } });
@@ -2644,7 +2644,7 @@ test('M4 (v6.1.19), L45-11: "yes 7" on a 5-row list says "Number 7 is not in the
     const f = await mcpCall({ installationId: c.installationId, builderId: null, now: NOW }, 'find', { program_id: '7' });
     assert.equal(f.reply!.show_to_builder, "Number 7 is not in the list. Say a number from the last list or the program's name.");
     // A word that is not a number keeps the unknown line.
-    assert.equal((await track(c, { program_id: 'zzqx', status: 'started' })).show_to_builder, 'I do not know a program called "zzqx". Say its full name.');
+    assert.equal((await track(c, { program_id: 'zzqx', status: 'started' })).show_to_builder, '"zzqx" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
   } finally {
     await sql()`DELETE FROM programs WHERE id = 'm4-a'`;
   }

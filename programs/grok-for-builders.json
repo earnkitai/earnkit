@@ -1,0 +1,39 @@
+{
+  "id": "grok-for-builders",
+  "organizer": "xAI",
+  "title": "Grok for Builders",
+  "description": "xAI's program for developers and open source maintainers building with Grok. Everyone in the program gets an Ultra subscription to build with Grok, early access to new models and features, and a direct line to the people building Grok. Apply by signing in on the program page.",
+  "source_url": "https://grok.com/builders",
+  "submission_url": "https://grok.com/builders",
+  "official_url": "https://x.ai/",
+  "reward": "An Ultra subscription, early access to new features, and a direct line to the Grok team (amount not stated)",
+  "reward_kind": "credits",
+  "summary": "An Ultra subscription, early access and a direct line to the Grok team",
+  "category": "grant",
+  "starts_at": null,
+  "ends_at": null,
+  "verified_at": "2026-12-07",
+  "status": "active",
+  "existing_work": "allowed",
+  "needs_repo": false,
+  "chains": [],
+  "any_chain": true,
+  "eligibility": [{"kind": "rule", "note": "a developer or open source maintainer building with Grok", "keywords": ["grok"]}],
+  "setup": [
+    "sign in with a Grok account"
+  ],
+  "each_time": [],
+  "rules": [
+    "For developers and open source maintainers building with Grok.",
+    "Everyone in the program gets Ultra to build with Grok, early access to new models and features, and a direct line to the team building Grok.",
+    "Apply by signing in on the program page; the application form is behind the Grok sign-in.",
+    "The page states no deadline, no start date and no cash amount."
+  ],
+  "submission_requirements": [
+    {"key": "application", "label": "Grok for Builders application", "type": "url", "required": true, "from": "builder", "kind": "other", "todo": "the signed-in application on the page", "description": "Sign in at https://grok.com/builders and apply there; the form's fields are visible only after the Grok sign-in."}
+  ],
+  "form": {"platform": "other", "url": "https://grok.com/builders"},
+  "submit": "builder",
+  "sign_in": "platform",
+  "platform_name": "Grok"
+}

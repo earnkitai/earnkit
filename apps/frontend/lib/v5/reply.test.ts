@@ -1967,7 +1967,7 @@ test('v6.1.20: shortTitle cuts the organiser\'s suffix at the first colon or " -
     "PayPal AI Hackathon: Build What's Next with PayPal and AI": 'PayPal AI Hackathon',
   };
   const files = readdirSync(dir).filter((f) => f.endsWith('.json'));
-  assert.equal(files.length, 52);
+  assert.equal(files.length, 54);
   const shorts = new Map<string, string>();
   for (const f of files) {
     const p = JSON.parse(readFileSync(join(dir, f), 'utf8')) as { title: string; short_title?: string };

@@ -201,6 +201,8 @@ test('v3.9.2 B1: builder-only facts stay the builder\'s: the ask amount, numbers
  * add it here only once it is real narrative, never a number, a date, a name, a contact, a place or an account.
  */
 const AGENT_DRAFTED: Record<string, string> = {
+  // v3.9.3: 16VC's narrative answers; the requested amount, the minimum, the budget lines and why_grant stay the builder's.
+  '16vc-founder-grants-2027': 'problem solution customers different challenge use_of_funds milestones_90 why_16vc smaller_priorities',
   'arbitrum-mentorship-cohort-2': 'status_and_six_months',
   'arbitrum-security-program': 'problem_solution audit_scope competition',
   'arbitrum-stablecoin-growth-program': 'description usdg_use',

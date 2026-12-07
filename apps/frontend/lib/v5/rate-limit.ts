@@ -52,6 +52,9 @@ export const LIMITS = {
   privateImport: { limit: 200, windowSeconds: 86_400 },
   /** v3.8 G-B I F2: a builder's reports of a wrong catalog date (each reads one official page), per owner per UTC day. */
   dateReports: { limit: 10, windowSeconds: 86_400 },
+  /** v3.9.3: a builder's agent's requests to add a program the catalog lacks (find with program_url), per owner per UTC
+   *  day; a URL already requested is free. */
+  programRequests: { limit: 10, windowSeconds: 86_400 },
   /** v3.8 E16 (plan L9): Connect presses on the install consent page, per IP an hour (sign-in attempts). */
   installConsent: { limit: 30, windowSeconds: 3_600 },
 } as const;

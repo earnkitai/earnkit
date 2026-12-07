@@ -25,7 +25,7 @@ One Next.js app (`apps/frontend`) on Railway, one Postgres database, one daily j
 
 | Tool | Does |
 |---|---|
-| `find` | What the project can earn now (`ready`, pre-filled), what is one change away (`gaps`), what moved since the last call (`since`), and the ledger. With `program_id`: whether the project fits that program, as its find line without the number plus one action (v6.1.8), and its details, form and guide; the rules list reaches the builder only with no project or `ask: 'rules'`. With no project: the open list. |
+| `find` | What the project can earn now (`ready`, pre-filled), what is one change away (`gaps`), what moved since the last call (`since`), and the ledger. With `program_id`: whether the project fits that program, as its find line without the number plus one action (v6.1.8), and its details, form and guide; the rules list reaches the builder only with no project or `ask: 'rules'`. With a name the catalog lacks and `program_url`: the request to add it (v3.9.3). With no project: the open list. |
 | `track` | Records what the builder did: `applied`, `won` (with `amount_usd`), `rejected`, `no_result`, `skipped`, `gap_done` (with `item`). |
 
 Every reply carries `show_to_builder` (plain text the agent may reword) and `agent_note` (what the agent does
@@ -1488,7 +1488,8 @@ means what the last `Say` offered.
   project find (`installations.last_list`, `markList(..., ids)`, `lastListIds`); an unknown program reads "Which
   program do you mean? Say its name." (v6.1.16.1, L1i-8: with candidates, up to three, "Which program do you mean: A,
   B or C?") with the note "program_id takes the id or the name; a list number maps to the id in the
-  JSON." (`unknownProgramLine` with no suggestion, find too). The strict lookup takes a title's or id's initials as a
+  JSON." (`unknownProgramLine` with no suggestion, find too). v3.9.3: a name with no candidates reads `NOT_IN_CATALOG`
+  and the note adds `CATALOG_ADD_NOTE` (see "v3.9.3: a program the catalog lacks"). The strict lookup takes a title's or id's initials as a
   title word ("yc"), common words still name nothing. A started, or an agent's applied, on a program whose rule is not
   confirmed for the project (the last find's when none is passed) is refused "Confirm the rule first: {rule}. Say yes
   if that is you." (`openRules`, `ruleFirst`); an agent's applied on an in-person program "{title} is applied for in
@@ -1577,8 +1578,9 @@ means what the last `Say` offered.
   true counts: `Ready to apply ({n}):`, `Being handled by your other agent ({n}):`, `On hold until you say go ({n}):`,
   `Not ready yet ({n}):` (v6.1.18 Task 10; `One step away` before), `In person ({n}):`. The Before line ranks 5.55 and a
   linkless notice 5.6, ahead of the step rows past the first (5.7). v6.1.18 Task 10 replaced the separate sign-in
-  sentence and `IN_PERSON_ONE` as the in-person ending (see that section). An unknown name with no candidates reads `I do not know a program called
-  "{name}". Say its full name.` (`unknownProgramLine(suggest, name)`, find and track). A same-day repeat reads `Nothing
+  sentence and `IN_PERSON_ONE` as the in-person ending (see that section). An unknown name with no candidates reads `"{name}" is not in the EarnKit
+  catalog yet. I can find its official page and ask EarnKit to add it.` (v3.9.3 `NOT_IN_CATALOG`; `I do not know a
+  program called "{name}". Say its full name.` before; `unknownProgramLine(suggest, name)`, find and track). A same-day repeat reads `Nothing
   new since your last look.`; a later day keeps the date. A program the not-sent line names gets no started line. With
   every ready program under "Your yes stands", a do gap is still offered (`..., or "do {n}" and I {verb} first.`). An
   unknown key inside `project` is a problems line `project.{key} was not read.` (`unknownProjectKeys`, find and track);
@@ -2734,7 +2736,7 @@ them as hints. Narrative only: the ask amount (`isAskField`), a `from: builder` 
 span, name, contact, place or organisation (`FACT_ASK`), a builder team field that is not the team's story
 (`TEAM_STORY`), and an `other` field naming accounts, addresses or a code count (`OTHER_FACT`) stay the builder's, as
 do contacts, team facts, videos, files, traction, money raised and `other` fields the file marks `builder`. The exact
-catalog set that moves (130 fields, 34 programs) is pinned in `apply-flow-friction.test.ts` (`AGENT_DRAFTED`).
+catalog set that moves (130 fields, 34 programs; v3.9.3: 139 and 35 with 16VC) is pinned in `apply-flow-friction.test.ts` (`AGENT_DRAFTED`).
 
 Also behind `apply_ready`: an email program (`byEmail`: a step or a required field names an email address) marked
 `submit: builder` is the agent's to send when the record's `agent_may_submit` is true (`builderPresses`,
@@ -2749,3 +2751,32 @@ team member's `github`, the signed-in login (track check passes `login`) or the 
 repo; X/Telegram handles and name guesses count for X and Telegram profiles only. The ledger's `asked_usd` is what the
 sent drafts asked (`requestedUsd`: the requested-amount field of the row's stored draft); a send that asked nothing
 adds its program's maximum to `applied_up_to_usd` (left out at 0), never to `asked_usd` (`docs/stats-definitions.md`).
+
+## v3.9.3: a program the catalog lacks
+
+Design: `design-docs-and-implementation-plans/v3.9.3-unknown-program.md`. Unflagged (a wording fix and an add path for
+every builder). A name with no match and no candidates (`catalogMiss` in `programs.ts`) reads `"{name}" is not in the
+EarnKit catalog yet. I can find its official page and ask EarnKit to add it.` (`NOT_IN_CATALOG`, find and track; the
+old "Say its full name." asked the builder for what they had given). The agent note opens with `CATALOG_ADD_NOTE`:
+the agent finds the official page itself (the page or post the builder pointed at, or a public search, never the
+builder) and calls find with the name as `program_id` and the page as `program_url`. Candidates, the empty name and
+`LIST_GONE` are unchanged. track adds `CATALOG_ADD_NOTE` to `WHICH_PROGRAM_NOTE` on a catalog miss; a builder's own
+send with `private_rows` and no link gets `PRIVATE_OR_CATALOG` (the catalog add, then the private row).
+
+find's `program_url` (https, at most 500, track's `PrivateProgramInput.shape.url` check; a bad one is an input error
+"Nothing was recorded. program_url: ..."; without `program_id` a problems line) with a catalog-miss name: an open
+program whose `source_url` or `submission_url` is that page is answered as that program; else `requestProgram`
+(`program-requests.ts`) writes one `program_writes` row per URL (action `request`, result `requested`, `program_id`
+NULL, reason `{title}: {url}`, body `{ title, url }`), limited to 10 new requests per owner a UTC day
+(`LIMITS.programRequests`), and find answers `ADD_ASKED` ("I asked EarnKit to add ... It is listed once that page is
+checked.") with `ADD_ASKED_NOTE` (nothing guessed; find again once it is in the catalog; with `private_rows`, the
+private row through track meanwhile). Nothing is made from the URL. The request shows in GET /api/programs/writes and
+in the owner digest's `Programs builders asked to add` block (`DigestWrites.requested`); the owner adds it from its
+official page by `programs/README.md`. `findReplyCap` drops a row's form field-id map before its gap details (the
+catalog's growth pushed the linked full list past the cap).
+
+Catalog: `16vc-founder-grants-2027` (dated, not rolling: opens 2026-12-06, closes 2027-01-04 23:59:59 UTC, the page
+gives dates only, so no `tz`; the official "proposed schedule until confirmed" caveat is a rules line; $1,000 to
+$10,000; the Tally form field by field) and `grok-for-builders` (xAI; no deadline, start or cash amount stated, never
+"rolling" in the file; `reward_kind: credits`; Grok sign-in, `submit: builder`; keyword rule `grok`). 54 files.
+

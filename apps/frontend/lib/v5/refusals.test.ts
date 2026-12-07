@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from './db';
 import { saveInstallation } from './installations';
-import { getProgram, upsertProgram } from './programs';
+import { CATALOG_ADD_NOTE, getProgram, upsertProgram } from './programs';
 import { flagOn } from './flags';
 import { TEST_PROOF } from './fixtures/send';
 import { programFixture } from './fixtures/program';
@@ -87,11 +87,11 @@ async function send(a: Awaited<ReturnType<typeof agent>>, args: Record<string, u
 test('track and find: an unknown program and a common word ask which; nothing is written', async () => {
   const a = await agent();
   // L1j-2 (v6.1.17): the name it was given.
-  refused(await a.call('track', proved({ program_id: 'zz-no-such-thing', status: 'applied' })), 'I do not know a program called "zz-no-such-thing". Say its full name.');
-  refused(await a.call('track', { program_id: 'next', status: 'started' }), 'I do not know a program called "next". Say its full name.');
+  refused(await a.call('track', proved({ program_id: 'zz-no-such-thing', status: 'applied' })), '"zz-no-such-thing" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
+  refused(await a.call('track', { program_id: 'next', status: 'started' }), '"next" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
   const r = await a.call('track', proved({ program_id: 'zz-no-such-thing', status: 'applied' }));
-  assert.equal(r.reply!.agent_note, 'Nothing was recorded. program_id takes the id or the name; a list number maps to the id in the JSON.');
-  refused(await a.call('find', { program_id: 'zz-no-such-thing' }), 'I do not know a program called "zz-no-such-thing". Say its full name.');
+  assert.equal(r.reply!.agent_note, `Nothing was recorded. program_id takes the id or the name; a list number maps to the id in the JSON. ${CATALOG_ADD_NOTE}`);
+  refused(await a.call('find', { program_id: 'zz-no-such-thing' }), '"zz-no-such-thing" is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.');
   assert.equal((await sql()`SELECT count(*)::int AS n FROM applications WHERE installation_id = ${a.id}`)[0].n, 0);
 });
 

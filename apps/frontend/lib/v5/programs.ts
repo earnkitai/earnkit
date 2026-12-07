@@ -139,10 +139,13 @@ export function byLookupRank(rows: ProgramRow[], now: Date): ProgramRow[] {
 
 /** L1i-8 (v6.1.16.1): at most this many programs a lookup offers to pick from. */
 export const SUGGESTED = 3;
-/** The builder line for a name that is no one program (L1i-8, v6.1.16.1): up to three titles to pick from, as one
- *  question ("Which program do you mean: A, B or C?"); with none, L1j-2 (v6.1.17): the name given, through quoteName
- *  ('I do not know a program called "zzqx". Say its full name.'), or with no name "Which program do you mean? Say its
- *  name.". Pure. */
+/** v3.9.3: a name given that is no program and close to none: not in the catalog, so the agent can have it added. */
+export const catalogMiss = (suggest: readonly string[], name?: string): boolean => suggest.length === 0 && name !== undefined && name.trim() !== '';
+/** v3.9.3: the builder line for a name the catalog lacks; the agent finds the official page itself (CATALOG_ADD_NOTE). */
+export const NOT_IN_CATALOG = (name: string) => `${echoName(name)} is not in the EarnKit catalog yet. I can find its official page and ask EarnKit to add it.`;
+/** v3.9.3: the agent's way to a program the catalog lacks: its official page, found by the agent, through find. */
+export const CATALOG_ADD_NOTE = 'Not in the catalog: find its official page yourself (the page or post the builder pointed at, or a public search; never ask the builder for it) and call find with the name as program_id and that https page as program_url, so EarnKit adds it.';
+
 /**
  * L45-14 (v6.1.19): a name echoed back, quoted as `quoteName` quotes it, but over 40 characters cut at the last word
  * boundary (a space, `-`, `/`, `.` or `_`) and marked with three dots, never mid-word. Pure.
@@ -156,9 +159,13 @@ export function echoName(s: string): string {
   return `"${(at >= 10 ? head.slice(0, at) : head).replace(/[\s\-/._]+$/, '')}..."`;
 }
 
+/** The builder line for a name that is no one program (L1i-8, v6.1.16.1): up to three titles to pick from, as one
+ *  question ("Which program do you mean: A, B or C?"); with none, v3.9.3: the name given is not in the catalog and the
+ *  agent can have it added (`NOT_IN_CATALOG`; "Say its full name." before, the wrong ask of a builder who gave one), or
+ *  with no name "Which program do you mean? Say its name.". Pure. */
 export function unknownProgramLine(suggest: readonly string[], name?: string): string {
   const shown = suggest.slice(0, SUGGESTED);
-  if (shown.length === 0 && name !== undefined && name.trim()) return `I do not know a program called ${echoName(name.trim())}. Say its full name.`;
+  if (catalogMiss(suggest, name)) return NOT_IN_CATALOG(name!.trim());
   if (shown.length === 0) return 'Which program do you mean? Say its name.';
   return `Which program do you mean: ${shown.length === 1 ? shown[0] : `${shown.slice(0, -1).join(', ')} or ${shown.at(-1)}`}?`;
 }
