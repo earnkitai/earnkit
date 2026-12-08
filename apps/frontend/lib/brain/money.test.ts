@@ -9,7 +9,9 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { sql } from '../v5/db';
+import { mcpCall, mcpListTools } from '../v5/fixtures/mcp-call';
 import { isRefused } from '../v5/tool-input';
+import type { CheckinRefusal } from './checkin';
 import { UNTRUSTED_APPROVAL, prepare } from './guards';
 import {
   ALREADY_RECORDED_PAYMENT,
@@ -23,9 +25,12 @@ import {
   STRIPE_UNREACHABLE,
   UNTRUSTED_PAYMENT,
   failureReason,
+  MONEY_ROWS_MAX,
   judgeCharge,
+  money,
   readPayment,
   verifyPayment,
+  type MoneyReply,
 } from './money';
 import type { Stage } from './playbook';
 import { PAYMENT_LOOKUPS_MAX, TOO_MANY_PAYMENTS, report, type EventResult, type ReportReply } from './report';
@@ -511,5 +516,143 @@ test('the Stripe client has no write: only the three reads are exported, each a 
     assert.deepEqual(await readCharge(CH_TEST, KEYS.test, { env: ENV }), { ok: false, reason: 'unavailable' });
   } finally {
     console.log = real;
+  }
+});
+
+// ---- B2: the `money` tool ----
+
+const ask = (builderId: number | null, args: unknown = {}) => money({ builderId, installationId: 1, now: NOW }, args);
+async function list(p: Seeded, args: Record<string, unknown> = {}): Promise<MoneyReply> {
+  const r = await ask(p.builderId, { project: p.slug, ...args });
+  assert.equal(isRefused(r), false, JSON.stringify(r));
+  return r as MoneyReply;
+}
+const addMoney = (p: Seeded, row: { id?: string | null; amount: number; currency?: string; status: string; live?: boolean | null; proof?: boolean; at?: Date }) =>
+  sql()`INSERT INTO brain_money (project_id, stripe_object_id, kind, amount, currency, livemode, status, counts_as_proof, created_at)
+        VALUES (${p.id}, ${row.id ?? null}, 'payment', ${row.amount}, ${row.currency ?? 'usd'}, ${row.live ?? null}, ${row.status}, ${row.proof ?? false}, ${row.at ?? NOW})`;
+
+test('money: the rows newest first, the totals by status and currency, and verified_customers', { skip }, async () => {
+  const p = await seed();
+  const empty = await list(p);
+  assert.deepEqual(empty, { project: { slug: p.slug, stage: 'sell' }, rows: [], totals: [], verified_customers: 0 });
+  const t = (h: number) => new Date(NOW.getTime() + h * 3_600_000);
+  await addMoney(p, { id: 'ch_FAKE_list_live_0001', amount: 4900, status: 'verified', live: true, proof: true, at: t(1) });
+  await addMoney(p, { id: 'ch_FAKE_list_live_0002', amount: 12900, status: 'verified', live: true, proof: true, at: t(2) });
+  await addMoney(p, { id: 'ch_FAKE_list_live_0003', amount: 0, status: 'verified', live: true, proof: false, at: t(3) });
+  await addMoney(p, { id: 'ch_FAKE_list_live_0004', amount: 9900, currency: 'eur', status: 'verified', live: true, proof: true, at: t(4) });
+  await addMoney(p, { id: 'ch_FAKE_list_test_0005', amount: 4900, status: 'verified_test', live: false, at: t(5) });
+  await addMoney(p, { amount: 250000, status: 'stated', at: t(6) });
+  await addMoney(p, { amount: 100, status: 'stated', at: t(7) });
+  const r = await list(p);
+  assert.deepEqual(r.project, { slug: p.slug, stage: 'sell' });
+  assert.deepEqual(r.rows.map((x) => [x.status, x.amount, x.currency, x.livemode, x.counts_as_proof, x.stripe_id_last4, x.created_at, x.kind]), [
+    ['stated', 100, 'usd', null, false, null, t(7).toISOString(), 'payment'],
+    ['stated', 250000, 'usd', null, false, null, t(6).toISOString(), 'payment'],
+    ['verified_test', 4900, 'usd', false, false, '0005', t(5).toISOString(), 'payment'],
+    ['verified', 9900, 'eur', true, true, '0004', t(4).toISOString(), 'payment'],
+    ['verified', 0, 'usd', true, false, '0003', t(3).toISOString(), 'payment'],
+    ['verified', 12900, 'usd', true, true, '0002', t(2).toISOString(), 'payment'],
+    ['verified', 4900, 'usd', true, true, '0001', t(1).toISOString(), 'payment'],
+  ]);
+  assert.deepEqual(Object.keys(r.rows[0]).sort(), ['amount', 'counts_as_proof', 'created_at', 'currency', 'id', 'kind', 'livemode', 'status', 'stripe_id_last4']);
+  assert.deepEqual(r.totals, [
+    { status: 'stated', currency: 'usd', amount: 250100, count: 2 },
+    { status: 'verified', currency: 'eur', amount: 9900, count: 1 },
+    { status: 'verified', currency: 'usd', amount: 17800, count: 3 },
+    { status: 'verified_test', currency: 'usd', amount: 4900, count: 1 },
+  ]);
+  assert.equal(r.verified_customers, 3);
+  assert.equal('more_rows' in r, false);
+  // Only the last 4 characters of a Stripe id ever leave: the id itself is nowhere in the reply.
+  assert.equal(JSON.stringify(r).includes('ch_FAKE'), false);
+  // A payment recorded through report shows up the same way.
+  const q = await seed();
+  await one(q, { stripe_id: CH_LIVE }, fakeStripe());
+  const live = await list(q);
+  assert.deepEqual([live.rows.length, live.rows[0].status, live.rows[0].stripe_id_last4, live.verified_customers, live.totals], [1, 'verified', '0001', 1, [{ status: 'verified', currency: 'eur', amount: 12900, count: 1 }]]);
+  // The founder's only live project needs no name.
+  assert.deepEqual(((await ask(q.builderId)) as MoneyReply).project.slug, q.slug);
+  assert.deepEqual(((await ask(q.builderId, null)) as MoneyReply).project.slug, q.slug);
+});
+
+test("money: another founder's project is not found and returns no rows", { skip }, async () => {
+  const mine = await seed();
+  const theirs = await seed();
+  await addMoney(theirs, { id: 'ch_FAKE_theirs_0001', amount: 777700, status: 'verified', live: true, proof: true });
+  await addMoney(mine, { amount: 100, status: 'stated' });
+  const r = (await ask(mine.builderId, { project: theirs.slug })) as CheckinRefusal;
+  assert.equal(isRefused(r), true);
+  assert.equal(r.reason, 'not_found');
+  // The same answer as for a name nobody has, and nothing of the other project in it.
+  const unknown = (await ask(mine.builderId, { project: 'no-such-project' })) as CheckinRefusal;
+  assert.deepEqual(r, unknown);
+  assert.match(r.agent_note, /Call money with no project/);
+  for (const leak of ['rows', 'totals', 'verified_customers', '777700', theirs.slug]) assert.equal(JSON.stringify(r).includes(leak), false, leak);
+  // With no name: only the caller's own project, never the other founder's rows.
+  const own = (await ask(mine.builderId)) as MoneyReply;
+  assert.deepEqual([own.project.slug, own.rows.length, own.rows[0].amount, own.verified_customers], [mine.slug, 1, 100, 0]);
+  // A second project of the same founder keeps its own rows.
+  const second = await seed('sell', mine.builderId);
+  assert.deepEqual((await list(second)).rows, []);
+  assert.equal(((await ask(mine.builderId)) as CheckinRefusal).reason, 'which_project');
+  // No founder, no project, and input that is not the tool's.
+  assert.equal(((await ask(null)) as CheckinRefusal).reason, 'sign_in');
+  const [lone] = await sql()`INSERT INTO builders (github_id, login) VALUES (${949000 + ++n}, ${'brain-money-lone-' + n}) RETURNING id`;
+  assert.equal(((await ask(lone.id as number)) as CheckinRefusal).reason, 'no_project');
+  for (const args of [{ project: 7 }, { extra: 1 }, { project: theirs.slug, builder_id: theirs.builderId }, 'x', [1]]) assert.equal(((await ask(mine.builderId, args)) as CheckinRefusal).reason, 'bad_input', JSON.stringify(args));
+  for (const project of ['a\u0000', '\ud83d', "x' OR 1=1 --", '../' + theirs.slug]) assert.equal(((await ask(mine.builderId, { project })) as CheckinRefusal).reason, 'not_found', JSON.stringify(project));
+});
+
+test('money: reads only, and shows at most 200 rows with the totals of all', { skip }, async () => {
+  const p = await seed();
+  await sql()`
+    INSERT INTO brain_money (project_id, stripe_object_id, kind, amount, currency, livemode, status, counts_as_proof, created_at)
+    SELECT ${p.id}, 'ch_FAKE_many_' || lpad(i::text, 6, '0'), 'payment', 100, 'usd', true, 'verified', true, ${NOW}::timestamptz + (i || ' seconds')::interval
+    FROM generate_series(1, ${MONEY_ROWS_MAX + 5}) AS i`;
+  const snapshot = async () => (await sql()`
+    SELECT (SELECT count(*)::int FROM brain_money) AS money, (SELECT count(*)::int FROM brain_events) AS events, (SELECT count(*)::int FROM brain_runs) AS runs,
+      (SELECT md5(string_agg(p::text, ',' ORDER BY id)) FROM brain_projects p) AS projects`)[0];
+  const before = await snapshot();
+  const r = await list(p);
+  assert.equal(r.rows.length, 200);
+  assert.equal(MONEY_ROWS_MAX, 200);
+  assert.equal(r.rows[0].stripe_id_last4, '0205');
+  assert.equal(r.more_rows, 5);
+  assert.deepEqual(r.totals, [{ status: 'verified', currency: 'usd', amount: 20500, count: 205 }]);
+  assert.equal(r.verified_customers, 205);
+  assert.deepEqual(await snapshot(), before);
+});
+
+test('money: absent with the flag off; registered and callable with the flag on', { skip }, async () => {
+  const saved = process.env.EARNKIT_FLAGS;
+  const p = await seed();
+  await addMoney(p, { id: 'ch_FAKE_mcp_live_0009', amount: 4900, status: 'verified', live: true, proof: true });
+  const [inst] = await sql()`INSERT INTO installations (token_hash, builder_id) VALUES (${'brain-money-mcp-' + Math.random()}, ${p.builderId}) RETURNING id`;
+  const c = { installationId: inst.id as number, builderId: p.builderId, now: NOW, gh: (async () => new Response('', { status: 404 })) as typeof fetch };
+  try {
+    process.env.EARNKIT_FLAGS = '';
+    assert.deepEqual((await mcpListTools(c)).map((t) => t.name), ['find', 'track', 'record', 'screen']);
+    const off = await mcpCall(c, 'money', { project: p.slug });
+    const unknown = await mcpCall(c, 'no-such-tool', {});
+    assert.deepEqual([off.isError, off.text], [true, unknown.text.replaceAll('no-such-tool', 'money')]);
+    assert.equal(off.text.includes('4900'), false);
+    process.env.EARNKIT_FLAGS = 'brain';
+    const tool = (await mcpListTools(c)).find((t) => t.name === 'money')!;
+    assert.deepEqual([tool.title, tool.annotations?.readOnlyHint], ['Money this project has earned', true]);
+    const on = await mcpCall(c, 'money', { project: p.slug });
+    assert.equal(on.isError, false, on.text);
+    const reply = on.reply as unknown as MoneyReply;
+    assert.deepEqual([reply.project.slug, reply.rows.length, reply.rows[0].stripe_id_last4, reply.verified_customers], [p.slug, 1, '0009', 1]);
+    // No arguments at all, and with reply_fields on too: the reply is the tool's own JSON.
+    assert.equal((await mcpCall(c, 'money', {})).isError, false);
+    process.env.EARNKIT_FLAGS = 'brain,reply_fields';
+    const plain = (await mcpCall(c, 'money', {})).reply!;
+    assert.equal('status' in plain || 'state' in plain, false);
+    // A refusal is isError true with its own JSON.
+    const refusedCall = await mcpCall(c, 'money', { project: 'no-such-project' });
+    assert.deepEqual([refusedCall.isError, refusedCall.reply!.reason], [true, 'not_found']);
+  } finally {
+    if (saved === undefined) delete process.env.EARNKIT_FLAGS;
+    else process.env.EARNKIT_FLAGS = saved;
   }
 });

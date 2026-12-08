@@ -55,7 +55,7 @@ test('route: a builder whose login is on EARNKIT_BRAIN_LOGINS gets the brain too
   const off = await install('Grok Bot', uniq('someone-else'));
   process.env.EARNKIT_BRAIN_LOGINS = ` other-login , @${login.toUpperCase()} ,`;
   assert.equal(flagOn('brain'), false);
-  assert.deepEqual(await names(on.token), [...FOUR, 'checkin', 'report']);
+  assert.deepEqual(await names(on.token), [...FOUR, 'checkin', 'report', 'money']);
   assert.deepEqual(await names(off.token), FOUR);
   // The call reaches the tool: a project is made and a step comes back, not the unknown-tool answer.
   const r = await post(on.token, call('checkin', { role: 'chief', idea: 'A booking page for dog groomers' }));
@@ -121,7 +121,7 @@ test('route: an unlinked caller never gets the brain tools from the list; EARNKI
   assert.deepEqual(await names(unlinked.token), FOUR);
   assert.deepEqual(await post(unlinked.token, call('checkin', { role: 'chief' })), base.unknown_checkin);
   process.env.EARNKIT_FLAGS = 'brain';
-  assert.deepEqual(await names(unlinked.token), [...FOUR, 'checkin', 'report']);
+  assert.deepEqual(await names(unlinked.token), [...FOUR, 'checkin', 'report', 'money']);
   // Reached, and answered by the tool itself: a caller with no founder is asked to sign in.
   const r = await post(unlinked.token, call('checkin', { role: 'chief' }));
   assert.equal(r.result.isError, true);

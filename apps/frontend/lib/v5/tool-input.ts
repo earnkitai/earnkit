@@ -207,9 +207,9 @@ export const TOOL_NAMES = ['find', 'track', 'record', 'screen'] as const;
 export const NO_TOOL = (name: string): string =>
   name ? `No tool ${name}${name.endsWith('...') ? '' : '.'} ${toolsLine()}` : `No tool by that name. ${toolsLine()}`;
 /** Brain v1: the brain tools, EarnKit's only for a caller with `brain` on. */
-export const BRAIN_TOOL_NAMES = ['checkin', 'report'] as const;
+export const BRAIN_TOOL_NAMES = ['checkin', 'report', 'money'] as const;
 const TOOLS_LINE = 'The tools are find, track, record and screen.';
-const TOOLS_LINE_BRAIN = 'The tools are find, track, record, screen, checkin and report.';
+const TOOLS_LINE_BRAIN = 'The tools are find, track, record, screen, checkin, report and money.';
 const toolsLine = (): string => (flagOn('brain') ? TOOLS_LINE_BRAIN : TOOLS_LINE);
 /** The tool names this caller has: the four, and the brain tools with `brain` on. */
 const toolNames = (): readonly string[] => (flagOn('brain') ? [...TOOL_NAMES, ...BRAIN_TOOL_NAMES] : TOOL_NAMES);
@@ -218,7 +218,7 @@ const toolNames = (): readonly string[] => (flagOn('brain') ? [...TOOL_NAMES, ..
  * L45-17 (v6.1.19): JSON-RPC params checked before the library: a `tools/call` with no params object or no text name,
  * and an `initialize` with no text protocolVersion or no clientInfo object, are -32602 (invalid params); a tools/call
  * of a name that is none of EarnKit's tools (nor an old one, answered by old-tools.ts) is answered with the four (and
- * the two brain tools for a caller with `brain` on). The rest goes on (null when nothing is left). Pure given the flags.
+ * the three brain tools for a caller with `brain` on). The rest goes on (null when nothing is left). Pure given the flags.
  */
 export function answerParams(body: unknown, old: readonly string[] = OLD_TOOL_NAMES): { answers: unknown[]; rest: unknown | null } {
   const items = Array.isArray(body) ? body : [body];

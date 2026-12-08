@@ -1,5 +1,5 @@
 /**
- * Brain v1 A7: the brain tools' own words to a bot: the titles and descriptions of `checkin` and `report`, the input
+ * Brain v1 A7: the brain tools' own words to a bot: the titles and descriptions of `checkin`, `report` and `money`, the input
  * each advertises, and the full event table that `report` returns for `help: true` (it does not fit in a tool
  * description). Everything that can be is built from the constants the code checks with (guards.ts, report.ts,
  * checkin.ts), so the words and the rules never disagree. mcp.ts registers these only with the `brain` flag on.
@@ -11,12 +11,13 @@ import { z } from 'zod';
 import { refuse, type Refused } from '../v5/tool-input';
 import { HOLD_MS, PENDING_GATES_MAX, REFERENCE_FOR_MAX, REFERENCE_MAX, ROUTINE } from './checkin';
 import { BASIS_GATE, BASIS_MAX_AGE_MS, CHANNELS, EXCERPT_MAX, FIRST_SENDS_PER_DAY, MARKS, MOVES, NOTE_MAX, NOT_YET, NOT_YET_TYPES, QUOTE_MAX, SEND_KINDS, STANDING_OK, TEMPLATE_NAME_MAX, gateFor } from './guards';
-import { PAYMENT_NOTE_MAX, STRIPE_UNREACHABLE } from './money';
+import { MONEY_ROWS_MAX, PAYMENT_NOTE_MAX, STRIPE_UNREACHABLE } from './money';
 import { ROLES, STAGES, type Stage } from './playbook';
 import { EVENTS_MAX, KEY_MAX, OUTCOMES, PAYLOAD_MAX_BYTES, PAYLOAD_MAX_DEPTH, PAYMENT_LOOKUPS_MAX, PERCENT_FIELDS } from './report';
 
 export const CHECKIN_TITLE = 'Check in for your next step';
 export const REPORT_TITLE = 'Report what you did';
+export const MONEY_TITLE = 'Money this project has earned';
 
 const list = (xs: readonly string[], last: string = 'or'): string => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} ${last} ${xs.at(-1)}`);
 /** Every allowed stage move, as its gate name: `validate>build`. */
@@ -59,7 +60,17 @@ export const REPORT_DESCRIPTION =
   'Call report with help true for the full event table. ' +
   "The brain records what it is told, and refuses to record a side effect that lacks the founder's logged approval. It cannot stop an action itself.";
 
+export const MONEY_DESCRIPTION =
+  `What a project has earned, as the brain recorded it. It only reads. Call it with project (its name) when the founder has more than one. ` +
+  `rows are the payments, newest first, at most ${MONEY_ROWS_MAX}: each has status, amount (in the currency's smallest unit, so 4900 usd is 49.00), currency, livemode, counts_as_proof, created_at and the last 4 characters of its Stripe id. ` +
+  'verified is a live payment the brain read in Stripe itself as succeeded; verified_test is the same in test mode; stated is a payment a bot reported with no Stripe id, which the brain could not check. ' +
+  'totals adds the rows up by status and currency. verified_customers counts the rows that count as proof: only these are paying customers. ' +
+  'Say stated and test amounts apart from verified ones, and never add them together. ' +
+  'A payment gets here when a role reports it: report with an event of type payment_reported and its Stripe id. The brain only reads Stripe: it never charges or refunds.';
+
 const optionalText = (words: string) => z.string().optional().describe(words);
+/** What `money` advertises (money.ts `MoneyInput` does the reading). */
+export const MoneyAdvertised = z.object({ project: optionalText("The project's name. Leave out when the founder has one project.") }).strict();
 /** What `checkin` advertises. The tool reads its arguments itself (checkin.ts `CheckinInput`); this is the list an agent sees. */
 export const CheckinAdvertised = z
   .object({

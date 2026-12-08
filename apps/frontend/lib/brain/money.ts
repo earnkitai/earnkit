@@ -18,13 +18,21 @@
  *   currency. It never counts as proof. Only the event's `idempotency_key` keeps it from being recorded twice.
  * - From an untrusted source it is refused like every typed event; but a verified row does not lean on trust at all.
  *
+ * B2: `money` is the read-only tool: a project's money rows, newest first (at most 200), the totals by status and
+ * currency, and `verified_customers`, the number of rows that count as proof. A row shows the last 4 characters of
+ * its Stripe id and never the id. Only the caller's own project is read: another founder's is not found.
+ *
  * The Stripe reads never run under a lock: `report` calls `verifyPayment` before its transaction (`keyNames` reads the
  * project's two key names with no lock), then `recordPayment` writes under the project's row lock and checks for a
  * duplicate again there. When Stripe cannot be reached the event is rejected and nothing is stored.
  */
 import type postgres from 'postgres';
+import { z } from 'zod';
 import { sql, type Db } from '../v5/db';
-import { normalizeCurrency } from './projects';
+import { inputDetail } from '../v5/tool-input';
+import { badInput, optionalText, projectRefusal, signInRefusal, type CheckinContext, type CheckinRefusal } from './checkin';
+import type { Stage } from './playbook';
+import { normalizeCurrency, resolveProject } from './projects';
 import { kindOf, readCharge, readCheckoutSession, readPaymentIntent, type Charge, type ReadFailure, type ReadOptions } from './stripe-read';
 
 export const MONEY_STATUSES = ['verified', 'verified_test', 'stated'] as const;
@@ -171,4 +179,73 @@ export async function recordPayment(tx: postgres.TransactionSql, projectId: stri
   const [taken] = await tx<MoneyRow[]>`SELECT ${columns} FROM brain_money WHERE stripe_object_id = ${verified.charge_id}`;
   if (taken && String(taken.project_id) === String(projectId)) return { result: 'duplicate', money_id: String(taken.id), money: facts(taken) };
   return { result: 'rejected', reason: ALREADY_RECORDED_PAYMENT };
+}
+
+export const MONEY_ROWS_MAX = 200;
+export const MoneyInput = z.object({ project: optionalText }).strict();
+export type MoneyListRow = {
+  id: string;
+  kind: string;
+  status: MoneyStatus;
+  amount: number;
+  currency: string;
+  livemode: boolean | null;
+  counts_as_proof: boolean;
+  created_at: string;
+  /** The last 4 characters of the Stripe charge id; null on a stated row. */
+  stripe_id_last4: string | null;
+};
+export type MoneyTotal = { status: MoneyStatus; currency: string; amount: number; count: number };
+export type MoneyReply = {
+  project: { slug: string; stage: Stage };
+  /** Newest first, at most 200. */
+  rows: MoneyListRow[];
+  /** Every row of the project, by status and currency; amounts in the currency's smallest unit. */
+  totals: MoneyTotal[];
+  /** Rows that count as proof: live payments the brain read in Stripe as succeeded, above zero. */
+  verified_customers: number;
+  /** Only when the project has more rows than `rows` shows. */
+  more_rows?: number;
+};
+
+/**
+ * What a project has earned, as recorded. `args` is the tool's input as the caller sent it. Reads only, and only
+ * the caller's own project: another founder's project name gets the same `not_found` as a name nobody has.
+ */
+export async function money(ctx: CheckinContext, args: unknown, db: Db = sql()): Promise<MoneyReply | CheckinRefusal> {
+  const builderId = ctx.builderId;
+  if (builderId === null) return signInRefusal(ctx, 'money');
+  const parsed = MoneyInput.safeParse(args ?? {});
+  if (!parsed.success) return badInput(inputDetail(parsed.error));
+  const found = await resolveProject(builderId, parsed.data.project, db);
+  if (!found.ok) {
+    const refused = projectRefusal(found, 'money');
+    return refused === 'sign_in' ? signInRefusal(ctx, 'money') : refused;
+  }
+  const project = found.project;
+  type Row = { id: string; kind: string; status: MoneyStatus; amount: string; currency: string; livemode: boolean | null; counts_as_proof: boolean; created_at: Date; last4: string | null };
+  const rows = await db<Row[]>`
+    SELECT id, kind, status, amount, currency, livemode, counts_as_proof, created_at, right(stripe_object_id, 4) AS last4
+    FROM brain_money WHERE project_id = ${project.id} ORDER BY created_at DESC, id DESC LIMIT ${MONEY_ROWS_MAX}`;
+  const totals = await db<{ status: MoneyStatus; currency: string; amount: string; count: number; proof: number }[]>`
+    SELECT status, currency, sum(amount)::text AS amount, count(*)::int AS count, (count(*) FILTER (WHERE counts_as_proof))::int AS proof
+    FROM brain_money WHERE project_id = ${project.id} GROUP BY status, currency ORDER BY status, currency`;
+  const all = totals.reduce((n, t) => n + t.count, 0);
+  return {
+    project: { slug: project.slug, stage: project.stage },
+    rows: rows.map((r) => ({
+      id: String(r.id),
+      kind: r.kind,
+      status: r.status,
+      amount: Number(r.amount),
+      currency: r.currency,
+      livemode: r.livemode,
+      counts_as_proof: r.counts_as_proof,
+      created_at: r.created_at.toISOString(),
+      stripe_id_last4: r.last4,
+    })),
+    totals: totals.map((t) => ({ status: t.status, currency: t.currency, amount: Number(t.amount), count: t.count })),
+    verified_customers: totals.reduce((n, t) => n + t.proof, 0),
+    ...(all > rows.length ? { more_rows: all - rows.length } : {}),
+  };
 }

@@ -158,7 +158,7 @@ export type CheckinReason = 'sign_in' | 'no_project' | 'which_project' | 'too_ma
 export type CheckinRefusal = Refused & { reason: CheckinReason; show_to_builder: string; agent_note: string; sign_in?: string; slugs?: string[] };
 
 /** The brain tools that resolve a project the same way; a refusal's note names the one to call again. */
-export type BrainTool = 'checkin' | 'report';
+export type BrainTool = 'checkin' | 'report' | 'money';
 const signInNote = (tool: BrainTool): string => `Nothing was done. Show the line once, and call ${tool} again after the founder has signed in.`;
 const nameProjectNote = (tool: BrainTool): string => `Nothing was done. Ask the founder which project, then call ${tool} again with project set to its name.`;
 const NO_PROJECT_NOTE = 'Nothing was done. A project starts when the Chief calls checkin with idea set to the founder\'s idea in their own words, or to "none".';
@@ -178,6 +178,26 @@ export async function signInRefusal(ctx: { installationId: number; now: Date }, 
 export const badInput = (detail: string, line: string = UNREADABLE_LINE): CheckinRefusal => refusal('bad_input', line, inputErrorNote(detail));
 
 type Found = OpenResult | ResolveResult;
+type NotFound = Exclude<Found, { ok: true }>;
+/** The refusal for a project that could not be picked, or 'sign_in' when the caller has no founder. Pure. */
+export function projectRefusal(found: NotFound, tool: BrainTool): CheckinRefusal | 'sign_in' {
+  switch (found.reason) {
+    case 'sign_in':
+      return 'sign_in';
+    case 'not_found':
+      return refusal('not_found', NOT_FOUND_LINE, notFoundNote(tool));
+    case 'no_project':
+      return refusal('no_project', NO_PROJECT_LINE, NO_PROJECT_NOTE);
+    case 'which_project':
+      return refusal('which_project', whichProjectLine(found.slugs), nameProjectNote(tool), { slugs: found.slugs });
+    case 'too_many':
+      return refusal('too_many', found.limit === 'live' ? TOO_MANY_LIVE_LINE : TOO_MANY_TOTAL_LINE, tooManyNote(tool));
+    case 'bad_name':
+      return found.problem === 'reserved' ? badInput('name: reads as an official or payment address', OFFICIAL_NAME_LINE) : badInput('name: not usable as a project name', BAD_NAME_LINE);
+    default:
+      return badInput('idea or name: empty, too long, or holding control characters');
+  }
+}
 /**
  * The project a brain tool call means, locked: the founder's row first, then the project's, the same order in every
  * brain write, so none deadlocks. `find` picks the project on the transaction (`resolveProject`, or `openProject` for
@@ -192,24 +212,7 @@ export async function lockedProject(
   const owner = await tx`SELECT id FROM builders WHERE id = ${builderId} FOR UPDATE`;
   if (owner.length === 0) return 'sign_in';
   const found = await find(tx);
-  if (!found.ok) {
-    switch (found.reason) {
-      case 'sign_in':
-        return 'sign_in';
-      case 'not_found':
-        return refusal('not_found', NOT_FOUND_LINE, notFoundNote(tool));
-      case 'no_project':
-        return refusal('no_project', NO_PROJECT_LINE, NO_PROJECT_NOTE);
-      case 'which_project':
-        return refusal('which_project', whichProjectLine(found.slugs), nameProjectNote(tool), { slugs: found.slugs });
-      case 'too_many':
-        return refusal('too_many', found.limit === 'live' ? TOO_MANY_LIVE_LINE : TOO_MANY_TOTAL_LINE, tooManyNote(tool));
-      case 'bad_name':
-        return found.problem === 'reserved' ? badInput('name: reads as an official or payment address', OFFICIAL_NAME_LINE) : badInput('name: not usable as a project name', BAD_NAME_LINE);
-      default:
-        return badInput('idea or name: empty, too long, or holding control characters');
-    }
-  }
+  if (!found.ok) return projectRefusal(found, tool);
   const project = await lockProject(tx, builderId, found.project.slug);
   if (!project) return refusal('not_found', NOT_FOUND_LINE, notFoundNote(tool));
   return { project, created: 'created' in found && found.created === true };

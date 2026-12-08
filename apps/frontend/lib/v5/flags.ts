@@ -20,7 +20,7 @@ export const FLAGS = [
   'proof_first',
   // v3.9.2 (dogfood 2026-12-06): a ready row says what still stops the agent's send; prose answers are the agent's.
   'apply_ready',
-  // Brain v1: the checkin and report tools for a founder's bot team (lib/brain/).
+  // Brain v1: the checkin, report and money tools for a founder's bot team (lib/brain/).
   'brain',
 ] as const;
 export type Flag = (typeof FLAGS)[number];

@@ -22,8 +22,9 @@ import { BRAIN_TOOL_NAMES, NO_TOOL, TOOL_NAMES, answerParams } from '../v5/tool-
 import { BRAIN_INSTRUCTIONS } from '../v5/tool-text';
 import { CheckinInput, MORE_NOW_LINE } from './checkin';
 import { APPROVAL_TYPES, NOT_YET_TYPES, SIDE_EFFECT_TYPES } from './guards';
+import { MoneyInput } from './money';
 import { ReportInput } from './report';
-import { CHECKIN_DESCRIPTION, CHECKIN_TITLE, CheckinAdvertised, MOVE_NAMES, REPORT_DESCRIPTION, REPORT_TITLE, ReportAdvertised, HELP_WITH_REPORT_NOTE, helpAsked, reportHelp } from './tool-text';
+import { CHECKIN_DESCRIPTION, CHECKIN_TITLE, CheckinAdvertised, MOVE_NAMES, REPORT_DESCRIPTION, REPORT_TITLE, ReportAdvertised, HELP_WITH_REPORT_NOTE, MONEY_DESCRIPTION, MONEY_TITLE, MoneyAdvertised, helpAsked, reportHelp } from './tool-text';
 import base from './fixtures/tools-067a2cec.json';
 
 const skip = !process.env.DATABASE_URL;
@@ -115,13 +116,13 @@ test('brain tools are absent when the flag is off', { skip }, async () => {
     const names = (await mcpListTools(c)).map((t) => t.name);
     assert.deepEqual(names, ['find', 'track', 'record', 'screen']);
     for (const name of BRAIN_TOOL_NAMES) assert.equal(names.includes(name), false, name);
-    assert.deepEqual([...BRAIN_TOOL_NAMES], ['checkin', 'report']);
+    assert.deepEqual([...BRAIN_TOOL_NAMES], ['checkin', 'report', 'money']);
     const before = await counts(c.builderId);
     // Through the server object: a call to either is answered as a call to any name the server has not.
     const unknown = await mcpCall(c, 'no-such-tool', { role: 'chief' });
     assert.equal(unknown.isError, true);
     assert.match(unknown.text, /no-such-tool/);
-    for (const [name, args] of [['checkin', { role: 'chief', idea: 'An idea' }], ['report', { role: 'chief', outcome: 'done' }], ['report', { help: true }]] as const) {
+    for (const [name, args] of [['checkin', { role: 'chief', idea: 'An idea' }], ['report', { role: 'chief', outcome: 'done' }], ['report', { help: true }], ['money', {}]] as const) {
       const r = await mcpCall(c, name, args);
       assert.deepEqual([r.isError, r.text, r.reply], [true, unknown.text.replaceAll('no-such-tool', name), unknown.reply], name);
     }
@@ -129,7 +130,9 @@ test('brain tools are absent when the flag is off', { skip }, async () => {
     for (const name of BRAIN_TOOL_NAMES) {
       const a = answerParams(call(name));
       assert.equal(a.rest, null, name);
-      assert.deepEqual(a.answers, [name === 'checkin' ? base.unknown_checkin : base.unknown_report], name);
+      // B2: `money` came after the fixture was captured; its answer is the same line with its own name in it.
+      const pinnedAnswer = { checkin: base.unknown_checkin, report: base.unknown_report, money: JSON.parse(JSON.stringify(base.unknown_tool).replaceAll('nope', 'money')) };
+      assert.deepEqual(a.answers, [pinnedAnswer[name]], name);
       assert.deepEqual(JSON.parse(JSON.stringify(a.answers[0]).replaceAll(name, 'nope')), base.unknown_tool, name);
     }
     // Nothing was made, and the calls were not even counted as tool calls.
@@ -148,14 +151,14 @@ test('brain tools are absent when the flag is off', { skip }, async () => {
     });
     await withBrainCaller(true, async () => {
       assert.equal(flagOn('brain'), true);
-      assert.deepEqual((await mcpListTools(await ctx())).map((t) => t.name).slice(4), ['checkin', 'report']);
+      assert.deepEqual((await mcpListTools(await ctx())).map((t) => t.name).slice(4), ['checkin', 'report', 'money']);
     });
     await withBrainCaller(false, async () => assert.equal((await mcpListTools(await ctx())).length, 4));
     assert.equal(flagOn('brain'), false);
   });
 });
 
-test('with the flag on, checkin and report are listed, described in the house style, and the unknown-tool line names them', { skip }, async () => {
+test('with the flag on, checkin, report and money are listed, described in the house style, and the unknown-tool line names them', { skip }, async () => {
   await withFlags('brain', async () => {
     const tools = await mcpListTools(await ctx());
     assert.deepEqual(tools.map((t) => [t.name, t.title]), [
@@ -165,9 +168,12 @@ test('with the flag on, checkin and report are listed, described in the house st
       ['screen', 'Screen applicants'],
       ['checkin', 'Check in for your next step'],
       ['report', 'Report what you did'],
+      ['money', 'Money this project has earned'],
     ]);
     assert.deepEqual([CHECKIN_TITLE, REPORT_TITLE], ['Check in for your next step', 'Report what you did']);
-    const [checkinTool, reportTool] = tools.slice(4);
+    const [checkinTool, reportTool, moneyTool] = tools.slice(4);
+    // B2: money only reads, and says so.
+    assert.deepEqual([moneyTool.description, moneyTool.annotations?.readOnlyHint, MONEY_TITLE], [MONEY_DESCRIPTION, true, 'Money this project has earned']);
     assert.equal(checkinTool.description, CHECKIN_DESCRIPTION);
     assert.equal(reportTool.description, REPORT_DESCRIPTION);
     // Neither is marked read-only: both write.
@@ -181,27 +187,30 @@ test('with the flag on, checkin and report are listed, described in the house st
     assert.deepEqual(Object.keys(ReportAdvertised.shape).sort(), [...Object.keys(ReportInput.shape), 'help'].sort());
     assert.deepEqual(schema(checkinTool).required, ['role']);
     assert.deepEqual(schema(reportTool).required, ['role', 'outcome']);
+    assert.deepEqual([Object.keys(schema(moneyTool).properties), schema(moneyTool).required ?? [], Object.keys(MoneyAdvertised.shape), Object.keys(MoneyInput.shape)], [['project'], [], ['project'], ['project']]);
     assert.equal(schema(checkinTool).additionalProperties, false);
     assert.deepEqual(schema(checkinTool).properties.role.enum, ['chief', 'researcher', 'cto', 'growth', 'cfo']);
     assert.equal(schema(checkinTool).properties.project.type, 'string');
-    for (const t of [checkinTool, reportTool]) for (const [k, p] of Object.entries(schema(t).properties)) assert.ok(p.description && p.description.length <= 140, `${t.name} ${k}`);
+    for (const t of [checkinTool, reportTool, moneyTool]) for (const [k, p] of Object.entries(schema(t).properties)) assert.ok(p.description && p.description.length <= 140, `${t.name} ${k}`);
 
     // The unknown-tool line names all six, and a call to either brain tool goes on to the server.
-    assert.equal(NO_TOOL('nope'), 'No tool nope. The tools are find, track, record, screen, checkin and report.');
-    assert.equal(NO_TOOL(''), 'No tool by that name. The tools are find, track, record, screen, checkin and report.');
+    assert.equal(NO_TOOL('nope'), 'No tool nope. The tools are find, track, record, screen, checkin, report and money.');
+    assert.equal(NO_TOOL(''), 'No tool by that name. The tools are find, track, record, screen, checkin, report and money.');
     const unknown = answerParams(call('nope')).answers[0] as { result: { content: { text: string }[]; isError: boolean } };
-    assert.deepEqual([unknown.result.content[0].text, unknown.result.isError], ['No tool nope. The tools are find, track, record, screen, checkin and report.', true]);
+    assert.deepEqual([unknown.result.content[0].text, unknown.result.isError], ['No tool nope. The tools are find, track, record, screen, checkin, report and money.', true]);
     for (const name of BRAIN_TOOL_NAMES) assert.deepEqual(answerParams(call(name)), { answers: [], rest: call(name) }, name);
     for (const name of TOOL_NAMES) assert.deepEqual(answerParams(call(name)), { answers: [], rest: call(name) }, name);
   });
 
   // The words: short, plain, no emojis, no em dashes, and nothing that says the brain stops an action.
-  for (const [name, d] of [['checkin', CHECKIN_DESCRIPTION], ['report', REPORT_DESCRIPTION]] as const) {
+  for (const [name, d] of [['checkin', CHECKIN_DESCRIPTION], ['report', REPORT_DESCRIPTION], ['money', MONEY_DESCRIPTION]] as const) {
     assert.ok(d.length > 400 && d.length <= 2500, `${name}: ${d.length}`);
     assert.equal(/[—–\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(d), false, name);
     assert.equal(/\b(prevents?|blocks?|guarantees?|locks?)\b/i.test(d), false, name);
     assert.equal(/\n/.test(d), false, name);
   }
+  for (const words of ['It only reads', 'newest first, at most 200', 'verified is a live payment the brain read in Stripe itself as succeeded', 'verified_test', 'stated', 'last 4 characters', 'verified_customers', 'payment_reported', 'it never charges or refunds'])
+    assert.ok(MONEY_DESCRIPTION.includes(words), words);
   for (const words of ['Call it first on every run with role', 'one step in instruction', "today's routine", 'limits', 'next_due', 'Do only that', "the Chief's first call carries idea", 'the single word none', 'reference_for', 'full reference text'])
     assert.ok(CHECKIN_DESCRIPTION.includes(words), words);
   for (const words of [
