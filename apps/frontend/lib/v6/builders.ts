@@ -283,6 +283,11 @@ export async function deleteBuilder(id: number, now: Date = new Date()): Promise
     // v3.8 E17: their backtest entries and scores (children first; the foreign keys carry no ON DELETE action).
     await tx`DELETE FROM backtest_scores WHERE entry_id IN (SELECT id FROM backtest_entries WHERE builder_id = ${id})`;
     await tx`DELETE FROM backtest_entries WHERE builder_id = ${id}`;
+    // Brain v1: their brain projects and everything under them (children first, for the same reason).
+    await tx`DELETE FROM brain_money WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;
+    await tx`DELETE FROM brain_events WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;
+    await tx`DELETE FROM brain_runs WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;
+    await tx`DELETE FROM brain_projects WHERE builder_id = ${id}`;
     await tx`UPDATE installations SET builder_id = NULL, linked_at = NULL, unlinked_at = ${now}, unlinked_reason = 'deleted', promised = NULL, promised_at = NULL WHERE builder_id = ${id}`;
     // L28-10: a deleted record is nothing to read back.
     await tx`UPDATE installations SET former_builder_id = NULL WHERE former_builder_id = ${id}`;

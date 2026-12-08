@@ -144,6 +144,30 @@ test('deleteBuilder leaves no builder, session, link code or b: ledger row; the 
   assert.equal((await sql()`SELECT builder_id FROM installations WHERE id = ${one}`)[0].builder_id, null);
 });
 
+test('deleteBuilder removes their brain projects with the runs, events and money under them; another founder\'s project stays', async () => {
+  const b = await builder('brain-del');
+  const other = await builder('brain-keep');
+  const db = sql();
+  const project = async (builderId: number, slug: string) => {
+    const [p] = await db`INSERT INTO brain_projects (builder_id, slug, stage) VALUES (${builderId}, ${slug}, 'intake') RETURNING id`;
+    const [run] = await db`INSERT INTO brain_runs (project_id, role, status) VALUES (${p.id}, 'chief', 'running') RETURNING id`;
+    await db`INSERT INTO brain_events (project_id, run_id, type, idempotency_key, state, source) VALUES (${p.id}, ${run.id}, 'send', 'k1', 'intended', 'trusted')`;
+    await db`INSERT INTO brain_events (project_id, type, state, source) VALUES (${p.id}, 'checkin', 'done', 'trusted')`;
+    await db`INSERT INTO brain_money (project_id, kind, amount, currency, status) VALUES (${p.id}, 'payment', 4900, 'usd', 'stated')`;
+    return p.id as string;
+  };
+  // Two projects for the deleted founder: nothing assumes one per builder.
+  const gone = [await project(b.id, 'brain-del-one'), await project(b.id, 'brain-del-two')];
+  const kept = await project(other.id, 'brain-keep-one');
+  await deleteBuilder(b.id);
+  assert.equal(await getBuilder(b.id), null);
+  assert.deepEqual((await db<{ slug: string }[]>`SELECT slug FROM brain_projects ORDER BY id`).map((r) => r.slug), ['brain-keep-one']);
+  for (const t of ['brain_runs', 'brain_events', 'brain_money']) {
+    assert.equal((await db`SELECT 1 FROM ${db(t)} WHERE project_id = ANY(${gone})`).length, 0, t);
+    assert.ok((await db`SELECT 1 FROM ${db(t)} WHERE project_id = ${kept}`).length > 0, t);
+  }
+});
+
 test('an installation linked to one builder is never re-linked to another; the same builder again is a no-op', async () => {
   const a = await builder();
   const b = await builder();

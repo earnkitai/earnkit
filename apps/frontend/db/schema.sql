@@ -823,9 +823,10 @@ CREATE TABLE IF NOT EXISTS brain_projects (
   review_at             timestamptz,
   extensions_used       int NOT NULL DEFAULT 0 CHECK (extensions_used BETWEEN 0 AND 2),
   merchant_of_record    text,
-  -- The NAME of the env var that holds each Stripe key, never a key: upper-case env names only.
-  stripe_test_key_name  text NOT NULL DEFAULT 'STRIPE_SECRET_KEY' CHECK (stripe_test_key_name ~ '^[A-Z][A-Z0-9_]*$'),
-  stripe_live_key_name  text NOT NULL DEFAULT 'STRIPE_LIVE_SECRET_KEY' CHECK (stripe_live_key_name ~ '^[A-Z][A-Z0-9_]*$'),
+  -- The NAME of the env var that holds each Stripe key, never a key: an upper-case env name that starts STRIPE_, so
+  -- a project can never name another secret's env var.
+  stripe_test_key_name  text NOT NULL DEFAULT 'STRIPE_SECRET_KEY' CHECK (stripe_test_key_name ~ '^STRIPE_[A-Z0-9_]+$'),
+  stripe_live_key_name  text NOT NULL DEFAULT 'STRIPE_LIVE_SECRET_KEY' CHECK (stripe_live_key_name ~ '^STRIPE_[A-Z0-9_]+$'),
   flags                 jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at            timestamptz NOT NULL DEFAULT now()
 );

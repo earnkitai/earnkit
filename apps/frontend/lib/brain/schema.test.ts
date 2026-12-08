@@ -101,11 +101,18 @@ test('each project CHECK rejects a bad value: stage, extensions, delivery days, 
     // A key column holds the NAME of an env var. Something shaped like a key value is refused.
     ['brain_projects_stripe_test_key_name_check', () => db`UPDATE brain_projects SET stripe_test_key_name = 'sk_test_notARealKey' WHERE id = ${p.id}`],
     ['brain_projects_stripe_live_key_name_check', () => db`UPDATE brain_projects SET stripe_live_key_name = 'rk_live_notARealKey' WHERE id = ${p.id}`],
+    // And only a STRIPE_ name: a project can never point at another secret's env var.
+    ['brain_projects_stripe_test_key_name_check', () => db`UPDATE brain_projects SET stripe_test_key_name = 'DATABASE_URL' WHERE id = ${p.id}`],
+    ['brain_projects_stripe_live_key_name_check', () => db`UPDATE brain_projects SET stripe_live_key_name = 'DATABASE_URL' WHERE id = ${p.id}`],
+    ['brain_projects_stripe_live_key_name_check', () => db`UPDATE brain_projects SET stripe_live_key_name = 'EARNKIT_AUTH_SECRET' WHERE id = ${p.id}`],
+    ['brain_projects_stripe_test_key_name_check', () => db`UPDATE brain_projects SET stripe_test_key_name = 'STRIPE_' WHERE id = ${p.id}`],
+    ['brain_projects_stripe_test_key_name_check', () => db`UPDATE brain_projects SET stripe_test_key_name = 'XSTRIPE_KEY' WHERE id = ${p.id}`],
+    ['brain_projects_stripe_test_key_name_check', () => db`UPDATE brain_projects SET stripe_test_key_name = 'STRIPE_KEY\nDATABASE_URL' WHERE id = ${p.id}`],
   ];
   for (const [constraint, run] of cases) assert.deepEqual(await refused(run), { code: CHECK, constraint });
   for (const stage of ['discover', 'intake', 'validate', 'build', 'sell', 'deliver', 'killed'])
     await db`UPDATE brain_projects SET stage = ${stage} WHERE id = ${p.id}`;
-  await db`UPDATE brain_projects SET extensions_used = 2, stripe_test_key_name = 'ACME_STRIPE_KEY_2' WHERE id = ${p.id}`;
+  await db`UPDATE brain_projects SET extensions_used = 2, stripe_test_key_name = 'STRIPE_ACME_KEY_2', stripe_live_key_name = 'STRIPE_ACME_LIVE_KEY' WHERE id = ${p.id}`;
 });
 
 test('each run CHECK rejects a bad value: role and status', { skip }, async () => {
