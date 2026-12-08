@@ -19,12 +19,12 @@ Required test names are quoted exactly as the kickoff gives them.
   on events and UNIQUE stripe_object_id on money exist; no existing table is touched.
 
 ### A2. Playbook copy and loader
-- Copy `docs/earnkit-v1/playbook/` to `apps/frontend/lib/brain/playbook/` as v0.6: tag repeating steps `{daily}` or
-  `{weekly}`, fix the three stale lines (design, "Playbook serving").
-- `playbook.ts`: parse headings `### <stage> · <Role>`, merge files in the README order, step ids by position,
+- Copy `docs/earnkit-v1/playbook/` to `apps/frontend/lib/brain/playbook/` as v0.6: give every step a fixed id tag
+  (`{#id}`, `{#id daily}`, `{#id weekly}`), fix the three stale lines (design, "Playbook serving").
+- `playbook.ts`: parse headings `### <stage> · <Role>`, merge files in the README order, step ids from the tags,
   global version from README.md.
 - Accept: every stage and role in the README table resolves to at least one step or to an explicit "no steps";
-  the duplicate "5" in sell.md gives two distinct ids; an unknown stage or role is an input error.
+  every step has a unique id and an untagged step fails a test; inserting a step does not change any other id; an unknown stage or role is an input error.
 
 ### A3. Projects
 - `projects.ts`: create (idea or "none"), read by slug, owned by `builder_id`. Another founder's slug reads as not
@@ -34,6 +34,9 @@ Required test names are quoted exactly as the kickoff gives them.
 ### A4. `checkin`
 - One step by the once, then repeating, then "nothing due" rule; limits; `next_due`; pending gates; a `checkin`
   event with the playbook version.
+- Step hold and the 75 percent usage rule per the design.
+- Tests: a second checkin inside 2 hours returns the same step with `already_running: true`; at a reported 75
+  percent a CTO checkin outside `build` gets "nothing due" and a Chief checkin still gets its step.
 - Tests: "checkin serves the step for stage and role" (chief, researcher, cto, growth, cfo; discover for
   researcher); "global playbook version is logged on checkin".
 

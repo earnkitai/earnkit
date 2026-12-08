@@ -95,14 +95,25 @@ prefix; say so if you want the bare names.
 
 - The playbook is copied to `apps/frontend/lib/brain/playbook/` (v0.6, one global version read from README.md).
 - Headings `### <stage> · <Role>` appear in several files for the same stage and role. The loader merges them in the
-  file order the README table gives for that role and stage. A step id is `<file>:<stage>:<role>:<position>`
-  (position, because sell.md numbers two steps "5").
-- My call: "one step" needs to know which steps repeat. A step line may end with `{daily}` or `{weekly}`; untagged
+  file order the README table gives for that role and stage. Every step line in the repo copy ends with a tag holding a
+  fixed id, for example `{#validate-growth-cards daily}`. The id never changes when steps are added or reordered,
+  so a playbook edit never makes a finished step look unfinished (sell.md also numbers two steps "5"). A step with
+  no tag fails the loader's test.
+- My call: "one step" needs to know which steps repeat. The tag may add `daily` or `weekly`; an id alone
   means once. `checkin` returns the first once-step with no done run; then the first repeating step not done in its
   current period; then "nothing due" with `next_due`. I tag each step in the repo copy from its own words ("Each
   day", "Weekly"); the owner reviews the tags.
 - The repo copy also fixes three stale lines: the cron heartbeat (now Chief checkin), "create the other two bots"
   (now five roles, one or more bots), and X-only sends (now `channel`).
+
+### Step hold and usage rule (added 2026-12-08 after the owner's edge-case review)
+
+- Step hold: a checkin opens a run with status `running`. A second checkin for the same project and role while that
+  run is younger than 2 hours returns the same step with `already_running: true`, so two bots never take one step.
+- Usage rule: a report's cost may carry `grok_pct_after`. When the latest value reported for the project this week
+  is 75 or more, `checkin` answers "nothing due: usage is at 75 percent" to non-essential callers. Essential: Chief,
+  Growth, Researcher in `discover`, CTO in `build`, CFO on a day with a new money row. The brain cannot read usage
+  itself; it only knows what a bot reported.
 
 ### Rules in code
 

@@ -2,7 +2,8 @@
 
 Base: 067a2cec (main, v3.9.5, PR #231). Branch `v1-brain`, worktree `~/earnkit-brain`. Started 2026-12-08 from the
 owner's build pack (`docs/earnkit-v1/`) and the full-build kickoff prompt. Planning pass: the repo read, the design,
-the plan and this ledger written. Waiting for the owner's single yes before any code.
+the plan and this ledger written. Owner's yes: 2026-12-08 ("yes, go build it"), after three additions from his edge-case review: fixed step ids,
+the step hold and the 75 percent usage rule.
 
 | Item | Status | Flag | Notes |
 |---|---|---|---|
@@ -39,7 +40,7 @@ the plan and this ledger written. Waiting for the owner's single yes before any 
 
 - Tables are prefixed `brain_` (the kickoff names them bare).
 - `brain_money.stripe_object_id` instead of `stripe_event_id` (no webhook, so no Stripe event).
-- Repeating steps are tagged `{daily}` or `{weekly}` in the repo copy of the playbook (v0.6); untagged means once.
+- Every step carries a fixed id tag in the repo copy of the playbook (v0.6): `{#id}` once, `{#id daily}`, `{#id weekly}`.
 - The terms page is `/t/<slug>`, with `<slug>.earnkit.com` as a rewrite on top.
 - `brain` joins `PREVIEW_FLAGS`, so owner and test accounts get the tools with the flag off for the public.
 - A side-effect event must name a trusted `basis` event; this is how "triggered only by untrusted text" is checked.
