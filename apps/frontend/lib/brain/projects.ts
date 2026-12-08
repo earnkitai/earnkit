@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import type postgres from 'postgres';
 import { z } from 'zod';
 import { sql, type Db } from '../v5/db';
-import { REMEMBER_YOU, signInLink } from '../v6/record-tool';
+import { REMEMBER_YOU, rememberYouAt, signInLink } from '../v6/record-tool';
 import type { Stage } from './playbook';
 
 /** What a caller may read of a project. The Stripe key-name columns are never selected here. */
@@ -60,13 +60,41 @@ const RESERVED = new Set(RESERVED_SLUGS);
 
 /** The schema's slug CHECK: a lower-case DNS label of 1 to 63. */
 const SLUG = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+/** A new slug is at least this long. */
+export const SLUG_MIN = 3;
+/**
+ * Words no part of a slug may be: a slug is a host, and `stripe-billing.earnkit.com` or `earnkit-support` would read
+ * as EarnKit's or a payment company's own page. Matched against each hyphen-separated part.
+ */
+export const TRUST_WORDS: readonly string[] = [
+  'earnkit', 'stripe', 'admin', 'support', 'billing', 'login', 'secure', 'official', 'verify', 'payment', 'checkout', 'account', 'security',
+];
+const TRUST = new Set(TRUST_WORDS);
+/** Host names that read as infrastructure, with any number after them (www2, mail1, ns3, mx10). */
+const INFRA_HOST = /^(www|mail|ns|mx)\d*$/;
 /** A slug made from a name is cut here, so a clash suffix always fits in the label. */
 const BASE_MAX = 48;
 
-/** Why a slug cannot be used, or null. A label with "--" in places 3 and 4 (xn--) is an encoded host name. Pure. */
+/**
+ * Why a new slug cannot be used, or null. Malformed: not a DNS label, shorter than 3, or with "--" in places 3 and 4
+ * (xn--, an encoded host name). Reserved: one of EarnKit's own names, an infrastructure host name, or a slug with a
+ * trust word as one of its hyphen-separated parts. Pure.
+ */
 export function slugProblem(slug: string): 'malformed' | 'reserved' | null {
   if (!SLUG.test(slug) || slug.slice(2, 4) === '--') return 'malformed';
-  return RESERVED.has(slug) ? 'reserved' : null;
+  if (RESERVED.has(slug) || INFRA_HOST.test(slug) || slug.split('-').some((part) => TRUST.has(part))) return 'reserved';
+  return slug.length < SLUG_MIN ? 'malformed' : null;
+}
+
+/**
+ * A slug as a caller wrote it, in the stored form (trimmed, lower-case), or null when it could be no stored slug.
+ * Every read by slug goes through this, so a NUL byte or any other text that is not a DNS label never reaches the
+ * database. Pure.
+ */
+export function normalSlug(slug: unknown): string | null {
+  if (typeof slug !== 'string') return null;
+  const s = slug.trim().toLowerCase();
+  return SLUG.test(s) ? s : null;
 }
 
 /** A short name as a slug: lower-case letters, digits and single hyphens; '' when nothing usable is left. Pure. */
@@ -94,19 +122,32 @@ export type NotFound = { ok: false; reason: 'not_found' };
 const SIGN_IN: SignInFirst = { ok: false, reason: 'sign_in' };
 const NOT_FOUND: NotFound = { ok: false, reason: 'not_found' };
 
-/** What a tool shows a caller who got `sign_in`: the record tool's line, and the installation's sign-in link when there is one. */
+/**
+ * What a tool shows a caller who got `sign_in`: the record tool's line, with the installation's sign-in link in the
+ * line itself when there is one (the founder reads the line, not the `sign_in` field).
+ */
 export async function signInReply(installationId: number, now: Date): Promise<{ show_to_builder: string; sign_in?: string }> {
   const link = await signInLink(installationId, now);
-  return { show_to_builder: REMEMBER_YOU, ...(link ? { sign_in: link } : {}) };
+  return link ? { show_to_builder: rememberYouAt(link), sign_in: link } : { show_to_builder: REMEMBER_YOU };
 }
 export const NOT_FOUND_LINE = 'No project of yours has that name.';
 export const NO_PROJECT_LINE = 'You have no project yet. Tell me your idea, or say none.';
 export const whichProjectLine = (slugs: string[]): string => `Which project? You have ${slugs.join(', ')}.`;
 
 export const IDEA_MAX = 4000;
+/** A C0 control character other than tab and newline (NUL among them: Postgres text cannot hold it), or DEL. */
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
+/** Text with CR LF and a lone CR read as a newline, then refused when a control character is left. */
+const plainText = z
+  .string()
+  .transform((s) => s.replace(/\r\n?/g, '\n'))
+  .refine((s) => !CONTROL.test(s), 'control characters');
 /** `idea` is the founder's own words, or the literal "none"; `name` is an optional short name for the slug. */
 export const CreateInput = z
-  .object({ idea: z.string().trim().min(1).max(IDEA_MAX), name: z.string().trim().min(1).max(80).optional() })
+  .object({
+    idea: plainText.pipe(z.string().trim().min(1).max(IDEA_MAX)),
+    name: plainText.pipe(z.string().trim().min(1).max(80)).optional(),
+  })
   .strict();
 export type CreateInput = z.infer<typeof CreateInput>;
 
@@ -149,10 +190,15 @@ export async function createProject(builderId: number | null, input: unknown, db
   throw new Error('brain project: no free slug');
 }
 
-/** The founder's project with this slug. One query on both columns, so whose slug it is never shows. */
+/**
+ * The founder's project with this slug (read in any letter case). One query on both columns, so whose slug it is
+ * never shows; text that could be no slug is not found without a query.
+ */
 export async function getProject(builderId: number | null, slug: string, db: Db = sql()): Promise<{ ok: true; project: Project } | SignInFirst | NotFound> {
   if (builderId === null) return SIGN_IN;
-  const rows = await db<Project[]>`SELECT ${db(COLUMNS)} FROM brain_projects WHERE slug = ${slug} AND builder_id = ${builderId}`;
+  const s = normalSlug(slug);
+  if (s === null) return NOT_FOUND;
+  const rows = await db<Project[]>`SELECT ${db(COLUMNS)} FROM brain_projects WHERE slug = ${s} AND builder_id = ${builderId}`;
   return rows.length > 0 ? { ok: true, project: rows[0] } : NOT_FOUND;
 }
 
@@ -177,7 +223,7 @@ export type ResolveResult =
  */
 export async function resolveProject(builderId: number | null, slug: string | null | undefined, db: Db = sql()): Promise<ResolveResult> {
   if (builderId === null) return SIGN_IN;
-  if (typeof slug === 'string' && slug.trim() !== '') return getProject(builderId, slug.trim().toLowerCase(), db);
+  if (typeof slug === 'string' && slug.trim() !== '') return getProject(builderId, slug, db);
   const list = await listProjects(builderId, db);
   if (!list.ok) return list;
   if (list.projects.length === 0) return { ok: false, reason: 'no_project' };
@@ -187,10 +233,13 @@ export async function resolveProject(builderId: number | null, slug: string | nu
 
 /**
  * The founder's project row, locked until the transaction ends (SELECT ... FOR UPDATE), so two calls for one project
- * run one after the other. Null when the founder has no project with that slug. Run it inside `inTx` or
- * `withDeferred` (lib/v5/db.ts).
+ * run one after the other. The slug is read as `getProject` reads it (any letter case, spaces at the ends dropped), so
+ * the project the resolver found is the one locked. Null when the founder has no project with that slug, or the text
+ * could be no slug (no query is made). Run it inside `inTx` or `withDeferred` (lib/v5/db.ts).
  */
 export async function lockProject(tx: postgres.TransactionSql, builderId: number, slug: string): Promise<Project | null> {
-  const rows = await tx<Project[]>`SELECT ${tx(COLUMNS)} FROM brain_projects WHERE slug = ${slug} AND builder_id = ${builderId} FOR UPDATE`;
+  const s = normalSlug(slug);
+  if (s === null) return null;
+  const rows = await tx<Project[]>`SELECT ${tx(COLUMNS)} FROM brain_projects WHERE slug = ${s} AND builder_id = ${builderId} FOR UPDATE`;
   return rows[0] ?? null;
 }

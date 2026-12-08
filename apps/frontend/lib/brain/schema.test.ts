@@ -115,6 +115,24 @@ test('each project CHECK rejects a bad value: stage, extensions, delivery days, 
   await db`UPDATE brain_projects SET extensions_used = 2, stripe_test_key_name = 'STRIPE_ACME_KEY_2', stripe_live_key_name = 'STRIPE_ACME_LIVE_KEY' WHERE id = ${p.id}`;
 });
 
+test('a currency is three lower-case letters, on a project (or null) and on a money row', { skip }, async () => {
+  const p = await project();
+  const db = sql();
+  const money = (currency: string | null) =>
+    db`INSERT INTO brain_money (project_id, kind, amount, currency, status) VALUES (${p.id}, 'payment', 4900, ${currency}, 'stated')`;
+  for (const bad of ['USD', 'Usd', 'us', 'usdd', 'u$d', 'us1', '', ' usd', 'usd\n', 'dollars']) {
+    assert.deepEqual(await refused(() => db`UPDATE brain_projects SET currency = ${bad} WHERE id = ${p.id}`), { code: CHECK, constraint: 'brain_projects_currency_check' }, JSON.stringify(bad));
+    assert.deepEqual(await refused(() => money(bad)), { code: CHECK, constraint: 'brain_money_currency_check' }, JSON.stringify(bad));
+  }
+  for (const good of ['usd', 'eur', 'inr']) {
+    await db`UPDATE brain_projects SET currency = ${good} WHERE id = ${p.id}`;
+    await money(good);
+  }
+  // A project has no currency until its offer is set; a money row always has one.
+  await db`UPDATE brain_projects SET currency = NULL WHERE id = ${p.id}`;
+  assert.equal((await refused(() => money(null))).code, '23502');
+});
+
 test('each run CHECK rejects a bad value: role and status', { skip }, async () => {
   const p = await project();
   const db = sql();

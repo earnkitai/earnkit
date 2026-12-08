@@ -6,6 +6,7 @@ import { record, summary } from '../v5/ledger';
 import { getProgram, upsertProgram } from '../v5/programs';
 import { LinkRefused, deleteBuilder, getBuilder, hasUnlinkedNotice, linkInstallation, ownerKey, takeUnlinkedNotice, unlinkInstallation, unlinkedReason, upsertBuilder } from './builders';
 import { createSession } from './sessions';
+import { lockProject } from '../brain/projects';
 import { createLinkCode } from './link-routes';
 import { jobStatus } from './screen-jobs';
 
@@ -166,6 +167,37 @@ test('deleteBuilder removes their brain projects with the runs, events and money
     assert.equal((await db`SELECT 1 FROM ${db(t)} WHERE project_id = ANY(${gone})`).length, 0, t);
     assert.ok((await db`SELECT 1 FROM ${db(t)} WHERE project_id = ${kept}`).length > 0, t);
   }
+});
+
+test('deleteBuilder waits for a brain report in flight: a row written under the project lock is deleted too, and nothing raises', async () => {
+  const b = await builder('brain-race');
+  const db = sql();
+  const [p] = await db`INSERT INTO brain_projects (builder_id, slug, stage) VALUES (${b.id}, 'brain-race-one', 'intake') RETURNING id`;
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let locked!: () => void;
+  const gotLock = new Promise<void>((r) => (locked = r));
+  // A report in flight: it holds the project's row lock (lockProject), then writes a run and an event under it.
+  const report = db.begin(async (tx) => {
+    assert.equal((await lockProject(tx, b.id, 'brain-race-one'))?.id, p.id);
+    locked();
+    await held;
+    const [run] = await tx`INSERT INTO brain_runs (project_id, role, status) VALUES (${p.id}, 'growth', 'done') RETURNING id`;
+    await tx`INSERT INTO brain_events (project_id, run_id, type, state, source) VALUES (${p.id}, ${run.id}, 'note', 'done', 'trusted')`;
+    await tx`INSERT INTO brain_money (project_id, kind, amount, currency, status) VALUES (${p.id}, 'payment', 4900, 'usd', 'stated')`;
+  });
+  await gotLock;
+  let deleted = false;
+  const del = deleteBuilder(b.id).then(() => (deleted = true));
+  // The delete waits for the report: it cannot have finished while the lock is held.
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(deleted, false);
+  release();
+  await report;
+  await del;
+  assert.equal(await getBuilder(b.id), null);
+  assert.equal((await db`SELECT 1 FROM brain_projects WHERE id = ${p.id}`).length, 0);
+  for (const t of ['brain_runs', 'brain_events', 'brain_money']) assert.equal((await db`SELECT 1 FROM ${db(t)} WHERE project_id = ${p.id}`).length, 0, t);
 });
 
 test('an installation linked to one builder is never re-linked to another; the same builder again is a no-op', async () => {

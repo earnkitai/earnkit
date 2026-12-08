@@ -3,19 +3,22 @@
  * starts at intake and "none" at discover, slugs are safe and unique, a founder may have several projects, and a
  * caller with no linked builder is told to sign in.
  */
-import { after, test } from 'node:test';
+import { after, afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inTx, sql } from '../v5/db';
 import { REMEMBER_YOU } from '../v6/record-tool';
+import { mcpCall } from '../v5/fixtures/mcp-call';
 import {
   IDEA_MAX,
   NOT_FOUND_LINE,
   NO_PROJECT_LINE,
   RESERVED_SLUGS,
+  TRUST_WORDS,
   createProject,
   getProject,
   listProjects,
   lockProject,
+  normalSlug,
   normalizeCurrency,
   resolveProject,
   signInReply,
@@ -27,6 +30,19 @@ import {
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
+
+// Sign-in is not configured unless a test sets it (the with-link case below).
+const ENV_KEYS = ['GITHUB_OAUTH_CLIENT_ID', 'GITHUB_OAUTH_CLIENT_SECRET', 'EARNKIT_URL', 'EARNKIT_AUTH_SECRET'] as const;
+let savedEnv: Record<string, string | undefined> = {};
+beforeEach(() => {
+  savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
+  for (const k of ENV_KEYS) delete process.env[k];
+});
+afterEach(() => {
+  for (const [k, v] of Object.entries(savedEnv))
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+});
 
 let n = 0;
 const founder = async (): Promise<number> => {
@@ -96,7 +112,9 @@ test('reserved and malformed slugs are refused', { skip }, async () => {
   }
   for (const s of ['', 'Acme', 'acme_co', 'acme.co', 'acme/co', '-acme', 'acme-', 'a b', 'a'.repeat(64), 'acmé', 'acme\n', 'xn--acme', 'ab--cd'])
     assert.equal(slugProblem(s), 'malformed', JSON.stringify(s));
-  for (const s of ['a', 'a1', 'acme-co-2', 'a'.repeat(63), 'wwww', 'api-2']) assert.equal(slugProblem(s), null, s);
+  // Fix round F4: a new slug is at least 3 long.
+  for (const s of ['a', 'a1', 'q', 'zz', '42']) assert.equal(slugProblem(s), 'malformed', s);
+  for (const s of ['abc', 'a1b', 'acme-co-2', 'a'.repeat(63), 'wwww', 'api-2']) assert.equal(slugProblem(s), null, s);
 
   const ada = await founder();
   for (const name of ['API', ' Docs ', 'www', 'T', 'Me!'])
@@ -163,6 +181,95 @@ test('no linked builder: every call says sign in first, and nothing is written',
   // The line is the record tool's own; with sign-in not configured there is no link to show.
   const [inst] = await sql()`INSERT INTO installations (token_hash) VALUES (${'brain-projects-' + Math.random()}) RETURNING id`;
   assert.deepEqual(await signInReply(inst.id as number, new Date('2026-12-08T12:00:00Z')), { show_to_builder: REMEMBER_YOU });
+});
+
+test('the sign-in reply puts the link in the line the founder reads, as the record tool does', { skip }, async () => {
+  const now = new Date('2026-12-08T12:00:00Z');
+  const [inst] = await sql()`INSERT INTO installations (token_hash) VALUES (${'brain-projects-' + Math.random()}) RETURNING id`;
+  const id = inst.id as number;
+  // No link: the plain line and no sign_in field.
+  const plain = await signInReply(id, now);
+  assert.deepEqual(plain, { show_to_builder: 'Sign in once and I remember you.' });
+  // With sign-in configured: the link is in the line, and in `sign_in`.
+  Object.assign(process.env, { GITHUB_OAUTH_CLIENT_ID: 'Iv1.client', GITHUB_OAUTH_CLIENT_SECRET: 'shh', EARNKIT_URL: 'https://earnkit.test/', EARNKIT_AUTH_SECRET: 'brain-projects-test-secret' });
+  const r = await signInReply(id, now);
+  assert.match(r.sign_in ?? '', /^https:\/\/earnkit\.test\/link\/[A-Za-z0-9_-]{16,}$/);
+  assert.equal(r.show_to_builder, `Sign in once at ${r.sign_in} and I remember you.`);
+  // Word for word the record tool's own unlinked get, for the same installation.
+  const record = await mcpCall({ installationId: id, builderId: null, now }, 'record', { get: true });
+  assert.equal(record.reply!.show_to_builder, r.show_to_builder);
+  assert.equal(record.reply!.sign_in, r.sign_in);
+});
+
+test('a NUL byte or other control character is bad input or not found, never a database error', { skip }, async () => {
+  const ada = await founder();
+  await created(ada, { idea: 'Control characters', name: 'Nul Test' });
+  // In the create input: refused before any write. Tab and newline are plain text.
+  for (const c of ['\u0000', '\u0001', '\u0008', '\u000b', '\u000c', '\u001b', '\u001f', '\u007f']) {
+    assert.deepEqual(await createProject(ada, { idea: `An idea${c} with a control character` }), { ok: false, reason: 'bad_input' }, JSON.stringify(c));
+    assert.deepEqual(await createProject(ada, { idea: 'An idea', name: `Na${c}me` }), { ok: false, reason: 'bad_input' }, JSON.stringify(c));
+  }
+  assert.deepEqual(await createProject(ada, { idea: '\u0000' }), { ok: false, reason: 'bad_input' });
+  assert.deepEqual((await listProjects(ada) as { projects: Project[] }).projects.map((p) => p.slug), ['nul-test']);
+  const kept = await created(ada, { idea: 'Line one\r\nLine two\twith a tab\rLine three', name: 'Kept Lines' });
+  assert.equal(kept.idea_raw, 'Line one\nLine two\twith a tab\nLine three');
+  // In a slug: not found, by every read, with no query made (a NUL in a parameter would make Postgres throw).
+  for (const slug of ['nul-test\u0000', '\u0000', 'nul\u0000test', 'nul-test\u0001', 'x'.repeat(5000)]) {
+    assert.deepEqual(await getProject(ada, slug), NOT_FOUND, JSON.stringify(slug.slice(0, 20)));
+    assert.deepEqual(await resolveProject(ada, slug), NOT_FOUND, JSON.stringify(slug.slice(0, 20)));
+    assert.equal(await inTx(undefined, (tx) => lockProject(tx, ada, slug)), null, JSON.stringify(slug.slice(0, 20)));
+  }
+  // The proof that no query is made: a database handle that throws when used.
+  const noDb = (() => {
+    throw new Error('queried');
+  }) as unknown as ReturnType<typeof sql>;
+  assert.deepEqual(await getProject(ada, 'nul-test\u0000', noDb), NOT_FOUND);
+  assert.deepEqual(await resolveProject(ada, 'Nul Test', noDb), NOT_FOUND);
+  assert.equal(await lockProject(noDb as never, ada, 'nul_test'), null);
+  await assert.rejects(getProject(ada, 'nul-test', noDb), /queried/);
+  assert.equal(normalSlug(' Nul-Test '), 'nul-test');
+  for (const bad of ['', 'nul test', 'nul-test\u0000', '-nul', 7, null, undefined]) assert.equal(normalSlug(bad), null, JSON.stringify(bad));
+});
+
+test('a slug that reads as EarnKit, a payment company or a mail or name server is refused', { skip }, async () => {
+  for (const w of ['earnkit', 'stripe', 'admin', 'support', 'billing', 'login', 'secure', 'official', 'verify', 'payment', 'checkout', 'account', 'security']) {
+    assert.ok(TRUST_WORDS.includes(w), w);
+    for (const s of [w, `${w}-pay`, `acme-${w}`, `acme-${w}-2`, `my-${w}-page`]) assert.equal(slugProblem(s), 'reserved', s);
+  }
+  assert.equal(TRUST_WORDS.length, 13);
+  for (const s of ['www', 'www2', 'www10', 'mail', 'mail1', 'ns', 'ns1', 'ns3', 'ns42', 'mx', 'mx0', 'mx10']) assert.equal(slugProblem(s), 'reserved', s);
+  // A trust word inside a longer word is another word; so is an infrastructure name with more after it.
+  for (const s of ['stripes', 'earnkitty', 'administer', 'supporters', 'accounting', 'nsfw-filter', 'mailroom', 'wwwx', 'mx-tools', 'verified-plumbers'])
+    assert.equal(slugProblem(s), null, s);
+  // A generated slug always passes: its parts are "p" and hex digits.
+  for (let i = 0; i < 200; i++) {
+    const hex = Array.from({ length: 10 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');
+    assert.equal(slugProblem(`p-${hex}`), null, hex);
+  }
+  const ada = await founder();
+  for (const name of ['Stripe Billing', 'EarnKit Support', 'Acme Official', 'secure checkout', 'WWW2', 'Mail1', 'ns1'])
+    assert.deepEqual(await createProject(ada, { idea: 'x', name }), { ok: false, reason: 'bad_name', problem: 'reserved' }, name);
+  for (const name of ['a', 'Zz', '42'])
+    assert.deepEqual(await createProject(ada, { idea: 'x', name }), { ok: false, reason: 'bad_name', problem: 'malformed' }, name);
+  assert.deepEqual(await listProjects(ada), { ok: true, projects: [] });
+  assert.match((await created(ada, { idea: 'An idea with no name' })).slug, /^p-[0-9a-f]{10}$/);
+  // A clash suffix never makes a refused slug out of a good one.
+  assert.equal((await created(ada, { idea: 'x', name: 'Trusty' })).slug, 'trusty');
+  assert.equal((await created(ada, { idea: 'y', name: 'Trusty' })).slug, 'trusty-2');
+});
+
+test('lockProject reads a slug the way the resolver does', { skip }, async () => {
+  const [ada, bob] = [await founder(), await founder()];
+  const p = await created(ada, { idea: 'lock by any case', name: 'Lock Case' });
+  for (const slug of ['lock-case', 'Lock-Case', '  LOCK-CASE \n']) {
+    const resolved = await resolveProject(ada, slug);
+    assert.equal(resolved.ok && resolved.project.id, p.id, JSON.stringify(slug));
+    const locked = await inTx(undefined, (tx) => lockProject(tx, ada, slug));
+    assert.equal(locked?.id, p.id, JSON.stringify(slug));
+    // Still the founder's own only.
+    assert.equal(await inTx(undefined, (tx) => lockProject(tx, bob, slug)), null);
+  }
+  assert.equal(await inTx(undefined, (tx) => lockProject(tx, ada, 'lock case')), null);
 });
 
 test('create refuses bad input and offers no way to set a Stripe key name, a stage or an owner', { skip }, async () => {

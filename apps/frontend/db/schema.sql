@@ -809,7 +809,7 @@ CREATE TABLE IF NOT EXISTS brain_projects (
   -- The offer.
   product_name          text,
   price_cents           int CHECK (price_cents >= 0),
-  currency              text,
+  currency              text CHECK (currency ~ '^[a-z]{3}$'),   -- lower-case, as Stripe gives it; null until the offer is set
   promise               text,
   delivery_days         int NOT NULL DEFAULT 7 CHECK (delivery_days > 0),
   payment_link_url      text,
@@ -871,7 +871,7 @@ CREATE TABLE IF NOT EXISTS brain_money (
   stripe_object_id  text UNIQUE,           -- the charge id (a refund or dispute row: its own id); null on a stated row
   kind              text NOT NULL CHECK (kind IN ('payment', 'refund', 'dispute')),
   amount            bigint NOT NULL CHECK (amount >= 0),   -- in the currency's smallest unit, as Stripe gives it
-  currency          text NOT NULL,
+  currency          text NOT NULL CHECK (currency ~ '^[a-z]{3}$'),
   livemode          boolean,
   status            text NOT NULL CHECK (status IN ('verified', 'verified_test', 'stated')),
   counts_as_proof   boolean NOT NULL DEFAULT false,

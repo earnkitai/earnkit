@@ -283,7 +283,10 @@ export async function deleteBuilder(id: number, now: Date = new Date()): Promise
     // v3.8 E17: their backtest entries and scores (children first; the foreign keys carry no ON DELETE action).
     await tx`DELETE FROM backtest_scores WHERE entry_id IN (SELECT id FROM backtest_entries WHERE builder_id = ${id})`;
     await tx`DELETE FROM backtest_entries WHERE builder_id = ${id}`;
-    // Brain v1: their brain projects and everything under them (children first, for the same reason).
+    // Brain v1: their brain projects and everything under them (children first, for the same reason). The project
+    // rows are locked first: a report in flight holds its project's row lock (lockProject), so this waits for it to
+    // commit and the deletes below see the rows it wrote; no row is added under a project once its lock is held here.
+    await tx`SELECT id FROM brain_projects WHERE builder_id = ${id} ORDER BY id FOR UPDATE`;
     await tx`DELETE FROM brain_money WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;
     await tx`DELETE FROM brain_events WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;
     await tx`DELETE FROM brain_runs WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;
