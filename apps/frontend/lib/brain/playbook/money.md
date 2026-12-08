@@ -22,7 +22,7 @@ For two users, a key on the founder's own Stripe is simpler than Connect or a we
 ## Steps
 
 ### validate · CTO
-1. With the founder's key, create the product, price and payment link. Test mode first. {#validate-cto-payment-link}
+1. With the founder's key, create the product, price and payment link. Test mode first. Put metadata `earnkit_project=<slug>` on the payment link: the brain verifies only payments tagged for the project. {#validate-cto-payment-link}
 2. Run one test payment. Mark the link live only after it shows as `verified_test`. {#validate-cto-test-payment}
 
 ### validate · Chief
@@ -89,6 +89,7 @@ For two users, a key on the founder's own Stripe is simpler than Connect or a we
 ## Verify
 
 - `verified`: a live payment EarnKit fetched from Stripe itself as succeeded, not refunded. In v1 a payment becomes `verified` only when a bot reports its Stripe charge or payment intent id through `report` (event `payment_reported`) and the brain looks it up in Stripe, read-only. The brain does not scan the payment link.
+- Tag: the brain verifies only a payment tagged for the project. The payment link must carry metadata `earnkit_project=<slug>`. Stripe copies it to the checkout session, so the bot reports the checkout session id. A payment with no tag, or tagged for another project, is rejected and nothing is stored.
 - Refunds and disputes: the brain does not re-check them in v1. The founder sees a refund or dispute in Stripe and tells the Chief, who logs it.
 - `verified_test`: a test-mode payment. Never counts.
 - `stated`: anything else. Shown apart; never in customer targets.

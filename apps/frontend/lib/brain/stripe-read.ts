@@ -6,6 +6,8 @@
  * - The key is named, never passed: a read takes the NAME of an env var (`^STRIPE_[A-Z0-9_]+$`, as the project row
  *   stores it) and reads its value from the environment at call time. An unset variable is `no_key`, with the name.
  * - An id is checked before any request (`STRIPE_ID`), so a malformed id makes no call and can never change the path.
+ * - Each object's `project_tag` is its metadata `earnkit_project` (trimmed, lower-case), or null: money.ts records a
+ *   payment as verified only when that tag names the project.
  * - What comes back is a typed result with a few named fields of the object, or a typed reason: `not_found` (404, or
  *   Stripe's `resource_missing`), `key_problem` (401, 403), `unavailable` (a timeout after 10 seconds, a network
  *   error, a 5xx, a rate limit, an answer that is not the JSON object asked for).
@@ -32,9 +34,23 @@ export type ReadFailure =
   | { ok: false; reason: 'bad_id' }
   | { ok: false; reason: 'no_key'; key_name: string }
   | { ok: false; reason: 'not_found' | 'key_problem' | 'unavailable' };
-export type Charge = { id: string; paid: boolean; status: string; refunded: boolean; amount: number; amount_refunded: number; currency: string; livemode: boolean; disputed: boolean };
-export type PaymentIntent = { id: string; status: string; livemode: boolean; latest_charge: string | null };
-export type CheckoutSession = { id: string; payment_status: string; livemode: boolean; payment_intent: string | null };
+export type Charge = {
+  id: string;
+  paid: boolean;
+  status: string;
+  refunded: boolean;
+  amount: number;
+  amount_refunded: number;
+  currency: string;
+  livemode: boolean;
+  disputed: boolean;
+  payment_intent: string | null;
+  project_tag: string | null;
+};
+export type PaymentIntent = { id: string; status: string; livemode: boolean; latest_charge: string | null; project_tag: string | null };
+export type CheckoutSession = { id: string; payment_status: string; livemode: boolean; payment_intent: string | null; project_tag: string | null };
+/** The metadata key that says which project a payment is for. */
+export const PROJECT_TAG = 'earnkit_project';
 export type Read<T> = { ok: true; object: T } | ReadFailure;
 
 export type ReadOptions = {
@@ -54,6 +70,13 @@ const idOf = (v: unknown): string | null => {
   if (typeof v === 'string' && v !== '') return v;
   const id = v && typeof v === 'object' ? (v as { id?: unknown }).id : null;
   return typeof id === 'string' && id !== '' ? id : null;
+};
+
+/** An object's project tag: its metadata `earnkit_project`, trimmed and lower-case; null when it has none. */
+const tagOf = (body: Record<string, unknown>): string | null => {
+  const meta = body.metadata && typeof body.metadata === 'object' ? (body.metadata as Record<string, unknown>)[PROJECT_TAG] : undefined;
+  const tag = typeof meta === 'string' ? meta.trim().toLowerCase() : '';
+  return tag === '' || tag.length > 100 ? null : tag;
 };
 
 /** One GET. The body it returns is Stripe's parsed object, for the three readers below only; it is never exported. */
@@ -128,6 +151,8 @@ export async function readCharge(id: string, keyName: string, o: ReadOptions = {
       currency: b.currency,
       livemode: b.livemode as boolean,
       disputed: b.disputed === true || (b.dispute !== null && b.dispute !== undefined),
+      payment_intent: kindOf(idOf(b.payment_intent)) === 'payment_intent' ? idOf(b.payment_intent) : null,
+      project_tag: tagOf(b),
     },
   };
 }
@@ -139,7 +164,7 @@ export async function readPaymentIntent(id: string, keyName: string, o: ReadOpti
   const b = r.body;
   if (typeof b.status !== 'string') return UNAVAILABLE;
   const charge = idOf(b.latest_charge);
-  return { ok: true, object: { id, status: b.status, livemode: b.livemode as boolean, latest_charge: kindOf(charge) === 'charge' ? charge : null } };
+  return { ok: true, object: { id, status: b.status, livemode: b.livemode as boolean, latest_charge: kindOf(charge) === 'charge' ? charge : null, project_tag: tagOf(b) } };
 }
 
 /** GET /v1/checkout/sessions/:id. */
@@ -150,6 +175,6 @@ export async function readCheckoutSession(id: string, keyName: string, o: ReadOp
   const intent = idOf(b.payment_intent);
   return {
     ok: true,
-    object: { id, payment_status: typeof b.payment_status === 'string' ? b.payment_status : '', livemode: b.livemode as boolean, payment_intent: kindOf(intent) === 'payment_intent' ? intent : null },
+    object: { id, payment_status: typeof b.payment_status === 'string' ? b.payment_status : '', livemode: b.livemode as boolean, payment_intent: kindOf(intent) === 'payment_intent' ? intent : null, project_tag: tagOf(b) },
   };
 }

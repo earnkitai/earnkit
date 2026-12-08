@@ -7,5 +7,8 @@
   "mode": "payment",
   "payment_intent": "pi_FAKE_live_paid_0001",
   "payment_status": "paid",
-  "status": "complete"
+  "status": "complete",
+  "metadata": {
+    "earnkit_project": "fixture-project"
+  }
 }

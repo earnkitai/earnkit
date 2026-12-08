@@ -15,5 +15,8 @@
   "paid": false,
   "payment_intent": "pi_FAKE_test_unpaid_0001",
   "refunded": false,
-  "status": "failed"
+  "status": "failed",
+  "metadata": {
+    "earnkit_project": "fixture-project"
+  }
 }

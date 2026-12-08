@@ -6,5 +6,8 @@
   "currency": "usd",
   "latest_charge": "ch_FAKE_live_paid_0001",
   "livemode": true,
-  "status": "succeeded"
+  "status": "succeeded",
+  "metadata": {
+    "earnkit_project": "fixture-project"
+  }
 }

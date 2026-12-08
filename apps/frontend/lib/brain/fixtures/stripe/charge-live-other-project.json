@@ -1,0 +1,22 @@
+{
+  "id": "ch_FAKE_live_other_0001",
+  "object": "charge",
+  "amount": 12900,
+  "amount_captured": 12900,
+  "amount_refunded": 0,
+  "captured": true,
+  "created": 1796731200,
+  "currency": "EUR",
+  "customer": null,
+  "description": "Fixture charge, not a real payment",
+  "dispute": null,
+  "disputed": false,
+  "livemode": true,
+  "paid": true,
+  "payment_intent": null,
+  "refunded": false,
+  "status": "succeeded",
+  "metadata": {
+    "earnkit_project": "someone-elses-project"
+  }
+}

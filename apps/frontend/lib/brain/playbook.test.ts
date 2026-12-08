@@ -501,6 +501,8 @@ const NOT_THE_OWNERS_WORDS = [
   'deliver-chief-brief',
   // Fix round: the terms page renders from reported fields.
   'validate-cto-terms-page',
+  // B1 fix: the payment link must carry metadata earnkit_project=<slug>.
+  'validate-cto-payment-link',
   // Fix round: report each payment's Stripe id.
   'build-chief-payment-check',
   'validate-cfo-payments',

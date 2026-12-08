@@ -15,5 +15,8 @@
   "paid": true,
   "payment_intent": "pi_FAKE_live_paid_0001",
   "refunded": false,
-  "status": "succeeded"
+  "status": "succeeded",
+  "metadata": {
+    "earnkit_project": "fixture-project"
+  }
 }

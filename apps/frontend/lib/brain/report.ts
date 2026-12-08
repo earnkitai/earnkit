@@ -39,7 +39,8 @@
  * - `checkin` and `report` are the brain's own event types and are rejected.
  * - B1: `payment_reported` with a `stripe_id` is looked up in Stripe before the transaction starts (money.ts), so no
  *   lock is held across the network; the money row and the event are written under the lock, and the result carries
- *   `money` (status, amount, currency, livemode, counts_as_proof). At most 10 such lookups in one report.
+ *   `money` (status, amount, currency, livemode, counts_as_proof). Only a payment tagged for the project in Stripe
+ *   (metadata `earnkit_project` = its slug) is verified. At most 10 such lookups in one report.
  * - A6: before a new event is stored it must pass the rules in guards.ts (approvals never untrusted, the excerpt
  *   cap, the basis rule, gates, the send guard). A stored `stage_change` moves the project to its new stage at the
  *   report's time and closes every `running` run of the stage it left (status `failed`, outcome `superseded`); the
@@ -299,7 +300,7 @@ async function lookUpPayments(builderId: number, input: ReportInput, o: ReadOpti
   if (!keys) return { projectId: null, byIndex };
   const seen = new Map<string, Verification>();
   for (const [index, id] of ids) {
-    if (!seen.has(id)) seen.set(id, seen.size < PAYMENT_LOOKUPS_MAX ? await verifyPayment(id, keys, o) : { ok: false, reason: TOO_MANY_PAYMENTS });
+    if (!seen.has(id)) seen.set(id, seen.size < PAYMENT_LOOKUPS_MAX ? await verifyPayment(id, keys, found.project.slug, o) : { ok: false, reason: TOO_MANY_PAYMENTS });
     byIndex.set(index, seen.get(id)!);
   }
   return { projectId, byIndex };

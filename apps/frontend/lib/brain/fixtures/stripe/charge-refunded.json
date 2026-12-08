@@ -15,5 +15,8 @@
   "paid": true,
   "payment_intent": null,
   "refunded": true,
-  "status": "succeeded"
+  "status": "succeeded",
+  "metadata": {
+    "earnkit_project": "fixture-project"
+  }
 }

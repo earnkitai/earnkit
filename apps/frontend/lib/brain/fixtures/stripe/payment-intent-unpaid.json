@@ -6,5 +6,8 @@
   "currency": "usd",
   "latest_charge": null,
   "livemode": false,
-  "status": "requires_payment_method"
+  "status": "requires_payment_method",
+  "metadata": {
+    "earnkit_project": "fixture-project"
+  }
 }

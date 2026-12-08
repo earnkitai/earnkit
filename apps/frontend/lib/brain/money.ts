@@ -7,6 +7,11 @@
  * - With `stripe_id` (a charge, a payment intent or a checkout session id): the id is resolved to its charge (a
  *   payment intent through `latest_charge`; a checkout session through its payment intent). An id that does not say
  *   its mode is tried with the project's test key, then its live key; `cs_test_` and `cs_live_` pick the key. The
+ *   payment must be tagged for the project: the first of the charge, its payment intent and the checkout session
+ *   (when one was reported) that carries metadata `earnkit_project` must name the project's slug. Every project's key
+ *   names may point at one Stripe account, so without the tag any project could claim any payment on it. No tag, or
+ *   a tag for another slug, is rejected with the same words. A payment link's metadata reaches the checkout session
+ *   only, so the bot reports the session id. Then the
  *   charge Stripe returns decides, and nothing the bot sent does: paid, status succeeded, not refunded (in whole or in
  *   part) and not disputed, in test mode, is a `brain_money` row `verified_test`; in live mode `verified`, with
  *   `counts_as_proof` true when the amount is above zero. Anything else is rejected with a short reason and no row.
@@ -33,7 +38,7 @@ import { inputDetail } from '../v5/tool-input';
 import { badInput, optionalText, projectRefusal, signInRefusal, type CheckinContext, type CheckinRefusal } from './checkin';
 import type { Stage } from './playbook';
 import { normalizeCurrency, resolveProject } from './projects';
-import { kindOf, readCharge, readCheckoutSession, readPaymentIntent, type Charge, type ReadFailure, type ReadOptions } from './stripe-read';
+import { PROJECT_TAG, kindOf, readCharge, readCheckoutSession, readPaymentIntent, type Charge, type ReadFailure, type ReadOptions } from './stripe-read';
 
 export const MONEY_STATUSES = ['verified', 'verified_test', 'stated'] as const;
 export type MoneyStatus = (typeof MONEY_STATUSES)[number];
@@ -49,6 +54,9 @@ export const REFUNDED = 'that payment was refunded';
 export const DISPUTED = 'that payment is disputed';
 export const NO_PAYMENT_YET = 'that checkout has no payment yet';
 export const BAD_STRIPE_ID = 'payload.stripe_id is not a Stripe charge, payment intent or checkout session id';
+/** The same words whether there is no tag or the tag names another project: the other slug is never shown. */
+export const notTagged = (slug: string): string =>
+  `That payment is not tagged for this project. Add metadata ${PROJECT_TAG}=${slug} to the payment link in Stripe, then report the checkout session id.`;
 export const UNTRUSTED_PAYMENT = 'payment_reported cannot come from an untrusted source';
 export const STATED_NEEDS = 'payment_reported needs payload.stripe_id, or payload.amount (a whole number in the smallest unit, like 4900 for 49.00) and payload.currency (three letters, like usd)';
 const noKey = (name: string): string => `the env var ${name} is not set`;
@@ -102,36 +110,60 @@ export function failureReason(failures: readonly ReadFailure[]): string {
   return BAD_STRIPE_ID;
 }
 
-/** The charge an id names, read with one key: the charge itself, a payment intent's latest charge, or a session's. */
-async function chargeWith(stripeId: string, keyName: string, o: ReadOptions): Promise<{ ok: true; charge: Charge } | { ok: false; failure: ReadFailure } | { ok: false; reason: string }> {
+type Found = { ok: true; charge: Charge; /** The project tags of the charge, its payment intent and the session, in that order. */ tags: (string | null)[] };
+/**
+ * The charge an id names, read with one key: the charge itself, a payment intent's latest charge, or a session's;
+ * and the project tags of what was read. A charge reported by its own id with no tag gets one more read, its payment
+ * intent, for the tag. The checkout session cannot be found from a charge with these three reads.
+ */
+async function chargeWith(stripeId: string, keyName: string, o: ReadOptions): Promise<Found | { ok: false; failure: ReadFailure } | { ok: false; reason: string }> {
   let id = stripeId;
+  let sessionTag: string | null = null;
+  let intentTag: string | null = null;
+  let intentRead = false;
   if (kindOf(id) === 'checkout_session') {
     const s = await readCheckoutSession(id, keyName, o);
     if (!s.ok) return { ok: false, failure: s };
     if (s.object.payment_intent === null) return { ok: false, reason: NO_PAYMENT_YET };
+    sessionTag = s.object.project_tag;
     id = s.object.payment_intent;
   }
   if (kindOf(id) === 'payment_intent') {
     const pi = await readPaymentIntent(id, keyName, o);
     if (!pi.ok) return { ok: false, failure: pi };
     if (pi.object.latest_charge === null) return { ok: false, reason: NOT_SUCCEEDED };
+    intentTag = pi.object.project_tag;
+    intentRead = true;
     id = pi.object.latest_charge;
   }
   const c = await readCharge(id, keyName, o);
-  return c.ok ? { ok: true, charge: c.object } : { ok: false, failure: c };
+  if (!c.ok) return { ok: false, failure: c };
+  if (c.object.project_tag === null && !intentRead && c.object.payment_intent !== null) {
+    const pi = await readPaymentIntent(c.object.payment_intent, keyName, o);
+    if (!pi.ok && pi.reason === 'unavailable') return { ok: false, failure: pi };
+    if (pi.ok) intentTag = pi.object.project_tag;
+  }
+  return { ok: true, charge: c.object, tags: [c.object.project_tag, intentTag, sessionTag] };
+}
+
+/** Whether what Stripe returned is tagged for this project: the first tag found, charge first, must be its slug. Pure. */
+export function taggedFor(tags: readonly (string | null)[], slug: string): boolean {
+  const first = tags.find((t) => t !== null);
+  return first !== undefined && first === slug.trim().toLowerCase();
 }
 
 /**
- * Looks a reported id up in Stripe and says what it is worth. `cs_test_` reads with the test key and `cs_live_` with
- * the live key; any other id is tried with the test key, then the live key. Reads only; no database, no lock.
+ * Looks a reported id up in Stripe and says what it is worth to the project `slug`. `cs_test_` reads with the test
+ * key and `cs_live_` with the live key; any other id is tried with the test key, then the live key. A payment not
+ * tagged for the project is rejected before anything else about it is said. Reads only; no database, no lock.
  */
-export async function verifyPayment(stripeId: string, keys: KeyNames, o: ReadOptions = {}): Promise<Verification> {
+export async function verifyPayment(stripeId: string, keys: KeyNames, slug: string, o: ReadOptions = {}): Promise<Verification> {
   if (kindOf(stripeId) === null) return { ok: false, reason: BAD_STRIPE_ID };
   const order = stripeId.startsWith('cs_test_') ? [keys.test] : stripeId.startsWith('cs_live_') ? [keys.live] : [keys.test, keys.live];
   const failures: ReadFailure[] = [];
   for (const keyName of order) {
     const found = await chargeWith(stripeId, keyName, o);
-    if (found.ok) return judgeCharge(found.charge);
+    if (found.ok) return taggedFor(found.tags, slug) ? judgeCharge(found.charge) : { ok: false, reason: notTagged(slug) };
     if ('reason' in found) return found;
     failures.push(found.failure);
     // Stripe did not answer: the other key would say nothing truer. Report it again later.

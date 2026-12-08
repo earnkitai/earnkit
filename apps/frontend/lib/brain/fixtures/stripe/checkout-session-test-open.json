@@ -7,5 +7,8 @@
   "mode": "payment",
   "payment_intent": null,
   "payment_status": "unpaid",
-  "status": "open"
+  "status": "open",
+  "metadata": {
+    "earnkit_project": "fixture-project"
+  }
 }
