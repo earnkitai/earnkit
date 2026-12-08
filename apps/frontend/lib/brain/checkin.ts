@@ -414,11 +414,17 @@ async function pendingGates(tx: postgres.TransactionSql, projectId: string): Pro
 
 /** Whether the usage rule stops this caller now. */
 async function usageStops(tx: postgres.TransactionSql, project: Project, role: Role, now: Date): Promise<boolean> {
+  // The latest percent any report carried: on a run it closed, or in the report event of a report outside a step.
   const [latest] = await tx<{ pct: string }[]>`
-    SELECT cost->>'grok_pct_after' AS pct FROM brain_runs
-    WHERE project_id = ${project.id} AND COALESCE(finished_at, created_at) >= ${weekStart(now)} AND COALESCE(finished_at, created_at) <= ${now}
-      AND jsonb_typeof(cost) = 'object' AND cost->>'grok_pct_after' ~ '^[0-9]{1,6}([.][0-9]{1,6})?$'
-    ORDER BY COALESCE(finished_at, created_at) DESC, id DESC LIMIT 1`;
+    SELECT pct FROM (
+      SELECT cost->>'grok_pct_after' AS pct, COALESCE(finished_at, created_at) AS at, id FROM brain_runs
+      WHERE project_id = ${project.id} AND jsonb_typeof(cost) = 'object'
+      UNION ALL
+      SELECT payload->'cost'->>'grok_pct_after', created_at, id FROM brain_events
+      WHERE project_id = ${project.id} AND type = 'report' AND run_id IS NULL AND jsonb_typeof(payload->'cost') = 'object'
+    ) u
+    WHERE at >= ${weekStart(now)} AND at <= ${now} AND pct ~ '^[0-9]{1,6}([.][0-9]{1,6})?$'
+    ORDER BY at DESC, id DESC LIMIT 1`;
   if (!latest || Number(latest.pct) < USAGE_STOP_PERCENT) return false;
   let moneyToday = false;
   if (role === 'cfo') {

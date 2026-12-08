@@ -5,17 +5,23 @@
  * Everything is decided in one transaction under the same locks `checkin` takes (the founder's row, then the
  * project's), so two reports for one project run one after the other and a key is never written twice.
  *
- * The run:
- * - `run_id` given: it must be a run of this project and role. Still `running`: it is closed. Already closed: the
- *   stored result comes back with `already_reported: true` and nothing is written, so a retry is harmless. Any other
+ * The run (A5 fix round: a report closes a run only when it names one):
+ * - `run_id` given: it must be a run of this project and role (and of `step_id`, when that is sent too). Any other
  *   run (another project's, another role's, unknown) is refused with `no_run`.
- * - no `run_id`: the role's newest `running` run opened in this stage entry (the one with `step_id`, when the caller
- *   names one; no such open run is `no_run`). With neither, a new run with no step is made for this report, so an
- *   approval or a one-off event can be reported outside a step.
- * - closing: status `done` for outcome `done`, `failed` for `failed` and for `blocked`; `outcome`, `finished_at`,
- *   `cost` and `next_due` are stored. A `report` event keeps the role, the outcome and the note. Any other `running`
- *   run of the same project, role and step is closed with it (status `failed`, outcome `superseded`), so a late
- *   report never leaves a second run holding a finished step.
+ * - `step_id` alone: the role's newest `running` run of that step opened in this stage entry; with none open, its
+ *   newest closed one; with neither, `no_run`.
+ * - neither: the report is outside a step. It opens no run and closes none; its events are stored with no run, and
+ *   its outcome, note and cost are kept in the `report` event. `run_id` in the reply is null.
+ * - a run still `running` is closed: status `done` for outcome `done`, `failed` for `failed` and for `blocked`;
+ *   `outcome`, `finished_at`, `cost` and `next_due` are stored. A `report` event keeps the role, the outcome and the
+ *   note. Any other `running` run of the same project, role and step is closed with it (status `failed`, outcome
+ *   `superseded`), so a late report never leaves a second run holding a finished step.
+ * - a run already closed stays as it is: the events are read as always (a keyed event is recorded once, so a
+ *   repeat is a duplicate and `done` after `intended` still lands), and the reply carries `already_reported: true`,
+ *   the stored outcome and `next_due`, and the true result of each event.
+ * - `report_key` (optional, 1 to 200 characters) names the report itself. It is kept as the idempotency key of the
+ *   `report` event with the reply. A second report with the same key for the project gets that stored reply with
+ *   `already_reported: true` and nothing at all is written, events without a key of their own included.
  * - `next_due`, decided after the events (so in the stage the project is in then): now, with `more_now: true` and
  *   the line "More is waiting. Check in again now." in `agent_note`, when a checkin for this role would be served
  *   another step at once (not the same step again after a `failed` report); else by the role's cadence
@@ -26,27 +32,29 @@
  * - A side effect (`send`, `post`, `refund_request`, `deploy`; `send_dm` reads as `send` on channel `x_dm`) must
  *   carry `idempotency_key` and `state`. `intended` with a new key is stored. `intended` with a key the project
  *   already has for that type is `duplicate: true` and nothing is written: the bot must not act again. `done` or
- *   `failed` moves the `intended` row to that state and adds `done_at` or `failed_at` to its payload; with no
+ *   `failed` moves the `intended` row to that state, adds `done_at` or `failed_at` to its payload and keeps the
+ *   payload it came with (a message id, a post URL) under `result`, each text cut to 500 characters; with no
  *   `intended` row it is rejected. A key used with another type is rejected.
  * - Any other event is stored with state `done`. With a key, a second one with the same key is a duplicate.
  * - `checkin` and `report` are the brain's own event types and are rejected.
  * - A6: before a new event is stored it must pass the rules in guards.ts (approvals never untrusted, the excerpt
  *   cap, the basis rule, gates, the send guard). A stored `stage_change` moves the project to its new stage at the
- *   report's time; the first `send` that reaches `done` sets `first_send_at` and `review_at` (30 days on).
+ *   report's time and closes every `running` run of the stage it left (status `failed`, outcome `superseded`); the
+ *   first `send` that reaches `done` sets `first_send_at` and `review_at` (30 days on).
  * One rejected event undoes nothing else.
  *
  * The reply: `{ project: { slug, stage }, role, run_id, outcome, next_due, events }`, plus `next_due_reason` when
- * there is no next run, `more_now` and `agent_note` when more waits, `already_reported: true` on a repeat and `show_to_builder` after a stage change. A refusal is shaped like checkin's, with one more
- * reason, `no_run`.
+ * there is no next run, `more_now` and `agent_note` when more waits, `already_reported: true` on a repeat and
+ * `show_to_builder` after a stage change. A refusal is shaped like checkin's, with one more reason, `no_run`.
  */
 import type postgres from 'postgres';
 import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
 import { tooDeep } from '../v5/secrets';
 import { inputDetail, refuse, type Refused } from '../v5/tool-input';
-import { SUPERSEDED, badInput, lockedProject, moreWaits, nextDue, optionalText, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal } from './checkin';
-import { EVENT_STATES, REVIEW_AFTER_MS, SIDE_EFFECT_TYPES, SOURCES, guard, isSideEffect, prepare, type EventState, type GuardEvent, type Source } from './guards';
-import { ROLES, playbookVersion, type Role, type Stage } from './playbook';
+import { SUPERSEDED, badInput, lockedProject, moreWaits, nextDue, optionalText, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
+import { EVENT_STATES, REVIEW_AFTER_MS, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, storedSource, type EventState, type GuardEvent, type Source } from './guards';
+import { ROLES, type Role, type Stage } from './playbook';
 import { resolveProject, type Project } from './projects';
 
 export const OUTCOMES = ['done', 'blocked', 'failed'] as const;
@@ -69,7 +77,9 @@ export const NO_RUN_LINE = 'I could not find that run.';
 export const PERCENT_LINE = 'Send the usage percent as a number from 0 to 100.';
 /** The cost fields that hold a percent of the weekly pool. */
 export const PERCENT_FIELDS = ['grok_pct_before', 'grok_pct_after'] as const;
-const NO_RUN_NOTE = 'Nothing was written. Call checkin for this role and report against the run_id it returns, or leave run_id and step_id out to report outside a step.';
+const NO_RUN_NOTE = 'Nothing was written. Call checkin for this role and report with the run_id it returns. A report with no run_id and no step_id is outside a step: it closes no run.';
+/** A step id as checkin gives it: a playbook step id, or the literal `routine`. NUL and every other odd character are outside it. */
+export const STEP_ID = /^[a-z0-9][a-z0-9_.:-]{0,79}$/;
 
 /** NUL, or half of a surrogate pair on its own: text Postgres jsonb refuses. */
 const UNSTORABLE = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
@@ -98,11 +108,12 @@ export const ReportInput = z
     role: z.preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(ROLES)),
     project: text,
     run_id: optional(rowId),
-    step_id: optional(z.string().min(1).max(80)),
+    step_id: optional(z.string().regex(STEP_ID, 'a step id as checkin returned it')),
     outcome: z.enum(OUTCOMES),
     note: optional(z.string().max(NOTE_MAX).refine((s) => !UNSTORABLE.test(s), 'holds text that cannot be stored')),
     events: optional(z.array(z.unknown()).max(EVENTS_MAX)),
     cost: optional(CostInput),
+    report_key: optional(z.string().min(1).max(KEY_MAX).refine((s) => !UNSTORABLE.test(s), 'holds text that cannot be stored')),
   })
   .strict();
 export type ReportInput = z.infer<typeof ReportInput>;
@@ -129,11 +140,14 @@ export type EventResult = {
   duplicate?: boolean;
   event_id?: string;
   reason?: string;
+  /** Only when the brain stored an inbound type as `untrusted` though the bot said otherwise. */
+  source?: 'untrusted';
 };
 export type ReportReply = {
   project: { slug: string; stage: Stage };
   role: Role;
-  run_id: string;
+  /** Null for a report outside a step. */
+  run_id: string | null;
   outcome: string;
   next_due: string | null;
   next_due_reason?: string;
@@ -152,9 +166,9 @@ type RunRow = { id: string; role: string; step_id: string | null; status: string
 type EventRow = { id: string; type: string; state: EventState };
 /**
  * What an event is stored under: the project (its row is locked; a stored stage change or first send replaces it),
- * the report's run, the report's time, and the lines the reply shows the founder.
+ * the report's run (null outside a step), the report's time, and the lines the reply shows the founder.
  */
-export type Scope = { tx: postgres.TransactionSql; project: Project; runId: string; now: Date; lines: string[] };
+export type Scope = { tx: postgres.TransactionSql; project: Project; runId: string | null; now: Date; lines: string[] };
 
 /** An event as read from the caller, or why it could not be read. `send_dm` becomes `send` on channel `x_dm`. Pure. */
 export function readEvent(raw: unknown): { ok: true; event: EventInput } | { ok: false; type: string; reason: string } {
@@ -182,7 +196,9 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
   const side = isSideEffect(e.type);
   if (side && (e.idempotency_key === undefined || e.state === undefined)) return rejected(`${e.type} needs idempotency_key and state`);
   const state: EventState = side ? e.state! : 'done';
-  const guarded: GuardEvent = { type: e.type, state, source: e.source, channel: e.channel, basis: e.basis, payload: e.payload };
+  const source = storedSource(e.type, e.source);
+  const forced = source !== e.source ? { source: 'untrusted' as const } : {};
+  const guarded: GuardEvent = { type: e.type, state, source, channel: e.channel, basis: e.basis, payload: e.payload };
   // The checks that need no stored fact come first, so an untrusted side effect is refused whatever its key says.
   const shape = prepare(guarded);
   if (!shape.ok) return rejected(shape.reason);
@@ -197,8 +213,10 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     if (!prior) return rejected(INTENDED_FIRST);
     if (prior.state === state) return { index, type, result: 'duplicate', duplicate: true, event_id: String(prior.id), reason: ALREADY_RECORDED };
     if (prior.state !== 'intended') return rejected(`already recorded as ${prior.state}`);
-    const stamp = { [state === 'done' ? 'done_at' : 'failed_at']: s.now.toISOString() };
-    await s.tx`UPDATE brain_events SET state = ${state}, payload = payload || ${s.tx.json(stamp)} WHERE id = ${prior.id}`;
+    // What came with the outcome (a message id, a post URL) is kept, cut like any other reported text.
+    const result = Object.keys(e.payload).length > 0 ? { result: excerpt(e.payload).payload } : {};
+    const stamp = { [state === 'done' ? 'done_at' : 'failed_at']: s.now.toISOString(), ...result };
+    await s.tx`UPDATE brain_events SET state = ${state}, payload = payload || ${s.tx.json(stamp as never)} WHERE id = ${prior.id}`;
     if (e.type === 'send' && state === 'done' && s.project.first_send_at === null) {
       const review_at = new Date(s.now.getTime() + REVIEW_AFTER_MS);
       await s.tx`UPDATE brain_projects SET first_send_at = ${s.now}, review_at = ${review_at} WHERE id = ${s.project.id} AND first_send_at IS NULL`;
@@ -212,25 +230,29 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
   if (!allowed.ok) return rejected(allowed.reason);
   const [row] = await s.tx<{ id: string }[]>`
     INSERT INTO brain_events (project_id, run_id, type, idempotency_key, state, source, channel, payload, created_at)
-    VALUES (${s.project.id}, ${s.runId}, ${e.type}, ${e.idempotency_key ?? null}, ${state}, ${e.source}, ${e.channel ?? null}, ${s.tx.json(allowed.payload as never)}, ${s.now})
+    VALUES (${s.project.id}, ${s.runId}, ${e.type}, ${e.idempotency_key ?? null}, ${state}, ${source}, ${e.channel ?? null}, ${s.tx.json(allowed.payload as never)}, ${s.now})
     RETURNING id`;
   if (e.type === 'stage_change') {
     const stage = allowed.payload.to as Stage;
     await s.tx`UPDATE brain_projects SET stage = ${stage}, stage_entered_at = ${s.now} WHERE id = ${s.project.id}`;
+    // The steps of the stage it left are no longer anyone's to finish.
+    await s.tx`UPDATE brain_runs SET status = 'failed', outcome = ${SUPERSEDED}, finished_at = ${s.now} WHERE project_id = ${s.project.id} AND status = 'running'`;
     s.project = { ...s.project, stage, stage_entered_at: s.now };
     s.lines.push(`The project is now in ${stage}.`);
   }
-  return { index, type, result: 'stored', duplicate: false, event_id: String(row.id) };
+  return { index, type, result: 'stored', duplicate: false, event_id: String(row.id), ...forced };
 }
 
-/** The run this report closes: a refusal, a run already closed, or an open run (made now when the report has no step). */
+/**
+ * The run a report names: a refusal, a run already closed, an open run, or none (a report outside a step names
+ * neither `run_id` nor `step_id`).
+ */
 async function findRun(
   tx: postgres.TransactionSql,
   project: Project,
   role: Role,
   input: Pick<ReportInput, 'run_id' | 'step_id'>,
-  now: Date,
-): Promise<{ kind: 'open' | 'closed'; run: RunRow } | ReportRefusal> {
+): Promise<{ kind: 'open' | 'closed'; run: RunRow } | { kind: 'none' } | ReportRefusal> {
   const columns = tx`id, role, step_id, status, outcome, next_due, finished_at`;
   if (input.run_id !== undefined) {
     const [run] = await tx<RunRow[]>`SELECT ${columns} FROM brain_runs WHERE id = ${input.run_id} AND project_id = ${project.id} AND role = ${role}`;
@@ -238,33 +260,18 @@ async function findRun(
     if (run.status === 'running') return { kind: 'open', run };
     return run.finished_at === null ? noRun() : { kind: 'closed', run };
   }
-  const [running] = await tx<RunRow[]>`
+  if (input.step_id === undefined) return { kind: 'none' };
+  const ofStep = (status: postgres.PendingQuery<postgres.Row[]>) => tx<RunRow[]>`
     SELECT ${columns} FROM brain_runs
-    WHERE project_id = ${project.id} AND role = ${role} AND status = 'running' AND created_at >= ${project.stage_entered_at}
-      ${input.step_id === undefined ? tx`` : tx`AND step_id = ${input.step_id}`}
+    WHERE project_id = ${project.id} AND role = ${role} AND step_id = ${input.step_id!} AND created_at >= ${project.stage_entered_at} AND ${status}
     ORDER BY created_at DESC, id DESC LIMIT 1`;
+  const [running] = await ofStep(tx`status = 'running'`);
   if (running) return { kind: 'open', run: running };
-  if (input.step_id !== undefined) return noRun();
-  const [made] = await tx<RunRow[]>`
-    INSERT INTO brain_runs (project_id, role, status, started_at, playbook_version, created_at)
-    VALUES (${project.id}, ${role}, 'running', ${now}, ${playbookVersion()}, ${now}) RETURNING ${columns}`;
-  return { kind: 'open', run: made };
+  const [closed] = await ofStep(tx`finished_at IS NOT NULL`);
+  return closed ? { kind: 'closed', run: closed } : noRun();
 }
 
-/** The reply for a run closed by an earlier report: what is stored, and nothing written. */
-async function storedReply(tx: postgres.TransactionSql, project: Project, role: Role, run: RunRow): Promise<ReportReply> {
-  const rows = await tx<{ id: string; type: string }[]>`
-    SELECT id, type FROM brain_events WHERE run_id = ${run.id} AND type NOT IN ('checkin', 'report') ORDER BY id`;
-  return {
-    project: { slug: project.slug, stage: project.stage },
-    role,
-    run_id: String(run.id),
-    outcome: run.outcome ?? '',
-    next_due: run.next_due ? run.next_due.toISOString() : null,
-    already_reported: true,
-    events: rows.map((r, index) => ({ index, type: r.type, result: 'stored' as const, duplicate: false, event_id: String(r.id) })),
-  };
-}
+type ReportEventRow = { id: string; type: string; payload: { reply?: ReportReply } };
 
 /** One role's report. `args` is the tool's input as the caller sent it. */
 export async function report(ctx: CheckinContext, args: unknown, db: Db = sql()): Promise<ReportReply | ReportRefusal | CheckinRefusal> {
@@ -282,38 +289,60 @@ export async function report(ctx: CheckinContext, args: unknown, db: Db = sql())
     const locked = await lockedProject(tx, builderId, 'report', (t) => resolveProject(builderId, input.project, t));
     if (locked === 'sign_in' || 'refused' in locked) return locked;
     const project = locked.project;
-    const found = await findRun(tx, project, role, input, ctx.now);
+    // A report already taken under this key: its stored reply, and nothing is written.
+    if (input.report_key !== undefined) {
+      const [taken] = await tx<ReportEventRow[]>`SELECT id, type, payload FROM brain_events WHERE project_id = ${project.id} AND idempotency_key = ${input.report_key}`;
+      if (taken && (taken.type !== 'report' || !taken.payload.reply)) return badInput('report_key: already used as the idempotency_key of an event');
+      if (taken) return { ...taken.payload.reply!, already_reported: true };
+    }
+    const found = await findRun(tx, project, role, input);
     if ('refused' in found) return found;
-    if (found.kind === 'closed') return storedReply(tx, project, role, found.run);
-    const run = found.run;
-    await tx`
-      UPDATE brain_runs SET status = ${outcome === 'done' ? 'done' : 'failed'}, outcome = ${outcome}, finished_at = ${ctx.now},
-        cost = ${input.cost === undefined ? null : tx.json(input.cost as never)}
-      WHERE id = ${run.id}`;
-    // A second run opened for the same step after the hold ran out: closed with this one, as neither done nor blocked.
-    if (run.step_id !== null)
+    const run = found.kind === 'none' ? null : found.run;
+    const open = found.kind === 'open';
+    if (run && open) {
       await tx`
-        UPDATE brain_runs SET status = 'failed', outcome = ${SUPERSEDED}, finished_at = ${ctx.now}
-        WHERE project_id = ${project.id} AND role = ${role} AND step_id = ${run.step_id} AND status = 'running' AND id <> ${run.id}`;
-    await tx`
-      INSERT INTO brain_events (project_id, run_id, type, state, source, payload, created_at)
-      VALUES (${project.id}, ${run.id}, 'report', 'done', 'trusted',
-        ${tx.json({ role, step_id: run.step_id, outcome, ...(input.note === undefined ? {} : { note: input.note }) })}, ${ctx.now})`;
-    const scope: Scope = { tx, project, runId: String(run.id), now: ctx.now, lines: [] };
+        UPDATE brain_runs SET status = ${outcome === 'done' ? 'done' : 'failed'}, outcome = ${outcome}, finished_at = ${ctx.now},
+          cost = ${input.cost === undefined ? null : tx.json(input.cost as never)}
+        WHERE id = ${run.id}`;
+      // A second run opened for the same step after the hold ran out: closed with this one, as neither done nor blocked.
+      if (run.step_id !== null)
+        await tx`
+          UPDATE brain_runs SET status = 'failed', outcome = ${SUPERSEDED}, finished_at = ${ctx.now}
+          WHERE project_id = ${project.id} AND role = ${role} AND step_id = ${run.step_id} AND status = 'running' AND id <> ${run.id}`;
+    }
+    // The report's own event: for a run it closes, for a report outside a step, and whenever it carries a key. A
+    // keyless repeat against a closed run adds none, so it changes nothing about the run.
+    const own = { role, step_id: run?.step_id ?? null, outcome, ...(input.note === undefined ? {} : { note: input.note }), ...(run && !open ? { run_already_closed: true } : {}), ...(!run && input.cost !== undefined ? { cost: input.cost } : {}) };
+    let ownId: string | null = null;
+    if (!run || open || input.report_key !== undefined) {
+      const [row] = await tx<{ id: string }[]>`
+        INSERT INTO brain_events (project_id, run_id, type, idempotency_key, state, source, payload, created_at)
+        VALUES (${project.id}, ${run?.id ?? null}, 'report', ${input.report_key ?? null}, 'done', 'trusted', ${tx.json(own as never)}, ${ctx.now})
+        RETURNING id`;
+      ownId = row.id;
+    }
+    const scope: Scope = { tx, project, runId: run ? String(run.id) : null, now: ctx.now, lines: [] };
     const events: EventResult[] = [];
     for (const [index, raw] of (input.events ?? []).entries()) events.push(await storeEvent(scope, index, raw));
-    const more = await moreWaits(tx, scope.project, role, ctx.now, outcome === 'failed' ? run.step_id : null);
-    const due = nextDue(scope.project.stage, role, ctx.now, more);
-    await tx`UPDATE brain_runs SET next_due = ${due.next_due} WHERE id = ${run.id}`;
-    return {
+    let due: NextDue;
+    if (run && !open) due = { next_due: run.next_due ? run.next_due.toISOString() : null };
+    else {
+      const more = await moreWaits(tx, scope.project, role, ctx.now, run && outcome === 'failed' ? run.step_id : null);
+      due = nextDue(scope.project.stage, role, ctx.now, more);
+      if (run) await tx`UPDATE brain_runs SET next_due = ${due.next_due} WHERE id = ${run.id}`;
+    }
+    const reply: ReportReply = {
       project: { slug: scope.project.slug, stage: scope.project.stage },
       role,
-      run_id: String(run.id),
-      outcome,
+      run_id: run ? String(run.id) : null,
+      outcome: run && !open ? (run.outcome ?? '') : outcome,
       ...due,
+      ...(run && !open ? { already_reported: true as const } : {}),
       events,
       ...(scope.lines.length > 0 ? { show_to_builder: scope.lines.join(' ') } : {}),
     };
+    if (input.report_key !== undefined && ownId !== null) await tx`UPDATE brain_events SET payload = payload || ${tx.json({ reply } as never)} WHERE id = ${ownId}`;
+    return reply;
   });
   return result === 'sign_in' ? signInRefusal(ctx, 'report') : result;
 }

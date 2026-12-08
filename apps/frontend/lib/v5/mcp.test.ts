@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { sql } from './db';
 import { mcpCall, mcpInstructions, mcpListTools } from './fixtures/mcp-call';
 import { FIND_DESCRIPTION, RECORD_DESCRIPTION, SCREEN_DESCRIPTION, SERVER_INSTRUCTIONS, TRACK_DESCRIPTION, limitReply, refusedFor } from './mcp';
-import { PROOF_INSTRUCTIONS, PROOF_RECORD_TEXT, SESSION_START } from './tool-text';
+import { BRAIN_INSTRUCTIONS, PROOF_INSTRUCTIONS, PROOF_RECORD_TEXT, SESSION_START } from './tool-text';
 import { PROJECT_DESCRIPTION } from './project-input';
 import { clientIp, windowStart } from './rate-limit';
 import { flagOn } from './flags';
@@ -67,7 +67,7 @@ test('four tools, their descriptions and the server instructions, verbatim', asy
     "Call find first in every session with the project you are in, unless the builder is only screening applicants. Call record with get after that, and only when find's reply has linked true. Show find's reply as given, in the builder's language when they write in another (names, money and links unchanged); shorten if you must, keep money first and the last action. Draft every form from find's fields: 'earnkit' and 'record' values as given, 'agent' values you draft from the field's sources, 'builder' values you ask the builder for once, all together; approved answers fitted by cutting, never by adding. Anything the builder tells you that a form could ask, save with record before using it. Submit in your own browser only after track started, and only when the builder said yes or their standing approval covers it. After each submission call track applied. When the builder sends a form themselves, ask whether it went and call track applied with submitted_by builder. When find's reply carries a sign-in link, show it once as the reply gives it; until the builder signs in, nothing is saved across agents. Never write a sentence about traction yourself. Never name tools, fields or files. Never invent an amount, a deadline or a rule.",
   );
   // v3.9 proof-first: proof_first appends its collect sentence.
-  assert.equal(await mcpInstructions(c), SERVER_INSTRUCTIONS + (flagOn('proof_first') ? PROOF_INSTRUCTIONS : ''));
+  assert.equal(await mcpInstructions(c), SERVER_INSTRUCTIONS + (flagOn('proof_first') ? PROOF_INSTRUCTIONS : '') + (flagOn('brain') ? BRAIN_INSTRUCTIONS : ''));
   assert.ok(SERVER_INSTRUCTIONS.startsWith(SESSION_START));
   assert.ok(!SERVER_INSTRUCTIONS.includes('in your own words'));
 });

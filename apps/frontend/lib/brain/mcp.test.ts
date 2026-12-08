@@ -19,6 +19,7 @@ import { answerOldTools } from '../v5/old-tools';
 import { windowStart } from '../v5/rate-limit';
 import { MAX_ARG_DEPTH } from '../v5/secrets';
 import { BRAIN_TOOL_NAMES, NO_TOOL, TOOL_NAMES, answerParams } from '../v5/tool-input';
+import { BRAIN_INSTRUCTIONS } from '../v5/tool-text';
 import { CheckinInput, MORE_NOW_LINE } from './checkin';
 import { APPROVAL_TYPES, NOT_YET_TYPES, SIDE_EFFECT_TYPES } from './guards';
 import { ReportInput } from './report';
@@ -85,7 +86,11 @@ test('existing find tool is untouched', { skip }, async () => {
   await withFlags('brain', async () => {
     const tools = await mcpListTools(await ctx());
     assert.deepEqual(JSON.parse(JSON.stringify(tools.slice(0, 4).map(pinned))), base.tools);
-    assert.equal(sha((await mcpInstructions(await ctx())) ?? ''), base.instructions_sha256);
+    // A5/A6 fix round: with `brain` on the instructions are those of 067a2cec plus one sentence, and nothing else.
+    const withBrain = (await mcpInstructions(await ctx())) ?? '';
+    assert.ok(withBrain.endsWith(BRAIN_INSTRUCTIONS));
+    assert.equal(sha(withBrain.slice(0, -BRAIN_INSTRUCTIONS.length)), base.instructions_sha256);
+    assert.equal(BRAIN_INSTRUCTIONS, " If you run a role in a founder's bot team, call checkin first and report last.");
     assert.equal(sha(llmsText()), base.llms_sha256);
     assert.deepEqual(answerOldTools(call('score')).answers[0], base.old_tool);
   });

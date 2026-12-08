@@ -9,13 +9,17 @@
  * 1. Approvals are never untrusted: `founder_yes`, `gate_asked`, `list_mark`, `template_approved`,
  *    `legal_review_logged`, `privacy_review_logged`, `offer_set`, `stage_change` and every side effect are refused
  *    with `source: untrusted`.
- * 2. Untrusted events are data: after the secret scrub the MCP route uses, every string longer than 500 characters
- *    is cut to 500 and the payload gets `truncated: true`.
+ * 2. Plain events are data: after the secret scrub the MCP route uses, every string longer than 500 characters is
+ *    cut to 500 and the payload gets `truncated: true`, whatever the source. An event whose type reads as inbound
+ *    text (`inbound_`, `reply_`, `dm_`, `message_`, `email_`, `comment_`, `mention_`, or ending `_received`) is
+ *    stored with source `untrusted` whatever the bot said (`storedSource`).
  * 3. `founder_yes` carries `gate` (checkin's GATE_NAME form) and `quote` (the founder's own words, 1 to 500
  *    characters). `gate_asked` carries `gate`.
  * 4. Basis: a `post`, `refund_request` or `deploy` in state `intended` names `basis`, the id of a trusted
- *    `founder_yes` event of the same project. For a deploy a `founder_yes` for the gate `standing_ok` is enough,
- *    at any age. A post or a refund request needs its own yes (not the standing OK), newer than 7 days.
+ *    `founder_yes` event of the same project whose gate is the action's own: `post` for a post, `refund` for a
+ *    refund request, `deploy` for a deploy, each newer than 7 days. For a deploy the yes for the gate `standing_ok`
+ *    is also enough, at any age. A yes for a stage move, or for any other gate, is never a basis. The basis id is
+ *    kept in the stored payload.
  * 5. `stage_change` carries `to`. The moves: discover>intake, intake>validate, validate>build, validate>killed,
  *    build>sell, sell>deliver, deliver>sell, deliver>validate, deliver>killed, killed>validate. The gate of a move is
  *    named `<from>><to>`, for example `validate>build`. It is recorded only when a trusted `founder_yes` for that gate
@@ -24,12 +28,15 @@
  * 6. `send` in state `intended` needs: a `channel` (x_dm, x_reply, email, whatsapp, linkedin, other); a
  *    `legal_review_logged` event; `recipient` whose latest `list_mark` is `go`, or, for a warm-intro note,
  *    `intro_for` naming a person whose latest mark is `warm_intro` with `recipient` equal to that mark's `mutual`;
- *    and `template` and `version` matching a `template_approved` event. At most 25 first messages (`kind: first`, the
- *    default; the others are `follow_up` and `reply`) are recorded per project per UTC day.
- *    People are compared trimmed, lower-case, without a leading @, and stored that way. Template names are compared
- *    trimmed and lower-case.
+ *    and `template` and `version` matching a `template_approved` event. A warm-intro note is refused when the mutual's
+ *    own latest mark is `skip`. At most 25 first messages (`kind: first`, the default; the others are `follow_up`
+ *    and `reply`) are recorded per project per UTC day; a `follow_up` or `reply` to a person the project has no
+ *    earlier send to (not failed) counts as a first message, and is stored with `counts_as_first: true`.
+ *    People are compared trimmed, lower-case, without a leading x.com or twitter.com address, a trailing slash or a
+ *    leading @, and stored that way. Template names are compared trimmed and lower-case.
  * 7. `legal_review_logged` and `privacy_review_logged` are plain trusted events with an optional short `note`.
  * 8. `payment_reported` and `offer_set` are refused until their own tasks build them. Any other type is a plain record.
+ * 9. A stored `stage_change` also closes the project's `running` runs of the stage it leaves (report.ts).
  */
 import type postgres from 'postgres';
 import { scrubSecrets } from '../v5/secrets';
@@ -97,10 +104,14 @@ type Payload = Record<string, unknown>;
 export type Prepared = { ok: true; payload: Payload } | { ok: false; reason: string };
 const no = (reason: string): Prepared => ({ ok: false, reason });
 
-/** A person as the list names them: trimmed, lower-case, without a leading @. '' for anything but a usable string. Pure. */
+const PROFILE_ADDRESS = /^(https:\/\/)?(x|twitter)\.com\//;
+/**
+ * A person as the list names them: trimmed, lower-case, without a leading `https://x.com/`, `https://twitter.com/`,
+ * `x.com/` or `twitter.com/`, a trailing slash or a leading @. '' for anything but a usable string. Pure.
+ */
 export function person(v: unknown): string {
   if (typeof v !== 'string') return '';
-  const s = v.trim().toLowerCase().replace(/^@+/, '').trim();
+  const s = v.trim().toLowerCase().replace(PROFILE_ADDRESS, '').replace(/\/+$/, '').replace(/^@+/, '').trim();
   return s.length <= PERSON_MAX ? s : '';
 }
 /** A template's name as compared: trimmed, lower-case. '' when missing or too long. Pure. */
@@ -141,6 +152,11 @@ export function excerpt(payload: Payload): { payload: Payload; truncated: boolea
   const out = walk(scrubSecrets(payload).value) as Payload;
   return { payload: truncated ? { ...out, truncated: true } : out, truncated };
 }
+
+/** Event types that read as text from outside: stored as `untrusted` whatever the bot said. */
+export const INBOUND_TYPE = /^(inbound|reply|dm|message|email|comment|mention)_|_received$/;
+/** The source an event is stored with: `untrusted` for an inbound type, else what the bot said. Pure. */
+export const storedSource = (type: string, source: Source): Source => (INBOUND_TYPE.test(type) ? 'untrusted' : source);
 
 /**
  * The checks that need no stored fact, and the payload as it will be stored (people, template names and versions
@@ -195,8 +211,13 @@ export function prepare(e: GuardEvent): Prepared {
       const intro_for = person(p.intro_for);
       return intro_for === '' ? no('payload.intro_for names the person the intro is for') : { ok: true, payload: { ...p, recipient, template, version, kind, intro_for } };
     }
-    default:
+    case 'post':
+    case 'refund_request':
+    case 'deploy':
       return { ok: true, payload: p };
+    default:
+      // A plain record is data whoever sent it: the same scrub and cut as untrusted text.
+      return { ok: true, payload: excerpt(p).payload };
   }
 }
 
@@ -204,12 +225,16 @@ export function prepare(e: GuardEvent): Prepared {
 export const needsBasis = (e: Pick<GuardEvent, 'type' | 'state'>): boolean => e.state === 'intended' && ['post', 'refund_request', 'deploy'].includes(e.type);
 
 export type BasisRow = { type: string; source: string; gate: string | null; created_at: Date };
+/** The gate a founder's yes must carry to be the basis of each side effect. */
+export const BASIS_GATE: Readonly<Record<string, string>> = { post: 'post', refund_request: 'refund', deploy: 'deploy' };
+const BASIS_WORDS: Readonly<Record<string, string>> = { post: 'post', refund_request: 'refund request', deploy: 'deploy' };
 /** Why the event named as basis does not allow this side effect, or null. `row` is null when the project has no such event. Pure. */
 export function basisProblem(type: string, basis: string | undefined, row: BasisRow | null, now: Date): string | null {
   if (basis === undefined) return `${type} needs basis: the id of the founder_yes event that allows it`;
   if (!row) return 'basis is not an event of this project';
   if (row.source !== 'trusted' || row.type !== 'founder_yes') return 'basis must be a trusted founder_yes event';
-  if (row.gate === STANDING_OK) return type === 'deploy' ? null : `the standing OK does not cover a ${type === 'post' ? 'post' : 'refund request'}: it needs its own founder_yes`;
+  if (row.gate === STANDING_OK) return type === 'deploy' ? null : `the standing OK does not cover a ${BASIS_WORDS[type]}: it needs its own founder_yes`;
+  if (row.gate !== BASIS_GATE[type]) return `the founder_yes named in basis is for another gate: a ${BASIS_WORDS[type]} needs a founder_yes whose gate is "${BASIS_GATE[type]}"`;
   return now.getTime() - row.created_at.getTime() > BASIS_MAX_AGE_MS ? 'the founder_yes named in basis is older than 7 days: ask the founder again' : null;
 }
 
@@ -237,13 +262,18 @@ export type SendFacts = {
   templateApproved: boolean;
   /** First messages already recorded for the project this UTC day (not failed). */
   firstToday: number;
+  /** Whether the project already has a send to the recipient that did not fail. */
+  sentBefore: boolean;
 };
+/** Whether a send counts toward the day's first messages: a first message, or a follow-up or reply to a person never sent to. Pure. */
+export const countsAsFirst = (payload: Payload, f: Pick<SendFacts, 'sentBefore'>): boolean => payload.kind === 'first' || !f.sentBefore;
 /** Why a send about to happen is not recorded, or null. `payload` is the prepared one. Pure. */
 export function sendProblem(payload: Payload, f: SendFacts): string | null {
   if (!f.legalReviewed) return NO_LEGAL_REVIEW;
   if (payload.intro_for !== undefined) {
     if (!f.introMark || f.introMark.mark !== 'warm_intro') return NOT_WARM;
     if (f.introMark.mutual !== payload.recipient) return NOT_MUTUAL;
+    if (f.mark?.mark === 'skip') return MARKED_SKIP;
   } else {
     if (!f.mark) return NO_MARK;
     if (f.mark.mark === 'skip') return MARKED_SKIP;
@@ -251,7 +281,7 @@ export function sendProblem(payload: Payload, f: SendFacts): string | null {
     if (f.mark.mark !== 'go') return NO_MARK;
   }
   if (!f.templateApproved) return NO_TEMPLATE;
-  if (payload.kind === 'first' && f.firstToday >= FIRST_SENDS_PER_DAY) return DAY_LIMIT;
+  if (countsAsFirst(payload, f) && f.firstToday >= FIRST_SENDS_PER_DAY) return DAY_LIMIT;
   return null;
 }
 
@@ -275,14 +305,19 @@ async function sendFacts(tx: Tx, projectId: string, payload: Payload, now: Date)
       AND payload->>'template' = ${String(payload.template)} AND payload->>'version' = ${String(payload.version)} LIMIT 1`;
   const [sent] = await tx<{ c: number }[]>`
     SELECT count(*)::int AS c FROM brain_events
-    WHERE project_id = ${projectId} AND type = 'send' AND state <> 'failed' AND COALESCE(payload->>'kind', 'first') = 'first'
+    WHERE project_id = ${projectId} AND type = 'send' AND state <> 'failed'
+      AND (COALESCE(payload->>'kind', 'first') = 'first' OR payload->'counts_as_first' = 'true'::jsonb)
       AND created_at >= ${day} AND created_at < ${new Date(day.getTime() + 24 * 3_600_000)}`;
+  const before = await tx`
+    SELECT 1 FROM brain_events
+    WHERE project_id = ${projectId} AND type = 'send' AND state <> 'failed' AND payload->>'recipient' = ${String(payload.recipient)} LIMIT 1`;
   return {
     legalReviewed: await exists(tx, projectId, 'legal_review_logged'),
     mark: await latestMark(tx, projectId, String(payload.recipient)),
     introMark: typeof payload.intro_for === 'string' ? await latestMark(tx, projectId, payload.intro_for) : null,
     templateApproved: approved.length > 0,
     firstToday: sent.c,
+    sentBefore: before.length > 0,
   };
 }
 
@@ -301,6 +336,8 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
         ? []
         : await tx<BasisRow[]>`SELECT type, source, payload->>'gate' AS gate, created_at FROM brain_events WHERE id = ${e.basis} AND project_id = ${project.id}`;
     problem = basisProblem(e.type, e.basis, row ?? null, now);
+    // The record shows which yes allowed it.
+    if (problem === null) return { ok: true, payload: { ...prepared.payload, basis: e.basis } };
   } else if (e.type === 'stage_change') {
     const to = prepared.payload.to as Stage;
     const yes = MOVES[project.stage].includes(to)
@@ -311,7 +348,12 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
       : [];
     problem = stageProblem(project, to, { yes: yes.length > 0, privacyReviewed: await exists(tx, project.id, 'privacy_review_logged') });
   } else if (e.type === 'send' && e.state === 'intended') {
-    problem = sendProblem(prepared.payload, await sendFacts(tx, project.id, prepared.payload, now));
+    const facts = await sendFacts(tx, project.id, prepared.payload, now);
+    problem = sendProblem(prepared.payload, facts);
+    // `counts_as_first` is the brain's own word: a bot's value is dropped, and it is set only when the rule says so.
+    const { counts_as_first: _dropped, ...rest } = prepared.payload;
+    void _dropped;
+    if (problem === null) return { ok: true, payload: rest.kind !== 'first' && countsAsFirst(rest, facts) ? { ...rest, counts_as_first: true } : rest };
   }
   return problem === null ? prepared : no(problem);
 }
