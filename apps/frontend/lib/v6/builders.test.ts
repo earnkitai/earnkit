@@ -200,6 +200,36 @@ test('deleteBuilder waits for a brain report in flight: a row written under the 
   for (const t of ['brain_runs', 'brain_events', 'brain_money']) assert.equal((await db`SELECT 1 FROM ${db(t)} WHERE project_id = ${p.id}`).length, 0, t);
 });
 
+test('deleteBuilder takes the builder lock before the brain project locks, as checkin does: the two at once never deadlock', async () => {
+  const b = await builder('brain-order');
+  const db = sql();
+  const [p] = await db`INSERT INTO brain_projects (builder_id, slug, stage) VALUES (${b.id}, 'brain-order-one', 'intake') RETURNING id`;
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let locked!: () => void;
+  const gotLock = new Promise<void>((r) => (locked = r));
+  // A checkin in flight: the founder's row first, then (after the delete has started) the project's row.
+  const inFlight = db.begin(async (tx) => {
+    await tx`SELECT id FROM builders WHERE id = ${b.id} FOR UPDATE`;
+    locked();
+    await held;
+    assert.equal((await lockProject(tx, b.id, 'brain-order-one'))?.id, p.id);
+    await tx`INSERT INTO brain_runs (project_id, role, status) VALUES (${p.id}, 'chief', 'running')`;
+  });
+  await gotLock;
+  let deleted = false;
+  const del = deleteBuilder(b.id).then(() => (deleted = true));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(deleted, false);
+  release();
+  // Neither raises (a deadlock would abort one of them), and the run the checkin wrote is gone with the rest.
+  await inFlight;
+  await del;
+  assert.equal(await getBuilder(b.id), null);
+  assert.equal((await db`SELECT 1 FROM brain_projects WHERE id = ${p.id}`).length, 0);
+  assert.equal((await db`SELECT 1 FROM brain_runs WHERE project_id = ${p.id}`).length, 0);
+});
+
 test('an installation linked to one builder is never re-linked to another; the same builder again is a no-op', async () => {
   const a = await builder();
   const b = await builder();

@@ -3,11 +3,15 @@
  * founder's, pick the one a tool call means, and lock one row inside a transaction. Every read and write is scoped
  * to the founder's builder id: another founder's slug and an unknown slug give the same "not found". A founder may
  * have several projects. Nothing here reads or writes the two Stripe key-name columns.
+ *
+ * A4: a project is live until its stage is `killed`. A call that names no project means a live one. `openProject`
+ * is how `checkin` starts one: under a lock on the founder's row it returns the project a retry already made, or
+ * the founder's live project, before it creates; a founder has at most 3 live projects and 10 in all.
  */
 import { randomBytes } from 'node:crypto';
 import type postgres from 'postgres';
 import { z } from 'zod';
-import { sql, type Db } from '../v5/db';
+import { inTx, sql, type Db } from '../v5/db';
 import { REMEMBER_YOU, rememberYouAt, signInLink } from '../v6/record-tool';
 import type { Stage } from './playbook';
 
@@ -17,6 +21,8 @@ export type Project = {
   builder_id: number;
   slug: string;
   stage: Stage;
+  /** When the project last entered its stage. */
+  stage_entered_at: Date;
   idea_raw: string | null;
   first_offer: unknown;
   roadmap: unknown;
@@ -39,7 +45,7 @@ export type Project = {
   created_at: Date;
 };
 const COLUMNS = [
-  'id', 'builder_id', 'slug', 'stage', 'idea_raw', 'first_offer', 'roadmap', 'product_name', 'price_cents', 'currency', 'promise',
+  'id', 'builder_id', 'slug', 'stage', 'stage_entered_at', 'idea_raw', 'first_offer', 'roadmap', 'product_name', 'price_cents', 'currency', 'promise',
   'delivery_days', 'payment_link_url', 'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law', 'sensitive_data',
   'first_send_at', 'review_at', 'extensions_used', 'merchant_of_record', 'flags', 'created_at',
 ];
@@ -131,6 +137,12 @@ export async function signInReply(installationId: number, now: Date): Promise<{ 
   return link ? { show_to_builder: rememberYouAt(link), sign_in: link } : { show_to_builder: REMEMBER_YOU };
 }
 export const NOT_FOUND_LINE = 'No project of yours has that name.';
+/** A founder's live projects (stage not `killed`) and projects in all, at most. */
+export const LIVE_MAX = 3;
+export const TOTAL_MAX = 10;
+export const TOO_MANY_LIVE_LINE = `You have ${LIVE_MAX} projects running. Stop one before you start another.`;
+export const TOO_MANY_TOTAL_LINE = `You have started ${TOTAL_MAX} projects, the most one account can have.`;
+export const BAD_NAME_LINE = 'That name cannot be used for a project. Pick another.';
 export const NO_PROJECT_LINE = 'You have no project yet. Tell me your idea, or say none.';
 export const whichProjectLine = (slugs: string[]): string => `Which project? You have ${slugs.join(', ')}.`;
 
@@ -166,10 +178,10 @@ function candidates(base: string): string[] {
 /**
  * A new project for the founder. An idea starts it at `intake` with `idea_raw` set; "none" starts it at `discover`.
  * The slug comes from `name` when given (refused when malformed or reserved), else it is generated; a slug that is
- * taken, by anyone, gets a suffix. Only the builder, slug, stage and idea are written: every other column keeps its
- * schema default.
+ * taken, by anyone, gets a suffix. Only the builder, slug, stage, the time it entered that stage (`now`) and the idea
+ * are written: every other column keeps its schema default. No cap is checked here; `openProject` checks them.
  */
-export async function createProject(builderId: number | null, input: unknown, db: Db = sql()): Promise<CreateResult> {
+export async function createProject(builderId: number | null, input: unknown, db: Db = sql(), now: Date = new Date()): Promise<CreateResult> {
   if (builderId === null) return SIGN_IN;
   const parsed = CreateInput.safeParse(input);
   if (!parsed.success) return { ok: false, reason: 'bad_input' };
@@ -181,8 +193,8 @@ export async function createProject(builderId: number | null, input: unknown, db
   for (const slug of candidates(base)) {
     if (slugProblem(slug)) continue;
     const rows = await db<Project[]>`
-      INSERT INTO brain_projects (builder_id, slug, stage, idea_raw)
-      VALUES (${builderId}, ${slug}, ${none ? 'discover' : 'intake'}, ${none ? null : idea})
+      INSERT INTO brain_projects (builder_id, slug, stage, stage_entered_at, idea_raw)
+      VALUES (${builderId}, ${slug}, ${none ? 'discover' : 'intake'}, ${now}, ${none ? null : idea})
       ON CONFLICT (slug) DO NOTHING
       RETURNING ${db(COLUMNS)}`;
     if (rows.length > 0) return { ok: true, project: rows[0] };
@@ -202,6 +214,48 @@ export async function getProject(builderId: number | null, slug: string, db: Db 
   return rows.length > 0 ? { ok: true, project: rows[0] } : NOT_FOUND;
 }
 
+const isLive = (p: Project): boolean => p.stage !== 'killed';
+
+export const OpenInput = CreateInput.extend({ new_project: z.boolean().optional() });
+export type OpenResult =
+  | { ok: true; project: Project; /** The marker: true when this call made the project, false when it already was. */ created: boolean }
+  | SignInFirst
+  | { ok: false; reason: 'bad_input' }
+  | { ok: false; reason: 'bad_name'; problem: 'malformed' | 'reserved' }
+  | { ok: false; reason: 'which_project'; slugs: string[] }
+  | { ok: false; reason: 'too_many'; limit: 'live' | 'total' };
+
+/**
+ * The project a Chief checkin with an idea starts, or the one it already has. One transaction that first locks the
+ * founder's row, so two calls at once never both create. In order:
+ * 1. a live project with the same idea (for "none": one still in `discover` with no idea) is returned: a bot retry;
+ * 2. a founder with a live project who did not say `new_project: true` gets that project (`which_project` when
+ *    there are several);
+ * 3. past 3 live projects or 10 in all, `too_many`;
+ * 4. else a new project (`created: true`).
+ */
+export async function openProject(builderId: number | null, input: unknown, now: Date, db: Db = sql()): Promise<OpenResult> {
+  if (builderId === null) return SIGN_IN;
+  const parsed = OpenInput.safeParse(input);
+  if (!parsed.success) return { ok: false, reason: 'bad_input' };
+  const { idea, name, new_project } = parsed.data;
+  const none = idea.toLowerCase() === 'none';
+  return inTx(db, async (tx): Promise<OpenResult> => {
+    const owner = await tx`SELECT id FROM builders WHERE id = ${builderId} FOR UPDATE`;
+    if (owner.length === 0) return SIGN_IN;
+    const all = await tx<Project[]>`SELECT ${tx(COLUMNS)} FROM brain_projects WHERE builder_id = ${builderId} ORDER BY id`;
+    const live = all.filter(isLive);
+    const same = live.find((p) => (none ? p.idea_raw === null && p.stage === 'discover' : p.idea_raw === idea));
+    if (same) return { ok: true, project: same, created: false };
+    if (live.length > 0 && new_project !== true)
+      return live.length === 1 ? { ok: true, project: live[0], created: false } : { ok: false, reason: 'which_project', slugs: live.map((p) => p.slug) };
+    if (live.length >= LIVE_MAX) return { ok: false, reason: 'too_many', limit: 'live' };
+    if (all.length >= TOTAL_MAX) return { ok: false, reason: 'too_many', limit: 'total' };
+    const made = await createProject(builderId, name === undefined ? { idea } : { idea, name }, tx, now);
+    return made.ok ? { ok: true, project: made.project, created: true } : made;
+  });
+}
+
 /** Every project of the founder, oldest first. */
 export async function listProjects(builderId: number | null, db: Db = sql()): Promise<{ ok: true; projects: Project[] } | SignInFirst> {
   if (builderId === null) return SIGN_IN;
@@ -218,17 +272,18 @@ export type ResolveResult =
 
 /**
  * The project a tool call means, the same for checkin, report and money. A named slug is read as `getProject` reads
- * it. With no name: the founder's only project; `no_project` when they have none; `which_project` with their slugs
- * when they have several.
+ * it, and still finds a killed project. With no name only live projects count (stage not `killed`): the founder's
+ * only live one; `no_project` when they have none; `which_project` with the live slugs when they have several.
  */
 export async function resolveProject(builderId: number | null, slug: string | null | undefined, db: Db = sql()): Promise<ResolveResult> {
   if (builderId === null) return SIGN_IN;
   if (typeof slug === 'string' && slug.trim() !== '') return getProject(builderId, slug, db);
   const list = await listProjects(builderId, db);
   if (!list.ok) return list;
-  if (list.projects.length === 0) return { ok: false, reason: 'no_project' };
-  if (list.projects.length === 1) return { ok: true, project: list.projects[0] };
-  return { ok: false, reason: 'which_project', slugs: list.projects.map((p) => p.slug) };
+  const live = list.projects.filter(isLive);
+  if (live.length === 0) return { ok: false, reason: 'no_project' };
+  if (live.length === 1) return { ok: true, project: live[0] };
+  return { ok: false, reason: 'which_project', slugs: live.map((p) => p.slug) };
 }
 
 /**

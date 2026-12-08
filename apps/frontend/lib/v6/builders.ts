@@ -286,6 +286,9 @@ export async function deleteBuilder(id: number, now: Date = new Date()): Promise
     // Brain v1: their brain projects and everything under them (children first, for the same reason). The project
     // rows are locked first: a report in flight holds its project's row lock (lockProject), so this waits for it to
     // commit and the deletes below see the rows it wrote; no row is added under a project once its lock is held here.
+    // The builder row is locked before them, the order checkin takes the two locks in (builder, then project), so
+    // a checkin and a delete at once wait for each other and never deadlock.
+    await tx`SELECT id FROM builders WHERE id = ${id} FOR UPDATE`;
     await tx`SELECT id FROM brain_projects WHERE builder_id = ${id} ORDER BY id FOR UPDATE`;
     await tx`DELETE FROM brain_money WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;
     await tx`DELETE FROM brain_events WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;

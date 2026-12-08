@@ -803,6 +803,8 @@ CREATE TABLE IF NOT EXISTS brain_projects (
   -- Also the terms page's path (/t/<slug>) and host (<slug>.earnkit.com): a lower-case DNS label of 1 to 63.
   slug                  text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
   stage                 text NOT NULL CHECK (stage IN ('discover', 'intake', 'validate', 'build', 'sell', 'deliver', 'killed')),
+  -- When the project last entered its stage: a step done once is done once per entry into a stage.
+  stage_entered_at      timestamptz NOT NULL DEFAULT now(),
   idea_raw              text,
   first_offer           jsonb,
   roadmap               jsonb,
@@ -836,7 +838,8 @@ CREATE TABLE IF NOT EXISTS brain_runs (
   id                bigserial PRIMARY KEY,
   project_id        bigint NOT NULL REFERENCES brain_projects(id),
   role              text NOT NULL CHECK (role IN ('chief', 'researcher', 'cto', 'growth', 'cfo')),
-  step_id           text,
+  step_id           text,                  -- a once step's id, or the literal 'routine'
+  step_ids          text[],                -- a routine run's repeating steps, in playbook order; null otherwise
   outcome           text,
   status            text NOT NULL CHECK (status IN ('due', 'running', 'done', 'failed', 'overdue')),
   next_due          timestamptz,

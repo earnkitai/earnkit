@@ -66,6 +66,23 @@ test('a new project gets the defaults: 7 delivery days, no extensions, not sensi
   assert.equal(row.stripe_live_key_name, 'STRIPE_LIVE_SECRET_KEY');
   assert.deepEqual(row.flags, {});
   assert.ok(row.created_at instanceof Date);
+  // A4: the time it entered its stage defaults to now, and can never be empty.
+  assert.ok(row.stage_entered_at instanceof Date);
+  assert.ok(Math.abs(row.stage_entered_at.getTime() - row.created_at.getTime()) < 5000);
+  assert.equal((await refused(() => sql()`UPDATE brain_projects SET stage_entered_at = NULL WHERE id = ${p.id}`)).code, '23502');
+});
+
+test('a run may carry the step ids of a routine, as a text array; a run with none has null', { skip }, async () => {
+  const p = await project();
+  const db = sql();
+  const [routine] = await db`INSERT INTO brain_runs (project_id, role, status, step_id, step_ids) VALUES (${p.id}, 'cfo', 'running', 'routine', ${['sell-cfo-payments', 'sell-cfo-books']}) RETURNING step_ids`;
+  assert.deepEqual(routine.step_ids, ['sell-cfo-payments', 'sell-cfo-books']);
+  const [once] = await db`INSERT INTO brain_runs (project_id, role, status, step_id) VALUES (${p.id}, 'cfo', 'running', 'build-cfo-credits') RETURNING step_ids`;
+  assert.equal(once.step_ids, null);
+  const [col] = await db`SELECT data_type, udt_name, is_nullable FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'brain_runs' AND column_name = 'step_ids'`;
+  assert.deepEqual({ ...col }, { data_type: 'ARRAY', udt_name: '_text', is_nullable: 'YES' });
+  const [entered] = await db`SELECT data_type, is_nullable FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'brain_projects' AND column_name = 'stage_entered_at'`;
+  assert.deepEqual({ ...entered }, { data_type: 'timestamp with time zone', is_nullable: 'NO' });
 });
 
 test('a project slug is unique', { skip }, async () => {

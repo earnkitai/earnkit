@@ -16,7 +16,12 @@ import {
   TRUST_WORDS,
   createProject,
   getProject,
+  LIVE_MAX,
+  TOO_MANY_LIVE_LINE,
+  TOO_MANY_TOTAL_LINE,
+  TOTAL_MAX,
   listProjects,
+  openProject,
   lockProject,
   normalSlug,
   normalizeCurrency,
@@ -167,6 +172,99 @@ test('the resolver: no project, one project, several projects', { skip }, async 
   const list = await listProjects(ada);
   assert.deepEqual(list.ok && list.projects.map((p) => p.slug), ['resolver-one', 'resolver-two']);
   assert.equal(whichProjectLine(['resolver-one', 'resolver-two']), 'Which project? You have resolver-one, resolver-two.');
+});
+
+test('with no name the resolver counts only live projects; a killed project is still found by name', { skip }, async () => {
+  const ada = await founder();
+  const dead = await created(ada, { idea: 'one', name: 'Live Dead' });
+  const live = await created(ada, { idea: 'two', name: 'Live Alive' });
+  await sql()`UPDATE brain_projects SET stage = 'killed' WHERE id = ${dead.id}`;
+  const unnamed = await resolveProject(ada, undefined);
+  assert.equal(unnamed.ok && unnamed.project.id, live.id);
+  const named = await resolveProject(ada, 'live-dead');
+  assert.deepEqual([named.ok && named.project.id, named.ok && named.project.stage], [dead.id, 'killed']);
+  // Several live: only the live slugs are listed.
+  await created(ada, { idea: 'three', name: 'Live Third' });
+  assert.deepEqual(await resolveProject(ada, null), { ok: false, reason: 'which_project', slugs: ['live-alive', 'live-third'] });
+  // None live: no project, though the list still has them all.
+  await sql()`UPDATE brain_projects SET stage = 'killed' WHERE builder_id = ${ada}`;
+  assert.deepEqual(await resolveProject(ada, ''), { ok: false, reason: 'no_project' });
+  assert.equal(((await listProjects(ada)) as { projects: Project[] }).projects.length, 3);
+});
+
+test('openProject: the marker says whether the project was made now; a retry and a second idea return the one there is', { skip }, async () => {
+  const now = new Date('2026-12-09T12:00:00Z');
+  const ada = await founder();
+  const first = await openProject(ada, { idea: ' Invoices for plumbers ', name: 'Open One' }, now);
+  assert.equal(first.ok && first.created, true);
+  assert.deepEqual(first.ok && [first.project.slug, first.project.stage, first.project.idea_raw, first.project.stage_entered_at.getTime()], ['open-one', 'intake', 'Invoices for plumbers', now.getTime()]);
+  // The retry: the same idea, with or without new_project, is the same project and never a second one.
+  for (const input of [{ idea: 'Invoices for plumbers' }, { idea: 'Invoices for plumbers', name: 'Other Name' }, { idea: '  Invoices for plumbers\n', new_project: true }]) {
+    const again = await openProject(ada, input, now);
+    assert.deepEqual(again.ok && [again.project.id, again.created], [first.ok && first.project.id, false], JSON.stringify(input));
+  }
+  // Another idea without new_project: the project the founder already has.
+  const other = await openProject(ada, { idea: 'Booking for groomers' }, now);
+  assert.deepEqual(other.ok && [other.project.slug, other.created], ['open-one', false]);
+  assert.equal(((await listProjects(ada)) as { projects: Project[] }).projects.length, 1);
+  // With new_project it is made; then a new idea without it cannot pick between the two.
+  const second = await openProject(ada, { idea: 'Booking for groomers', name: 'Open Two', new_project: true }, now);
+  assert.deepEqual(second.ok && [second.project.slug, second.created], ['open-two', true]);
+  assert.deepEqual(await openProject(ada, { idea: 'A third thing' }, now), { ok: false, reason: 'which_project', slugs: ['open-one', 'open-two'] });
+  // "none" is a retry while its project is still in discover with no idea.
+  const bob = await founder();
+  const none = await openProject(bob, { idea: 'none' }, now);
+  assert.deepEqual(none.ok && [none.project.stage, none.project.idea_raw, none.created], ['discover', null, true]);
+  const noneAgain = await openProject(bob, { idea: 'NONE', new_project: true }, now);
+  assert.deepEqual(noneAgain.ok && [noneAgain.project.id, noneAgain.created], [none.ok && none.project.id, false]);
+  // A killed project is not "the one there is": the same idea starts again.
+  await sql()`UPDATE brain_projects SET stage = 'killed' WHERE builder_id = ${bob}`;
+  const fresh = await openProject(bob, { idea: 'none' }, now);
+  assert.equal(fresh.ok && fresh.created, true);
+  assert.notEqual(fresh.ok && fresh.project.id, none.ok && none.project.id);
+  // Bad input, a bad name and no builder read as createProject reads them, and make nothing.
+  const cy = await founder();
+  assert.deepEqual(await openProject(null, { idea: 'x' }, now), SIGN_IN);
+  assert.deepEqual(await openProject(2147483000, { idea: 'x' }, now), SIGN_IN);
+  for (const input of [{}, { idea: '' }, { idea: 'x', new_project: 'yes' }, { idea: 'x', stage: 'sell' }, { idea: 'x\u0000' }, null])
+    assert.deepEqual(await openProject(cy, input, now), { ok: false, reason: 'bad_input' }, JSON.stringify(input));
+  assert.deepEqual(await openProject(cy, { idea: 'x', name: 'Stripe Pay' }, now), { ok: false, reason: 'bad_name', problem: 'reserved' });
+  assert.deepEqual(await listProjects(cy), { ok: true, projects: [] });
+  // Two at once with one idea: one project, made once.
+  const both = await Promise.all([openProject(cy, { idea: 'Raced' }, now), openProject(cy, { idea: 'Raced' }, now)]);
+  assert.deepEqual(both.map((r) => r.ok && r.created).sort(), [false, true]);
+  assert.equal(((await listProjects(cy)) as { projects: Project[] }).projects.length, 1);
+});
+
+test('the caps: at most 3 live projects and 10 in all for one founder', { skip }, async () => {
+  assert.deepEqual([LIVE_MAX, TOTAL_MAX], [3, 10]);
+  const now = new Date('2026-12-09T12:00:00Z');
+  const ada = await founder();
+  for (let i = 1; i <= 3; i++) {
+    const r = await openProject(ada, { idea: `Idea ${i}`, new_project: true }, now);
+    assert.equal(r.ok && r.created, true, String(i));
+  }
+  assert.deepEqual(await openProject(ada, { idea: 'Idea 4', new_project: true }, now), { ok: false, reason: 'too_many', limit: 'live' });
+  // A retry of an idea already there is still answered at the cap.
+  const retry = await openProject(ada, { idea: 'Idea 2', new_project: true }, now);
+  assert.equal(retry.ok && retry.created, false);
+  // Killing one makes room, until there are 10 in all.
+  for (let total = 4; total <= 10; total++) {
+    await sql()`UPDATE brain_projects SET stage = 'killed' WHERE id = (SELECT min(id) FROM brain_projects WHERE builder_id = ${ada} AND stage <> 'killed')`;
+    const r = await openProject(ada, { idea: `Idea ${total}`, new_project: true }, now);
+    assert.equal(r.ok && r.created, true, String(total));
+  }
+  await sql()`UPDATE brain_projects SET stage = 'killed' WHERE builder_id = ${ada}`;
+  for (const input of [{ idea: 'Idea 11' }, { idea: 'Idea 11', new_project: true }, { idea: 'none' }])
+    assert.deepEqual(await openProject(ada, input, now), { ok: false, reason: 'too_many', limit: 'total' }, JSON.stringify(input));
+  assert.equal(((await listProjects(ada)) as { projects: Project[] }).projects.length, 10);
+  // Another founder's count is their own.
+  const bob = await openProject(await founder(), { idea: 'Idea 1' }, now);
+  assert.equal(bob.ok && bob.created, true);
+  for (const line of [TOO_MANY_LIVE_LINE, TOO_MANY_TOTAL_LINE]) {
+    assert.ok(line.length <= 80, line);
+    assert.equal(/[—\u{1F300}-\u{1FAFF}]/u.test(line), false, line);
+  }
 });
 
 test('no linked builder: every call says sign in first, and nothing is written', { skip }, async () => {
