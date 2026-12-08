@@ -47,16 +47,18 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
 /** Whitespace folded to one space and trimmed (NBSP and every other Unicode space included). Pure. */
 export const foldSpace = (s: string): string => s.replace(/\s+/g, ' ').trim();
 
+/** HTML entities decoded (the common named ones and every numeric one); anything else left as written. Pure. */
+export const decodeEntities = (text: string): string =>
+  text.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi, (m, e: string) => {
+    if (e[0] !== '#') return ENTITIES[e.toLowerCase()] ?? m;
+    const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+    return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+  });
+
 /** The page's visible text (hidden elements dropped, so a quote hidden from people never counts), entities decoded, folded. Pure. */
 export function pageText(html: string): string {
   const { text } = visibleText(html, { dropHidden: true, joinInline: true });
-  return foldSpace(
-    text.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi, (m, e: string) => {
-      if (e[0] !== '#') return ENTITIES[e.toLowerCase()] ?? m;
-      const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1));
-      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
-    }),
-  );
+  return foldSpace(decodeEntities(text));
 }
 
 /** Every https link on the page, absolute, without its fragment. Pure. */

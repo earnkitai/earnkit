@@ -91,7 +91,9 @@ test('A8: off, nothing changes; on, an agent send without a passing check of the
     assert.match(bad.agent_note, /Stored on the application/);
     assert.equal((await sql()`SELECT status FROM applications WHERE owner = ${`b:${b.id}`} AND program_id = ${id}`)[0].status, 'started');
     assert.equal(bad.check?.pass, false);
-    assert.match(bad.agent_note, /unsupported number \(9,999\)/);
+    // v3.9.5: the listed number says why, and the number rule is named.
+    assert.match(bad.agent_note, /unsupported number \(9,999: looks like a traction figure \(users\) with no matching proof or record fact; add a proof item or record it, or remove it\)/);
+    assert.match(bad.agent_note, /Number rule: a number passes as the form's option or question text/);
     assert.equal((await track(c, { program_id: id, status: 'applied', project_id: 'p1', final: good })).agent_note, CHECK_FAILED);
 
     const ok = await track(c, { action: 'check', program_id: id, fields: good });
@@ -233,9 +235,11 @@ test('G-B N (b): a form option or a team-size range, a year the record or progra
   const withYear = { ...owner, company: { ...owner.company, raised_from: 'Incorporated in Delaware in 2021, seed from angels.' } };
   const y = checkDraft(ownerProgram, { pitch: 'EarnKit for Orbit Builder Grants. EarnKit was incorporated on March 10, 2021.' }, withYear, { now: NOW });
   assert.deepEqual(kinds(y), []);
-  assert.deepEqual(y.traction, [], 'a year is not traction');
+  // v3.9.5: a year is never a traction figure; with an identity word it is the builder's identity fact (dates).
+  assert.deepEqual(y.traction, [{ field: 'pitch', value: '2021', label: 'builder_stated', kind: 'identity_fact', rule: 'dates' }], 'a year is not traction');
   assert.deepEqual(kinds(ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. Incorporated after 2019, we ship by 2026.' })), []);
-  assert.deepEqual(kinds(ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. Incorporated in 2017.' })), ['unsupported_number:2017']);
+  // v3.9.5: a founding year the builder states is an identity fact, whether or not the record holds it (main flagged it).
+  assert.deepEqual(kinds(ownerCheck({ pitch: 'EarnKit for Orbit Builder Grants. Incorporated in 2017.' })), []);
 
   assert.deepEqual(kinds(ownerCheck({ grant_amount: '10000' })), []);
   assert.deepEqual(kinds(ownerCheck({ grant_amount: '$20,000 USDC' })), []);

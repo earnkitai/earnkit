@@ -35,7 +35,8 @@ import { catalogPage } from './catalog-page';
 import { flagOn } from './flags';
 import { readyState as sendState, stoppedState, type SendBlocker } from '../v6/ready-state';
 import { replyFieldsBudget } from './reply-fields';
-import { INFO_ONLY_NOTE, NEW_ORGANIZER_NOTE } from './official-page';
+import { INFO_ONLY_NOTE, NEW_ORGANIZER_NOTE, type PageReader, type RedirectReader } from './official-page';
+import { FIELDS_UNREAD, LIVE_FIELDS_NOTE, liveFieldsAsFields, liveForm, liveReplyKeys, type LiveForm } from '../v6/live-form';
 import { FULL_RULE_SAY, sendableOf, AGENT_FIELDS, CONTRACT_NOTE, CONTRACT_ADDRESS_NOTE, SAME_PROJECT, CUT_NOTE, NO_PROJECT_NOTE, standingNote, STANDING_ONE, STOP_NOTE, contractLookedAgain, droppedNote, RULE_NOTE, reportLines, sinceLine, agentNote, sentAskOf, sentNote, sentQuestion, sentSay, canDo, closingLine, proofBarOf, unreadNote, READY_DRAFT, gapAction, gapActionStep, gapState, inPersonState, notFitLine, numbered, oneHead, ownSteps, paragraphs, readyState, replyParts, shortened, countedLines, midSentence, hasProof, signInOnly, tonightOf, usersLookup, USERS_NOTE, USERS_RULE_NOTE, isUsersRuleSay, yesStands, type OfferKind } from './reply';
 import { since, type Since } from './since';
 import { MANIFEST_GIVE, MANIFEST_LINE, MANIFEST_NOTE, manifestStep, wantsManifest, type ManifestStep } from './funding-manifest';
@@ -289,6 +290,18 @@ export type ProgramReply = {
   agent_step?: ManifestStep;
   /** v3.9.4: a program the catalog lacks that the builder saved or EarnKit was asked to add (`program` stays null). */
   unlisted_program?: UnlistedProgram;
+  /**
+   * v3.9.5: `fields` was read from the program's live form (`live_form`), not from EarnKit's catalog: where (`form_url`,
+   * no query), the host, when, and how many fields past the cap were left out.
+   */
+  fields_source?: 'live_form';
+  form_url?: string;
+  form_host?: string;
+  fields_read_at?: string;
+  fields_more?: number;
+  /** v3.9.5 review S6: false when the read, or this reply, left fields out; `fields_skipped`: unlabelled controls. */
+  fields_complete?: boolean;
+  fields_skipped?: number;
 };
 export type FindContext = {
   installationId: number;
@@ -299,7 +312,14 @@ export type FindContext = {
   evidence?: (s: Subject) => Promise<Evidence>;
   /** The sign-in link for an unlinked installation (default the record tool's; null when not configured). */
   linkUrl?: () => Promise<string | null>;
+  /** v3.9.5 (tests): the page reader and redirect reader the live form read uses (default the guarded readers). */
+  readPage?: PageReader;
+  readRedirect?: RedirectReader;
 };
+
+/** v3.9.5: the live form at `url`, read for one program (cache first; one page and one form read at most). */
+const findForm = (ctx: FindContext, url: string): Promise<LiveForm> =>
+  liveForm(url, { owner: ownerOf(ctx), now: ctx.now, ...(ctx.readPage ? { readPage: ctx.readPage } : {}), ...(ctx.readRedirect ? { readRedirect: ctx.readRedirect } : {}) });
 
 /** In-person ready programs get their own slots: they never take a remote one's (v6.1.4). */
 const MAX_IN_PERSON = 2;
@@ -562,8 +582,8 @@ export const ADD_LIMITED = (name: string) => `${echoName(name)} is not in the Ea
  * v3.9.3: the agent note beside ADD_ASKED: nothing is guessed, find again later. v3.9.4: with the private row saved
  * meanwhile (`private_rows`), its id and how to go on (`UNLISTED_NOTE`) in place of "nothing else was written".
  */
-export const ADD_ASKED_NOTE = (already: boolean, privateId?: string): string => privateId
-  ? [`${already ? 'A request to add this page to the catalog was already recorded' : 'Recorded a request to add this page to the catalog'}; saved it as private program ${privateId}, for this builder only.`, UNLISTED_NOTE(true, privateId)].join(' ')
+export const ADD_ASKED_NOTE = (already: boolean, privateId?: string, liveLine?: string): string => privateId
+  ? [`${already ? 'A request to add this page to the catalog was already recorded' : 'Recorded a request to add this page to the catalog'}; saved it as private program ${privateId}, for this builder only.`, UNLISTED_NOTE(true, privateId, liveLine)].join(' ')
   : [
     already ? 'A request to add this page to the catalog was already recorded; nothing else was written.' : 'Recorded a request to add this page to the catalog; nothing else was written.',
     'EarnKit adds it once the official page is verified, never guessing its reward, deadline or form. Call find with it again after it is in the catalog.',
@@ -580,10 +600,15 @@ async function askToAdd(ctx: FindContext, name: string, url: string): Promise<Pr
   if ('limited' in out)
     return refuse({ ...base, show_to_builder: ADD_LIMITED(name), agent_note: "Nothing was recorded: today's limit of requests to add a program is spent. Try again tomorrow." });
   const saved = flagOn('private_rows') ? await savePrivate(ownerOf(ctx), { title: cleanText(name, 120), url: requestUrlOf(url) }, ctx.now, { createOnly: true }) : null;
+  // v3.9.5: the form's fields from the caller's own page (the draft check's flag), as a later find would read them.
+  const live = flagOn('draft_check') ? await findForm(ctx, url) : null;
+  const liveKeys = live?.ok ? { fields: liveFieldsAsFields(live.fields), ...liveReplyKeys(live) } : {};
+  const unread = live && !live.ok ? [FIELDS_UNREAD(live.why)] : [];
   if (!saved || 'limited' in saved)
-    return { ...base, show_to_builder: ADD_ASKED(name), agent_note: [ADD_ASKED_NOTE('already' in out), ...(saved ? [PRIVATE_NOT_SAVED] : [])].join(' ') };
+    return { ...base, ...liveKeys, show_to_builder: ADD_ASKED(name), agent_note: [ADD_ASKED_NOTE('already' in out), ...(saved ? [PRIVATE_NOT_SAVED] : []), ...(live?.ok ? [LIVE_FIELDS_NOTE(live, 'and the same name')] : unread)].join(' ') };
   return {
-    ...base, show_to_builder: `${ADD_ASKED(name)}${ADD_HELD}`, agent_note: ADD_ASKED_NOTE('already' in out, saved.program.id),
+    ...base, ...liveKeys, show_to_builder: `${ADD_ASKED(name)}${ADD_HELD}`,
+    agent_note: [ADD_ASKED_NOTE('already' in out, saved.program.id, live?.ok ? LIVE_FIELDS_NOTE(live, saved.program.id) : undefined), ...unread].join(' '),
     unlisted_program: unlistedOf(saved.program, saved.program, { pending: true, from: 'builder' }),
   };
 }
@@ -625,10 +650,16 @@ async function unlistedReply(ctx: FindContext, found: Extract<Resolved, { kind: 
   }
   const show = pending ? `${PENDING_LINE(title)}${p ? PENDING_HELD : ''}` : PRIVATE_HELD_LINE(title);
   const lead = asked && 'already' in asked ? ['A request to add this page to the catalog was already recorded.'] : asked && 'recorded' in asked ? ['Recorded a request to add this page to the catalog.'] : [];
+  // v3.9.5: the form's fields from the live page (the draft check's flag): the caller's own row's page, or the page they
+  // gave; never the page of a request matched by name alone (ownerless, unverified input).
+  const formPage = p?.url ?? page;
+  const live = flagOn('draft_check') && formPage ? await findForm(ctx, formPage) : null;
+  const checkId = p?.id ?? 'and the same name';
   return {
     ...base,
+    ...(live?.ok ? { fields: liveFieldsAsFields(live.fields), ...liveReplyKeys(live) } : {}),
     show_to_builder: `${show}${givenLine(p, ctx.now)}`,
-    agent_note: [...lead, ...notes, UNLISTED_NOTE(pending, p?.id)].join(' '),
+    agent_note: [...lead, ...notes, UNLISTED_NOTE(pending, p?.id, live?.ok ? LIVE_FIELDS_NOTE(live, checkId) : undefined), ...(live && !live.ok ? [FIELDS_UNREAD(live.why)] : [])].join(' '),
     unlisted_program: unlistedOf(p, { title, url: page ?? req?.url ?? '', urlFromRequest: !!req && !page }, { pending, from: found.kind === 'private' ? 'builder' : 'request' }),
   };
 }
@@ -1345,6 +1376,8 @@ function programCap(reply: ProgramReply, cap: number): ProgramReply {
     const told = reply.agent_note.includes('guide.rules');
     out = { ...out, guide: { ...out.guide!, rules: reply.guide.rules.slice(0, GUIDE_RULES_SHOWN) }, ...(told ? { agent_note: [out.agent_note, RULES_REST_NOTE(id)].join('\n') } : {}) };
   }
+  // v3.9.5: a live form's fields are cut first (an unlisted program has no guide page to point at).
+  if (reply.fields_source === 'live_form' && size(out) > cap) out = liveCap(out, cap);
   if (size(out) <= cap || !id) return out;
   const note = FIELDS_CUT_NOTE(id);
   const room = () => size(out) + Buffer.byteLength(`\n${note}`) <= cap;
@@ -1373,6 +1406,38 @@ function programCap(reply: ProgramReply, cap: number): ProgramReply {
     if (room()) break;
     step();
   }
+  return { ...out, agent_note: [out.agent_note, note].filter(Boolean).join('\n') };
+}
+
+/** v3.9.5: the agent line when a live form's details were cut to fit. */
+export const LIVE_CUT_NOTE = (url: string) => `Some of the live form's details were left out to fit (required fields are kept first; the check reads the whole form and names, by key, any required field missing); the form itself is at ${url}.`;
+/** v3.9.5: options a live field keeps, and fields a reply keeps, when the reply is over its cap. */
+const LIVE_OPTIONS_KEPT = 20;
+const LIVE_FIELDS_KEPT = 30;
+
+/**
+ * v3.9.5: a reply with live form fields under `cap`, each step only as far as it must go: the fields' descriptions (the
+ * last fields first), then options past LIVE_OPTIONS_KEPT a field (`options_total` keeps the count), then fields past
+ * LIVE_FIELDS_KEPT (`fields_more` counts them); LIVE_CUT_NOTE names the form. Review S6: the check reads the whole read
+ * form, so a field it can report missing (required, not conditional) is cut last, and a cut sets `fields_complete`
+ * false. Pure.
+ */
+function liveCap(reply: ProgramReply, cap: number): ProgramReply {
+  const note = LIVE_CUT_NOTE(reply.form_url ?? '');
+  let out: ProgramReply = { ...reply, fields: reply.fields.map((f) => ({ ...f })) };
+  const room = () => size(out) + Buffer.byteLength(`\n${note}`) <= cap;
+  for (let k = out.fields.length - 1; k >= 0 && !room(); k--) delete out.fields[k].description;
+  for (let k = out.fields.length - 1; k >= 0 && !room(); k--) {
+    const f = out.fields[k];
+    if (f.options && f.options.length > LIVE_OPTIONS_KEPT) out.fields[k] = { ...f, options: f.options.slice(0, LIVE_OPTIONS_KEPT), options_total: f.options_total ?? f.options.length };
+  }
+  if (!room() && out.fields.length > LIVE_FIELDS_KEPT) {
+    const kept = out.fields.filter((f, k) => k < LIVE_FIELDS_KEPT || (f.required && !f.conditional));
+    out = { ...out, fields: kept, fields_more: (out.fields_more ?? 0) + out.fields.length - kept.length, fields_complete: false };
+  }
+  // Still over: required ones go too (the check names any it finds missing, by key).
+  if (!room() && out.fields.length > LIVE_FIELDS_KEPT)
+    out = { ...out, fields: out.fields.slice(0, LIVE_FIELDS_KEPT), fields_more: (out.fields_more ?? 0) + out.fields.length - LIVE_FIELDS_KEPT, fields_complete: false };
   return { ...out, agent_note: [out.agent_note, note].filter(Boolean).join('\n') };
 }
 

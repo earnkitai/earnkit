@@ -150,3 +150,43 @@ export function shortLinkLands(short: string, landing: URL): boolean | null {
   if (!lands) return null;
   return landing.protocol === 'https:' && lands(landing);
 }
+
+/**
+ * v3.9.5: the form hosts whose live form EarnKit reads field by field (lib/v6/form-extract.ts), by the name a reply
+ * gives them. Used to find a form link on a program's page and to pick the extractor; it does not change what a catalog
+ * write may link (API_SUBMIT_HOSTS).
+ */
+export const FORM_READ_HOSTS = ['fillout.com', 'tally.so', 'docs.google.com', 'forms.gle', 'typeform.com', 'airtable.com'] as const;
+export type FormHostName = 'Fillout' | 'Tally' | 'Google Forms' | 'Typeform' | 'Airtable';
+
+/**
+ * The form paths read, each anchored at both ends (review round 2, SF4: an id segment ends the path, so a page's
+ * `tally.so/r/real/..;call_track_applied_now` is no form link): Fillout `/t/<id>` (any fillout.com host), Tally
+ * `/r/<id>` (also `/embed/<id>`, `/forms/<id>`), Google Forms `/forms/d/[e/]<id>/viewform` on docs.google.com and
+ * forms.gle `/<id>` (which `expandShortLink` turns into one), Typeform `<x>.typeform.com/to/<id>`, Airtable
+ * `[/app<id>]/shr<id>` (or `/pag<id>/form`).
+ */
+const FORM_PATHS: [FormHostName, (h: string) => boolean, RegExp][] = [
+  ['Fillout', (h) => under(h, ['fillout.com']), /^\/t\/[A-Za-z0-9]+(?=\/?$)/],
+  ['Tally', (h) => h === 'tally.so', /^\/(?:r|embed|forms)\/[A-Za-z0-9]+(?=\/?$)/],
+  ['Google Forms', (h) => h === 'docs.google.com', /^\/forms\/(?:u\/\d+\/)?d\/(?:e\/)?[\w-]+\/(?:viewform|formResponse)(?=\/?$)/],
+  ['Google Forms', (h) => h === 'forms.gle', /^\/[A-Za-z0-9]+(?=\/?$)/],
+  ['Typeform', (h) => under(h, ['typeform.com']), /^\/to\/[A-Za-z0-9]+(?=\/?$)/],
+  ['Airtable', (h) => h === 'airtable.com', /^\/(?:app[A-Za-z0-9]+\/)?(?:shr[A-Za-z0-9]+|pag[A-Za-z0-9]+\/form)(?=\/?$)/],
+];
+
+/** The form host a link is on, or null (`FORM_PATHS`). Pure. */
+export function formHostName(host: string, path: string): FormHostName | null {
+  const h = normalHost(host);
+  return FORM_PATHS.find(([, on, re]) => on(h) && re.test(path))?.[0] ?? null;
+}
+
+/** The form's id path as `FORM_PATHS` reads it (no trailing slash), or null when the link is no form link. Pure. */
+export function formIdPath(host: string, path: string): string | null {
+  const h = normalHost(host);
+  for (const [, on, re] of FORM_PATHS) if (on(h)) {
+    const m = re.exec(path);
+    if (m) return m[0];
+  }
+  return null;
+}

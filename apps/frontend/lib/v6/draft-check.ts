@@ -13,16 +13,21 @@
  * - `policy.never_claim`: a phrase the builder never claims, found in the draft.
  * - v3.8 G-B N: a claim a record fact contradicts (`contradicts_record`: where the builder lives, their name, the stage,
  *   the amount raised, the team's size; draft-facts.ts). Supported without being traction: an X or Telegram link of a
- *   record handle or of the project's or company's own account, a number in the field's own options, the team count in
- *   a team-size field, a year a record fact or the program's text holds, and an ask inside the program's stated range.
+ *   record handle or of the project's or company's own account; numbers by the v3.9.5 rule below.
  *
  * - v3.9 proof-first (`proof_first` on): a first-person traction or team claim with no proof item that holds it
  *   (`unproven_claim`, draft-facts.ts); a number a proof item holds is labelled by how it is known, with its link; and
  *   `proof` lists the record's proof in `proofOrder`, each marked `used` when the draft cites its figure or link.
  *
- * - v3.9.4 (`generic`): a private or pending program has no form, no rules and no checked name, so `unknown_field`,
- *   `missing` and `program_not_named` are not raised; every other check runs unchanged (the program's page and the
+ * - v3.9.4 (`generic`): a private or pending program has no rules and no checked name, so `program_not_named` is not
+ *   raised, nor (with no form) `unknown_field` and `missing`; every other check runs unchanged (the program's page and the
  *   builder's own reward count as the program's, never as traction).
+ *
+ * - v3.9.5: one number rule (draft-numbers.ts): every number passes for a named rule (the form's option or question
+ *   text, the team count, an ask in range, an identity fact the builder states, a year, a choice-like answer, a proof
+ *   or record fact, the program's figure) or is flagged with its `rule` and `reason`; `accepted` lists each pass. Record
+ *   facts no longer include EarnKit's stamps. A generic program with fields read from its live form gets
+ *   `unknown_field` and `missing` against them (`live_form`), unless the read was partial (`complete: false`).
  *
  * Honest limit: it catches unsupported numbers and links, length, the listed phrases and the contradictions it can
  * place. It cannot tell whether a sentence of prose is true.
@@ -33,6 +38,13 @@ import type { BuilderRecord } from './record';
 import { flagOn } from '../v5/flags';
 import { contradictions, isAskField, ownHandles, ownLink, statedRanges, unprovenClaims } from './draft-facts';
 import { proofOrder, type HowKnown, type ProofKind } from './proof';
+import {
+  ACCEPTED_MAX, NUMBER_REASON, NUM_RE, URL_RE, classifyNumber, dashes, dropCodes, dropDates, fieldRule, numberValue, numbersIn, recordFacts,
+  type AcceptedNumber, type FlagRule, type IdentityRule, type TractionClaim,
+} from './draft-numbers';
+
+export { numberValue };
+export type { AcceptedNumber };
 
 export type DraftProblem = {
   kind: 'missing' | 'too_long' | 'too_many_words' | 'unknown_field' | 'unsupported_number' | 'unsupported_link' | 'filler' | 'program_not_named' | 'never_claim' | 'contradicts_record' | 'unproven_claim';
@@ -43,11 +55,23 @@ export type DraftProblem = {
   record_fact?: string;
   /** v3.9 proof-first, `unproven_claim` only: the kind of proof the claim needs. */
   proof_kind?: ProofKind;
+  /** v3.9.5, `unsupported_number` only: the rule that flagged it, the traction it reads as, and why (draft-numbers.ts). */
+  rule?: FlagRule;
+  claim?: TractionClaim;
+  reason?: string;
 };
-/** v3.9 proof-first: a number a proof item holds is labelled by how it is known, with its link and id. */
-export type TractionLabel = { field: string; value: string; label: HowKnown | 'verified'; source_url?: string; proof_id?: string };
+/**
+ * v3.9 proof-first: a number a proof item holds is labelled by how it is known, with its link and id. v3.9.5: an
+ * identity fact the builder states (ownership, a raise, a visa, a date, the team, a contact) is `builder_stated` with
+ * `kind: identity_fact` and its `rule`: no proof asked, never verified.
+ */
+export type TractionLabel = { field: string; value: string; label: HowKnown | 'verified'; source_url?: string; proof_id?: string; kind?: 'identity_fact'; rule?: IdentityRule };
 export type DraftProof = { id: string; kind: ProofKind; claim: string; source_url?: string; how_known: HowKnown; used: boolean };
-export type DraftCheck = { pass: boolean; problems: DraftProblem[]; traction: TractionLabel[]; hash: string; checked_at: string; proof?: DraftProof[] };
+/** v3.9.5: `accepted` lists each number a rule passed (at most ACCEPTED_MAX; `accepted_more` counts the rest). */
+export type DraftCheck = {
+  pass: boolean; problems: DraftProblem[]; traction: TractionLabel[]; hash: string; checked_at: string; proof?: DraftProof[];
+  accepted?: AcceptedNumber[]; accepted_more?: number;
+};
 
 /** Phrases a judge reads as filler (lower case). */
 export const FILLER = [
@@ -62,39 +86,8 @@ export function draftHash(fields: Record<string, string>): string {
   return createHash('sha256').update(JSON.stringify(canon)).digest('hex');
 }
 
-const URL_RE = /\bhttps?:\/\/[^\s<>"')\]]+/gi;
-/**
- * A number as written: optional $, digits with commas, decimals, a k/m/b or % suffix. v3.8 G-B N: it ends on a digit,
- * so "2021," reads 2021 (it read "2021," and did not parse, so a number before a comma was never read).
- */
-const NUM_RE = /\$?\b\d(?:[\d,]*\d)?(?:\.\d+)?(?:\s?(?:k|m|b|K|M|B)\b|%)?/g;
-/** A plain year as written: four digits, 1900 to 2100, no $ or suffix. */
-const isYear = (s: string) => /^(?:19\d\d|20\d\d|2100)$/.test(s);
-const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?`;
-/** The day in a written date ("March 10", "10 March", "10th of March"): not a number to support. */
-const DAY_RE = new RegExp(String.raw`\b(${MONTH})\s+\d{1,2}(?:st|nd|rd|th)?\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(${MONTH})(?=\W|$)`, 'gi');
-const dropDays = (text: string) => text.replace(DAY_RE, (_m, a?: string, b?: string) => ` ${a ?? b} `);
-/**
- * v3.9.1 (dogfood 2026-12-06): not figures to support. An ISO date ("2026-12-06") reads as its year only, so the year
- * rule applies; a version tied to a name or a v ("Apache-2.0", "GPL-3.0", "CC-BY-4.0", "v2.1", "1.4.2") is dropped.
- */
-const ISO_DATE_RE = /\b((?:19|20)\d\d)-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?:T[\d:.]+(?:Z|[+-]\d\d:?\d\d)?)?\b/g;
-const VERSION_RE = /\b[A-Za-z][A-Za-z.+]*-\d\.\d+(?:\.\d+)*\b(?!\s?%)|\bv\d+(?:\.\d+)+\b(?!\s?%)|\b\d+\.\d+\.\d+\b(?!\s?%)/g;
-const dropDates = (text: string) => dropDays(text.replace(ISO_DATE_RE, ' $1 ').replace(VERSION_RE, ' '));
-/** Dashes compared as one ("1–10" and "1-10"). */
-const dashes = (s: string) => s.replace(/[‐-―−]/g, '-');
-
 /** A link compared without scheme case, a trailing slash, query or fragment. Pure. */
 export const normLink = (u: string): string => u.trim().replace(/[.,;:!?]+$/, '').replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase().replace(/^http:/, 'https:');
-
-/** A written number's value: "$5k" 5000, "1,240" 1240, "12%" 12. NaN when it does not read. Pure. */
-export function numberValue(s: string): number {
-  const m = /^\$?([\d,]*\.?\d+)\s?([kmb%])?$/i.exec(s.trim());
-  if (!m) return Number.NaN;
-  const base = Number(m[1].replace(/,/g, ''));
-  const mult = { k: 1e3, m: 1e6, b: 1e9 }[(m[2] ?? '').toLowerCase() as 'k' | 'm' | 'b'] ?? 1;
-  return base * mult;
-}
 
 /** Every string and number leaf of a value. Pure. */
 function leaves(v: unknown, out: string[] = []): string[] {
@@ -105,27 +98,50 @@ function leaves(v: unknown, out: string[] = []): string[] {
   return out;
 }
 
-/** The numbers a text holds, by value. Pure. */
-const numbersIn = (text: string): number[] =>
-  [...text.replace(URL_RE, ' ').matchAll(NUM_RE)].map((m) => numberValue(m[0])).filter((n) => Number.isFinite(n));
-
 /** The program's words a draft can name it by: title and short title, organizer, chains, preferred integrations. */
 function programTerms(p: Program): string[] {
   const words = [p.title, p.short_title, p.organizer, ...p.chains, ...p.prefers].filter((x): x is string => !!x);
   return words.map((w) => w.toLowerCase().trim()).filter((w) => w.length >= 3);
 }
 
+/** What the check reads beside the draft. */
+export type CheckOptions = {
+  proof_links?: string[];
+  now: Date;
+  login?: string | null;
+  /**
+   * v3.9.4: a private or pending program: `program_not_named` is never raised. v3.9.5: `unknown_field` and `missing`
+   * are raised only when the program has fields (read from the live form), never on a formless program.
+   */
+  generic?: boolean;
+  /**
+   * v3.9.5: the options the agent saw, per key; read only on a generic check for a key the program has no field for
+   * (review B2: never over a catalog or live-form field), only its choice-shaped options, and only as a whole-answer
+   * match (`option_text`, source `agent`) after the traction rule; never "a number inside an option". Not hashed.
+   */
+  field_options?: Record<string, string[]>;
+  /**
+   * v3.9.5: the program's fields were read from its live form at `read_at`, not taken from EarnKit's catalog. Review
+   * S6: `complete: false` when the read is partial (a widget type skipped, an unlabelled control, the 60-field cap):
+   * then no `unknown_field` or `missing` is raised against it, only the option, type and length checks.
+   */
+  live_form?: { read_at: string; complete: boolean };
+};
+
 /**
  * Checks `fields` (form key to draft text) for `program` against `record`, the builder's `proof_links`, and the
  * program's own links. `pass` when nothing is listed. Pure.
  */
-export function checkDraft(program: Program, fields: Record<string, string>, record: BuilderRecord, o: { proof_links?: string[]; now: Date; login?: string | null; generic?: boolean }): DraftCheck {
+export function checkDraft(program: Program, fields: Record<string, string>, record: BuilderRecord, o: CheckOptions): DraftCheck {
   const problems: DraftProblem[] = [];
   const form = new Map(program.submission_requirements.map((r) => [r.key, r]));
+  // v3.9.5: a generic program's form exists only when it was read from the live form; a partial read (review S6) is
+  // never the whole form, so a key or a required field it lacks says nothing.
+  const formless = (o.generic === true && form.size === 0) || o.live_form?.complete === false;
   for (const [key, text] of Object.entries(fields)) {
     const r = form.get(key);
     if (!r) {
-      if (!o.generic) problems.push({ kind: 'unknown_field', field: key, detail: `${key} is not a field on this form` });
+      if (!formless) problems.push({ kind: 'unknown_field', field: key, detail: o.live_form ? `${key} is not a field on the live form read at ${o.live_form.read_at}` : `${key} is not a field on this form` });
       continue;
     }
     if (r.max_chars !== undefined && text.trim().length > r.max_chars)
@@ -134,21 +150,25 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
     if (r.guidance?.limit_words !== undefined && words > r.guidance.limit_words)
       problems.push({ kind: 'too_many_words', field: key, detail: `${words} words, the form takes ${r.guidance.limit_words}` });
   }
-  for (const r of program.submission_requirements)
-    if (r.required && r.type !== 'file' && !(fields[r.key] ?? '').trim()) problems.push({ kind: 'missing', field: r.key, detail: `${r.label} is required` });
+  // Review S1: a live form's label is the page's text, so its detail names the derived key, never the label.
+  if (!formless)
+    for (const r of program.submission_requirements)
+      if (r.required && r.type !== 'file' && !(fields[r.key] ?? '').trim())
+        problems.push({ kind: 'missing', field: r.key, detail: o.live_form ? `${r.key} is required on the live form read at ${o.live_form.read_at}` : `${r.label} is required` });
 
   const recordLeaves = leaves(record);
   const verifiedText = record.projects.map((p) => p.last_tier?.usage ?? '').join(' ');
-  const known = new Set(recordLeaves.flatMap(numbersIn));
+  // v3.9.5: record facts only, never EarnKit's own stamps (a set_at's digits once passed a draft's 44 and 5%).
+  const known = recordFacts(record);
   const verified = new Set(numbersIn(verifiedText));
   // v3.8 G-B G: the program's own figures (its name's edition, its reward, its summary) are supported but are not the
   // builder's traction, and a number inside the program's name ("soonami Venturethon 11") is never read at all.
   const programFigures = new Set(numbersIn([program.reward, program.summary].join(' ')));
-  // v3.8 G-B N: a year is supported when a record fact or the program's own text holds it; never traction.
   const programText = [program.title, program.description, program.reward, program.summary,
     ...program.submission_requirements.flatMap((r) => [r.label, r.description, r.guidance?.pattern])].filter((x): x is string => !!x).join(' ');
-  const years = new Set([...recordLeaves, programText].flatMap((s) => [...s.matchAll(/\b(?:19|20)\d\d\b|\b2100\b/g)].map((m) => Number(m[0]))));
   const own = ownHandles(record, o.login);
+  // The builder's own names, for whose raise a funding sentence states (`raiseIsOurs`).
+  const ours = [record.company.name, ...record.projects.flatMap((p) => [p.name, p.id])].filter((x): x is string => !!x).map((x) => x.toLowerCase().replace(/[^a-z0-9]/g, '')).filter((x) => x.length >= 3);
   const teamCount = record.team.length > 0 ? record.team.length : 1;
   const askCap = record.policy.max_ask_usd ?? Number.POSITIVE_INFINITY;
   const names = [program.title, program.short_title].filter((x): x is string => !!x && /\d/.test(x)).sort((a, b) => b.length - a.length);
@@ -159,6 +179,7 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
     ...[program.source_url, program.submission_url, program.official_url].filter((x): x is string => !!x).map(normLink),
   ]);
   const traction: TractionLabel[] = [];
+  const accepted: AcceptedNumber[] = [];
   const proofOn = flagOn('proof_first');
   const proof = proofOn ? proofOrder(record.proof) : [];
   /** The first proof item, in proofOrder, holding the number `v`: its value, or with none, a number in its claim. */
@@ -167,20 +188,34 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
   for (const [key, text] of Object.entries(fields)) {
     for (const m of text.matchAll(URL_RE))
       if (!links.has(normLink(m[0])) && !ownLink(normLink(m[0]), own)) problems.push({ kind: 'unsupported_link', field: key, detail: m[0] });
-    const plain = dropDates(text.replace(URL_RE, ' '));
+    // The answer as scanned: URLs, dates, versions, visa codes, phone numbers and the program's name not read.
+    const plain = dropCodes(dropDates(text.replace(URL_RE, ' ')));
+    const scan = nameRe ? plain.replace(nameRe, ' ') : plain;
     const r = form.get(key);
-    const fieldOk = fieldNumbers(r, plain, teamCount);
     // An ask is the builder's choice: inside a range the program states (at least 100, an amount), and their own cap.
-    const ranges = r && isAskField(r) ? statedRanges(dashes(programText)).filter(([, hi]) => hi >= 100) : [];
-    for (const m of (nameRe ? plain.replace(nameRe, ' ') : plain).matchAll(NUM_RE)) {
+    const askRanges = r && isAskField(r) ? statedRanges(dashes(programText)).filter(([, hi]) => hi >= 100) : [];
+    const rule = fieldRule(key, text, r, { source: o.live_form ? 'live_form' : 'catalog', generic: o.generic === true, agentOptions: o.field_options?.[key], teamCount, askRanges, askCap });
+    for (const m of scan.matchAll(NUM_RE)) {
       const v = numberValue(m[0]);
       if (!Number.isFinite(v)) continue;
-      if (fieldOk.has(v) || (isYear(m[0].trim()) && years.has(v))) continue;
-      if (ranges.some(([lo, hi]) => v >= lo && v <= hi) && v <= askCap) continue;
+      const value = m[0].trim();
+      const verdict = classifyNumber(m[0], v, scan, m.index, m.index + m[0].length, rule, ours);
+      if ('pass' in verdict) {
+        accepted.push({ field: key, value, rule: verdict.pass, ...(verdict.detail ? { detail: verdict.detail } : {}), ...(verdict.source ? { source: verdict.source } : {}) });
+        continue;
+      }
+      if ('identity' in verdict) {
+        // The builder's word about themselves (ownership, a raise, a visa, a date): no proof asked, never verified.
+        traction.push({ field: key, value, label: 'builder_stated', kind: 'identity_fact', rule: verdict.identity });
+        accepted.push({ field: key, value, rule: 'identity_fact', detail: verdict.identity });
+        continue;
+      }
       const item = !verified.has(v) ? proofFor(v) : undefined;
-      if (item) traction.push({ field: key, value: m[0].trim(), label: item.how_known, ...(item.source_url ? { source_url: item.source_url } : {}), proof_id: item.id });
-      else if (known.has(v)) traction.push({ field: key, value: m[0].trim(), label: verified.has(v) ? 'verified' : 'builder_stated' });
-      else if (!programFigures.has(v)) problems.push({ kind: 'unsupported_number', field: key, detail: m[0].trim() });
+      if (item) traction.push({ field: key, value, label: item.how_known, ...(item.source_url ? { source_url: item.source_url } : {}), proof_id: item.id });
+      else if (known.has(v)) traction.push({ field: key, value, label: verified.has(v) ? 'verified' : 'builder_stated' });
+      else if (programFigures.has(v)) accepted.push({ field: key, value, rule: 'program_figure' });
+      else if (verdict.claim) problems.push({ kind: 'unsupported_number', field: key, detail: value, rule: 'traction_unproven', claim: verdict.claim, reason: NUMBER_REASON.traction_unproven(verdict.claim) });
+      else problems.push({ kind: 'unsupported_number', field: key, detail: value, rule: 'no_context', reason: NUMBER_REASON.no_context });
     }
     const lower = text.toLowerCase();
     for (const f of FILLER) if (lower.includes(f)) problems.push({ kind: 'filler', field: key, detail: f });
@@ -201,24 +236,10 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
     id: p.id, kind: p.kind, claim: p.claim, ...(p.source_url ? { source_url: p.source_url } : {}), how_known: p.how_known,
     used: (p.source_url !== undefined && draftLinks.has(normLink(p.source_url))) || traction.some((t) => t.proof_id === p.id) || (p.value !== undefined && draftNumbers.has(p.value)),
   }));
-  return { pass: problems.length === 0, problems, traction, hash: draftHash(fields), checked_at: o.now.toISOString(), ...(proofOn ? { proof: cited } : {}) };
-}
-
-/**
- * v3.8 G-B N: the numbers a field's answer may hold because the form itself offers them: any number in the field's own
- * options (dashes compared as one), and in a team-size field the team's count (the team listed, else 1, the builder)
- * and both ends of a range in the answer that holds it ("1-10"). Pure.
- */
-function fieldNumbers(r: Program['submission_requirements'][number] | undefined, text: string, teamCount: number): Set<number> {
-  const ok = new Set<number>();
-  if (!r) return ok;
-  for (const o of r.options ?? []) for (const n of numbersIn(dashes(o))) ok.add(n);
-  if (r.kind === 'team_size') {
-    ok.add(teamCount);
-    for (const m of dashes(text).matchAll(/\b(\d+)\s*(?:-|to)\s*(\d+)\b/g)) {
-      const [lo, hi] = [Number(m[1]), Number(m[2])];
-      if (lo <= teamCount && teamCount <= hi) ok.add(lo).add(hi);
-    }
-  }
-  return ok;
+  return {
+    pass: problems.length === 0, problems, traction, hash: draftHash(fields), checked_at: o.now.toISOString(),
+    ...(accepted.length > 0 ? { accepted: accepted.slice(0, ACCEPTED_MAX) } : {}),
+    ...(accepted.length > ACCEPTED_MAX ? { accepted_more: accepted.length - ACCEPTED_MAX } : {}),
+    ...(proofOn ? { proof: cited } : {}),
+  };
 }

@@ -30,6 +30,9 @@ export type McpContext = {
   /** Tests: the builder's own evidence read and the sign-in link (find's defaults otherwise). */
   evidence?: FindContext['evidence'];
   linkUrl?: FindContext['linkUrl'];
+  /** v3.9.5 (tests): the readers find's and the check's live form read use (default the guarded readers). */
+  readPage?: FindContext['readPage'];
+  readRedirect?: FindContext['readRedirect'];
 };
 
 /** The server's own words live in tool-text.ts, shared with llms.txt (v6.1.15); every importer keeps importing them here. */
@@ -118,12 +121,12 @@ export function createMcpServer(ctx: McpContext): McpServer {
       // L13-4 (v6.1.14): registered leniently like the others; find reads its arguments itself (findInputOf).
       inputSchema: lenient(withCatalog(FindArgs)),
     },
-    (args) => run(ctx, 'find', args, () => find({ installationId: ctx.installationId, builderId: ctx.builderId, now: now(), gh: ctx.gh, evidence: ctx.evidence, linkUrl: ctx.linkUrl }, args)),
+    (args) => run(ctx, 'find', args, () => find({ installationId: ctx.installationId, builderId: ctx.builderId, now: now(), gh: ctx.gh, evidence: ctx.evidence, linkUrl: ctx.linkUrl, readPage: ctx.readPage, readRedirect: ctx.readRedirect }, args)),
   );
   server.registerTool(
     'track',
     { title: 'Track an application', description: trackDescription(), inputSchema: lenient(trackAdvertised()) },
-    (args) => run(ctx, 'track', args, () => track({ installationId: ctx.installationId, builderId: ctx.builderId, now: now(), ...(ctx.gh ? { gh: ctx.gh } : {}) }, args)),
+    (args) => run(ctx, 'track', args, () => track({ installationId: ctx.installationId, builderId: ctx.builderId, now: now(), ...(ctx.gh ? { gh: ctx.gh } : {}), ...(ctx.readPage ? { readPage: ctx.readPage } : {}), ...(ctx.readRedirect ? { readRedirect: ctx.readRedirect } : {}) }, args)),
   );
   server.registerTool(
     'record',

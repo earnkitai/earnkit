@@ -55,6 +55,12 @@ export const LIMITS = {
   /** v3.9.3: a builder's agent's requests to add a program the catalog lacks (find with program_url), per owner per UTC
    *  day; a URL already requested is free. */
   programRequests: { limit: 10, windowSeconds: 86_400 },
+  /** v3.9.5: live form reads (one-program find, the draft check) not answered from the cache, per owner per UTC day; over
+   *  it the reply goes on without the form's fields. */
+  formReads: { limit: 30, windowSeconds: 86_400 },
+  /** v3.9.5: uncached page and form reads per registrable host an hour, every owner together, so no one can make EarnKit
+   *  hammer a form host. */
+  formReadHost: { limit: 120, windowSeconds: 3_600 },
   /** v3.8 E16 (plan L9): Connect presses on the install consent page, per IP an hour (sign-in attempts). */
   installConsent: { limit: 30, windowSeconds: 3_600 },
 } as const;
