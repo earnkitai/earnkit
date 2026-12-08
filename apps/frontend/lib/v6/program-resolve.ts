@@ -10,7 +10,7 @@
  */
 import { echoName, namesNothingStrict, programByName, type ProgramRow } from '../v5/programs';
 import { catalogAtPage, pageKey, pendingRequest, type PendingRequest } from '../v5/program-requests';
-import { PRIVATE_PREFIX, type Program } from '../v5/program-file';
+import { PRIVATE_PREFIX, type Program, type SubmissionRequirement } from '../v5/program-file';
 import { dayWords } from '../v5/deadline';
 import { privatePrograms, privateSlug, type PrivateProgram } from './private-programs';
 
@@ -137,10 +137,13 @@ export function givenLine(p: Pick<PrivateProgram, 'reward' | 'ends_at' | 'ends_o
   return parts.length > 0 ? ` You gave me: ${parts.join(', ')}.` : '';
 }
 
-/** The agent note beside a private or pending program in find. Pure. */
-export const UNLISTED_NOTE = (pending: boolean, id?: string): string => [
+/**
+ * The agent note beside a private or pending program in find. v3.9.5: `liveLine` (LIVE_FIELDS_NOTE) stands in for
+ * "read the form on that page" when the form's fields were read from the live form. Pure.
+ */
+export const UNLISTED_NOTE = (pending: boolean, id?: string, liveLine?: string): string => [
   `${pending ? 'Pending verification' : 'Private program'}: EarnKit has not checked this page, so it states no reward, deadline or form. Use only what unlisted_program holds and the official page itself; guess nothing.`,
-  `Read the form on that page, draft the answers from the builder's record, and run track action check with program_id ${id ?? 'and the same name'} and your own snake_case field keys (generic checks only).`,
+  liveLine ?? `Read the form on that page, draft the answers from the builder's record, and run track action check with program_id ${id ?? 'and the same name'} and your own snake_case field keys (generic checks only).`,
   'Only the builder sends a private program; record their send with track applied, submitted_by builder.',
   ...(pending ? ['Call find again once it is in the catalog.'] : []),
 ].join(' ');
@@ -162,11 +165,19 @@ export const BY_PAGE_ONLY = (title: string): string =>
 /** The check's refusal when nothing is found. */
 export const CHECK_NOTHING = 'Nothing was checked: no catalog program, private program or pending request by that id, name or page.';
 
-/** The agent note of a generic check: the result, what it did not read, where it went, and who sends. Pure. */
-export function genericCheckNote(name: string, o: { pass: boolean; listed: string; stored: boolean; notStored?: string; unproven?: string }): string {
+/**
+ * The agent note of a generic check: the result, what it did not read, where it went, and who sends. v3.9.5: `form` is
+ * the live-form line (LIVE_CHECKED, or FIELDS_UNREAD when the form could not be read) and `numbers` the number rule
+ * (NUMBER_RULE_NOTE) whenever a number was flagged or passed by a rule. Pure.
+ */
+export function genericCheckNote(name: string, o: { pass: boolean; listed: string; stored: boolean; notStored?: string; unproven?: string; live?: boolean; form?: string; numbers?: string }): string {
   return [
     o.pass ? 'The draft passed the generic check.' : `The draft did not pass: ${o.listed}.`,
-    `EarnKit has no form or rules for ${name}: it read numbers, links, length, listed phrases and proof only; no required field and no program rule was checked, nor whether prose is true.`,
+    o.live
+      ? `EarnKit has no rules for ${name}: it read the live form's fields, numbers, links, length, listed phrases and proof only; no program rule was checked, nor whether prose is true.`
+      : `EarnKit has no form or rules for ${name}: it read numbers, links, length, listed phrases and proof only; no required field and no program rule was checked, nor whether prose is true.`,
+    ...(o.form ? [o.form] : []),
+    ...(o.numbers ? [o.numbers] : []),
     ...(o.unproven ? [o.unproven] : []),
     o.stored ? 'Stored on the application.' : `Not stored: ${o.notStored ?? 'no application row holds it'}.`,
     'Only the builder sends it; an agent never sends a private program.',
@@ -175,16 +186,17 @@ export function genericCheckNote(name: string, o: { pass: boolean; listed: strin
 
 /**
  * The `Program` the generic draft check reads for a private or pending program: its title, page and the builder's own
- * reward and deadline, every list empty (no form, no rules). Typed directly, never parsed through `ProgramFile` (which
- * refuses a `private-` id); used inside the check only, never returned or stored. Pure.
+ * reward and deadline, every list empty (no rules). v3.9.5: `form`, the fields read from its live form
+ * (`liveRequirements`), else no form. Typed directly, never parsed through `ProgramFile` (which refuses a `private-`
+ * id); used inside the check only, never returned or stored. Pure.
  */
-export function genericProgramOf(p: { id: string; title: string; url: string; organizer?: string; reward?: string; ends_at?: string; tz?: string; note?: string }, now: Date): Program {
+export function genericProgramOf(p: { id: string; title: string; url: string; organizer?: string; reward?: string; ends_at?: string; tz?: string; note?: string }, now: Date, form: SubmissionRequirement[] = []): Program {
   return {
     id: p.id, title: p.title, organizer: p.organizer ?? '', description: p.note ?? '',
     source_url: p.url, submission_url: p.url, reward: p.reward ?? '', summary: '',
     starts_at: null, ends_at: p.ends_at ?? null, ...(p.tz ? { tz: p.tz } : {}),
     status: 'active', in_person: false, verified_at: now.toISOString().slice(0, 10), existing_work: 'unknown',
     setup: [], each_time: [], chains: [], any_chain: false, investment: false, open_source: false, min_product_score: 0,
-    ideas: [], rules: [], submission_requirements: [], past_rounds: [], submit: 'builder', sign_in: 'none', needs: [], prefers: [],
+    ideas: [], rules: [], submission_requirements: form, past_rounds: [], submit: 'builder', sign_in: 'none', needs: [], prefers: [],
   };
 }

@@ -28,12 +28,14 @@ import { amountsText, moneyAt, moneyOf as tileMoney, moneyText } from './program
 import { cleanText, quoteName } from './controls';
 import { flagOn } from './flags';
 import { TRACK_DESCRIPTION } from './tool-text';
-import { CheckInput, DraftFields, draftGate, runCheck, storeDraft, storeFinal } from '../v6/drafts';
+import { CheckInput, DraftFields, FieldOptions, draftGate, runCheck, storeDraft, storeFinal } from '../v6/drafts';
 import type { DraftCheck } from '../v6/draft-check';
 import { refileRow } from '../v6/refile';
 import { correctSentAt, type SentAtFix } from '../v6/sent-at-fix';
 import { DATE_FIELDS, DateReportInput, reportDate } from '../v6/date-reports';
-import type { PageReader } from './official-page';
+import type { PageReader, RedirectReader } from './official-page';
+import { NUMBER_RULE_NOTE } from '../v6/draft-numbers';
+import { FIELDS_UNREAD, LIVE_CHECKED, liveForm, liveReplyKeys, liveRequirements, type LiveForm } from '../v6/live-form';
 import type { WriteDeps } from './programs-api';
 import { PRIVATE_LIMIT, PRIVATE_SAVED, PRIVATE_UPDATED, PrivateProgramInput, privateIdOf, privateProgramOf, privateSavedNote, savePrivate, trackPrivate, type PrivateProgram } from '../v6/private-programs';
 import { BY_NAME_ONLY, BY_PAGE_ONLY, CHECK_NOTHING, PENDING_LINE, genericCheckNote, genericProgramOf, resolveProgram, type Resolved } from '../v6/program-resolve';
@@ -109,6 +111,7 @@ export function trackAdvertised(env: Record<string, string | undefined> = proces
     } : {}),
     ...(draft ? {
       fields: DraftFields.optional().describe('check only: the draft, form key to text'),
+      field_options: FieldOptions.optional().describe("check only, private or pending programs: a choice field's options as the form shows them (key to options), for a key with no form field; an answer that is exactly one short option is not read as a claim, but a traction figure always needs proof"),
       proof_links: z.array(z.string().url().max(500)).max(20).optional().describe('check only: links the draft may cite beyond the record'),
       final: DraftFields.optional().describe("applied by the agent: the fields as sent, the text the check passed"),
     } : {}),
@@ -133,7 +136,7 @@ export const V2_TRACK_TEXT =
 
 /** v3.8 E11: the words `draft_check` adds. */
 export const DRAFT_TRACK_TEXT =
-  ' Before an agent sends, call track with action check, program_id and fields (form key to text); it lists unsupported numbers and links, claims the builder record contradicts, length, filler and never-claim phrases. An agent\'s applied then needs final, the same text the check passed. On a private or pending program (its private- id, name or page as program_id) the check is generic: your own snake_case keys, no form or rules.';
+  ' Before an agent sends, call track with action check, program_id and fields (form key to text); it lists unsupported numbers and links, claims the builder record contradicts, length, filler and never-claim phrases. An agent\'s applied then needs final, the same text the check passed. On a private or pending program (its private- id, name or page as program_id) the check is generic: no rules, and the keys of the form find read from the live page (else your own snake_case keys, with field_options for its choice fields). Each flagged number says why, and accepted lists each number a rule passed.';
 
 /** v3.9 proof-first (#159): the words `proof_first` adds to the check's. */
 export const PROOF_TRACK_TEXT =
@@ -343,8 +346,9 @@ async function rulesLeft(owner: string, programId: string, projectKey: string, n
 /** `gh`: tests' GitHub fetch for the repo-tie reads (v3.8 G-B B); the global fetch otherwise. */
 export type TrackContext = {
   installationId: number; builderId: number | null; now: Date; gh?: typeof fetch;
-  /** v3.8 G-B I F2 (tests): the official-page reader and the write's link probe for report_date. */
-  readPage?: PageReader; write?: WriteDeps;
+  /** v3.8 G-B I F2 (tests): the official-page reader and the write's link probe for report_date. v3.9.5: the reader and
+   *  the redirect reader the draft check's live form read uses (default the guarded readers). */
+  readPage?: PageReader; write?: WriteDeps; readRedirect?: RedirectReader;
 };
 
 /** The statuses a ledger row may take after its program left the catalog. */
@@ -772,6 +776,22 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
 }
 
 /**
+ * v3.9.5: the check's problems as the agent note lists them (the first 8): an unsupported number with its reason. Pure.
+ */
+function listedOf(check: DraftCheck): string {
+  const line = (p: DraftCheck['problems'][number]) => `${p.field ? `${p.field}: ` : ''}${p.kind.replace(/_/g, ' ')} (${p.detail}${p.reason ? `: ${p.reason}` : ''})`;
+  return `${check.problems.slice(0, 8).map(line).join('; ')}${check.problems.length > 8 ? `; and ${check.problems.length - 8} more` : ''}`;
+}
+
+/** v3.9.5: the number rule's line, when a number was flagged or passed by a rule. Pure. */
+const numbersNote = (check: DraftCheck): string | undefined =>
+  check.problems.some((p) => p.kind === 'unsupported_number') || (check.accepted?.length ?? 0) > 0 ? NUMBER_RULE_NOTE : undefined;
+
+/** v3.9.5: the live form of a program EarnKit holds no fields for, read for the check (cache first). */
+const checkForm = (ctx: TrackContext, owner: string, url: string): Promise<LiveForm> =>
+  liveForm(url, { owner, now: ctx.now, ...(ctx.readPage ? { readPage: ctx.readPage } : {}), ...(ctx.readRedirect ? { readRedirect: ctx.readRedirect } : {}) });
+
+/**
  * v3.8 E11: `action: check`: the draft check on one catalog program's form, stored on the builder's unsent row.
  * v3.9.4: on the owner's private row or a pending program (by id, name or program_url), the generic check
  * (`checkUnlisted`); never a dead end while either exists.
@@ -789,7 +809,7 @@ async function checkAction(ctx: TrackContext, owner: string, args: Record<string
   const record = ctx.builderId !== null ? await getRecord(ctx.builderId) : EMPTY_RECORD;
   // v3.9.2 (review NB5): the signed-in GitHub login is the builder's own GitHub profile in a draft.
   const login = ctx.builderId !== null ? ((await getBuilder(ctx.builderId))?.login ?? null) : null;
-  const { clean, check } = runCheck(row.file, parsed.data.fields, record, { proof_links: parsed.data.proof_links, now: ctx.now, login });
+  const { clean, check } = runCheck(row.file, parsed.data.fields, record, { proof_links: parsed.data.proof_links, now: ctx.now, login, field_options: parsed.data.field_options });
   // v3.8 G-B E: the draft goes on the program's row in whatever state it is (an application in interview keeps its
   // draft); with no row, the check starts one itself, through track's own started path and every gate it runs.
   const project = parsed.data.project ? parseProject(parsed.data.project, ctx.now, { partial: true }) : null;
@@ -804,12 +824,13 @@ async function checkAction(ctx: TrackContext, owner: string, args: Record<string
     if (start.refused) notStarted = start.agent_note;
     else stored = await storeDraft(owner, row.id, clean, check, projectKey);
   }
-  const listed = check.problems.slice(0, 8).map((p) => `${p.field ? `${p.field}: ` : ''}${p.kind.replace(/_/g, ' ')} (${p.detail})`).join('; ');
+  const numbers = numbersNote(check);
   return {
     show_to_builder: '',
     agent_note: [
-      check.pass ? 'The draft passed the check.' : `The draft did not pass: ${listed}${check.problems.length > 8 ? `; and ${check.problems.length - 8} more` : ''}.`,
+      check.pass ? 'The draft passed the check.' : `The draft did not pass: ${listedOf(check)}.`,
       'It reads numbers, links, length and listed phrases only, not whether prose is true.',
+      ...(numbers ? [numbers] : []),
       ...(check.problems.some((p) => p.kind === 'unproven_claim') ? [UNPROVEN_NOTE] : []),
       stored ? 'Stored on the application.' : `Not stored: the application could not be started here. ${notStarted ?? ''}`.trim(),
     ].join(' '),
@@ -844,7 +865,13 @@ async function checkUnlisted(ctx: TrackContext, owner: string, found: Extract<Re
   const target = p ?? (found.kind === 'pending' ? { id: privateIdOf(title), title, url: found.page ?? found.url } : found.program);
   const record = ctx.builderId !== null ? await getRecord(ctx.builderId) : EMPTY_RECORD;
   const login = ctx.builderId !== null ? ((await getBuilder(ctx.builderId))?.login ?? null) : null;
-  const { clean, check } = runCheck(genericProgramOf(target, ctx.now), data.fields, record, { proof_links: data.proof_links, now: ctx.now, login, generic: true });
+  // v3.9.5: the form read from the live page: the caller's own row's page, or the page they gave; never the page of a
+  // request matched by name alone (ownerless, unverified input).
+  const formPage = p?.url ?? (found.kind === 'pending' ? found.page : undefined);
+  const live = formPage ? await checkForm(ctx, owner, formPage) : null;
+  const { clean, check } = runCheck(genericProgramOf(target, ctx.now, live?.ok ? liveRequirements(live.fields) : []), data.fields, record, {
+    proof_links: data.proof_links, now: ctx.now, login, generic: true, field_options: data.field_options, ...(live?.ok ? { live_form: { read_at: live.read_at, complete: live.complete } } : {}),
+  });
   let stored = false;
   if (p) {
     stored = await storeDraft(owner, p.id, clean, check);
@@ -855,13 +882,13 @@ async function checkUnlisted(ctx: TrackContext, owner: string, found: Extract<Re
       else stored = await storeDraft(owner, p.id, clean, check);
     }
   }
-  const listed = check.problems.slice(0, 8).map((x) => `${x.field ? `${x.field}: ` : ''}${x.kind.replace(/_/g, ' ')} (${x.detail})`).join('; ');
   const note = genericCheckNote(p?.id ?? echoName(target.title), {
-    pass: check.pass, listed: `${listed}${check.problems.length > 8 ? `; and ${check.problems.length - 8} more` : ''}`, stored, notStored,
+    pass: check.pass, listed: listedOf(check), stored, notStored,
     unproven: check.problems.some((x) => x.kind === 'unproven_claim') ? UNPROVEN_NOTE : undefined,
+    live: live?.ok === true, ...(live ? { form: live.ok ? LIVE_CHECKED(live) : FIELDS_UNREAD(live.why) } : {}), numbers: numbersNote(check),
   });
   const unread = data.project !== undefined || data.project_id !== undefined ? ' project and project_id were not read: a private program has one application, under no project.' : '';
-  return { show_to_builder: '', agent_note: `${note}${unread}`, ledger: await summary(owner, programs, ctx.now), check, ...(p ? { program_id: p.id } : {}) };
+  return { show_to_builder: '', agent_note: `${note}${unread}`, ledger: await summary(owner, programs, ctx.now), check, ...(p ? { program_id: p.id } : {}), ...(live?.ok ? liveReplyKeys(live) : {}) };
 }
 
 /** v3.8 E9: `action: list`: one page of the owner's tracked applications (`listTracked`). */

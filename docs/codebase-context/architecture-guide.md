@@ -2849,3 +2849,83 @@ Review fixes (same release, before merge; design doc "Review fixes"): a request 
 - Titles are echoed through `echoName` (`PRIVATE_HELD_LINE`, track's pending note, the unstored check note).
 - Kept as documented: a private row is found by its page only with the page alone or as `program_id`; with a name the
   name decides (find's `program_url` description says so).
+
+## v3.9.5: the draft check explains its number rule and reads form fields from the live form
+
+Design: `design-docs-and-implementation-plans/v3.9.5-check-numbers-form-fields.md` (ledger `v3.9.5-sdd-ledger.md`).
+From the Solo Founders Program run: the check accepted 44, 5% and the 1 of "O-1" and flagged 72%, 23%, $150K, 2028
+and the 3 of the form's own option; find returned `fields: []` for the builder's private row.
+
+The number rule (`lib/v6/draft-numbers.ts`, pure, behind `draft_check` like the check itself). Each number token
+passes for a named rule or is flagged, first hit wins (order as fixed by the review, below): the question's own text
+(same value and unit), the team count, an ask in range; then traction context, tested before every option, choice and
+identity rule: a traction noun in the number's clause after it (up to the next number) or in the four words before it
+(across a year or a thousands group only), a growth word, a period comparison ("40% month-over-month", "72% year over
+year"), a rate word ("weekly"), or a multiplier sends it to proof or record and nowhere else (nouns include users,
+accounts, teams, developers, engineers, startups, SMBs, MAUs, pilots, contracts, deals, logos, leads, opt-ins, NPS,
+market share, actives, requests, downloads, stars, clones, revenue, MRR, run-rate, prices, retention, market; a people
+noun is the team, not users, only with its team phrase adjacent: "team of 4", "4 engineers on the team", "2
+co-founders", "we are 3 people", never a "we are" or "team" elsewhere in the sentence); on a generic check, and for any
+year-shaped number, counted things within two words after the number (any plural but spans, money, shares, funders:
+"2000 startups", "12 hospitals") are traction too unless the whole answer is the form's own option (review round 2);
+else the field's option text (a whole-answer match against the catalog's or the
+live form's options, folded for case, spaces and dashes, or a number inside one of them; the agent's `field_options`
+only on a generic check for a key with no form field, and only its choice-shaped options); a short choice-shaped
+answer with a bare small integer (`choice_like`, only for a field of no known type); an identity fact (ownership: a
+percent or count with an ownership word adjacent, "own" only of the builder's company or with nothing after it, a
+percent in a cap-table sentence; funding: a money amount the builder raised (`raiseIsOurs`) with a funding word
+adjacent; "hold" only of the company or equity, or bare with a holder subject ("my co-founder holds 23%"); bare
+"share", "closed", "opt", "address" and "mobile" are no identity words; visa and dates: a year, or an age; team: the
+adjacent team phrase; contact: a street, zip or id word; adjacent means four words before or three after in its clause;
+the field's own label is read too, for the shape it names only (a dates or visa label a year, an age label an age, so
+"to date" never makes a count a date), the draft's key never; never for a team-size field, which rule 3 owns), a plain
+year with no counted noun after it; then a proof item, a record fact, the program's figure; else `unsupported_number`
+with `rule` (`traction_unproven` with `claim`, or `no_context`) and `reason`. Visa codes from a fixed list and phone
+numbers (by shape, "+1 555 123 4567", or with tel, phone, call, whatsapp or contact before them; never with a counted
+noun after them, "+1 000 000 downloads") are not read; a space-grouped number reads its groups as one for context.
+Backstop: a number no anchored rule names is flagged with a reason, never passed. Identity facts are `traction` entries `label: builder_stated`, `kind: identity_fact`, `rule`
+(never verified, never a problem); `check.accepted` lists every pass with its rule (40, then `accepted_more`). Record
+facts (`recordFacts`) skip EarnKit's stamps and ids (`meta`, `consents`, `*_at`, `id`, `version`, `hash`) and the
+builder's settings (`policy`): before this, a `set_at` stamp's digits and `policy.max_per_night`'s default 5 passed
+draft numbers by coincidence. Agent notes: each listed number reads `{field}: unsupported number ({token}: {reason})`
+and `NUMBER_RULE_NOTE` is added whenever a number was flagged or passed by a rule (catalog and generic check). Problem
+`kind`, `field` and `detail` are unchanged; `field_options` (60 keys, 50 options, 120 characters, `cleanText`) is never
+part of the hash and is never read for a key the program has a field for.
+
+The live form (`lib/v6/form-extract.ts` pure, `lib/v6/live-form.ts`). For the builder's private row, or a pending
+request with the caller's own page (never a request matched by name alone), find (`unlistedReply`, `askToAdd`) and the
+check (`checkUnlisted`) read the form with `draft_check` on: the page is read once and the first link on it to a form
+host (`formHostName`: Fillout, Tally, Google Forms and forms.gle, Typeform, Airtable) is read once, else the page's own
+`<form>`; a URL already on a form host is the one read. Form-host paths are anchored at both ends (`/r/<id>`, `/t/<id>`,
+`/to/<id>`, `/forms/d/[e/]<id>/viewform`, `[/app<id>]/shr<id>`), and `form_url` is shown as origin and id path only,
+so a page's link with junk after its id is never read or echoed. Extractors were confirmed on captured public pages (fixtures):
+Fillout `__NEXT_DATA__` flowSnapshot (step order along each button, branches and show-when rules conditional), Tally
+`blocks` (rich text read 16 levels deep, deeper makes the read partial), Google `FB_PUBLIC_LOAD_DATA_` (every section), Typeform `rendererData.form` (non-`always` jump targets
+conditional), plain HTML. Airtable's shared form page holds no fields (a second signed request loads them), so it reads
+as "the form is drawn by JavaScript after load". Fields come back in find's field shape (`from: agent`, `kind: other`,
+`form_id` the host's id, snake_case `key` from the label, deduped) with `fields_source: live_form`, `form_url` (no
+query), `form_host`, `fields_read_at`, `fields_complete` (false when anything was skipped or cut), `fields_skipped`
+(controls with no visible label, never named by their `name`); labels are cleaned (tags, entities, control and bidi
+characters, and any word with a link inside it dropped: `://` or a full-width form, `//host.tld`, a scheme,
+`www.`, a dotted name with a path, an IP, wherever in the word) and capped (60 fields, 200 characters, 50 options of 120). Options are visible
+text only (never a `value`); a Typeform yes/no has options only when the form ships its own words for them. The check runs on `genericProgramOf(target,
+now, liveRequirements(fields))` with `live_form`: `unknown_field` and `missing` (not for conditional fields; named by
+key, never by the page's label) against a complete live read only (a partial one gets option, type and length checks
+and says so), `program_not_named` still off; it carries `fields_source`, `form_url`, `fields_read_at` and
+`LIVE_CHECKED`. Any failure degrades to v3.9.4's reply with `FIELDS_UNREAD(why)` (a fixed reason list), never an
+invented field. Cache: in memory (the CTO ruled out a new table; `repo_cache` and `evidence_cache` are repo/contract
+evidence with their own sweeps and readers), keyed by the normalized URL only (query kept without utm_*, fbclid, gclid
+and ref; never echoed), 6 h for a read with fields, 30 min for a failure, 200 entries of at most 64 KB (a larger read is
+returned, not kept), a spent limit never cached; per instance; concurrent calls for one URL share a read. Limits:
+`LIMITS.formReads` 30 uncached reads per owner a UTC day ("today's form reads are used up") and `LIMITS.formReadHost`
+120 per registrable host an hour ("form reads from that host are busy right now; try later"), `rate_windows`; over
+either, or on a limit store error, the call degrades. Reads are `safeReadPage` (6 s, 2 MB, public https only, same-site
+redirects), all inside one 15 s deadline per call ("timed out", cached as a failure). HTML is read by one linear
+tokenizer (`scanHtml`; comments, scripts, styles and hidden elements skipped; a tag never closed ends the read), the
+plain `<form>` path and `formLinkOn` read the first 600 KB, and raw labels and options are cut before cleaning: a
+hostile page cannot pin the event loop. The plain `<form>` reader skips sign-up, search and login forms (action or
+role, fewer than 3 fields, or only email, name and search boxes); a form-host link on the page wins over the page's
+own form, and a link in a comment, script or hidden element never counts. find's one-program cap cuts live fields
+first (`liveCap`: required fields last, `fields_complete: false` on a cut). An open catalog program always has fields (`ProgramFile` refuses one without), so catalog programs
+are never read live. Tests inject `readPage`/`readRedirect` through `McpContext`; `mcpCall` defaults them to a reader
+that refuses, so no test reaches DNS.

@@ -7,7 +7,7 @@
 import { z } from 'zod';
 import { sql } from '../v5/db';
 import { cleanText } from '../v5/controls';
-import { checkDraft, draftHash, type DraftCheck } from './draft-check';
+import { checkDraft, draftHash, type CheckOptions, type DraftCheck } from './draft-check';
 import type { Program } from '../v5/program-file';
 import type { BuilderRecord } from './record';
 
@@ -16,6 +16,16 @@ export const DRAFT_FIELDS_MAX = 60;
 export const DRAFT_FIELD_CHARS = 10_000;
 export const DraftFields = z.record(z.string().regex(/^[a-z0-9_]+$/, 'form keys in snake_case').max(80), z.string().max(DRAFT_FIELD_CHARS))
   .refine((f) => Object.keys(f).length <= DRAFT_FIELDS_MAX, `at most ${DRAFT_FIELDS_MAX} fields`);
+
+/**
+ * v3.9.5: the options the agent saw on the form, per key (at most 60 keys, 50 options a key, 120 characters an
+ * option). Read only for a field the program has no options for, as a whole-answer match; never part of the hash.
+ */
+export const FIELD_OPTIONS_KEYS = 60;
+export const FIELD_OPTIONS_EACH = 50;
+export const FIELD_OPTION_CHARS = 120;
+export const FieldOptions = z.record(z.string().regex(/^[a-z0-9_]+$/, 'form keys in snake_case').max(80), z.array(z.string().min(1).max(FIELD_OPTION_CHARS)).max(FIELD_OPTIONS_EACH))
+  .refine((f) => Object.keys(f).length <= FIELD_OPTIONS_KEYS, `at most ${FIELD_OPTIONS_KEYS} keys`);
 
 export const CheckInput = z
   .object({
@@ -28,13 +38,18 @@ export const CheckInput = z
     project: z.record(z.string(), z.unknown()).optional(),
     /** v3.9.4: the program's official https page, as track reads its own: a private or pending program by its page. */
     program_url: z.string().url().max(500).refine((u) => /^https:\/\//i.test(u), 'url: an https link').optional(),
+    /** v3.9.5: the choice options the agent saw, per key (`FieldOptions`). */
+    field_options: FieldOptions.optional(),
   })
   .strict();
 
-/** Runs the check on the draft (cleaned as stored). Pure. */
-export function runCheck(program: Program, fields: Record<string, string>, record: BuilderRecord, o: { proof_links?: string[]; now: Date; login?: string | null; generic?: boolean }): { clean: Record<string, string>; check: DraftCheck } {
+/** Runs the check on the draft (cleaned as stored; the agent's field_options cleaned the same way). Pure. */
+export function runCheck(program: Program, fields: Record<string, string>, record: BuilderRecord, o: CheckOptions): { clean: Record<string, string>; check: DraftCheck } {
   const clean = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, cleanText(v, DRAFT_FIELD_CHARS)]));
-  return { clean, check: checkDraft(program, clean, record, o) };
+  const options = o.field_options
+    ? Object.fromEntries(Object.entries(o.field_options).map(([k, list]) => [k, list.map((x) => cleanText(x, FIELD_OPTION_CHARS)).filter(Boolean)]))
+    : undefined;
+  return { clean, check: checkDraft(program, clean, record, { ...o, ...(options ? { field_options: options } : {}) }) };
 }
 
 /**

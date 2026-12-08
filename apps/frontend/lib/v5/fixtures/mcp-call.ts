@@ -9,8 +9,16 @@ import { createMcpServer, type McpContext } from '../mcp';
 
 export type McpResult = { isError: boolean; text: string; reply: Record<string, unknown> | null; structured?: Record<string, unknown> };
 
+/**
+ * v3.9.5: the live form read in tests: a reader that refuses before any DNS lookup, so a find or check that would read a
+ * form degrades with its reason unless the test injects its own reader.
+ */
+const NO_READS = async (url: string): Promise<string> => {
+  throw new Error(`not served in tests: ${url}`);
+};
+
 async function connected(ctx: McpContext) {
-  const server = createMcpServer(ctx);
+  const server = createMcpServer({ readPage: NO_READS, readRedirect: NO_READS, ...ctx });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'earnkit-test', version: '0' });
   await Promise.all([server.connect(a), client.connect(b)]);

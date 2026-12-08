@@ -43,7 +43,11 @@ const program = (what: string) => {
 const slug = (title: string) => `private-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
 async function ctx() {
   const [r] = await sql()`INSERT INTO installations (token_hash) VALUES (${'resolve-' + Math.random()}) RETURNING id`;
-  return { installationId: r.id as number, builderId: null, now: NOW };
+  // v3.9.5: find and the check read a private program's live form; these direct calls serve none (no DNS in tests).
+  const readPage = async (url: string): Promise<string> => {
+    throw new Error(`not served in tests: ${url}`);
+  };
+  return { installationId: r.id as number, builderId: null, now: NOW, readPage };
 }
 const owner = (c: { installationId: number }) => `i:${c.installationId}`;
 const requestsAt = async (url: string) => (await sql()`SELECT 1 FROM program_writes WHERE action = 'request' AND body->>'url' = ${url}`).length;

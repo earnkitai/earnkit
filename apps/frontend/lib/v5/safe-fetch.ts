@@ -237,7 +237,7 @@ function hidesElement(attrs: string): boolean {
  * v6.1.19 (L44-7): the HTML without the elements a reader never sees (`hidesElement`), each with everything inside it,
  * nested elements of the same name counted; one never closed hides the rest of the page. Pure.
  */
-function dropHiddenElements(html: string): string {
+export function dropHiddenElements(html: string): string {
   // Fix round 1 (M2): a `>` inside a quoted attribute value does not end the tag.
   const open = /<([a-z][\w-]*)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi;
   let out = '';

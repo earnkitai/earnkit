@@ -37,6 +37,14 @@ export type Field = {
   todo?: string;
   /** L18-4 (v6.1.18 Task 4): how to fill the how-you-heard choice's "other" box (HEARD_OTHER_NOTE). */
   note?: string;
+  /** v3.9.5, a field read from the live form (find's `fields_source: live_form`): how many options the form has when it
+   *  has more than are listed, the question's own help text, the host's type name, its page or step, and whether only some
+   *  answers show it. */
+  options_total?: number;
+  description?: string;
+  host_type?: string;
+  step?: string;
+  conditional?: true;
 };
 
 /** L18-4 (v6.1.18 Task 4): what a how-you-heard field says. */
