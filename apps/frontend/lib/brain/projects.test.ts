@@ -29,6 +29,7 @@ import {
   signInReply,
   slugFromName,
   slugProblem,
+  BRAND_WORDS,
   whichProjectLine,
   type Project,
 } from './projects';
@@ -336,8 +337,13 @@ test('a slug that reads as EarnKit, a payment company or a mail or name server i
   }
   assert.equal(TRUST_WORDS.length, 13);
   for (const s of ['www', 'www2', 'www10', 'mail', 'mail1', 'ns', 'ns1', 'ns3', 'ns42', 'mx', 'mx0', 'mx10']) assert.equal(slugProblem(s), 'reserved', s);
-  // A trust word inside a longer word is another word; so is an infrastructure name with more after it.
-  for (const s of ['stripes', 'earnkitty', 'administer', 'supporters', 'accounting', 'nsfw-filter', 'mailroom', 'wwwx', 'mx-tools', 'verified-plumbers'])
+  // A brand word anywhere, with hyphens and digits dropped; another trust word as a part with digits or a plural "s".
+  for (const s of ['stripe2-checkout', 'earnkitsupport', 'stripe-payments', 'stripes', 'earnkitty', 'earn-kit', 'my-pay-pal', 'paypal-me', 'tokenfi2', 's3tripe',
+    'acme-payments', 'acme-admin2', 'support1-desk', 'my-accounts', '2login', 'acme-billing9s'])
+    assert.equal(slugProblem(s), 'reserved', s);
+  assert.deepEqual([...BRAND_WORDS], ['earnkit', 'stripe', 'paypal', 'tokenfi']);
+  // Another trust word inside a longer word is another word; so is an infrastructure name with more after it.
+  for (const s of ['administer', 'supporters', 'accounting', 'nsfw-filter', 'mailroom', 'wwwx', 'mx-tools', 'verified-plumbers'])
     assert.equal(slugProblem(s), null, s);
   // A generated slug always passes: its parts are "p" and hex digits.
   for (let i = 0; i < 200; i++) {

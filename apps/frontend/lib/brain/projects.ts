@@ -70,12 +70,28 @@ const SLUG = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 export const SLUG_MIN = 3;
 /**
  * Words no part of a slug may be: a slug is a host, and `stripe-billing.earnkit.com` or `earnkit-support` would read
- * as EarnKit's or a payment company's own page. Matched against each hyphen-separated part.
+ * as EarnKit's or a payment company's own page. Matched against each hyphen-separated part with its digits dropped
+ * and one trailing "s" allowed (`payments`, `admin2`).
  */
 export const TRUST_WORDS: readonly string[] = [
   'earnkit', 'stripe', 'admin', 'support', 'billing', 'login', 'secure', 'official', 'verify', 'payment', 'checkout', 'account', 'security',
 ];
 const TRUST = new Set(TRUST_WORDS);
+/**
+ * Brand names a slug may not hold anywhere: matched as a substring once hyphens and digits are dropped, so
+ * `stripe2-checkout`, `earnkitsupport` and `earn-kit` are all refused. A generated slug is "p" and hex digits, whose
+ * letters (a to f) can spell none of these.
+ */
+export const BRAND_WORDS: readonly string[] = ['earnkit', 'stripe', 'paypal', 'tokenfi'];
+/** Whether a slug holds a brand word, or has a trust word as one of its parts. Pure. */
+function readsAsTrusted(slug: string): boolean {
+  const letters = slug.replace(/[-0-9]/g, '');
+  if (BRAND_WORDS.some((w) => letters.includes(w))) return true;
+  return slug.split('-').some((part) => {
+    const word = part.replace(/[0-9]/g, '');
+    return TRUST.has(word) || (word.endsWith('s') && TRUST.has(word.slice(0, -1)));
+  });
+}
 /** Host names that read as infrastructure, with any number after them (www2, mail1, ns3, mx10). */
 const INFRA_HOST = /^(www|mail|ns|mx)\d*$/;
 /** A slug made from a name is cut here, so a clash suffix always fits in the label. */
@@ -83,12 +99,12 @@ const BASE_MAX = 48;
 
 /**
  * Why a new slug cannot be used, or null. Malformed: not a DNS label, shorter than 3, or with "--" in places 3 and 4
- * (xn--, an encoded host name). Reserved: one of EarnKit's own names, an infrastructure host name, or a slug with a
- * trust word as one of its hyphen-separated parts. Pure.
+ * (xn--, an encoded host name). Reserved: one of EarnKit's own names, an infrastructure host name, a slug that holds
+ * a brand word, or one with a trust word as one of its hyphen-separated parts. Pure.
  */
 export function slugProblem(slug: string): 'malformed' | 'reserved' | null {
   if (!SLUG.test(slug) || slug.slice(2, 4) === '--') return 'malformed';
-  if (RESERVED.has(slug) || INFRA_HOST.test(slug) || slug.split('-').some((part) => TRUST.has(part))) return 'reserved';
+  if (RESERVED.has(slug) || INFRA_HOST.test(slug) || readsAsTrusted(slug)) return 'reserved';
   return slug.length < SLUG_MIN ? 'malformed' : null;
 }
 
