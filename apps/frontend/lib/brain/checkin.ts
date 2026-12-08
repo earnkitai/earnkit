@@ -56,7 +56,9 @@ import {
   resolveProject,
   signInReply,
   whichProjectLine,
+  type OpenResult,
   type Project,
+  type ResolveResult,
 } from './projects';
 
 const HOUR = 3_600_000;
@@ -125,15 +127,63 @@ export type CheckinReply = {
 export type CheckinReason = 'sign_in' | 'no_project' | 'which_project' | 'too_many' | 'not_found' | 'bad_input';
 export type CheckinRefusal = Refused & { reason: CheckinReason; show_to_builder: string; agent_note: string; sign_in?: string; slugs?: string[] };
 
-const SIGN_IN_NOTE = 'Nothing was done. Show the line once, and call checkin again after the founder has signed in.';
-const NAME_PROJECT_NOTE = 'Nothing was done. Ask the founder which project, then call checkin again with project set to its name.';
+/** The brain tools that resolve a project the same way; a refusal's note names the one to call again. */
+export type BrainTool = 'checkin' | 'report';
+const signInNote = (tool: BrainTool): string => `Nothing was done. Show the line once, and call ${tool} again after the founder has signed in.`;
+const nameProjectNote = (tool: BrainTool): string => `Nothing was done. Ask the founder which project, then call ${tool} again with project set to its name.`;
 const NO_PROJECT_NOTE = 'Nothing was done. A project starts when the Chief calls checkin with idea set to the founder\'s idea in their own words, or to "none".';
-const NOT_FOUND_NOTE = 'Nothing was done. Call checkin with no project to use the founder\'s own, or with one of their project names.';
-const TOO_MANY_NOTE = 'Nothing was done. Call checkin with project set to one of the founder\'s projects.';
+const notFoundNote = (tool: BrainTool): string => `Nothing was done. Call ${tool} with no project to use the founder\'s own, or with one of their project names.`;
+const tooManyNote = (tool: BrainTool): string => `Nothing was done. Call ${tool} with project set to one of the founder\'s projects.`;
 export const UNREADABLE_LINE = 'I could not read that.';
 
 const refusal = (reason: CheckinReason, show_to_builder: string, agent_note: string, more: { sign_in?: string; slugs?: string[] } = {}): CheckinRefusal =>
   refuse({ reason, show_to_builder, agent_note, ...more });
+
+/** The refusal for a caller with no linked founder. */
+export async function signInRefusal(ctx: { installationId: number; now: Date }, tool: BrainTool): Promise<CheckinRefusal> {
+  const r = await signInReply(ctx.installationId, ctx.now);
+  return refusal('sign_in', r.show_to_builder, signInNote(tool), r.sign_in ? { sign_in: r.sign_in } : {});
+}
+/** The refusal for input the tool's schema did not accept. */
+export const badInput = (detail: string, line: string = UNREADABLE_LINE): CheckinRefusal => refusal('bad_input', line, inputErrorNote(detail));
+
+type Found = OpenResult | ResolveResult;
+/**
+ * The project a brain tool call means, locked: the founder's row first, then the project's, the same order in every
+ * brain write, so none deadlocks. `find` picks the project on the transaction (`resolveProject`, or `openProject` for
+ * a Chief checkin that starts one). A refusal, or 'sign_in' when the founder's row is gone, when there is none.
+ */
+export async function lockedProject(
+  tx: postgres.TransactionSql,
+  builderId: number,
+  tool: BrainTool,
+  find: (tx: postgres.TransactionSql) => Promise<Found>,
+): Promise<{ project: Project; created: boolean } | CheckinRefusal | 'sign_in'> {
+  const owner = await tx`SELECT id FROM builders WHERE id = ${builderId} FOR UPDATE`;
+  if (owner.length === 0) return 'sign_in';
+  const found = await find(tx);
+  if (!found.ok) {
+    switch (found.reason) {
+      case 'sign_in':
+        return 'sign_in';
+      case 'not_found':
+        return refusal('not_found', NOT_FOUND_LINE, notFoundNote(tool));
+      case 'no_project':
+        return refusal('no_project', NO_PROJECT_LINE, NO_PROJECT_NOTE);
+      case 'which_project':
+        return refusal('which_project', whichProjectLine(found.slugs), nameProjectNote(tool), { slugs: found.slugs });
+      case 'too_many':
+        return refusal('too_many', found.limit === 'live' ? TOO_MANY_LIVE_LINE : TOO_MANY_TOTAL_LINE, tooManyNote(tool));
+      case 'bad_name':
+        return badInput(`name: ${found.problem === 'reserved' ? 'a reserved word' : 'not usable as a project name'}`, BAD_NAME_LINE);
+      default:
+        return badInput('idea or name: empty, too long, or holding control characters');
+    }
+  }
+  const project = await lockProject(tx, builderId, found.project.slug);
+  if (!project) return refusal('not_found', NOT_FOUND_LINE, notFoundNote(tool));
+  return { project, created: 'created' in found && found.created === true };
+}
 
 /**
  * Whether a role's run goes on when usage is at the stop: the Chief and Growth always, the Researcher in `discover`,
@@ -358,45 +408,20 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
  */
 export async function checkin(ctx: CheckinContext, args: unknown, db: Db = sql()): Promise<CheckinReply | CheckinRefusal> {
   const builderId = ctx.builderId;
-  if (builderId === null) {
-    const r = await signInReply(ctx.installationId, ctx.now);
-    return refusal('sign_in', r.show_to_builder, SIGN_IN_NOTE, r.sign_in ? { sign_in: r.sign_in } : {});
-  }
+  if (builderId === null) return signInRefusal(ctx, 'checkin');
   const parsed = CheckinInput.safeParse(args);
-  if (!parsed.success) return refusal('bad_input', UNREADABLE_LINE, inputErrorNote(inputDetail(parsed.error)));
+  if (!parsed.success) return badInput(inputDetail(parsed.error));
   const { role, project: named, idea, name, new_project } = parsed.data;
   const result = await inTx(db, async (tx): Promise<CheckinReply | CheckinRefusal | 'sign_in'> => {
-    // The founder's row first, then the project's: the same order in every brain write, so none deadlocks.
-    const owner = await tx`SELECT id FROM builders WHERE id = ${builderId} FOR UPDATE`;
-    if (owner.length === 0) return 'sign_in';
     const isNamed = named !== undefined && named.trim() !== '';
     const starts = !isNamed && role === 'chief' && idea !== undefined;
-    const found = starts
-      ? await openProject(builderId, { idea, ...(name === undefined ? {} : { name }), ...(new_project === undefined ? {} : { new_project }) }, ctx.now, tx)
-      : await resolveProject(builderId, named, tx);
-    if (!found.ok) {
-      switch (found.reason) {
-        case 'sign_in':
-          return 'sign_in';
-        case 'not_found':
-          return refusal('not_found', NOT_FOUND_LINE, NOT_FOUND_NOTE);
-        case 'no_project':
-          return refusal('no_project', NO_PROJECT_LINE, NO_PROJECT_NOTE);
-        case 'which_project':
-          return refusal('which_project', whichProjectLine(found.slugs), NAME_PROJECT_NOTE, { slugs: found.slugs });
-        case 'too_many':
-          return refusal('too_many', found.limit === 'live' ? TOO_MANY_LIVE_LINE : TOO_MANY_TOTAL_LINE, TOO_MANY_NOTE);
-        case 'bad_name':
-          return refusal('bad_input', BAD_NAME_LINE, inputErrorNote(`name: ${found.problem === 'reserved' ? 'a reserved word' : 'not usable as a project name'}`));
-        default:
-          return refusal('bad_input', UNREADABLE_LINE, inputErrorNote('idea or name: empty, too long, or holding control characters'));
-      }
-    }
-    const project = await lockProject(tx, builderId, found.project.slug);
-    if (!project) return refusal('not_found', NOT_FOUND_LINE, NOT_FOUND_NOTE);
-    return serve(tx, project, role, ctx.now, 'created' in found && found.created === true);
+    const locked = await lockedProject(tx, builderId, 'checkin', (t) =>
+      starts
+        ? openProject(builderId, { idea, ...(name === undefined ? {} : { name }), ...(new_project === undefined ? {} : { new_project }) }, ctx.now, t)
+        : resolveProject(builderId, named, t),
+    );
+    if (locked === 'sign_in' || 'refused' in locked) return locked;
+    return serve(tx, locked.project, role, ctx.now, locked.created);
   });
-  if (result !== 'sign_in') return result;
-  const r = await signInReply(ctx.installationId, ctx.now);
-  return refusal('sign_in', r.show_to_builder, SIGN_IN_NOTE, r.sign_in ? { sign_in: r.sign_in } : {});
+  return result === 'sign_in' ? signInRefusal(ctx, 'checkin') : result;
 }
