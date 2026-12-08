@@ -1,0 +1,10 @@
+{
+  "id": "pi_FAKE_test_unpaid_0002",
+  "object": "payment_intent",
+  "amount": 4900,
+  "amount_received": 0,
+  "currency": "usd",
+  "latest_charge": null,
+  "livemode": false,
+  "status": "requires_payment_method"
+}

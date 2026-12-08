@@ -1,0 +1,11 @@
+{
+  "id": "cs_live_FAKE_paid_0001",
+  "object": "checkout.session",
+  "amount_total": 4900,
+  "currency": "usd",
+  "livemode": true,
+  "mode": "payment",
+  "payment_intent": "pi_FAKE_live_paid_0001",
+  "payment_status": "paid",
+  "status": "complete"
+}

@@ -21,6 +21,7 @@ import {
   NOT_MUTUAL,
   NOT_WARM,
   NOT_YET,
+  NOT_YET_TYPES,
   NO_CHANNEL,
   NO_LEGAL_REVIEW,
   NO_MARK,
@@ -238,9 +239,11 @@ test('an untrusted founder_yes is rejected, and so is every other approval from 
   await stored(p, yes('validate>build', 'y'.repeat(500)));
 });
 
-test('payment_reported and offer_set are not available yet; a review takes a short note; any other type is a plain record', { skip }, async () => {
+// B1: this test began 'payment_reported and offer_set are not available yet'. B1 built payment_reported
+// (money.test.ts), so only offer_set is still refused until its own task.
+test('offer_set is not available yet; a review takes a short note; any other type is a plain record', { skip }, async () => {
   const p = await seed('validate');
-  await rejected(p, { type: 'payment_reported', payload: { id: 'ch_123' } }, NOT_YET);
+  assert.deepEqual([...NOT_YET_TYPES], ['offer_set']);
   await rejected(p, { type: 'offer_set', payload: { product_name: 'x' } }, NOT_YET);
   assert.equal(NOT_YET, 'not available yet');
   await rejected(p, { type: 'legal_review_logged', payload: { note: 'x'.repeat(501) } }, /payload\.note is at most 500/);

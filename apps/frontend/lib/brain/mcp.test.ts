@@ -218,7 +218,7 @@ test('with the flag on, checkin and report are listed, described in the house st
   // The full event table (report with help true): a row for every type the guards know.
   const { help } = reportHelp();
   const types = help.events.flatMap((e) => e.type.split(', '));
-  for (const t of [...SIDE_EFFECT_TYPES, ...APPROVAL_TYPES, ...NOT_YET_TYPES, 'send_dm', 'checkin', 'report', 'any other type']) assert.ok(types.includes(t), t);
+  for (const t of [...SIDE_EFFECT_TYPES, ...APPROVAL_TYPES, ...NOT_YET_TYPES, 'payment_reported', 'send_dm', 'checkin', 'report', 'any other type']) assert.ok(types.includes(t), t);
   assert.equal(new Set(types).size, types.length);
   assert.deepEqual(help.moves, [...MOVE_NAMES]);
   const all = JSON.stringify(help);

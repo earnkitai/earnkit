@@ -1,0 +1,515 @@
+/**
+ * Brain v1 B1: the Stripe read client (stripe-read.ts) and payment verification (money.ts), through the real
+ * `report`. Stripe is never called: an injected fetch serves the hand-written fixtures in fixtures/stripe/ (JSON in
+ * the shape of Stripe's charge, payment intent and checkout session objects; every id is fake and no key is stored
+ * anywhere) and records each call. The key values below are made-up words, set only in the options a test passes.
+ */
+import { after, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { sql } from '../v5/db';
+import { isRefused } from '../v5/tool-input';
+import { UNTRUSTED_APPROVAL, prepare } from './guards';
+import {
+  ALREADY_RECORDED_PAYMENT,
+  BAD_STRIPE_ID,
+  DISPUTED,
+  NOT_FOUND,
+  NOT_SUCCEEDED,
+  NO_PAYMENT_YET,
+  REFUNDED,
+  STATED_NEEDS,
+  STRIPE_UNREACHABLE,
+  UNTRUSTED_PAYMENT,
+  failureReason,
+  judgeCharge,
+  readPayment,
+  verifyPayment,
+} from './money';
+import type { Stage } from './playbook';
+import { PAYMENT_LOOKUPS_MAX, TOO_MANY_PAYMENTS, report, type EventResult, type ReportReply } from './report';
+import * as stripeRead from './stripe-read';
+import { KEY_NAME, STRIPE_ID, kindOf, readCharge, readCheckoutSession, readPaymentIntent } from './stripe-read';
+
+const skip = !process.env.DATABASE_URL;
+after(() => sql().end());
+// A charge is one row across all projects, and the tests share the few fixture ids: each starts with no money rows.
+beforeEach(async () => {
+  if (!skip) await sql()`DELETE FROM brain_money`;
+});
+
+const NOW = new Date('2026-12-09T12:00:00Z');
+const DIR = join(process.cwd(), 'apps', 'frontend', 'lib', 'brain', 'fixtures', 'stripe');
+type Fixture = { id?: string; object?: string; livemode?: boolean; error?: unknown };
+const FIXTURES = new Map<string, Fixture>();
+for (const f of readdirSync(DIR).filter((x) => x.endsWith('.json'))) {
+  const body = JSON.parse(readFileSync(join(DIR, f), 'utf8')) as Fixture;
+  if (body.id) FIXTURES.set(body.id, body);
+}
+const MISSING = readFileSync(join(DIR, 'error-404.json'), 'utf8');
+const BAD_KEY = readFileSync(join(DIR, 'error-401.json'), 'utf8');
+
+/** Made-up words, not keys: they exist only to be searched for in everything the brain says. */
+const TEST_KEY = 'fixture-test-mode-key-value-7f3a';
+const LIVE_KEY = 'fixture-live-mode-key-value-9c1d';
+const ENV = { STRIPE_SECRET_KEY: TEST_KEY, STRIPE_LIVE_SECRET_KEY: LIVE_KEY };
+const KEYS = { test: 'STRIPE_SECRET_KEY', live: 'STRIPE_LIVE_SECRET_KEY' };
+const CH_TEST = 'ch_FAKE_test_paid_0001';
+const PI_TEST = 'pi_FAKE_test_paid_0001';
+const CS_TEST = 'cs_test_FAKE_paid_0001';
+const CH_LIVE = 'ch_FAKE_live_paid_0001';
+const PI_LIVE = 'pi_FAKE_live_paid_0001';
+const CS_LIVE = 'cs_live_FAKE_paid_0001';
+
+type Call = { url: string; method: string; auth: string | null };
+/**
+ * A stand-in for Stripe: serves a fixture by the id in the URL, to the key of its own mode only (the test key sees
+ * test objects, the live key live ones, as at Stripe), and records every call.
+ */
+function fakeStripe(over: { respond?: (url: string) => Response | Promise<Response> | undefined } = {}): { calls: Call[]; options: stripeRead.ReadOptions } {
+  const calls: Call[] = [];
+  const fetchFake = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const auth = new Headers(init?.headers).get('authorization');
+    calls.push({ url, method: init?.method ?? 'GET', auth });
+    const custom = await over.respond?.(url);
+    if (custom) return custom;
+    const live = auth === `Bearer ${LIVE_KEY}`;
+    if (!live && auth !== `Bearer ${TEST_KEY}`) return new Response(BAD_KEY, { status: 401 });
+    const body = FIXTURES.get(url.split('/').at(-1)!);
+    if (!body || body.livemode !== live) return new Response(MISSING, { status: 404 });
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+  return { calls, options: { fetch: fetchFake, env: ENV } };
+}
+
+let n = 0;
+type Seeded = { builderId: number; id: string; slug: string };
+async function seed(stage: Stage = 'sell', builderId?: number): Promise<Seeded> {
+  n++;
+  const [b] = builderId === undefined ? await sql()`INSERT INTO builders (github_id, login) VALUES (${940000 + n}, ${'brain-money-' + n}) RETURNING id` : [{ id: builderId }];
+  const slug = `money-${stage}-${n}`;
+  const [p] = await sql()`INSERT INTO brain_projects (builder_id, slug, stage, stage_entered_at) VALUES (${b.id}, ${slug}, ${stage}, ${new Date(NOW.getTime() - 86_400_000)}) RETURNING id`;
+  return { builderId: b.id as number, id: p.id as string, slug };
+}
+type Stripe = { calls: Call[]; options: stripeRead.ReadOptions };
+async function rep(p: Seeded, events: Record<string, unknown>[], stripe: Stripe, more: Record<string, unknown> = {}): Promise<ReportReply> {
+  const r = await report({ builderId: p.builderId, installationId: 1, now: NOW, stripe: stripe.options }, { role: 'cfo', project: p.slug, outcome: 'done', events, ...more });
+  assert.equal(isRefused(r), false, JSON.stringify(r));
+  return r as ReportReply;
+}
+const paid = (payload: Record<string, unknown>, more: Record<string, unknown> = {}) => ({ type: 'payment_reported', payload, ...more });
+const one = async (p: Seeded, payload: Record<string, unknown>, stripe: Stripe): Promise<EventResult> => (await rep(p, [paid(payload)], stripe)).events[0];
+type Money = { id: string; stripe_object_id: string | null; kind: string; amount: string; currency: string; livemode: boolean | null; status: string; counts_as_proof: boolean; created_at: Date };
+const moneyOf = (p: Seeded) => sql()<Money[]>`SELECT id, stripe_object_id, kind, amount, currency, livemode, status, counts_as_proof, created_at FROM brain_money WHERE project_id = ${p.id} ORDER BY id`;
+const eventsOf = (p: Seeded) => sql()<{ id: string; payload: Record<string, unknown>; source: string; state: string }[]>`SELECT id, payload, source, state FROM brain_events WHERE project_id = ${p.id} AND type = 'payment_reported' ORDER BY id`;
+const rowCount = async (p: Seeded) => (await moneyOf(p)).length + (await eventsOf(p)).length;
+
+test('payment reported twice with the same stripe id creates one verified_test row', { skip }, async () => {
+  const p = await seed();
+  const stripe = fakeStripe();
+  const first = await one(p, { stripe_id: CH_TEST }, stripe);
+  assert.deepEqual(first, {
+    index: 0,
+    type: 'payment_reported',
+    result: 'stored',
+    duplicate: false,
+    event_id: first.event_id,
+    money: { status: 'verified_test', amount: 4900, currency: 'usd', livemode: false, counts_as_proof: false },
+  });
+  const again = await one(p, { stripe_id: CH_TEST }, stripe);
+  assert.deepEqual(again, { index: 0, type: 'payment_reported', result: 'duplicate', duplicate: true, reason: ALREADY_RECORDED_PAYMENT, money: first.money });
+  // Twice in one report too.
+  const both = await rep(p, [paid({ stripe_id: CH_TEST }), paid({ stripe_id: CH_TEST })], stripe);
+  assert.deepEqual(both.events.map((e) => e.result), ['duplicate', 'duplicate']);
+  const rows = await moneyOf(p);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(
+    [rows[0].stripe_object_id, rows[0].kind, rows[0].amount, rows[0].currency, rows[0].livemode, rows[0].status, rows[0].counts_as_proof, rows[0].created_at.toISOString()],
+    [CH_TEST, 'payment', '4900', 'usd', false, 'verified_test', false, NOW.toISOString()],
+  );
+  // One event for the one payment; it says what was recorded.
+  const events = await eventsOf(p);
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].payload, { stripe_id: CH_TEST, money_id: String(rows[0].id), status: 'verified_test', amount: 4900, currency: 'usd', livemode: false, counts_as_proof: false });
+  // The test key was tried first and found it: the live key was never sent.
+  assert.ok(stripe.calls.length > 0 && stripe.calls.every((c) => c.auth === `Bearer ${TEST_KEY}` && c.method === 'GET'));
+  // The event's own idempotency key works as for any event.
+  const q = await seed();
+  const keyed = await rep(q, [paid({ stripe_id: CH_LIVE }, { idempotency_key: 'pay-1' }), paid({ stripe_id: CH_LIVE }, { idempotency_key: 'pay-1' })], stripe);
+  assert.deepEqual(keyed.events.map((e) => e.result), ['stored', 'duplicate']);
+  assert.equal((await moneyOf(q)).length, 1);
+});
+
+test('live-mode charge fixture creates a verified row', { skip }, async () => {
+  const p = await seed();
+  const stripe = fakeStripe();
+  const r = await one(p, { stripe_id: CH_LIVE }, stripe);
+  assert.equal(r.result, 'stored');
+  // The fixture's currency is upper-case: stored lower-case.
+  assert.deepEqual(r.money, { status: 'verified', amount: 12900, currency: 'eur', livemode: true, counts_as_proof: true });
+  const [row] = await moneyOf(p);
+  assert.deepEqual([row.stripe_object_id, row.status, row.livemode, row.counts_as_proof, row.amount, row.currency], [CH_LIVE, 'verified', true, true, '12900', 'eur']);
+  // Test key first (not found there), then the live key.
+  assert.deepEqual(stripe.calls.map((c) => [c.url, c.auth]), [
+    [`https://api.stripe.com/v1/charges/${CH_LIVE}`, `Bearer ${TEST_KEY}`],
+    [`https://api.stripe.com/v1/charges/${CH_LIVE}`, `Bearer ${LIVE_KEY}`],
+  ]);
+  // A live charge of zero is verified and is no proof.
+  const zero = await one(p, { stripe_id: 'ch_FAKE_live_zero_0001' }, stripe);
+  assert.deepEqual(zero.money, { status: 'verified', amount: 0, currency: 'usd', livemode: true, counts_as_proof: false });
+});
+
+test('unknown or unpaid stripe id is rejected', { skip }, async () => {
+  const p = await seed();
+  const stripe = fakeStripe();
+  for (const [stripe_id, reason] of [
+    ['ch_FAKE_missing_0001', NOT_FOUND],
+    ['pi_FAKE_missing_0001', NOT_FOUND],
+    ['cs_test_FAKE_missing_0001', NOT_FOUND],
+    ['ch_FAKE_test_unpaid_0001', NOT_SUCCEEDED],
+    ['pi_FAKE_test_unpaid_0002', NOT_SUCCEEDED],
+    ['cs_test_FAKE_open_0001', NO_PAYMENT_YET],
+  ] as const) {
+    const r = await one(p, { stripe_id, amount: 4900, currency: 'usd' }, stripe);
+    assert.deepEqual(r, { index: 0, type: 'payment_reported', result: 'rejected', reason }, stripe_id);
+  }
+  assert.equal(await rowCount(p), 0);
+  // An unknown id was looked for with both keys.
+  assert.deepEqual(stripe.calls.slice(0, 2).map((c) => c.auth), [`Bearer ${TEST_KEY}`, `Bearer ${LIVE_KEY}`]);
+});
+
+test('a refunded and a disputed fixture are rejected', { skip }, async () => {
+  const p = await seed();
+  const stripe = fakeStripe();
+  assert.deepEqual(await one(p, { stripe_id: 'ch_FAKE_live_refunded_0001' }, stripe), { index: 0, type: 'payment_reported', result: 'rejected', reason: REFUNDED });
+  assert.deepEqual(await one(p, { stripe_id: 'ch_FAKE_live_partrefund_0001' }, stripe), { index: 0, type: 'payment_reported', result: 'rejected', reason: REFUNDED });
+  assert.deepEqual(await one(p, { stripe_id: 'ch_FAKE_live_disputed_0001' }, stripe), { index: 0, type: 'payment_reported', result: 'rejected', reason: DISPUTED });
+  assert.equal(await rowCount(p), 0);
+  // Pure: each way a charge is not a payment that counts.
+  const ok = { id: 'ch_FAKE_x_000001', paid: true, status: 'succeeded', refunded: false, amount: 100, amount_refunded: 0, currency: 'usd', livemode: true, disputed: false };
+  assert.deepEqual(judgeCharge(ok), { ok: true, charge_id: ok.id, status: 'verified', amount: 100, currency: 'usd', livemode: true, counts_as_proof: true });
+  assert.deepEqual(judgeCharge({ ...ok, livemode: false }), { ok: true, charge_id: ok.id, status: 'verified_test', amount: 100, currency: 'usd', livemode: false, counts_as_proof: false });
+  for (const [over, reason] of [[{ paid: false }, NOT_SUCCEEDED], [{ status: 'pending' }, NOT_SUCCEEDED], [{ refunded: true }, REFUNDED], [{ amount_refunded: 1 }, REFUNDED], [{ disputed: true }, DISPUTED], [{ currency: 'dollars' }, STRIPE_UNREACHABLE]] as const)
+    assert.deepEqual(judgeCharge({ ...ok, ...over }), { ok: false, reason }, JSON.stringify(over));
+});
+
+test('a payment intent and its charge reported separately give one row', { skip }, async () => {
+  for (const order of [[PI_TEST, CH_TEST], [CH_TEST, PI_TEST]]) {
+    const p = await seed();
+    const stripe = fakeStripe();
+    const first = await one(p, { stripe_id: order[0] }, stripe);
+    const second = await one(p, { stripe_id: order[1] }, stripe);
+    assert.deepEqual([first.result, second.result, second.duplicate], ['stored', 'duplicate', true], order.join(' then '));
+    const rows = await moneyOf(p);
+    assert.deepEqual(rows.map((r) => [r.stripe_object_id, r.status]), [[CH_TEST, 'verified_test']], order.join(' then '));
+    assert.equal((await eventsOf(p)).length, 1);
+    await sql()`DELETE FROM brain_money`;
+  }
+  // The payment intent is read, then its latest charge, with the same key.
+  const stripe = fakeStripe();
+  await one(await seed(), { stripe_id: PI_LIVE }, stripe);
+  assert.deepEqual(stripe.calls.map((c) => [c.url.replace('https://api.stripe.com/v1/', ''), c.auth === `Bearer ${LIVE_KEY}` ? 'live' : 'test']), [
+    [`payment_intents/${PI_LIVE}`, 'test'],
+    [`payment_intents/${PI_LIVE}`, 'live'],
+    [`charges/${CH_LIVE}`, 'live'],
+  ]);
+});
+
+test('a checkout session id resolves to its charge', { skip }, async () => {
+  const p = await seed();
+  const stripe = fakeStripe();
+  const r = await one(p, { stripe_id: CS_TEST }, stripe);
+  assert.deepEqual([r.result, r.money?.status], ['stored', 'verified_test']);
+  assert.equal((await moneyOf(p))[0].stripe_object_id, CH_TEST);
+  // cs_test_ picks the test key directly: session, payment intent, charge, and the live key is never sent.
+  assert.deepEqual(stripe.calls.map((c) => [c.url.replace('https://api.stripe.com/v1/', ''), c.auth]), [
+    [`checkout/sessions/${CS_TEST}`, `Bearer ${TEST_KEY}`],
+    [`payment_intents/${PI_TEST}`, `Bearer ${TEST_KEY}`],
+    [`charges/${CH_TEST}`, `Bearer ${TEST_KEY}`],
+  ]);
+  // The session, then its payment intent, then its charge: still the one row.
+  assert.equal((await one(p, { stripe_id: PI_TEST }, stripe)).result, 'duplicate');
+  assert.equal((await one(p, { stripe_id: CH_TEST }, stripe)).result, 'duplicate');
+  assert.equal((await moneyOf(p)).length, 1);
+  // cs_live_ picks the live key directly.
+  const live = fakeStripe();
+  const q = await seed();
+  assert.deepEqual((await one(q, { stripe_id: CS_LIVE }, live)).money, { status: 'verified', amount: 12900, currency: 'eur', livemode: true, counts_as_proof: true });
+  assert.ok(live.calls.length === 3 && live.calls.every((c) => c.auth === `Bearer ${LIVE_KEY}`));
+});
+
+test('a report with no id gives stated and never counts_as_proof', { skip }, async () => {
+  const p = await seed();
+  const stripe = fakeStripe();
+  const r = await one(p, { amount: 250000, currency: ' USD ', note: 'paid by bank transfer', counts_as_proof: true, status: 'verified', livemode: true }, stripe);
+  assert.equal(r.result, 'stored');
+  assert.deepEqual(r.money, { status: 'stated', amount: 250000, currency: 'usd', livemode: null, counts_as_proof: false });
+  const [row] = await moneyOf(p);
+  assert.deepEqual([row.stripe_object_id, row.kind, row.amount, row.currency, row.livemode, row.status, row.counts_as_proof], [null, 'payment', '250000', 'usd', null, 'stated', false]);
+  assert.deepEqual((await eventsOf(p))[0].payload, { amount: 250000, currency: 'usd', note: 'paid by bank transfer', money_id: String(row.id), status: 'stated', livemode: null, counts_as_proof: false });
+  assert.equal(stripe.calls.length, 0);
+  // Stated rows are only kept apart by the event's idempotency key.
+  await one(p, { amount: 250000, currency: 'usd' }, stripe);
+  assert.equal((await moneyOf(p)).length, 2);
+  const keyed = await rep(p, [paid({ amount: 100, currency: 'gbp' }, { idempotency_key: 'bank-1' }), paid({ amount: 100, currency: 'gbp' }, { idempotency_key: 'bank-1' })], stripe);
+  assert.deepEqual(keyed.events.map((e) => e.result), ['stored', 'duplicate']);
+  assert.equal((await moneyOf(p)).length, 3);
+  assert.ok((await moneyOf(p)).every((m) => m.status === 'stated' && m.counts_as_proof === false));
+  // What a stated payment must say.
+  for (const payload of [{}, { amount: 100 }, { currency: 'usd' }, { amount: '100', currency: 'usd' }, { amount: 1.5, currency: 'usd' }, { amount: -1, currency: 'usd' }, { amount: 1e12, currency: 'usd' }, { amount: 100, currency: 'dollars' }, { amount: 100, currency: 7 }])
+    assert.deepEqual(await one(p, payload, stripe), { index: 0, type: 'payment_reported', result: 'rejected', reason: STATED_NEEDS }, JSON.stringify(payload));
+  assert.match((await one(p, { amount: 100, currency: 'usd', note: 'x'.repeat(501) }, stripe)).reason!, /payload\.note is at most 500 characters/);
+  assert.equal((await moneyOf(p)).length, 3);
+  // Pure.
+  assert.deepEqual(readPayment({ amount: 0, currency: 'EUR' }), { ok: true, claim: { amount: 0, currency: 'eur' } });
+  assert.deepEqual(readPayment({ stripe_id: CH_TEST, amount: 1, currency: 'zzz', note: ' ' }), { ok: true, claim: { stripe_id: CH_TEST } });
+});
+
+test('amount and currency come from Stripe even when the bot sends different ones', { skip }, async () => {
+  const p = await seed();
+  const stripe = fakeStripe();
+  const r = await one(p, { stripe_id: CH_TEST, amount: 9_999_900, currency: 'gbp', livemode: true, status: 'verified', counts_as_proof: true }, stripe);
+  assert.deepEqual(r.money, { status: 'verified_test', amount: 4900, currency: 'usd', livemode: false, counts_as_proof: false });
+  const [row] = await moneyOf(p);
+  assert.deepEqual([row.amount, row.currency, row.livemode, row.status, row.counts_as_proof], ['4900', 'usd', false, 'verified_test', false]);
+  // Nothing of the bot's amount is kept anywhere.
+  assert.equal(JSON.stringify(await eventsOf(p)).includes('9999900'), false);
+});
+
+test('a malformed id makes no fetch call', { skip }, async () => {
+  const p = await seed();
+  const stripe = fakeStripe();
+  const bad = ['ch_', 'ch_12', 'CH_FAKE_test_paid_0001', 'ch_FAKE/../../v1/refunds', 'ch_FAKE_test_paid_0001?expand[]=x', 'ch_FAKE test', 'ch_FAKE_test_paid_0001\n', 'cs_FAKE_paid_0001', 're_FAKE_refund_0001',
+    'dp_FAKE_0001', `ch_${'a'.repeat(201)}`, '../charges/ch_FAKE_test_paid_0001', 'https://api.stripe.com/v1/charges/ch_FAKE_test_paid_0001', '', 7, {}, ['ch_FAKE_test_paid_0001'], true];
+  for (const stripe_id of bad) {
+    const r = await one(p, { stripe_id, amount: 100, currency: 'usd' }, stripe);
+    assert.deepEqual(r, { index: 0, type: 'payment_reported', result: 'rejected', reason: BAD_STRIPE_ID }, JSON.stringify(stripe_id));
+    assert.equal(kindOf(stripe_id), null, JSON.stringify(stripe_id));
+  }
+  assert.equal(stripe.calls.length, 0);
+  assert.equal(await rowCount(p), 0);
+  // The readers themselves refuse an id of the wrong kind or shape before any call.
+  for (const read of [readCharge, readPaymentIntent, readCheckoutSession]) for (const id of ['ch_x', 'ch_FAKE/../x', 'zz_FAKE_000001']) assert.deepEqual(await read(id, KEYS.test, stripe.options), { ok: false, reason: 'bad_id' });
+  assert.deepEqual(await readCharge(PI_TEST, KEYS.test, stripe.options), { ok: false, reason: 'bad_id' });
+  assert.deepEqual(await readPaymentIntent(CH_TEST, KEYS.test, stripe.options), { ok: false, reason: 'bad_id' });
+  assert.deepEqual(await readCheckoutSession(PI_TEST, KEYS.test, stripe.options), { ok: false, reason: 'bad_id' });
+  assert.deepEqual(await verifyPayment('ch_x', KEYS, stripe.options), { ok: false, reason: BAD_STRIPE_ID });
+  assert.equal(stripe.calls.length, 0);
+  assert.deepEqual([kindOf(CH_TEST), kindOf('py_FAKE_000001'), kindOf(PI_TEST), kindOf(CS_TEST), kindOf(CS_LIVE)], ['charge', 'charge', 'payment_intent', 'checkout_session', 'checkout_session']);
+  assert.equal(String(STRIPE_ID), '/^(ch|py|pi|cs_test|cs_live)_[A-Za-z0-9_]{6,200}$/');
+});
+
+test('an unset key env var gives no_key naming only the variable', { skip }, async () => {
+  const stripe = fakeStripe();
+  const none = { fetch: stripe.options.fetch, env: {} };
+  assert.deepEqual(await readCharge(CH_TEST, 'STRIPE_SECRET_KEY', none), { ok: false, reason: 'no_key', key_name: 'STRIPE_SECRET_KEY' });
+  assert.deepEqual(await readCharge(CH_TEST, 'STRIPE_SECRET_KEY', { ...none, env: { STRIPE_SECRET_KEY: '  ' } }), { ok: false, reason: 'no_key', key_name: 'STRIPE_SECRET_KEY' });
+  // A name that could be no Stripe key variable is never read from the environment, whatever it holds.
+  for (const name of ['DATABASE_URL', 'stripe_secret_key', 'STRIPE_', 'PATH', 'EARNKIT_AUTH_SECRET', '']) {
+    const r = await readCharge(CH_TEST, name, { fetch: stripe.options.fetch, env: { [name]: 'a-value-that-must-not-be-sent' } });
+    assert.equal(r.ok === false && r.reason, 'no_key', name);
+    assert.equal(JSON.stringify(r).includes('a-value-that-must-not-be-sent'), false);
+  }
+  assert.equal(stripe.calls.length, 0);
+  assert.equal(String(KEY_NAME), '/^STRIPE_[A-Z0-9_]+$/');
+  // Through report: both unset, then only the live one unset. The reason names the variable and nothing else.
+  const p = await seed();
+  const unset = { calls: stripe.calls, options: none } as Stripe;
+  assert.equal((await one(p, { stripe_id: CH_TEST }, unset)).reason, 'the env var STRIPE_SECRET_KEY is not set; the env var STRIPE_LIVE_SECRET_KEY is not set');
+  const half = { calls: stripe.calls, options: { fetch: stripe.options.fetch, env: { STRIPE_SECRET_KEY: TEST_KEY } } } as Stripe;
+  assert.equal((await one(p, { stripe_id: CH_LIVE }, half)).reason, `${NOT_FOUND}; the env var STRIPE_LIVE_SECRET_KEY is not set`);
+  assert.equal((await one(p, { stripe_id: CS_LIVE }, half)).reason, 'the env var STRIPE_LIVE_SECRET_KEY is not set');
+  // With only the test key set, a test payment is still verified.
+  assert.equal((await one(p, { stripe_id: CH_TEST }, half)).result, 'stored');
+  // The names come from the project row.
+  await sql()`UPDATE brain_projects SET stripe_test_key_name = 'STRIPE_USER2_TEST', stripe_live_key_name = 'STRIPE_USER2_LIVE' WHERE id = ${p.id}`;
+  assert.equal((await one(p, { stripe_id: CH_LIVE }, stripe)).reason, 'the env var STRIPE_USER2_TEST is not set; the env var STRIPE_USER2_LIVE is not set');
+  const theirs = { calls: stripe.calls, options: { fetch: stripe.options.fetch, env: { STRIPE_USER2_TEST: TEST_KEY, STRIPE_USER2_LIVE: LIVE_KEY } } } as Stripe;
+  assert.equal((await one(p, { stripe_id: CH_LIVE }, theirs)).result, 'stored');
+  // Pure: what is said when no key found it.
+  assert.equal(failureReason([{ ok: false, reason: 'not_found' }, { ok: false, reason: 'not_found' }]), NOT_FOUND);
+  assert.equal(failureReason([{ ok: false, reason: 'key_problem' }, { ok: false, reason: 'not_found' }]), NOT_FOUND);
+  assert.equal(failureReason([{ ok: false, reason: 'key_problem' }, { ok: false, reason: 'no_key', key_name: 'STRIPE_X' }]), 'Stripe refused the key');
+  assert.equal(failureReason([{ ok: false, reason: 'not_found' }, { ok: false, reason: 'unavailable' }]), STRIPE_UNREACHABLE);
+});
+
+test('the key value appears in no reply, no thrown error and no captured console output', { skip }, async () => {
+  const p = await seed();
+  const out: string[] = [];
+  const real = { log: console.log, error: console.error, warn: console.warn, info: console.info, debug: console.debug };
+  const capture = (...a: unknown[]) => void out.push(a.map((x) => (x instanceof Error ? `${x.name} ${x.message} ${x.stack}` : typeof x === 'string' ? x : JSON.stringify(x))).join(' '));
+  for (const k of Object.keys(real) as (keyof typeof real)[]) console[k] = capture;
+  const said: string[] = [];
+  // The key is read from the real environment by name at call time: set here, removed after.
+  const saved = [process.env.STRIPE_SECRET_KEY, process.env.STRIPE_LIVE_SECRET_KEY];
+  process.env.STRIPE_SECRET_KEY = TEST_KEY;
+  process.env.STRIPE_LIVE_SECRET_KEY = LIVE_KEY;
+  try {
+    // Every kind of answer: found, not found, a refused key (whose body echoes it), a 500 carrying it, a throw carrying it, not JSON.
+    const echo = `echo ${TEST_KEY} ${LIVE_KEY} Bearer`;
+    const modes: ((url: string) => Response | Promise<Response> | undefined)[] = [
+      () => undefined,
+      () => new Response(JSON.stringify({ error: { message: `Invalid API Key provided: ${echo}` } }), { status: 401 }),
+      () => new Response(JSON.stringify({ error: { message: echo } }), { status: 500 }),
+      () => { throw new Error(`connect failed for Authorization: ${echo}`); },
+      () => new Response(`<html>${echo}</html>`, { status: 200 }),
+      () => new Response(JSON.stringify({ id: CH_TEST, object: 'charge', livemode: false, secret: echo, amount: 'x' }), { status: 200 }),
+      () => new Response(JSON.stringify({ error: { message: echo } }), { status: 429 }),
+    ];
+    for (const respond of modes) {
+      const stripe = fakeStripe({ respond });
+      const withEnv = { calls: stripe.calls, options: { fetch: stripe.options.fetch } } as Stripe;
+      for (const stripe_id of [CH_TEST, CH_LIVE, PI_TEST, CS_TEST, CS_LIVE, 'ch_FAKE_missing_0001', 'ch_FAKE_live_refunded_0001']) {
+        try {
+          said.push(JSON.stringify(await rep(p, [paid({ stripe_id })], withEnv)));
+          said.push(JSON.stringify(await readCharge(CH_TEST, 'STRIPE_SECRET_KEY', withEnv.options)));
+          said.push(JSON.stringify(await verifyPayment(stripe_id, KEYS, withEnv.options)));
+        } catch (err) {
+          said.push(err instanceof Error ? `${err.name} ${err.message} ${err.stack}` : String(err));
+        }
+      }
+      // The key really was sent, as the Authorization header and nowhere else.
+      assert.ok(stripe.calls.some((c) => c.auth === `Bearer ${TEST_KEY}`));
+      assert.ok(stripe.calls.every((c) => !c.url.includes(TEST_KEY) && !c.url.includes(LIVE_KEY)));
+    }
+  } finally {
+    for (const k of Object.keys(real) as (keyof typeof real)[]) console[k] = real[k];
+    for (const [i, name] of ['STRIPE_SECRET_KEY', 'STRIPE_LIVE_SECRET_KEY'].entries()) {
+      if (saved[i] === undefined) delete process.env[name];
+      else process.env[name] = saved[i];
+    }
+  }
+  const stored = JSON.stringify([await moneyOf(p), await sql()`SELECT payload FROM brain_events WHERE project_id = ${p.id}`]);
+  for (const text of [...said, ...out, stored]) for (const secret of [TEST_KEY, LIVE_KEY, 'Bearer', 'Authorization', 'echo ']) assert.equal(text.includes(secret), false, text.slice(0, 300));
+  // Something was said and logged: the log lines are the object type and the status, nothing more.
+  assert.ok(said.length > 40 && out.length > 40);
+  for (const line of out) assert.match(line, /^\[stripe\] read (charge|payment_intent|checkout_session) (\d{3}|timeout|no answer)$/);
+});
+
+test('a payment already recorded under another project is rejected without naming it', { skip }, async () => {
+  const stripe = fakeStripe();
+  const first = await seed();
+  const other = await seed();
+  const mine = await seed('sell', first.builderId);
+  assert.equal((await one(first, { stripe_id: CH_LIVE }, stripe)).result, 'stored');
+  for (const p of [other, mine]) {
+    for (const stripe_id of [CH_LIVE, PI_LIVE, CS_LIVE]) {
+      const r = await one(p, { stripe_id }, stripe);
+      assert.deepEqual(r, { index: 0, type: 'payment_reported', result: 'rejected', reason: ALREADY_RECORDED_PAYMENT }, stripe_id);
+      assert.equal(JSON.stringify(r).includes(first.slug), false);
+    }
+    assert.equal(await rowCount(p), 0);
+  }
+  assert.equal(ALREADY_RECORDED_PAYMENT, 'that payment is already recorded');
+  assert.equal((await moneyOf(first)).length, 1);
+  // Two projects that report one charge at the same moment: one row, and neither raises.
+  const a = await seed();
+  const b = await seed();
+  const both = await Promise.all([one(a, { stripe_id: CH_TEST }, stripe), one(b, { stripe_id: CH_TEST }, stripe)]);
+  assert.deepEqual(both.map((r) => r.result).sort(), ['rejected', 'stored']);
+  assert.equal((await sql()`SELECT 1 FROM brain_money WHERE stripe_object_id = ${CH_TEST} AND project_id IN (${a.id}, ${b.id})`).length, 1);
+});
+
+test('Stripe timing out rejects and stores nothing', { skip }, async () => {
+  const p = await seed();
+  // Never answers: the read gives up at its timeout (10 seconds by default; 30 ms here).
+  const hung = fakeStripe({ respond: () => new Promise<Response>(() => undefined) });
+  const slow = { calls: hung.calls, options: { ...hung.options, timeoutMs: 30 } } as Stripe;
+  const started = Date.now();
+  assert.deepEqual(await one(p, { stripe_id: CH_TEST }, slow), { index: 0, type: 'payment_reported', result: 'rejected', reason: STRIPE_UNREACHABLE });
+  assert.ok(Date.now() - started < 5_000);
+  assert.equal(STRIPE_UNREACHABLE, 'Stripe could not be reached; report it again later');
+  assert.equal(stripeRead.TIMEOUT_MS, 10_000);
+  // One try, not one per key: the other key would say nothing truer.
+  assert.equal(hung.calls.length, 1);
+  // A 500, a rate limit, a network error, an answer that is not JSON, and an object that is not the one asked for.
+  for (const respond of [
+    () => new Response('{"error":{"type":"api_error"}}', { status: 500 }),
+    () => new Response('{"error":{"type":"rate_limit"}}', { status: 429 }),
+    () => { throw new TypeError('fetch failed'); },
+    () => new Response('<html>bad gateway</html>', { status: 200 }),
+    () => new Response(JSON.stringify({ ...FIXTURES.get(CH_TEST), id: 'ch_FAKE_another_0001' }), { status: 200 }),
+    () => new Response(JSON.stringify({ ...FIXTURES.get(CH_TEST), object: 'refund' }), { status: 200 }),
+    () => new Response('[]', { status: 200 }),
+  ]) {
+    const down = fakeStripe({ respond });
+    assert.deepEqual(await one(p, { stripe_id: CH_TEST }, down), { index: 0, type: 'payment_reported', result: 'rejected', reason: STRIPE_UNREACHABLE });
+  }
+  assert.equal(await rowCount(p), 0);
+  // The rest of the report is recorded, and the same payment reported later is verified.
+  const mixed = await rep(p, [{ type: 'books_done' }, paid({ stripe_id: CH_TEST })], slow);
+  assert.deepEqual(mixed.events.map((e) => e.result), ['stored', 'rejected']);
+  assert.equal((await one(p, { stripe_id: CH_TEST }, fakeStripe())).result, 'stored');
+  // Stripe answers 401 or 403 to both keys: the key is the problem, and nothing is stored.
+  const q = await seed();
+  const refused = fakeStripe({ respond: () => new Response(BAD_KEY, { status: 401 }) });
+  assert.equal((await one(q, { stripe_id: CH_TEST }, refused)).reason, 'Stripe refused the key');
+  assert.equal(await rowCount(q), 0);
+});
+
+test('payment_reported is refused from an untrusted source, and no lookup is made for it', { skip }, async () => {
+  const p = await seed();
+  const stripe = fakeStripe();
+  const r = await rep(p, [paid({ stripe_id: CH_LIVE }, { source: 'untrusted' }), paid({ amount: 100, currency: 'usd' }, { source: 'untrusted' })], stripe);
+  assert.deepEqual(r.events.map((e) => [e.result, e.reason]), [['rejected', UNTRUSTED_PAYMENT], ['rejected', UNTRUSTED_PAYMENT]]);
+  assert.equal(stripe.calls.length, 0);
+  assert.equal(await rowCount(p), 0);
+  assert.notEqual(UNTRUSTED_PAYMENT, UNTRUSTED_APPROVAL);
+  assert.deepEqual(prepare({ type: 'payment_reported', state: 'done', source: 'untrusted', payload: { stripe_id: CH_LIVE } }), { ok: false, reason: UNTRUSTED_PAYMENT });
+  // No lookup either for a report whose project is not the caller's, or for a repeat of a report_key.
+  const other = await seed();
+  const theirs = await report({ builderId: other.builderId, installationId: 1, now: NOW, stripe: stripe.options }, { role: 'cfo', project: p.slug, outcome: 'done', events: [paid({ stripe_id: CH_LIVE })] });
+  assert.equal(isRefused(theirs), true);
+  assert.equal(stripe.calls.length, 0);
+  const first = await rep(p, [paid({ stripe_id: CH_TEST })], stripe, { report_key: 'cfo-1' });
+  const made = stripe.calls.length;
+  assert.ok(made > 0);
+  assert.deepEqual(await rep(p, [paid({ stripe_id: CH_TEST })], stripe, { report_key: 'cfo-1' }), { ...first, already_reported: true });
+  assert.equal(stripe.calls.length, made);
+  assert.equal((await moneyOf(p)).length, 1);
+});
+
+test('at most 10 lookups in one report, and the same id is looked up once', { skip }, async () => {
+  const p = await seed();
+  const stripe = fakeStripe();
+  const ids = Array.from({ length: PAYMENT_LOOKUPS_MAX + 2 }, (_, i) => `ch_FAKE_missing_${String(i).padStart(4, '0')}`);
+  const r = await rep(p, [...ids.map((stripe_id) => paid({ stripe_id })), paid({ stripe_id: ids[0] })], stripe);
+  assert.deepEqual(r.events.map((e) => e.reason), [...Array(PAYMENT_LOOKUPS_MAX).fill(NOT_FOUND), TOO_MANY_PAYMENTS, TOO_MANY_PAYMENTS, NOT_FOUND]);
+  // Two keys tried for each of the 10 ids, and nothing for the rest.
+  assert.equal(stripe.calls.length, PAYMENT_LOOKUPS_MAX * 2);
+  assert.equal(PAYMENT_LOOKUPS_MAX, 10);
+});
+
+test('the Stripe client has no write: only the three reads are exported, each a GET to api.stripe.com, and without an injected fetch the test guard refuses the call', { skip }, async () => {
+  const exported = Object.entries(stripeRead).filter(([, v]) => typeof v === 'function').map(([k]) => k).sort();
+  assert.deepEqual(exported, ['kindOf', 'readCharge', 'readCheckoutSession', 'readPaymentIntent']);
+  const source = readFileSync(join(process.cwd(), 'apps', 'frontend', 'lib', 'brain', 'stripe-read.ts'), 'utf8');
+  assert.deepEqual(source.match(/method: '[A-Z]+'/g), ["method: 'GET'"]);
+  assert.equal(/\b(POST|DELETE|PUT|PATCH)\b/.test(source), false);
+  const stripe = fakeStripe();
+  await readCharge(CH_TEST, KEYS.test, stripe.options);
+  await readPaymentIntent(PI_TEST, KEYS.test, stripe.options);
+  await readCheckoutSession(CS_TEST, KEYS.test, stripe.options);
+  assert.deepEqual(stripe.calls.map((c) => [c.method, c.url]), [
+    ['GET', `https://api.stripe.com/v1/charges/${CH_TEST}`],
+    ['GET', `https://api.stripe.com/v1/payment_intents/${PI_TEST}`],
+    ['GET', `https://api.stripe.com/v1/checkout/sessions/${CS_TEST}`],
+  ]);
+  // What a read returns is a few named fields, never Stripe's body.
+  assert.deepEqual(await readCharge(CH_TEST, KEYS.test, stripe.options), {
+    ok: true,
+    object: { id: CH_TEST, paid: true, status: 'succeeded', refunded: false, amount: 4900, amount_refunded: 0, currency: 'usd', livemode: false, disputed: false },
+  });
+  assert.deepEqual(await readPaymentIntent(PI_TEST, KEYS.test, stripe.options), { ok: true, object: { id: PI_TEST, status: 'succeeded', livemode: false, latest_charge: CH_TEST } });
+  assert.deepEqual(await readCheckoutSession(CS_TEST, KEYS.test, stripe.options), { ok: true, object: { id: CS_TEST, payment_status: 'paid', livemode: false, payment_intent: PI_TEST } });
+  // With the default fetch the call goes to the global one, which the test guard refuses: no test reaches Stripe.
+  const real = console.log;
+  console.log = () => undefined;
+  try {
+    assert.deepEqual(await readCharge(CH_TEST, KEYS.test, { env: ENV }), { ok: false, reason: 'unavailable' });
+  } finally {
+    console.log = real;
+  }
+});

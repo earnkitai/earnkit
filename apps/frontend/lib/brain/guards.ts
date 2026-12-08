@@ -35,13 +35,15 @@
  *    People are compared trimmed, lower-case, without a leading x.com or twitter.com address, a trailing slash or a
  *    leading @, and stored that way. Template names are compared trimmed and lower-case.
  * 7. `legal_review_logged` and `privacy_review_logged` are plain trusted events with an optional short `note`.
- * 8. `payment_reported` and `offer_set` are refused until their own tasks build them. Any other type is a plain record.
+ * 8. `payment_reported` (B1, money.ts) carries a Stripe id to look up, or a stated amount and currency; it is never
+ *    accepted as untrusted. `offer_set` is refused until its own task builds it. Any other type is a plain record.
  * 9. A stored `stage_change` also closes the project's `running` runs of the stage it leaves (report.ts).
  */
 import type postgres from 'postgres';
 import { scrubSecrets } from '../v5/secrets';
 import { GATE_NAME } from './checkin';
 import { FIRST_MESSAGES_RANGE } from './limits';
+import { UNTRUSTED_PAYMENT, readPayment } from './money';
 import { STAGES, isStage, type Stage } from './playbook';
 
 export const EVENT_STATES = ['intended', 'done', 'failed'] as const;
@@ -55,8 +57,8 @@ export const isSideEffect = (type: string): boolean => (SIDE_EFFECT_TYPES as rea
 export const APPROVAL_TYPES: readonly string[] = [
   'founder_yes', 'gate_asked', 'list_mark', 'template_approved', 'legal_review_logged', 'privacy_review_logged', 'offer_set', 'stage_change',
 ];
-/** Types later tasks build (B1, C1): refused until then, so nothing stores an unverified one. */
-export const NOT_YET_TYPES: readonly string[] = ['payment_reported', 'offer_set'];
+/** Types later tasks build (C1): refused until then, so nothing stores an unchecked one. */
+export const NOT_YET_TYPES: readonly string[] = ['offer_set'];
 export const CHANNELS = ['x_dm', 'x_reply', 'email', 'whatsapp', 'linkedin', 'other'] as const;
 export const MARKS = ['go', 'skip', 'warm_intro'] as const;
 export type MarkName = (typeof MARKS)[number];
@@ -165,6 +167,7 @@ export const storedSource = (type: string, source: Source): Source => (INBOUND_T
 export function prepare(e: GuardEvent): Prepared {
   if (NOT_YET_TYPES.includes(e.type)) return no(NOT_YET);
   if (e.source === 'untrusted') {
+    if (e.type === 'payment_reported') return no(UNTRUSTED_PAYMENT);
     if (APPROVAL_TYPES.includes(e.type) || isSideEffect(e.type)) return no(UNTRUSTED_APPROVAL);
     return { ok: true, payload: excerpt(e.payload).payload };
   }
@@ -215,6 +218,10 @@ export function prepare(e: GuardEvent): Prepared {
     case 'refund_request':
     case 'deploy':
       return { ok: true, payload: p };
+    case 'payment_reported': {
+      const read = readPayment(p);
+      return read.ok ? { ok: true, payload: { ...read.claim } } : no(read.reason);
+    }
     default:
       // A plain record is data whoever sent it: the same scrub and cut as untrusted text.
       return { ok: true, payload: excerpt(p).payload };

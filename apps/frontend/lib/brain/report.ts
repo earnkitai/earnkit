@@ -37,6 +37,9 @@
  *   `intended` row it is rejected. A key used with another type is rejected.
  * - Any other event is stored with state `done`. With a key, a second one with the same key is a duplicate.
  * - `checkin` and `report` are the brain's own event types and are rejected.
+ * - B1: `payment_reported` with a `stripe_id` is looked up in Stripe before the transaction starts (money.ts), so no
+ *   lock is held across the network; the money row and the event are written under the lock, and the result carries
+ *   `money` (status, amount, currency, livemode, counts_as_proof). At most 10 such lookups in one report.
  * - A6: before a new event is stored it must pass the rules in guards.ts (approvals never untrusted, the excerpt
  *   cap, the basis rule, gates, the send guard). A stored `stage_change` moves the project to its new stage at the
  *   report's time and closes every `running` run of the stage it left (status `failed`, outcome `superseded`); the
@@ -54,7 +57,9 @@ import { tooDeep } from '../v5/secrets';
 import { inputDetail, refuse, type Refused } from '../v5/tool-input';
 import { SUPERSEDED, badInput, lockedProject, moreWaits, nextDue, optionalText, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
 import { EVENT_STATES, REVIEW_AFTER_MS, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, storedSource, type EventState, type GuardEvent, type Source } from './guards';
+import { ALREADY_RECORDED_PAYMENT, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
 import { ROLES, type Role, type Stage } from './playbook';
+import type { ReadOptions } from './stripe-read';
 import { resolveProject, type Project } from './projects';
 
 export const OUTCOMES = ['done', 'blocked', 'failed'] as const;
@@ -70,6 +75,9 @@ export const COST_MAX_BYTES = 2_000;
 export const COST_STRING_MAX = 200;
 export const NOTE_MAX = 1_000;
 export const KEY_MAX = 200;
+/** Payments with a Stripe id looked up for one report, at most: each is up to six reads. */
+export const PAYMENT_LOOKUPS_MAX = 10;
+export const TOO_MANY_PAYMENTS = `at most ${PAYMENT_LOOKUPS_MAX} payments with a stripe_id in one report: report the rest in another`;
 
 export const ALREADY_RECORDED = 'already recorded; do not act again';
 export const INTENDED_FIRST = 'report intended first';
@@ -142,7 +150,11 @@ export type EventResult = {
   reason?: string;
   /** Only when the brain stored an inbound type as `untrusted` though the bot said otherwise. */
   source?: 'untrusted';
+  /** `payment_reported` only: the money row as recorded (Stripe's amount, currency and mode for a verified one). */
+  money?: MoneyFacts;
 };
+/** `report`'s context: checkin's, and (tests) how the Stripe reads are made. */
+export type ReportContext = CheckinContext & { stripe?: ReadOptions };
 export type ReportReply = {
   project: { slug: string; stage: Stage };
   role: Role;
@@ -168,7 +180,15 @@ type EventRow = { id: string; type: string; state: EventState };
  * What an event is stored under: the project (its row is locked; a stored stage change or first send replaces it),
  * the report's run (null outside a step), the report's time, and the lines the reply shows the founder.
  */
-export type Scope = { tx: postgres.TransactionSql; project: Project; runId: string | null; now: Date; lines: string[] };
+export type Scope = {
+  tx: postgres.TransactionSql;
+  project: Project;
+  runId: string | null;
+  now: Date;
+  lines: string[];
+  /** What Stripe said for each `payment_reported` with an id, by the event's index; looked up before the transaction. */
+  payments: ReadonlyMap<number, Verification>;
+};
 
 /** An event as read from the caller, or why it could not be read. `send_dm` becomes `send` on channel `x_dm`. Pure. */
 export function readEvent(raw: unknown): { ok: true; event: EventInput } | { ok: false; type: string; reason: string } {
@@ -228,9 +248,17 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
 
   const allowed = await guard(s.tx, s.project, guarded, s.now);
   if (!allowed.ok) return rejected(allowed.reason);
+  let stored: { payload: Record<string, unknown>; money?: MoneyFacts } = { payload: allowed.payload };
+  if (e.type === 'payment_reported') {
+    const claim = allowed.payload as PaymentClaim;
+    const paid = await recordPayment(s.tx, s.project.id, claim, s.payments.get(index), s.now);
+    if (paid.result === 'rejected') return rejected(paid.reason);
+    if (paid.result === 'duplicate') return { index, type, result: 'duplicate', duplicate: true, reason: ALREADY_RECORDED_PAYMENT, money: paid.money };
+    stored = { payload: { ...claim, money_id: paid.money_id, ...paid.money }, money: paid.money };
+  }
   const [row] = await s.tx<{ id: string }[]>`
     INSERT INTO brain_events (project_id, run_id, type, idempotency_key, state, source, channel, payload, created_at)
-    VALUES (${s.project.id}, ${s.runId}, ${e.type}, ${e.idempotency_key ?? null}, ${state}, ${source}, ${e.channel ?? null}, ${s.tx.json(allowed.payload as never)}, ${s.now})
+    VALUES (${s.project.id}, ${s.runId}, ${e.type}, ${e.idempotency_key ?? null}, ${state}, ${source}, ${e.channel ?? null}, ${s.tx.json(stored.payload as never)}, ${s.now})
     RETURNING id`;
   if (e.type === 'stage_change') {
     const stage = allowed.payload.to as Stage;
@@ -240,7 +268,41 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     s.project = { ...s.project, stage, stage_entered_at: s.now };
     s.lines.push(`The project is now in ${stage}.`);
   }
-  return { index, type, result: 'stored', duplicate: false, event_id: String(row.id), ...forced };
+  return { index, type, result: 'stored', duplicate: false, event_id: String(row.id), ...forced, ...(stored.money ? { money: stored.money } : {}) };
+}
+
+/**
+ * B1: looks up in Stripe every `payment_reported` of a report that carries a `stripe_id` and would otherwise be read
+ * (trusted, well formed), before any lock is taken. The project is resolved without a lock, only for its id and its
+ * two key names. A report already taken under its `report_key` looks nothing up. Returns the project the lookups
+ * were for and each verdict by event index.
+ */
+async function lookUpPayments(builderId: number, input: ReportInput, o: ReadOptions | undefined, db: Db): Promise<{ projectId: string | null; byIndex: Map<number, Verification> }> {
+  const byIndex = new Map<number, Verification>();
+  const ids: [number, string][] = [];
+  for (const [index, raw] of (input.events ?? []).entries()) {
+    const read = readEvent(raw);
+    if (!read.ok || read.event.type !== 'payment_reported') continue;
+    const e = read.event;
+    const shape = prepare({ type: e.type, state: 'done', source: storedSource(e.type, e.source), channel: e.channel, basis: e.basis, payload: e.payload });
+    if (shape.ok && typeof shape.payload.stripe_id === 'string') ids.push([index, shape.payload.stripe_id]);
+  }
+  if (ids.length === 0) return { projectId: null, byIndex };
+  const found = await resolveProject(builderId, input.project, db);
+  if (!found.ok) return { projectId: null, byIndex };
+  const projectId = found.project.id;
+  if (input.report_key !== undefined) {
+    const taken = await db`SELECT 1 FROM brain_events WHERE project_id = ${projectId} AND idempotency_key = ${input.report_key} LIMIT 1`;
+    if (taken.length > 0) return { projectId, byIndex };
+  }
+  const keys = await keyNames(projectId, db);
+  if (!keys) return { projectId: null, byIndex };
+  const seen = new Map<string, Verification>();
+  for (const [index, id] of ids) {
+    if (!seen.has(id)) seen.set(id, seen.size < PAYMENT_LOOKUPS_MAX ? await verifyPayment(id, keys, o) : { ok: false, reason: TOO_MANY_PAYMENTS });
+    byIndex.set(index, seen.get(id)!);
+  }
+  return { projectId, byIndex };
 }
 
 /**
@@ -274,7 +336,7 @@ async function findRun(
 type ReportEventRow = { id: string; type: string; payload: { reply?: ReportReply } };
 
 /** One role's report. `args` is the tool's input as the caller sent it. */
-export async function report(ctx: CheckinContext, args: unknown, db: Db = sql()): Promise<ReportReply | ReportRefusal | CheckinRefusal> {
+export async function report(ctx: ReportContext, args: unknown, db: Db = sql()): Promise<ReportReply | ReportRefusal | CheckinRefusal> {
   const builderId = ctx.builderId;
   if (builderId === null) return signInRefusal(ctx, 'report');
   const parsed = ReportInput.safeParse(args);
@@ -285,6 +347,8 @@ export async function report(ctx: CheckinContext, args: unknown, db: Db = sql())
     if (pct !== undefined && !(typeof pct === 'number' && pct >= 0 && pct <= 100)) return badInput(`cost.${field}: a number from 0 to 100, like 80`, PERCENT_LINE);
   }
   const { role, outcome } = input;
+  // The Stripe reads, before the transaction: a slow answer never holds a row lock.
+  const looked = await lookUpPayments(builderId, input, ctx.stripe, db);
   const result = await inTx(db, async (tx): Promise<ReportReply | ReportRefusal | CheckinRefusal | 'sign_in'> => {
     const locked = await lockedProject(tx, builderId, 'report', (t) => resolveProject(builderId, input.project, t));
     if (locked === 'sign_in' || 'refused' in locked) return locked;
@@ -321,7 +385,9 @@ export async function report(ctx: CheckinContext, args: unknown, db: Db = sql())
         RETURNING id`;
       ownId = row.id;
     }
-    const scope: Scope = { tx, project, runId: run ? String(run.id) : null, now: ctx.now, lines: [] };
+    // Lookups made for another project than the one now locked (a project made or killed in between) are not used.
+    const payments = looked.projectId !== null && String(looked.projectId) === String(project.id) ? looked.byIndex : new Map<number, Verification>();
+    const scope: Scope = { tx, project, runId: run ? String(run.id) : null, now: ctx.now, lines: [], payments };
     const events: EventResult[] = [];
     for (const [index, raw] of (input.events ?? []).entries()) events.push(await storeEvent(scope, index, raw));
     let due: NextDue;
