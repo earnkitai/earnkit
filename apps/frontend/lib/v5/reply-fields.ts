@@ -24,6 +24,8 @@ export type ReplyState = (typeof REPLY_STATES)[number];
 
 export type ReplyFields = { status: ReplyStatus; state: ReplyState };
 export type ToolName = 'find' | 'track' | 'record' | 'screen';
+/** Brain v1: the brain tools (`brain` on). Their replies carry their own fields and never get `status` and `state`. */
+export type BrainToolName = 'checkin' | 'report';
 
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {});

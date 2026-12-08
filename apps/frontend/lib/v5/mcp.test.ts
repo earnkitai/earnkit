@@ -31,7 +31,8 @@ async function ctx() {
 test('four tools, their descriptions and the server instructions, verbatim', async () => {
   const c = await ctx();
   const tools = await mcpListTools(c);
-  assert.deepEqual(tools.map((t) => t.name), ['find', 'track', 'record', 'screen']);
+  // Brain v1 flags-on suite: `brain` lists checkin and report after the four (lib/brain/mcp.test.ts).
+  assert.deepEqual(tools.map((t) => t.name), ['find', 'track', 'record', 'screen', ...(flagOn('brain') ? ['checkin', 'report'] : [])]);
   assert.equal(
     FIND_DESCRIPTION,
     "What can this repo earn: the programs it fits with every field pre-filled, the ones one change away, and your applications by name. Call it first in every session with the project you are in, and again when the builder asks about money or programs. Pass every project fact you can read before the first call: chains with contract addresses, live_url, users (true only if you know), first_commit_at. Programs match on them, and a missing fact shows as a gap. With program_id: whether the project fits that program, and its details and form. A project needs a description when it has no repo_url. filter.all: names and money for the builder of every program that fits or nearly fits; for all of them, call find with no project.",
@@ -78,6 +79,8 @@ test('L25-5 (v6.1.16): tools/list gives every tool a title; find alone is read-o
     ['track', 'Track an application'],
     ['record', 'Your record'],
     ['screen', 'Screen applicants'],
+    // Brain v1 flags-on suite: the two brain tools, with `brain` on.
+    ...(flagOn('brain') ? [['checkin', 'Check in for your next step'], ['report', 'Report what you did']] : []),
   ]);
   assert.equal(tools[0].annotations?.readOnlyHint, true);
   for (const t of tools.slice(1)) assert.equal(t.annotations?.readOnlyHint, undefined, t.name);

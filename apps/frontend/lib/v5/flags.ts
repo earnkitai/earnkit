@@ -20,15 +20,18 @@ export const FLAGS = [
   'proof_first',
   // v3.9.2 (dogfood 2026-12-06): a ready row says what still stops the agent's send; prose answers are the agent's.
   'apply_ready',
+  // Brain v1: the checkin and report tools for a founder's bot team (lib/brain/).
+  'brain',
 ] as const;
 export type Flag = (typeof FLAGS)[number];
 
 /**
  * The flags a preview caller gets: the shipping flags whose code is on main. `auto_live` (E6r) sends an owner/test
  * caller's program adds through the automated check; normal callers keep main's approval path. `private_rows` (E8r)
- * lets an owner/test caller save and track private program rows.
+ * lets an owner/test caller save and track private program rows. `brain` (Brain v1) lists the checkin and report
+ * tools for an owner/test caller only.
  */
-export const PREVIEW_FLAGS: readonly Flag[] = ['auto_live', 'private_rows', 'install_signin', 'x_signin', 'track_v2', 'draft_check', 'form', 'reply_fields', 'copy_v38', 'screen_v2', 'proof_first', 'apply_ready'];
+export const PREVIEW_FLAGS: readonly Flag[] = ['auto_live', 'private_rows', 'install_signin', 'x_signin', 'track_v2', 'draft_check', 'form', 'reply_fields', 'copy_v38', 'screen_v2', 'proof_first', 'apply_ready', 'brain'];
 
 const preview = new AsyncLocalStorage<boolean>();
 /** Runs `fn` with the preview on or off for everything it awaits (the request's flag context). */
