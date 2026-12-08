@@ -35,7 +35,8 @@ Clear cases are not listed: a one-time setup step is tagged once (`{#id}`), "Eac
 | measure.md | Chief stage exit in `build`, `sell`, `deliver` and the next offer in `killed` | `*-chief-exit daily`, `killed-chief-next-offer daily` | Event-driven, like `validate-chief-exit`. |
 | money.md | CFO payment reporting | `*-cfo-payments daily` | "On days with a payment". |
 | money.md | CFO credits, once per project in `build`, then monthly | `build-cfo-credits` (once) | There is no monthly cadence. The monthly repeat is not served. |
-| intake.md | discover · Researcher 1 to 4 | once | The cadence table says "daily in discover", but the four steps are one pass done in order. |
+| intake.md | discover · Researcher 1 to 3 | once | The cadence table says "daily in discover", but the three steps are one pass done in order. |
+| intake.md | discover · Researcher 4, show the 3 cards and wait for the pick | `discover-researcher-show daily` | It waits on the founder's pick. Daily, the Researcher checks each day whether the founder has picked and reports "nothing yet" until then (changed after the A4 review). |
 | intake.md | intake · Chief 2 and 3, "Master plan" and "Vague" | once | Each applies to one kind of idea only. The Chief reports "does not apply" for the other. |
 
 ## Structure decisions

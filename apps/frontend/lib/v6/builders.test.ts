@@ -230,6 +230,37 @@ test('deleteBuilder takes the builder lock before the brain project locks, as ch
   assert.equal((await db`SELECT 1 FROM brain_runs WHERE project_id = ${p.id}`).length, 0);
 });
 
+test('deleteBuilder locks the installation rows before the builder row, as a link does: a re-link and a delete at once never deadlock', async () => {
+  const b = await builder('brain-relink');
+  const x = await install();
+  await linkInstallation(x, b.id, NOW);
+  const db = sql();
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let locked!: () => void;
+  const gotLock = new Promise<void>((r) => (locked = r));
+  // A re-link in flight: it holds the installation's row (linkInstallation's first lock), then takes the builder's.
+  const relink = db.begin(async (tx) => {
+    await tx`SELECT id FROM installations WHERE id = ${x} FOR UPDATE`;
+    locked();
+    await held;
+    return linkInstallation(x, b.id, NOW, tx);
+  });
+  await gotLock;
+  let deleted = false;
+  const del = deleteBuilder(b.id, NOW).then(() => (deleted = true));
+  // The delete waits for the link: it cannot have finished while the installation's row is held.
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(deleted, false);
+  release();
+  // Neither raises (a deadlock would abort one of them): the link commits first, then the delete unlinks it.
+  assert.deepEqual(await relink, { migrated: 0 });
+  await del;
+  assert.equal(await getBuilder(b.id), null);
+  const [inst] = await db`SELECT builder_id, unlinked_reason FROM installations WHERE id = ${x}`;
+  assert.deepEqual([inst.builder_id, inst.unlinked_reason], [null, 'deleted']);
+});
+
 test('an installation linked to one builder is never re-linked to another; the same builder again is a no-op', async () => {
   const a = await builder();
   const b = await builder();

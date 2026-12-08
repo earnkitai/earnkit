@@ -69,42 +69,43 @@ const SLUG = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 /** A new slug is at least this long. */
 export const SLUG_MIN = 3;
 /**
- * Words no part of a slug may be: a slug is a host, and `stripe-billing.earnkit.com` or `earnkit-support` would read
- * as EarnKit's or a payment company's own page. Matched against each hyphen-separated part with its digits dropped
- * and one trailing "s" allowed (`payments`, `admin2`).
- */
-export const TRUST_WORDS: readonly string[] = [
-  'earnkit', 'stripe', 'admin', 'support', 'billing', 'login', 'secure', 'official', 'verify', 'payment', 'checkout', 'account', 'security',
-];
-const TRUST = new Set(TRUST_WORDS);
-/**
- * Brand names a slug may not hold anywhere: matched as a substring once hyphens and digits are dropped, so
- * `stripe2-checkout`, `earnkitsupport` and `earn-kit` are all refused. A generated slug is "p" and hex digits, whose
- * letters (a to f) can spell none of these.
+ * Brand names and trust words a slug may not hold anywhere: a slug is a host, and `stripe-billing.earnkit.com`,
+ * `earnkitsupport` or `my-payments` would read as EarnKit's or a payment company's own page. A name that only holds
+ * one by chance (`badminton`) is refused too; the founder picks another.
  */
 export const BRAND_WORDS: readonly string[] = ['earnkit', 'stripe', 'paypal', 'tokenfi'];
-/** Whether a slug holds a brand word, or has a trust word as one of its parts. Pure. */
+export const TRUST_WORDS: readonly string[] = [
+  'login', 'signin', 'checkout', 'support', 'secure', 'official', 'verify', 'verified', 'billing', 'payment', 'account', 'admin', 'security',
+];
+const REFUSED_WORDS = [...BRAND_WORDS, ...TRUST_WORDS];
+/** First parts of a slug that read as infrastructure, with any digits in them dropped (www2, ns1-x, api-docs). */
+export const INFRA_LABELS: readonly string[] = ['www', 'mail', 'ns', 'mx', 'api', 'mcp', 'docs', 'app', 'brain', 'cdn', 'static', 'status'];
+const INFRA = new Set(INFRA_LABELS);
+const LOOKALIKE: Readonly<Record<string, string>> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't' };
+/**
+ * Whether a slug reads as an official or payment address. For the comparison only, hyphens are dropped and the
+ * slug is read three ways: with look-alike digits as letters (0 o, 1 i, 3 e, 4 a, 5 s, 7 t), that with the digits
+ * left then dropped, and with every digit dropped. Any reading that holds a brand or trust word is refused, and so is
+ * a slug whose first hyphen-separated part, digits dropped, is an infrastructure label. Pure.
+ */
 function readsAsTrusted(slug: string): boolean {
-  const letters = slug.replace(/[-0-9]/g, '');
-  if (BRAND_WORDS.some((w) => letters.includes(w))) return true;
-  return slug.split('-').some((part) => {
-    const word = part.replace(/[0-9]/g, '');
-    return TRUST.has(word) || (word.endsWith('s') && TRUST.has(word.slice(0, -1)));
-  });
+  const joined = slug.replace(/-/g, '');
+  const mapped = joined.replace(/[013457]/g, (d) => LOOKALIKE[d]);
+  const readings = [mapped, mapped.replace(/[0-9]/g, ''), joined.replace(/[0-9]/g, '')];
+  if (REFUSED_WORDS.some((w) => readings.some((r) => r.includes(w)))) return true;
+  return INFRA.has(slug.split('-')[0].replace(/[0-9]/g, ''));
 }
-/** Host names that read as infrastructure, with any number after them (www2, mail1, ns3, mx10). */
-const INFRA_HOST = /^(www|mail|ns|mx)\d*$/;
 /** A slug made from a name is cut here, so a clash suffix always fits in the label. */
 const BASE_MAX = 48;
 
 /**
  * Why a new slug cannot be used, or null. Malformed: not a DNS label, shorter than 3, or with "--" in places 3 and 4
- * (xn--, an encoded host name). Reserved: one of EarnKit's own names, an infrastructure host name, a slug that holds
- * a brand word, or one with a trust word as one of its hyphen-separated parts. Pure.
+ * (xn--, an encoded host name). Reserved: one of EarnKit's own names, or a slug that reads as an official or payment
+ * address (`readsAsTrusted`). Pure.
  */
 export function slugProblem(slug: string): 'malformed' | 'reserved' | null {
   if (!SLUG.test(slug) || slug.slice(2, 4) === '--') return 'malformed';
-  if (RESERVED.has(slug) || INFRA_HOST.test(slug) || readsAsTrusted(slug)) return 'reserved';
+  if (RESERVED.has(slug) || readsAsTrusted(slug)) return 'reserved';
   return slug.length < SLUG_MIN ? 'malformed' : null;
 }
 
@@ -159,6 +160,7 @@ export const TOTAL_MAX = 10;
 export const TOO_MANY_LIVE_LINE = `You have ${LIVE_MAX} projects running. Stop one before you start another.`;
 export const TOO_MANY_TOTAL_LINE = `You have started ${TOTAL_MAX} projects, the most one account can have.`;
 export const BAD_NAME_LINE = 'That name cannot be used for a project. Pick another.';
+export const OFFICIAL_NAME_LINE = 'That name looks like an official or payment address. Pick another.';
 export const NO_PROJECT_LINE = 'You have no project yet. Tell me your idea, or say none.';
 export const whichProjectLine = (slugs: string[]): string => `Which project? You have ${slugs.join(', ')}.`;
 
@@ -185,6 +187,14 @@ export type CreateResult =
   | { ok: false; reason: 'bad_input' }
   | { ok: false; reason: 'bad_name'; problem: 'malformed' | 'reserved' };
 
+/** A generated slug: "p-" and 10 hex digits, drawn again until it passes the slug rule. */
+export function generatedSlug(): string {
+  for (;;) {
+    const slug = `p-${randomBytes(5).toString('hex')}`;
+    if (slugProblem(slug) === null) return slug;
+  }
+}
+
 /** The slugs tried for one base, in order: the base, then -2 to -9, then three random endings. */
 function candidates(base: string): string[] {
   const random = Array.from({ length: 3 }, () => `${base}-${randomBytes(4).toString('hex')}`);
@@ -203,7 +213,7 @@ export async function createProject(builderId: number | null, input: unknown, db
   if (!parsed.success) return { ok: false, reason: 'bad_input' };
   const { idea, name } = parsed.data;
   const none = idea.toLowerCase() === 'none';
-  const base = name === undefined ? `p-${randomBytes(5).toString('hex')}` : slugFromName(name);
+  const base = name === undefined ? generatedSlug() : slugFromName(name);
   const problem = slugProblem(base);
   if (problem) return { ok: false, reason: 'bad_name', problem };
   for (const slug of candidates(base)) {
@@ -289,7 +299,8 @@ export type ResolveResult =
 /**
  * The project a tool call means, the same for checkin, report and money. A named slug is read as `getProject` reads
  * it, and still finds a killed project. With no name only live projects count (stage not `killed`): the founder's
- * only live one; `no_project` when they have none; `which_project` with the live slugs when they have several.
+ * only live one; `which_project` with the live slugs when they have several. With none live, `which_project` with
+ * the killed slugs, so a killed project's next offer can still be reached; `no_project` when they have none at all.
  */
 export async function resolveProject(builderId: number | null, slug: string | null | undefined, db: Db = sql()): Promise<ResolveResult> {
   if (builderId === null) return SIGN_IN;
@@ -297,7 +308,7 @@ export async function resolveProject(builderId: number | null, slug: string | nu
   const list = await listProjects(builderId, db);
   if (!list.ok) return list;
   const live = list.projects.filter(isLive);
-  if (live.length === 0) return { ok: false, reason: 'no_project' };
+  if (live.length === 0) return list.projects.length === 0 ? { ok: false, reason: 'no_project' } : { ok: false, reason: 'which_project', slugs: list.projects.map((p) => p.slug) };
   if (live.length === 1) return { ok: true, project: live[0] };
   return { ok: false, reason: 'which_project', slugs: live.map((p) => p.slug) };
 }

@@ -22,6 +22,15 @@ import {
   nextDue,
   referenceFor,
   referenceText,
+  sharedOrder,
+  firstSections,
+  mentionsHeading,
+  roleCadence,
+  MORE_NOW_LINE,
+  REFERENCE_FOR_MAX,
+  FULL_REFERENCE_HINT,
+  NO_STEP_LINE,
+  type CheckinReference,
   weekStart,
   type CheckinRefusal,
   type CheckinReply,
@@ -394,26 +403,33 @@ test('the routine is not served again inside 20 hours of its done run; weekly st
   assert.deepEqual(first.step_ids, ['sell-cfo-payments', 'sell-cfo-books']);
   assert.deepEqual(stepsFor('sell', 'cfo').map((s) => s.cadence), ['daily', 'weekly']);
   await finish(first.run_id, at(HOUR));
-  // Inside 20 hours of the done run: nothing due, with when to come back.
-  for (const later of [HOUR, 2 * HOUR, 21 * HOUR - 1]) {
+  // Inside 20 hours of the done run's start (A4 fix round N1: the clock runs from started_at, not finished_at):
+  // nothing due, with when to come back. The CFO has a daily step here, so it comes back daily (S1), whatever the table says.
+  for (const later of [HOUR, 2 * HOUR, 20 * HOUR - 1]) {
     const r = await ok(p, 'cfo', at(later));
     assert.deepEqual([r.nothing_due, r.reason, r.step_id, r.run_id], [true, 'nothing is due now', null, null], String(later));
-    assert.equal(r.next_due, at(later + 7 * DAY).toISOString());
+    assert.equal(r.next_due, at(later + DAY).toISOString());
+    assert.equal('more_now' in r, false);
   }
   assert.equal((await runsOf(p)).length, 1);
-  // At 20 hours the daily step is due again; the weekly step is not.
-  let last = await ok(p, 'cfo', at(21 * HOUR));
+  // At 20 hours from the start the daily step is due again, though the run finished only 19 hours ago; the weekly step is not.
+  let last = await ok(p, 'cfo', at(20 * HOUR));
+  assert.deepEqual(last.step_ids, ['sell-cfo-payments']);
+  await finish(last.run_id, at(20 * HOUR + 30 * 60_000));
+  assert.equal((await ok(p, 'cfo', at(21 * HOUR))).already_running, false);
+  assert.equal((await ok(p, 'cfo', at(21 * HOUR))).nothing_due, true);
+  last = await ok(p, 'cfo', at(40 * HOUR));
   assert.deepEqual(last.step_ids, ['sell-cfo-payments']);
   assert.ok(!last.instruction!.includes('[sell-cfo-books]'));
-  await finish(last.run_id, at(21 * HOUR));
-  for (const day of [2, 3, 4, 5, 6]) {
+  await finish(last.run_id, at(40 * HOUR));
+  for (const day of [3, 4, 5, 6]) {
     last = await ok(p, 'cfo', at(day * DAY));
     assert.deepEqual(last.step_ids, ['sell-cfo-payments'], String(day));
     await finish(last.run_id, at(day * DAY));
   }
-  // 6.5 days after the weekly step was last done it joins again.
-  assert.equal((await ok(p, 'cfo', at(HOUR + 6.5 * DAY - 1))).nothing_due, true);
-  const week = await ok(p, 'cfo', at(HOUR + 6.5 * DAY));
+  // 6.5 days after the start of the routine that last did the weekly step, it joins again.
+  assert.equal((await ok(p, 'cfo', at(6.5 * DAY - 1))).nothing_due, true);
+  const week = await ok(p, 'cfo', at(6.5 * DAY));
   // The daily step was done 12 hours before, so only the weekly step is due.
   assert.deepEqual(week.step_ids, ['sell-cfo-books']);
   await finish(week.run_id, at(HOUR + 6.5 * DAY));
@@ -541,8 +557,11 @@ test('the reference cap', { skip }, async () => {
         if (whole.length <= 12_000) assert.equal(ref, whole, step.id);
         else {
           over++;
-          assert.match(ref, /\n\nLeft out for length: [a-z]+\.md: [^\n]+\.$/, step.id);
-          assert.ok(ref.startsWith(`## ${sections[0].file}: ${sections[0].heading}\n${sections[0].text}`), step.id);
+          // A4 fix round S2: the last line names what was left out and says how to get it all.
+          assert.match(ref, /\n\nLeft out for length: [A-Za-z]+\.md: [^\n]+\. Call checkin with reference_for set to a step id for the full text\.$/, step.id);
+          // What is there is the step's own sections, whole, the ones it needs most first.
+          const first = sharedOrder([step])[0];
+          assert.ok(ref.startsWith(`## ${first.file}: ${first.heading}\n${first.text}`), step.id);
         }
       }
   assert.ok(over > 0, 'the playbook has a step whose reference is over the cap');
@@ -643,7 +662,7 @@ test('a Chief checkin with an idea starts a project; a retry, another role and a
   // A name or an idea that cannot be used is bad input, and nothing is made.
   const cy = await founder();
   for (const args of [
-    { role: 'chief', idea: 'x', name: 'Stripe Billing' }, { role: 'chief', idea: 'x', name: '!!!' }, { role: 'chief', idea: '   ' }, { role: 'chief', idea: 'nul\u0000' },
+    { role: 'chief', idea: 'x', name: 'Stripe Billing' }, { role: 'chief', idea: 'x', name: '!!!' }, { role: 'chief', idea: 'nul\u0000' },
     { role: 'chief', idea: 'x'.repeat(4001) }, { role: 'ceo' }, { role: 'chief', idea: 7 }, { role: 'chief', extra: true }, { role: 'chief', new_project: 'yes' }, {}, null, 'chief',
   ]) {
     const r = await refused(cy, args as Record<string, unknown>);
@@ -684,8 +703,13 @@ test('several projects: which_project names the live ones, a killed project is o
   const most = await refused(ada, { role: 'chief', idea: 'An eleventh idea' });
   assert.deepEqual([most.reason, most.show_to_builder], ['too_many', TOO_MANY_TOTAL_LINE]);
   assert.equal((await sql()`SELECT 1 FROM brain_projects WHERE builder_id = ${ada}`).length, 10);
-  // With every project killed, no name means no project.
-  assert.equal((await refused(ada, { role: 'growth' })).reason, 'no_project');
+  // With every project killed (A4 fix round N7), no name asks which, listing the killed ones, so one can be named
+  // and its next offer (killed-chief-next-offer) reached.
+  const allDead = await refused(ada, { role: 'chief' });
+  assert.equal(allDead.reason, 'which_project');
+  assert.equal(allDead.slugs!.length, 10);
+  assert.ok(allDead.slugs!.includes(dead.slug));
+  assert.deepEqual((await ok(dead, 'chief')).step_ids, ['killed-chief-next-offer']);
   // Two Chief checkins at once with one idea make one project.
   const bob = await founder();
   const both = (await Promise.all([call(bob, { role: 'chief', idea: 'Raced idea' }), call(bob, { role: 'chief', idea: 'Raced idea' })])) as CheckinReply[];
@@ -729,7 +753,7 @@ test('limits: the brain constants, and the privacy minimum for a sensitive proje
   assert.equal('privacy' in (await ok(await seed('validate'), 'growth')).limits, false);
 });
 
-test('next_due follows the cadence table: daily 24 hours, weekly 7 days, else null with a reason', { skip }, async () => {
+test('next_due follows the role cadence: daily 24 hours, weekly 7 days, else null with a reason; the cadence is the most frequent of the table and the role\'s own steps', { skip }, async () => {
   const reasons: Record<string, string> = {
     once: 'this role runs once in this stage',
     on_handoff: 'this role runs when the Chief hands it work',
@@ -739,25 +763,51 @@ test('next_due follows the cadence table: daily 24 hours, weekly 7 days, else nu
   const seen = new Set<string>();
   for (const stage of STAGES)
     for (const role of ROLES) {
-      const cadence = runCadence(stage, role);
+      const table = runCadence(stage, role);
+      const steps = stepsFor(stage, role);
+      const cadence = roleCadence(stage, role);
       seen.add(cadence);
+      // A role with a daily step is never told to come back weekly or never; one with a weekly step, at least weekly.
+      if (table === 'daily' || steps.some((s) => s.cadence === 'daily')) assert.equal(cadence, 'daily', `${stage} ${role}`);
+      else if (table === 'weekly' || steps.some((s) => s.cadence === 'weekly')) assert.equal(cadence, 'weekly', `${stage} ${role}`);
+      else assert.equal(cadence, table, `${stage} ${role}`);
       const due = nextDue(stage, role, NOW);
       if (cadence === 'daily') assert.deepEqual(due, { next_due: '2026-12-10T12:00:00.000Z' });
       else if (cadence === 'weekly') assert.deepEqual(due, { next_due: '2026-12-16T12:00:00.000Z' });
       else assert.deepEqual(due, { next_due: null, next_due_reason: reasons[cadence] });
+      assert.deepEqual(nextDue(stage, role, NOW, true), { next_due: NOW.toISOString(), more_now: true, agent_note: 'More is waiting. Check in again now.' });
     }
-  assert.deepEqual([...seen].sort(), ['daily', 'none', 'on_handoff', 'on_payment', 'once', 'weekly']);
-  // In the reply, with a step and with nothing due.
+  assert.deepEqual([...seen].sort(), ['daily', 'none', 'on_handoff', 'once', 'weekly']);
+  // The table alone would send these away for a week, or until a payment, with a daily step waiting.
+  assert.deepEqual([runCadence('sell', 'cto'), roleCadence('sell', 'cto')], ['weekly', 'daily']);
+  assert.deepEqual([runCadence('validate', 'cfo'), roleCadence('validate', 'cfo')], ['on_payment', 'daily']);
+  assert.deepEqual([runCadence('build', 'cfo'), roleCadence('build', 'cfo')], ['weekly', 'daily']);
+  // A role with no steps and no run in the table keeps null; a weekly-only role stays weekly.
+  assert.deepEqual([runCadence('sell', 'researcher'), roleCadence('sell', 'researcher')], ['none', 'none']);
+  assert.deepEqual([runCadence('deliver', 'cto'), roleCadence('deliver', 'cto')], ['weekly', 'weekly']);
+  // In the reply. A routine with nothing behind it: the cadence.
   const p = await seed('validate');
-  const growth = await ok(p, 'growth');
-  assert.deepEqual([growth.next_due, 'next_due_reason' in growth], ['2026-12-10T12:00:00.000Z', false]);
-  const cto = await ok(p, 'cto');
-  assert.deepEqual([cto.next_due, cto.next_due_reason], [null, 'this role runs when the Chief hands it work']);
   const cfo = await ok(p, 'cfo');
-  assert.deepEqual([cfo.next_due, cfo.next_due_reason], [null, 'this role runs on a day with a payment']);
+  assert.deepEqual([cfo.step_id, cfo.next_due, 'next_due_reason' in cfo, 'more_now' in cfo, 'agent_note' in cfo], [ROUTINE, '2026-12-10T12:00:00.000Z', false, false, false]);
+  // A once step with another behind it: now, with the fixed line.
+  const growth = await ok(p, 'growth');
+  assert.deepEqual([growth.step_id, growth.next_due, growth.more_now, growth.agent_note], ['validate-growth-list', NOW.toISOString(), true, MORE_NOW_LINE]);
+  // The held step says the same on a second checkin.
+  const held = await ok(p, 'growth', at(HOUR));
+  assert.deepEqual([held.already_running, held.next_due, held.more_now], [true, at(HOUR).toISOString(), true]);
+  // The only once step of a role that runs once: nothing behind it, so null with the reason.
+  const i = await seed('intake');
+  const once = await ok(i, 'growth');
+  assert.deepEqual([once.step_id, once.next_due, once.next_due_reason, 'more_now' in once], ['intake-growth-count', null, 'this role runs once in this stage', false]);
   const q = await seed('sell');
-  assert.equal((await ok(q, 'cto')).next_due, '2026-12-16T12:00:00.000Z');
+  assert.equal((await ok(q, 'cto')).next_due, '2026-12-10T12:00:00.000Z');
+  assert.equal((await ok(await seed('deliver'), 'cto')).next_due, '2026-12-16T12:00:00.000Z');
   assert.deepEqual([(await ok(q, 'researcher')).next_due, (await ok(q, 'researcher')).next_due_reason], [null, 'this role has no run in this stage']);
+  // At the usage stop nothing waits for a non-essential caller: no more_now.
+  const u = await seed('validate');
+  await usage(u, 80, at(-HOUR));
+  const stopped = await ok(u, 'cto');
+  assert.deepEqual([stopped.nothing_due, stopped.next_due, 'more_now' in stopped], [true, null, false]);
 });
 
 test('the pure choice: hold, usage stop, once, routine, nothing', () => {
@@ -782,6 +832,31 @@ test('the pure choice: hold, usage stop, once, routine, nothing', () => {
   // A run opened before the project entered this stage holds nothing, and a step the playbook no longer has holds nothing.
   assert.equal(choose(steps, [running, credits], at(-30 * 60_000), NOW, false).kind, 'serve');
   assert.equal(choose(steps, [run({ step_id: 'gone-step', status: 'running', at: at(-HOUR) }), credits], entered, NOW, false).kind, 'serve');
+  // A4 fix round S3: a held once step that another run already did is not held; the routine is served.
+  const lateSibling = run({ id: '12', step_id: 'build-cfo-credits', status: 'running', at: at(-30 * 60_000) });
+  const afterSibling = choose(steps, [lateSibling, credits], entered, NOW, false);
+  assert.deepEqual([afterSibling.kind, afterSibling.kind === 'serve' && afterSibling.routine], ['serve', true]);
+  // Not yet done, it is held.
+  assert.equal(choose(steps, [lateSibling], entered, NOW, false).kind, 'held');
+  // A superseded run is neither done nor blocked: the step is served again, and nothing is listed as blocked.
+  const superseded = run({ id: '13', step_id: 'build-cfo-credits', status: 'failed', outcome: 'superseded', at: at(-HOUR) });
+  const again = choose(steps, [superseded], entered, NOW, false);
+  assert.deepEqual([again.kind, again.kind === 'serve' && again.steps.map((s) => s.id), again.blocked], ['serve', ['build-cfo-credits'], []]);
+  // Behind a superseded run, an older blocked report still makes the step wait.
+  const blockedRun = run({ id: '11', step_id: 'build-cfo-credits', status: 'failed', outcome: 'blocked', at: at(-2 * HOUR) });
+  assert.deepEqual(choose(steps, [superseded, blockedRun], entered, NOW, false).blocked, ['build-cfo-credits']);
+  // S4: a routine reported blocked is never done, whatever its status: its daily and weekly steps are all still due.
+  for (const status of ['done', 'failed']) {
+    const blockedRoutine = run({ id: '14', step_ids: ['build-cfo-payments', 'build-cfo-books'], status, outcome: 'blocked', at: at(-HOUR) });
+    const due = choose(steps, [blockedRoutine, credits], entered, NOW, false);
+    assert.deepEqual([due.kind, due.kind === 'serve' && due.steps.map((s) => s.id)], ['serve', ['build-cfo-payments', 'build-cfo-books']], status);
+  }
+  const doneRoutine = run({ id: '15', step_ids: ['build-cfo-payments', 'build-cfo-books'], status: 'done', outcome: 'done', at: at(-HOUR) });
+  assert.equal(choose(steps, [doneRoutine, credits], entered, NOW, false).kind, 'nothing');
+  // N1: the clocks run from started_at. A routine started 21 hours ago and finished 1 hour ago is due again.
+  const long = { ...doneRoutine, started_at: at(-21 * HOUR), created_at: at(-21 * HOUR), finished_at: at(-HOUR) };
+  const longDue = choose(steps, [long, { ...credits, created_at: at(-22 * HOUR) }], entered, NOW, false);
+  assert.deepEqual([longDue.kind, longDue.kind === 'serve' && longDue.steps.map((s) => s.id)], ['serve', ['build-cfo-payments']]);
   // No steps at all.
   assert.deepEqual(choose([], [], entered, NOW, false), { kind: 'nothing', reason: 'this role has no steps in this stage', blocked: [] });
   assert.equal(instructionFor([{ id: 'a', text: 'Only step.' }], false), 'Only step.');
@@ -803,4 +878,126 @@ test('the lines a founder reads are short and plain', { skip }, async () => {
     assert.ok(line.length > 0 && line.length <= 90, line);
     assert.equal(/[—\u{1F300}-\u{1FAFF}]/u.test(line), false, line);
   }
+});
+
+test('A4 fix round S5: a blank or whitespace-only idea, name or project is treated as absent', { skip }, async () => {
+  const ada = await founder();
+  // A blank idea is no idea: nothing is started, and the answer is the one a Chief with no idea gets.
+  for (const idea of ['', '   ', '\n\t ']) {
+    const r = await refused(ada, { role: 'chief', idea });
+    assert.deepEqual([r.reason, r.show_to_builder], ['no_project', NO_PROJECT_LINE], JSON.stringify(idea));
+  }
+  assert.equal((await sql()`SELECT 1 FROM brain_projects WHERE builder_id = ${ada}`).length, 0);
+  // A blank name is no name: the slug is generated. A blank project means the founder's own.
+  const made = (await call(ada, { role: 'chief', idea: 'A real idea', name: '   ', project: '  ' })) as CheckinReply;
+  assert.equal(made.created, true);
+  assert.match(made.project.slug, /^p-[0-9a-f]{10}$/);
+  for (const project of ['', ' ', '\t']) assert.equal(((await call(ada, { role: 'growth', project })) as CheckinReply).project.slug, made.project.slug);
+  // A blank idea beside a named project is the plain checkin; a blank reference_for is the plain checkin too.
+  const again = (await call(ada, { role: 'chief', project: made.project.slug, idea: ' ', reference_for: '  ' })) as CheckinReply;
+  assert.deepEqual([again.run_id, again.already_running], [made.run_id, true]);
+  const read = CheckinInput.parse({ role: 'chief', idea: ' ', name: '', project: '\n', reference_for: ' ' });
+  assert.deepEqual([read.idea, read.name, read.project, read.reference_for], [undefined, undefined, undefined, undefined]);
+});
+
+test('A4 fix round N5: pending_gates returns at most 10, oldest first', { skip }, async () => {
+  const p = await seed('validate');
+  for (let i = 0; i < 14; i++)
+    await sql()`INSERT INTO brain_events (project_id, type, state, source, payload, created_at) VALUES (${p.id}, 'gate_asked', 'done', 'trusted', ${sql().json({ gate: `gate-${String(i).padStart(2, '0')}` })}, ${at(-(20 - i) * HOUR)})`;
+  // The third gate is answered; the first is asked again later and keeps its place.
+  await sql()`INSERT INTO brain_events (project_id, type, state, source, payload, created_at) VALUES (${p.id}, 'founder_yes', 'done', 'trusted', ${sql().json({ gate: 'gate-02', quote: 'yes' })}, ${at(-HOUR)})`;
+  await sql()`INSERT INTO brain_events (project_id, type, state, source, payload, created_at) VALUES (${p.id}, 'gate_asked', 'done', 'trusted', ${sql().json({ gate: 'gate-00' })}, ${at(-HOUR)})`;
+  const r = await ok(p, 'chief');
+  assert.deepEqual(r.pending_gates, ['00', '01', '03', '04', '05', '06', '07', '08', '09', '10'].map((g) => `remind the founder in the daily brief: gate-${g}`));
+});
+
+test('A4 fix round S2: the steps of a routine share the reference room, and reference_for returns one step\'s full reference with no run and no event', { skip }, async () => {
+  // The heading rule.
+  assert.equal(mentionsHeading('Each day, read the funnel log and write the brief (format below).', 'Daily brief (Chief, 120 words max)'), true);
+  assert.equal(mentionsHeading('Tell the founder the tax and refund points once, in two lines.', 'Follow-ups'), false);
+  assert.equal(mentionsHeading('Fill the price sheet below.', 'Price sheet (one table per product, saved with the project)'), true);
+  assert.equal(mentionsHeading('Check the price.', 'What YC says that this file is built on'), false);
+  // Every routine in the playbook: when its reference is cut, each step that has first sections still gets its
+  // first one, where the old cut gave all the room to the first steps' files.
+  let cut = 0;
+  for (const stage of STAGES)
+    for (const role of ROLES) {
+      const steps = stepsFor(stage, role).filter((s) => s.cadence !== 'once');
+      if (steps.length === 0) continue;
+      const ref = referenceFor(steps);
+      assert.ok(ref.length <= REFERENCE_MAX, `${stage} ${role}`);
+      const all = steps.flatMap((s) => referencesForStep(s));
+      const whole = referenceText(all, Number.MAX_SAFE_INTEGER);
+      if (whole.length <= REFERENCE_MAX) {
+        assert.equal(ref, whole, `${stage} ${role}`);
+        continue;
+      }
+      cut++;
+      const has = (s: ReferenceSection) => ref.includes(`## ${s.file}: ${s.heading}\n${s.text}`);
+      for (const step of steps) {
+        const first = firstSections(step)[0];
+        if (first) assert.ok(has(first), `${stage} ${role} ${step.id}: ${first.file}: ${first.heading}`);
+        // Named files come first in a step's own order.
+        const named = firstSections(step).findIndex((s) => s.file !== step.file);
+        if (named >= 0) assert.equal(named, 0, step.id);
+      }
+      // The last line lists every section left out, by file and heading, and says how to get the full text.
+      const lastLine = ref.split('\n').at(-1)!;
+      assert.ok(lastLine.startsWith('Left out for length: ') && lastLine.endsWith(`. ${FULL_REFERENCE_HINT}`), `${stage} ${role}`);
+      const seen = new Set<string>();
+      for (const s of all) {
+        const key = `${s.file}: ${s.heading}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        assert.equal(has(s), !lastLine.includes(key), `${stage} ${role} ${key}`);
+      }
+    }
+  assert.ok(cut >= 3, 'several routines are over the cap');
+  // The brief's format reaches the sell Chief's routine, and the refund steps get money.md's sections.
+  const sell = referenceFor(stepsFor('sell', 'chief').filter((s) => s.cadence !== 'once'));
+  for (const heading of ['measure.md: Daily brief (Chief, 120 words max)', 'money.md: Stripe access', 'sell.md: Message pattern']) assert.ok(sell.includes(`## ${heading}`), heading);
+  // The round robin: one of each step's first sections in turn, then the rest in step order.
+  const steps = stepsFor('sell', 'chief').filter((s) => s.cadence !== 'once');
+  const queues = steps.map(firstSections).filter((q) => q.length > 0);
+  assert.deepEqual(sharedOrder(steps).slice(0, queues.length), queues.map((q) => q[0]));
+
+  // reference_for: the step's text and all of its reference, for a step of this role in this stage.
+  const p = await seed('sell');
+  const before = await ok(p, 'chief');
+  assert.match(before.reference, /Call checkin with reference_for set to a step id for the full text\.$/);
+  const counts = async () => {
+    const [c] = await sql()`SELECT (SELECT count(*)::int FROM brain_runs WHERE project_id = ${p.id}) AS runs, (SELECT count(*)::int FROM brain_events WHERE project_id = ${p.id}) AS events`;
+    return [c.runs, c.events];
+  };
+  const was = await counts();
+  for (const step of steps) {
+    const r = (await call(p.builderId, { role: 'chief', project: p.slug, reference_for: step.id })) as unknown as CheckinReference;
+    const full = referencesForStep(step).map((s) => `## ${s.file}: ${s.heading}\n${s.text}`).join('\n\n');
+    assert.ok(full.length <= REFERENCE_FOR_MAX, step.id);
+    assert.deepEqual(r, { project: { slug: p.slug, stage: 'sell' }, step_id: step.id, instruction: step.text, reference: full }, step.id);
+  }
+  assert.equal(REFERENCE_FOR_MAX, 30_000);
+  // Any letter case; with no project named it is the founder's own.
+  const loose = (await call(p.builderId, { role: 'Chief', reference_for: ` ${steps[0].id.toUpperCase()} ` })) as unknown as CheckinReference;
+  assert.equal(loose.step_id, steps[0].id);
+  // Nothing was opened or written, and the held run is still the one served.
+  assert.deepEqual(await counts(), was);
+  assert.deepEqual([(await ok(p, 'chief', at(HOUR))).run_id, (await ok(p, 'chief', at(HOUR))).already_running], [before.run_id, true]);
+  // Another role's step, another stage's step and an unknown id are refused, alike, and nothing is written.
+  for (const args of [{ role: 'growth', reference_for: steps[0].id }, { role: 'chief', reference_for: 'validate-chief-handoff' }, { role: 'chief', reference_for: 'no-such-step' }, { role: 'chief', reference_for: 'routine' }]) {
+    const r = await refused(p.builderId, { project: p.slug, ...args });
+    assert.deepEqual([r.reason, r.show_to_builder], ['no_step', NO_STEP_LINE], JSON.stringify(args));
+    assert.match(r.agent_note, /^Nothing was done\. reference_for takes the id of a step/);
+  }
+  assert.deepEqual(await counts(), was);
+  // It never starts a project, and another founder's project is not found.
+  const bob = await founder();
+  assert.equal((await refused(bob, { role: 'chief', idea: 'An idea', reference_for: steps[0].id })).reason, 'no_project');
+  assert.equal((await refused(bob, { role: 'chief', project: p.slug, reference_for: steps[0].id })).reason, 'not_found');
+  assert.equal((await sql()`SELECT 1 FROM brain_projects WHERE builder_id = ${bob}`).length, 0);
+  assert.equal((await refused(null, { role: 'chief', reference_for: steps[0].id })).reason, 'sign_in');
+  // A 30,000 character cap, whole sections only.
+  const big = (n: number): ReferenceSection[] => Array.from({ length: n }, (_, i) => ({ file: 'a.md', heading: `H${i}`, text: 'x'.repeat(9000) }));
+  assert.ok(referenceText(big(4), REFERENCE_FOR_MAX).length <= 30_000);
+  assert.match(referenceText(big(4), REFERENCE_FOR_MAX), /Left out for length: a\.md: H3\.$/);
 });

@@ -14,6 +14,8 @@ import {
   NO_PROJECT_LINE,
   RESERVED_SLUGS,
   TRUST_WORDS,
+  INFRA_LABELS,
+  generatedSlug,
   createProject,
   getProject,
   LIVE_MAX,
@@ -120,7 +122,7 @@ test('reserved and malformed slugs are refused', { skip }, async () => {
     assert.equal(slugProblem(s), 'malformed', JSON.stringify(s));
   // Fix round F4: a new slug is at least 3 long.
   for (const s of ['a', 'a1', 'q', 'zz', '42']) assert.equal(slugProblem(s), 'malformed', s);
-  for (const s of ['abc', 'a1b', 'acme-co-2', 'a'.repeat(63), 'wwww', 'api-2']) assert.equal(slugProblem(s), null, s);
+  for (const s of ['abc', 'a1b', 'acme-co-2', 'a'.repeat(63), 'wwww', 'apiary-2']) assert.equal(slugProblem(s), null, s);
 
   const ada = await founder();
   for (const name of ['API', ' Docs ', 'www', 'T', 'Me!'])
@@ -187,10 +189,12 @@ test('with no name the resolver counts only live projects; a killed project is s
   // Several live: only the live slugs are listed.
   await created(ada, { idea: 'three', name: 'Live Third' });
   assert.deepEqual(await resolveProject(ada, null), { ok: false, reason: 'which_project', slugs: ['live-alive', 'live-third'] });
-  // None live: no project, though the list still has them all.
+  // None live (A4 fix round N7): the killed ones are listed, so one can be named and its next offer reached.
   await sql()`UPDATE brain_projects SET stage = 'killed' WHERE builder_id = ${ada}`;
-  assert.deepEqual(await resolveProject(ada, ''), { ok: false, reason: 'no_project' });
+  assert.deepEqual(await resolveProject(ada, ''), { ok: false, reason: 'which_project', slugs: ['live-dead', 'live-alive', 'live-third'] });
   assert.equal(((await listProjects(ada)) as { projects: Project[] }).projects.length, 3);
+  // A founder with no project at all has none.
+  assert.deepEqual(await resolveProject(await founder(), ''), { ok: false, reason: 'no_project' });
 });
 
 test('openProject: the marker says whether the project was made now; a retry and a second idea return the one there is', { skip }, async () => {
@@ -332,7 +336,7 @@ test('a NUL byte or other control character is bad input or not found, never a d
 
 test('a slug that reads as EarnKit, a payment company or a mail or name server is refused', { skip }, async () => {
   for (const w of ['earnkit', 'stripe', 'admin', 'support', 'billing', 'login', 'secure', 'official', 'verify', 'payment', 'checkout', 'account', 'security']) {
-    assert.ok(TRUST_WORDS.includes(w), w);
+    assert.ok(TRUST_WORDS.includes(w) || BRAND_WORDS.includes(w), w);
     for (const s of [w, `${w}-pay`, `acme-${w}`, `acme-${w}-2`, `my-${w}-page`]) assert.equal(slugProblem(s), 'reserved', s);
   }
   assert.equal(TRUST_WORDS.length, 13);
@@ -342,9 +346,25 @@ test('a slug that reads as EarnKit, a payment company or a mail or name server i
     'acme-payments', 'acme-admin2', 'support1-desk', 'my-accounts', '2login', 'acme-billing9s'])
     assert.equal(slugProblem(s), 'reserved', s);
   assert.deepEqual([...BRAND_WORDS], ['earnkit', 'stripe', 'paypal', 'tokenfi']);
-  // Another trust word inside a longer word is another word; so is an infrastructure name with more after it.
-  for (const s of ['administer', 'supporters', 'accounting', 'nsfw-filter', 'mailroom', 'wwwx', 'mx-tools', 'verified-plumbers'])
+  // A4 fix round: a trust word anywhere in the slug is refused, hyphens dropped and look-alike digits read as letters
+  // (0 o, 1 i, 3 e, 4 a, 5 s, 7 t); so is a slug whose first part is an infrastructure label. A longer word that
+  // holds one by chance is refused too: the founder picks another name.
+  assert.deepEqual([...TRUST_WORDS], ['login', 'signin', 'checkout', 'support', 'secure', 'official', 'verify', 'verified', 'billing', 'payment', 'account', 'admin', 'security']);
+  assert.deepEqual([...INFRA_LABELS], ['www', 'mail', 'ns', 'mx', 'api', 'mcp', 'docs', 'app', 'brain', 'cdn', 'static', 'status']);
+  for (const s of ['stripe2-pay', 'earnkit2', 'earnkitsupport', 'getearnkit', 'officialstripe', 'securepay', 'supports', 'logins', 'admins', 'administrator', 'verified',
+    'my-payments', 'my-accounts', 'str1pe', 'earnk1t', 'earn-kit', 'log-in', 'sign-in', 'www-2', 'mail-server', 'ns1-x', 'api-docs', 'mcp-server', 'brain-api',
+    'administer', 'supporters', 'accounting', 'mx-tools', 'verified-plumbers', 'api-2', 's7r1p3', 'p4yp4l', '5ecure-shop', 'l0g1n-page', 'st1ripe', 'pay-ment', 'app-2', 'cdn9-files', 'docs-site',
+    'static-pages', 'status-board', '70k3nf1'])
+    assert.equal(slugProblem(s), 'reserved', s);
+  // An infrastructure label is refused as the first part only, and only as the whole part.
+  for (const s of ['nsfw-filter', 'mailroom', 'wwwx', 'apple-pie', 'my-api', 'docsy', 'statuses', 'dog-groomers', 'groom-book', 'second-idea', 'acme-co-2'])
     assert.equal(slugProblem(s), null, s);
+  // A generated slug always passes: the generator draws again until its own output does.
+  for (let i = 0; i < 2000; i++) {
+    const slug = generatedSlug();
+    assert.match(slug, /^p-[0-9a-f]{10}$/);
+    assert.equal(slugProblem(slug), null, slug);
+  }
   // A generated slug always passes: its parts are "p" and hex digits.
   for (let i = 0; i < 200; i++) {
     const hex = Array.from({ length: 10 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join('');

@@ -7,9 +7,9 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
 import { isRefused } from '../v5/tool-input';
-import { ROUTINE, checkin, type CheckinReply } from './checkin';
+import { MORE_NOW_LINE, ROUTINE, checkin, type CheckinReply } from './checkin';
 import { playbookVersion, stepsFor, type Role, type Stage } from './playbook';
-import { ALREADY_RECORDED, COST_MAX_BYTES, EVENTS_MAX, INTENDED_FIRST, PAYLOAD_MAX_BYTES, readEvent, report, unstorable, type ReportRefusal, type ReportReply } from './report';
+import { PERCENT_LINE, ALREADY_RECORDED, COST_MAX_BYTES, EVENTS_MAX, INTENDED_FIRST, PAYLOAD_MAX_BYTES, readEvent, report, unstorable, type ReportRefusal, type ReportReply } from './report';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -81,21 +81,24 @@ test('a report closes the run it was served: outcome, cost, next_due and a repor
   assert.equal(r.role, 'chief');
   assert.equal(r.run_id, c.run_id);
   assert.equal(r.outcome, 'done');
-  assert.equal(r.next_due, at(HOUR + DAY).toISOString());
+  // A4 fix round S1: the Chief's next once step waits, so the next checkin is now.
+  assert.equal(r.next_due, at(HOUR).toISOString());
+  assert.deepEqual([r.more_now, r.agent_note], [true, MORE_NOW_LINE]);
   assert.deepEqual(r.events, []);
   assert.equal(r.already_reported, undefined);
   const [run] = await runsOf(p);
   assert.equal(run.status, 'done');
   assert.equal(run.outcome, 'done');
   assert.equal(run.finished_at?.toISOString(), at(HOUR).toISOString());
-  assert.equal(run.next_due?.toISOString(), at(HOUR + DAY).toISOString());
+  assert.equal(run.next_due?.toISOString(), at(HOUR).toISOString());
   assert.deepEqual(run.cost, { tokens: 1200, usd: 0.04, source: 'grok', grok_pct_after: 31 });
   const [own] = await sql()`SELECT payload, source, state, run_id, created_at FROM brain_events WHERE project_id = ${p.id} AND type = 'report'`;
   assert.deepEqual(own.payload, { role: 'chief', step_id: 'validate-chief-handoff', outcome: 'done', note: 'handed the offer over' });
   assert.equal(String(own.run_id), c.run_id);
   assert.equal(own.created_at.toISOString(), at(HOUR).toISOString());
 
-  // Blocked and failed close the run as failed; a weekly role is due in 7 days; a role with no cadence has no next_due.
+  // Blocked and failed close the run as failed; a role with a daily step is due in a day, whatever the table says
+  // (S1), and a failed step is not asked for again at once; a role with no cadence has no next_due.
   const g = await check(p, 'growth');
   const blocked = await ok(p, { role: 'growth', run_id: g.run_id, outcome: 'blocked' });
   assert.equal(blocked.outcome, 'blocked');
@@ -107,7 +110,12 @@ test('a report closes the run it was served: outcome, cost, next_due and a repor
   const cto = await check(s, 'cto');
   const weekly = await ok(s, { role: 'cto', outcome: 'failed' });
   assert.equal(weekly.run_id, cto.run_id);
-  assert.equal(weekly.next_due, at(7 * DAY).toISOString());
+  assert.equal(weekly.next_due, at(DAY).toISOString());
+  assert.equal('more_now' in weekly, false);
+  // A weekly-only role (the CTO in deliver) is due in 7 days.
+  const dl = await seed('deliver');
+  await check(dl, 'cto');
+  assert.equal((await ok(dl, { role: 'cto' })).next_due, at(7 * DAY).toISOString());
   assert.equal((await runsOf(s))[0].status, 'failed');
   const d = await seed('discover');
   const none = await ok(d, { role: 'cto' });
@@ -471,4 +479,156 @@ test('two concurrent intended reports with the same key give exactly one stored 
   const both = await Promise.all([ok(q, { run_id: c.run_id, events: [{ type: 'once_seen' }] }), ok(q, { run_id: c.run_id, events: [{ type: 'once_seen' }] })]);
   assert.deepEqual(both.map((r) => r.already_reported === true).sort(), [false, true]);
   assert.equal((await eventsOf(q)).length, 1);
+});
+
+test('A4 fix round S1: the intake Chief walks all its once-steps in one sitting by checkin, report, checkin; the validate CTO is served all four once-steps in turn', { skip }, async () => {
+  for (const [stage, role] of [['intake', 'chief'], ['validate', 'cto']] as [Stage, Role][]) {
+    const p = await seed(stage);
+    const once = stepsFor(stage, role).filter((x) => x.cadence === 'once').map((x) => x.id);
+    assert.equal(stepsFor(stage, role).length, once.length, `${stage} ${role} has once steps only`);
+    if (role === 'cto') assert.deepEqual(once, ['validate-cto-payment-link', 'validate-cto-test-payment', 'validate-cto-terms-page', 'validate-cto-report']);
+    else assert.ok(once.length >= 5);
+    const served: string[] = [];
+    // One sitting: every call at the same minute, each checkin made only because the last answer said more waits.
+    let more = true;
+    for (let i = 0; more && i < 30; i++) {
+      const now = at(i * 1000);
+      const c = await check(p, role, now);
+      assert.equal(c.nothing_due, false, `${stage} ${role} ${i}`);
+      served.push(c.step_id!);
+      const last = served.length === once.length;
+      // The checkin itself says whether more waits behind this step, so the bot is never sent away early.
+      assert.deepEqual([c.more_now === true, c.next_due === now.toISOString()], [!last, !last], c.step_id!);
+      const r = await ok(p, { role, run_id: c.run_id }, now);
+      assert.equal(r.more_now === true, !last, c.step_id!);
+      if (!last) assert.deepEqual([r.next_due, r.agent_note], [now.toISOString(), 'More is waiting. Check in again now.']);
+      more = r.more_now === true;
+    }
+    assert.deepEqual(served, once, `${stage} ${role}`);
+    // After the last one the cadence rule applies: the Chief daily, the CTO when the Chief hands it work.
+    const end = at(60_000);
+    const after_ = await check(p, role, end);
+    assert.equal(after_.nothing_due, true);
+    if (role === 'chief') assert.equal(after_.next_due, new Date(end.getTime() + DAY).toISOString());
+    else assert.deepEqual([after_.next_due, after_.next_due_reason], [null, 'this role runs when the Chief hands it work']);
+  }
+  // After the last once step a due routine is "more" too: build CTO has three once steps, then its daily steps.
+  const b = await seed('build');
+  let c = await check(b, 'cto');
+  for (let i = 0; i < 3; i++) {
+    assert.notEqual(c.step_id, ROUTINE);
+    assert.equal(c.more_now, true);
+    assert.equal((await ok(b, { role: 'cto', run_id: c.run_id })).more_now, true);
+    c = await check(b, 'cto');
+  }
+  assert.equal(c.step_id, ROUTINE);
+  assert.equal('more_now' in c, false);
+  const done = await ok(b, { role: 'cto', run_id: c.run_id });
+  assert.deepEqual([done.next_due, 'more_now' in done], [at(DAY).toISOString(), false]);
+  // A blocked once step: the routine behind it is what waits.
+  const v = await seed('validate');
+  const g = await check(v, 'growth');
+  const blocked = await ok(v, { role: 'growth', run_id: g.run_id, outcome: 'blocked' });
+  assert.equal(blocked.more_now, true);
+  assert.equal((await check(v, 'growth')).step_id, ROUTINE);
+  // A stage change in the report: what waits is the role's first step in the new stage.
+  const i = await seed('intake');
+  const moved = await ok(i, { events: [{ type: 'founder_yes', payload: { gate: 'intake>validate', quote: 'yes, go' } }, { type: 'stage_change', payload: { to: 'validate' } }] });
+  assert.deepEqual([moved.project.stage, moved.more_now, moved.next_due], ['validate', true, NOW.toISOString()]);
+  assert.equal((await check(i, 'chief')).step_id, 'validate-chief-handoff');
+});
+
+test('A4 fix round S3: a late report closes the sibling run of the same step, and the next checkin serves the next step', { skip }, async () => {
+  const p = await seed('validate');
+  const t = (h: number, m: number): Date => new Date(Date.UTC(2026, 11, 9, h, m));
+  const once = stepsFor('validate', 'chief').filter((x) => x.cadence === 'once').map((x) => x.id);
+  const first = await check(p, 'chief', t(9, 0));
+  // The hold ran out at 11:00: a second run is opened for the same step.
+  const second = await check(p, 'chief', t(11, 5));
+  assert.deepEqual([second.step_id, second.already_running, second.run_id !== first.run_id], [once[0], false, true]);
+  // The first bot reports late.
+  const r = await ok(p, { run_id: first.run_id }, t(11, 10));
+  assert.equal(r.more_now, true);
+  const runs = await runsOf(p);
+  assert.deepEqual(runs.map((x) => [x.status, x.outcome]), [['done', 'done'], ['failed', 'superseded']]);
+  assert.equal(runs[1].finished_at?.toISOString(), t(11, 10).toISOString());
+  // The next checkin is served the next step, not the finished one held by the second run.
+  const next = await check(p, 'chief', t(11, 15));
+  assert.deepEqual([next.step_id, next.already_running, next.blocked], [once[1], false, []]);
+  // The second bot reports its run after all: nothing is written, and the answer says how the run ended.
+  const before = await counts(p);
+  const late = await ok(p, { run_id: second.run_id }, t(11, 20));
+  assert.deepEqual([late.already_reported, late.outcome], [true, 'superseded']);
+  assert.deepEqual(await counts(p), before);
+  // Another role's run of its own step, and another project's, are not touched.
+  const g = await check(p, 'growth', t(11, 16));
+  await ok(p, { run_id: next.run_id }, t(11, 17));
+  assert.equal((await runsOf(p)).find((x) => x.id === g.run_id)!.status, 'running');
+
+  // A failed report closes the sibling too; superseded is not blocked, so the step is served again and not listed.
+  const f = await seed('validate');
+  const a = await check(f, 'chief', t(9, 0));
+  const b = await check(f, 'chief', t(11, 5));
+  await ok(f, { run_id: a.run_id, outcome: 'failed' }, t(11, 10));
+  assert.deepEqual((await runsOf(f)).map((x) => x.outcome), ['failed', 'superseded']);
+  assert.notEqual(b.run_id, a.run_id);
+  const again = await check(f, 'chief', t(11, 15));
+  assert.deepEqual([again.step_id, again.already_running, again.blocked], [once[0], false, []]);
+  // A blocked report with a sibling: the step waits, though the newest run of it is the superseded one.
+  const k = await seed('validate');
+  const k1 = await check(k, 'chief', t(9, 0));
+  await check(k, 'chief', t(11, 5));
+  await ok(k, { run_id: k1.run_id, outcome: 'blocked' }, t(11, 10));
+  const waits = await check(k, 'chief', t(11, 15));
+  assert.deepEqual([waits.blocked, waits.step_id], [[once[0]], ROUTINE]);
+  // Two routine runs: the report of one closes the other, and the routine is done.
+  const s = await seed('sell');
+  const r1 = await check(s, 'growth', t(9, 0));
+  const r2 = await check(s, 'growth', t(11, 5));
+  assert.notEqual(r1.run_id, r2.run_id);
+  await ok(s, { role: 'growth', run_id: r1.run_id }, t(11, 10));
+  assert.deepEqual((await runsOf(s)).map((x) => x.outcome), ['done', 'superseded']);
+  assert.equal((await check(s, 'growth', t(11, 15))).nothing_due, true);
+});
+
+test('A4 fix round S4: a routine reported blocked is not done, and its weekly steps are not marked done', { skip }, async () => {
+  const p = await seed('sell');
+  const first = await check(p, 'cfo');
+  assert.deepEqual(first.step_ids, ['sell-cfo-payments', 'sell-cfo-books']);
+  const r = await ok(p, { role: 'cfo', run_id: first.run_id, outcome: 'blocked' }, at(HOUR));
+  // The same routine again is what waits; a blocked run is not a failed one, so the bot is told to come back.
+  assert.equal(r.more_now, true);
+  const again = await check(p, 'cfo', at(2 * HOUR));
+  assert.deepEqual([again.step_id, again.step_ids], [ROUTINE, ['sell-cfo-payments', 'sell-cfo-books']]);
+  assert.notEqual(again.run_id, first.run_id);
+  // Whatever its status: a row stored as done with outcome blocked reads the same.
+  const q = await seed('sell');
+  const c = await check(q, 'cfo');
+  await sql()`UPDATE brain_runs SET status = 'done', outcome = 'blocked', finished_at = ${at(HOUR)} WHERE id = ${c.run_id}`;
+  assert.deepEqual((await check(q, 'cfo', at(2 * HOUR))).step_ids, ['sell-cfo-payments', 'sell-cfo-books']);
+  // Done for real: the weekly step is done for 6.5 days.
+  await ok(p, { role: 'cfo', run_id: again.run_id }, at(3 * HOUR));
+  assert.deepEqual((await check(p, 'cfo', at(2 * DAY))).step_ids, ['sell-cfo-payments']);
+});
+
+test('A4 fix round N3: a usage percent in cost is a number from 0 to 100', { skip }, async () => {
+  const p = await seed('validate');
+  for (const cost of [{ grok_pct_after: '80%' }, { grok_pct_after: '80' }, { grok_pct_before: 'half' }, { grok_pct_after: 101 }, { grok_pct_before: -1 }, { grok_pct_before: 40, grok_pct_after: 1000 }]) {
+    const r = await refused(p, { cost });
+    assert.deepEqual([r.reason, r.show_to_builder], ['bad_input', PERCENT_LINE], JSON.stringify(cost));
+    assert.match(r.agent_note, /cost\.grok_pct_(before|after): a number from 0 to 100, like 80/);
+  }
+  assert.equal(PERCENT_LINE, 'Send the usage percent as a number from 0 to 100.');
+  assert.deepEqual(await counts(p), { runs: 0, events: 0 });
+  for (const cost of [{ grok_pct_after: 0 }, { grok_pct_before: 99.5, grok_pct_after: 100 }, { usd: 3 }]) await ok(p, { cost });
+  assert.equal((await runsOf(p)).length, 3);
+});
+
+test('A4 fix round S5: a blank project reads as absent in report', { skip }, async () => {
+  const p = await seed('validate');
+  for (const project of ['', '   ', '\n\t', null]) {
+    const r = await report({ builderId: p.builderId, installationId: 1, now: NOW }, { role: 'chief', outcome: 'done', project });
+    assert.equal(isRefused(r), false, JSON.stringify(project));
+    assert.equal((r as ReportReply).project.slug, p.slug);
+  }
 });

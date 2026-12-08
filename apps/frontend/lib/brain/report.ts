@@ -13,8 +13,14 @@
  *   names one; no such open run is `no_run`). With neither, a new run with no step is made for this report, so an
  *   approval or a one-off event can be reported outside a step.
  * - closing: status `done` for outcome `done`, `failed` for `failed` and for `blocked`; `outcome`, `finished_at`,
- *   `cost` and `next_due` (from the playbook's cadence for the stage the run was reported in) are stored. A `report`
- *   event keeps the role, the outcome and the note.
+ *   `cost` and `next_due` are stored. A `report` event keeps the role, the outcome and the note. Any other `running`
+ *   run of the same project, role and step is closed with it (status `failed`, outcome `superseded`), so a late
+ *   report never leaves a second run holding a finished step.
+ * - `next_due`, decided after the events (so in the stage the project is in then): now, with `more_now: true` and
+ *   the line "More is waiting. Check in again now." in `agent_note`, when a checkin for this role would be served
+ *   another step at once (not the same step again after a `failed` report); else by the role's cadence
+ *   (checkin's `roleCadence`).
+ * - `cost.grok_pct_before` and `cost.grok_pct_after`, when sent, are numbers from 0 to 100.
  *
  * Events (at most 50, each payload at most 8,000 bytes):
  * - A side effect (`send`, `post`, `refund_request`, `deploy`; `send_dm` reads as `send` on channel `x_dm`) must
@@ -30,7 +36,7 @@
  * One rejected event undoes nothing else.
  *
  * The reply: `{ project: { slug, stage }, role, run_id, outcome, next_due, events }`, plus `next_due_reason` when
- * there is no next run, `already_reported: true` on a repeat and `show_to_builder` after a stage change. A refusal is shaped like checkin's, with one more
+ * there is no next run, `more_now` and `agent_note` when more waits, `already_reported: true` on a repeat and `show_to_builder` after a stage change. A refusal is shaped like checkin's, with one more
  * reason, `no_run`.
  */
 import type postgres from 'postgres';
@@ -38,7 +44,7 @@ import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
 import { tooDeep } from '../v5/secrets';
 import { inputDetail, refuse, type Refused } from '../v5/tool-input';
-import { badInput, lockedProject, nextDue, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal } from './checkin';
+import { SUPERSEDED, badInput, lockedProject, moreWaits, nextDue, optionalText, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal } from './checkin';
 import { EVENT_STATES, REVIEW_AFTER_MS, SIDE_EFFECT_TYPES, SOURCES, guard, isSideEffect, prepare, type EventState, type GuardEvent, type Source } from './guards';
 import { ROLES, playbookVersion, type Role, type Stage } from './playbook';
 import { resolveProject, type Project } from './projects';
@@ -60,6 +66,9 @@ export const KEY_MAX = 200;
 export const ALREADY_RECORDED = 'already recorded; do not act again';
 export const INTENDED_FIRST = 'report intended first';
 export const NO_RUN_LINE = 'I could not find that run.';
+export const PERCENT_LINE = 'Send the usage percent as a number from 0 to 100.';
+/** The cost fields that hold a percent of the weekly pool. */
+export const PERCENT_FIELDS = ['grok_pct_before', 'grok_pct_after'] as const;
 const NO_RUN_NOTE = 'Nothing was written. Call checkin for this role and report against the run_id it returns, or leave run_id and step_id out to report outside a step.';
 
 /** NUL, or half of a surrogate pair on its own: text Postgres jsonb refuses. */
@@ -73,7 +82,7 @@ export function unstorable(value: unknown): boolean {
 }
 const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8');
 
-const text = z.string().nullish().transform((v) => v ?? undefined);
+const text = optionalText;
 /** A row id as a bot may send it: digits, as a string or a number. */
 const rowId = z.union([z.string().regex(/^[1-9][0-9]{0,17}$/), z.number().int().positive().max(Number.MAX_SAFE_INTEGER)]).transform(String);
 const optional = <T extends z.ZodType>(t: T) => t.nullish().transform((v) => v ?? undefined);
@@ -128,6 +137,8 @@ export type ReportReply = {
   outcome: string;
   next_due: string | null;
   next_due_reason?: string;
+  more_now?: true;
+  agent_note?: string;
   already_reported?: true;
   events: EventResult[];
   show_to_builder?: string;
@@ -262,6 +273,10 @@ export async function report(ctx: CheckinContext, args: unknown, db: Db = sql())
   const parsed = ReportInput.safeParse(args);
   if (!parsed.success) return badInput(inputDetail(parsed.error));
   const input = parsed.data;
+  for (const field of PERCENT_FIELDS) {
+    const pct = input.cost?.[field];
+    if (pct !== undefined && !(typeof pct === 'number' && pct >= 0 && pct <= 100)) return badInput(`cost.${field}: a number from 0 to 100, like 80`, PERCENT_LINE);
+  }
   const { role, outcome } = input;
   const result = await inTx(db, async (tx): Promise<ReportReply | ReportRefusal | CheckinRefusal | 'sign_in'> => {
     const locked = await lockedProject(tx, builderId, 'report', (t) => resolveProject(builderId, input.project, t));
@@ -271,11 +286,15 @@ export async function report(ctx: CheckinContext, args: unknown, db: Db = sql())
     if ('refused' in found) return found;
     if (found.kind === 'closed') return storedReply(tx, project, role, found.run);
     const run = found.run;
-    const due = nextDue(project.stage, role, ctx.now);
     await tx`
       UPDATE brain_runs SET status = ${outcome === 'done' ? 'done' : 'failed'}, outcome = ${outcome}, finished_at = ${ctx.now},
-        cost = ${input.cost === undefined ? null : tx.json(input.cost as never)}, next_due = ${due.next_due}
+        cost = ${input.cost === undefined ? null : tx.json(input.cost as never)}
       WHERE id = ${run.id}`;
+    // A second run opened for the same step after the hold ran out: closed with this one, as neither done nor blocked.
+    if (run.step_id !== null)
+      await tx`
+        UPDATE brain_runs SET status = 'failed', outcome = ${SUPERSEDED}, finished_at = ${ctx.now}
+        WHERE project_id = ${project.id} AND role = ${role} AND step_id = ${run.step_id} AND status = 'running' AND id <> ${run.id}`;
     await tx`
       INSERT INTO brain_events (project_id, run_id, type, state, source, payload, created_at)
       VALUES (${project.id}, ${run.id}, 'report', 'done', 'trusted',
@@ -283,6 +302,9 @@ export async function report(ctx: CheckinContext, args: unknown, db: Db = sql())
     const scope: Scope = { tx, project, runId: String(run.id), now: ctx.now, lines: [] };
     const events: EventResult[] = [];
     for (const [index, raw] of (input.events ?? []).entries()) events.push(await storeEvent(scope, index, raw));
+    const more = await moreWaits(tx, scope.project, role, ctx.now, outcome === 'failed' ? run.step_id : null);
+    const due = nextDue(scope.project.stage, role, ctx.now, more);
+    await tx`UPDATE brain_runs SET next_due = ${due.next_due} WHERE id = ${run.id}`;
     return {
       project: { slug: scope.project.slug, stage: scope.project.stage },
       role,

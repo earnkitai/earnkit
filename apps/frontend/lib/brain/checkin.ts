@@ -9,15 +9,21 @@
  *
  * What is served, in order:
  * 1. Step hold: a run of this role, opened less than 2 hours ago in this stage entry and still `running`, is
- *    returned again with `already_running: true`; no new run.
+ *    returned again with `already_running: true`; no new run. A once step that another run has already done holds
+ *    nothing.
  * 2. Usage rule: when the latest `grok_pct_after` a report carried this week (from Monday 00:00 UTC) is 75 or more,
  *    a non-essential caller gets nothing due (`isEssential`).
  * 3. The first once step with no done run since the project entered its stage, alone. If its latest run was
  *    reported `blocked` less than 20 hours ago, it and the once steps after it wait: it is listed in `blocked` and
  *    the routine is served instead.
- * 4. The routine: every daily step when the role's last done routine with daily steps in this stage entry finished
- *    20 or more hours ago (or never), plus every weekly step not done in the last 6.5 days, in playbook order.
+ * 4. The routine: every daily step when the role's last done routine with daily steps in this stage entry started
+ *    20 or more hours ago (or never), plus every weekly step not done in a routine started in the last 6.5 days, in
+ *    playbook order. A routine reported `blocked` did none of its steps.
  * 5. Nothing due.
+ *
+ * With `reference_for` (a step id of this role in the project's stage) nothing is served, opened or written: the
+ * reply is `{ project, step_id, instruction, reference }`, the reference being all of that step's sections (at most
+ * 30,000 characters). Any other id is refused with `no_step`.
  *
  * The reply (field names are fixed; `report` and the MCP layer read them):
  * - `project`: `{ slug, stage }`. `role`. `created`: true only when this call made the project.
@@ -25,15 +31,20 @@
  * - `instruction`: the step's text; for a routine one fixed line and the steps as a numbered list, each with its id.
  *   Null when nothing is due.
  * - `standing`: the playbook's standing lines for every run.
- * - `reference`: the reference sections for the step or steps, at most 12,000 characters, whole sections only; a
- *   last line names the sections left out. '' when there is none.
+ * - `reference`: the reference sections for the step or steps, at most 12,000 characters, whole sections only. When
+ *   they do not all fit, the steps of a routine share the room (`sharedOrder`), and a last line names the sections
+ *   left out and says to call checkin with `reference_for` for the full text. '' when there is none.
  * - `step_id`: the once step's id, or `routine`. `step_ids`: the routine's step ids, else null. `run_id`: the run to
  *   report against. `already_running`. `playbook_version`.
  * - `limits`: see limits.ts.
- * - `next_due`: when this role should check in next (ISO time), or null with `next_due_reason`.
- * - `pending_gates`: one "remind the founder in the daily brief: <gate>" per gate asked and not yet answered.
+ * - `next_due`: when this role should check in next (ISO time), or null with `next_due_reason`. The role runs as
+ *   often as the most frequent of the README cadence table and its own steps in the stage (`roleCadence`). When
+ *   another once step or a due routine waits behind the step served, `next_due` is now, with `more_now: true` and
+ *   the line "More is waiting. Check in again now." in `agent_note`.
+ * - `pending_gates`: one "remind the founder in the daily brief: <gate>" per gate asked and not yet answered, the
+ *   10 asked longest ago.
  * - `blocked`: ids of once steps waiting after a `blocked` report. `overdue`: Chief only; empty until task B3.
- * A refusal (`sign_in`, `no_project`, `which_project`, `too_many`, `not_found`, `bad_input`) is marked `refused`
+ * A refusal (`sign_in`, `no_project`, `which_project`, `too_many`, `not_found`, `no_step`, `bad_input`) is marked `refused`
  * (lib/v5/tool-input.ts) and carries `reason`, `show_to_builder` and `agent_note`.
  *
  * `instruction`, `standing`, `reference` and `limits` are built from the playbook files and brain constants only.
@@ -48,6 +59,7 @@ import { ROLES, playbookVersion, referencesForStep, runCadence, standingText, st
 import {
   BAD_NAME_LINE,
   NOT_FOUND_LINE,
+  OFFICIAL_NAME_LINE,
   NO_PROJECT_LINE,
   TOO_MANY_LIVE_LINE,
   TOO_MANY_TOTAL_LINE,
@@ -64,11 +76,18 @@ import {
 const HOUR = 3_600_000;
 /** A running run younger than this holds its step. */
 export const HOLD_MS = 2 * HOUR;
-/** A done routine, or a blocked once step, is not served again inside this. */
+/** A routine is not served again inside this of its last start; a blocked once step waits this long after its report. */
 export const DAILY_MS = 20 * HOUR;
-/** A weekly step done inside this is not due. */
+/** A weekly step done in a routine started inside this is not due. */
 export const WEEKLY_MS = 6.5 * 24 * HOUR;
 export const REFERENCE_MAX = 12_000;
+/** The cap on one step's full reference text (`reference_for`). */
+export const REFERENCE_FOR_MAX = 30_000;
+export const FULL_REFERENCE_HINT = 'Call checkin with reference_for set to a step id for the full text.';
+export const MORE_NOW_LINE = 'More is waiting. Check in again now.';
+export const PENDING_GATES_MAX = 10;
+export const NO_STEP_LINE = 'I could not find that step.';
+const NO_STEP_NOTE = 'Nothing was done. reference_for takes the id of a step this role has in the project\'s stage, as checkin returned it in step_id or step_ids.';
 /** The `step_id` of a run that serves a role's repeating steps together. */
 export const ROUTINE = 'routine';
 export const ROUTINE_LEAD = `Do these steps in order in this one run, then report once with step_id "${ROUTINE}".`;
@@ -87,7 +106,9 @@ const NEXT_DUE_REASON: Partial<Record<RunCadence, string>> = {
   none: 'this role has no run in this stage',
 };
 
-const text = z.string().nullish().transform((v) => v ?? undefined);
+/** Optional text; blank or only spaces reads as absent. */
+export const optionalText = z.string().nullish().transform((v) => (v == null || v.trim() === '' ? undefined : v));
+const text = optionalText;
 /** `role` in any letter case. `idea` and `name` are checked where the project is made (projects.ts). */
 export const CheckinInput = z
   .object({
@@ -96,6 +117,7 @@ export const CheckinInput = z
     idea: text,
     name: text,
     new_project: z.boolean().nullish().transform((v) => v ?? undefined),
+    reference_for: text,
   })
   .strict();
 export type CheckinInput = z.infer<typeof CheckinInput>;
@@ -120,11 +142,15 @@ export type CheckinReply = {
   limits: Limits;
   next_due: string | null;
   next_due_reason?: string;
+  more_now?: true;
+  agent_note?: string;
   pending_gates: string[];
   blocked: string[];
   overdue?: string[];
 };
-export type CheckinReason = 'sign_in' | 'no_project' | 'which_project' | 'too_many' | 'not_found' | 'bad_input';
+/** The reply to a checkin with `reference_for`: one step's text and all of its reference. */
+export type CheckinReference = { project: { slug: string; stage: Stage }; step_id: string; instruction: string; reference: string };
+export type CheckinReason = 'sign_in' | 'no_project' | 'which_project' | 'too_many' | 'not_found' | 'no_step' | 'bad_input';
 export type CheckinRefusal = Refused & { reason: CheckinReason; show_to_builder: string; agent_note: string; sign_in?: string; slugs?: string[] };
 
 /** The brain tools that resolve a project the same way; a refusal's note names the one to call again. */
@@ -175,7 +201,7 @@ export async function lockedProject(
       case 'too_many':
         return refusal('too_many', found.limit === 'live' ? TOO_MANY_LIVE_LINE : TOO_MANY_TOTAL_LINE, tooManyNote(tool));
       case 'bad_name':
-        return badInput(`name: ${found.problem === 'reserved' ? 'a reserved word' : 'not usable as a project name'}`, BAD_NAME_LINE);
+        return found.problem === 'reserved' ? badInput('name: reads as an official or payment address', OFFICIAL_NAME_LINE) : badInput('name: not usable as a project name', BAD_NAME_LINE);
       default:
         return badInput('idea or name: empty, too long, or holding control characters');
     }
@@ -202,9 +228,27 @@ export function weekStart(now: Date): Date {
   return new Date(day - ((now.getUTCDay() + 6) % 7) * 24 * HOUR);
 }
 
-/** When the role should check in next, from the playbook's cadence table. Pure but for the playbook read. */
-export function nextDue(stage: Stage, role: Role, now: Date): { next_due: string | null; next_due_reason?: string } {
-  const cadence = runCadence(stage, role);
+/**
+ * How often a role runs in a stage: the most frequent of the README cadence table and the cadences of the steps the
+ * role has there. Any daily step makes it daily; any weekly step makes it at least weekly; a role with no repeating
+ * step keeps the table's word. Pure but for the playbook read.
+ */
+export function roleCadence(stage: Stage, role: Role): RunCadence {
+  const table = runCadence(stage, role);
+  const steps = stepsFor(stage, role);
+  if (table === 'daily' || steps.some((s) => s.cadence === 'daily')) return 'daily';
+  if (table === 'weekly' || steps.some((s) => s.cadence === 'weekly')) return 'weekly';
+  return table;
+}
+
+export type NextDue = { next_due: string | null; next_due_reason?: string; more_now?: true; agent_note?: string };
+/**
+ * When the role should check in next. `more`: work of this role waits right now, so the answer is now. Else the
+ * role's cadence (`roleCadence`). Pure but for the playbook read.
+ */
+export function nextDue(stage: Stage, role: Role, now: Date, more: boolean = false): NextDue {
+  if (more) return { next_due: now.toISOString(), more_now: true, agent_note: MORE_NOW_LINE };
+  const cadence = roleCadence(stage, role);
   const ms = NEXT_DUE_MS[cadence];
   return ms === undefined ? { next_due: null, next_due_reason: NEXT_DUE_REASON[cadence] } : { next_due: new Date(now.getTime() + ms).toISOString() };
 }
@@ -216,7 +260,8 @@ export function instructionFor(steps: readonly Pick<PlaybookStep, 'id' | 'text'>
 }
 
 const sectionText = (s: ReferenceSection): string => `## ${s.file}: ${s.heading}\n${s.text}`;
-const leftOutLine = (out: readonly ReferenceSection[]): string => `Left out for length: ${out.map((s) => `${s.file}: ${s.heading}`).join('; ')}.`;
+const LEFT_OUT = 'Left out for length: ';
+const leftOutLine = (out: readonly ReferenceSection[]): string => `${LEFT_OUT}${out.map((s) => `${s.file}: ${s.heading}`).join('; ')}.`;
 
 /**
  * Reference sections as one text of at most `max` characters: each section once, whole, in order, under a
@@ -237,12 +282,54 @@ export function referenceText(sections: readonly ReferenceSection[], max: number
     if (out.length <= max) return out;
   }
   // Not even the list of names fits: say how many, in the room there is.
-  return `Left out for length: ${all.length} sections.`.slice(0, Math.max(0, max));
+  return `${LEFT_OUT}${all.length} sections.`.slice(0, Math.max(0, max));
 }
 
-/** The reference text for the steps served. */
-export const referenceFor = (steps: readonly PlaybookStep[], max: number = REFERENCE_MAX): string =>
-  referenceText(steps.flatMap((s) => referencesForStep(s)), max);
+const RULES_HEADING = /^(rules|format|safety rules)\b/i;
+const HEADING_STOP = new Set(['what', 'that', 'this', 'with', 'from', 'here', 'says', 'file', 'built', 'every', 'they', 'each']);
+/** Whether a step's text uses a word of a section's heading (its part before a bracket or colon; words of 4 letters or more). Pure. */
+export function mentionsHeading(stepText: string, heading: string): boolean {
+  const words = (heading.split(/[(:]/)[0].toLowerCase().match(/[a-z]{4,}/g) ?? []).filter((w) => !HEADING_STOP.has(w));
+  return words.some((w) => new RegExp(`\\b${w}s?\\b`, 'i').test(stepText));
+}
+
+/**
+ * The sections a step needs most, in order: those of the other files its text names (a heading the text mentions
+ * first), then the sections of its own file whose heading the text mentions or that hold the file's rules or format.
+ */
+export function firstSections(step: PlaybookStep): ReferenceSection[] {
+  const all = referencesForStep(step);
+  const named = all.filter((s) => s.file !== step.file);
+  const mentioned = (s: ReferenceSection): boolean => mentionsHeading(step.text, s.heading);
+  return [
+    ...named.filter(mentioned),
+    ...named.filter((s) => !mentioned(s)),
+    ...all.filter((s) => s.file === step.file && (RULES_HEADING.test(s.heading) || mentioned(s))),
+  ];
+}
+
+/**
+ * The order in which the steps of one run share the reference room: one of each step's first sections in turn (step
+ * 1's first, step 2's first, ..., step 1's second, ...), then every section left, in step order. A section may
+ * appear twice; `referenceText` keeps the first.
+ */
+export function sharedOrder(steps: readonly PlaybookStep[]): ReferenceSection[] {
+  const queues = steps.map(firstSections);
+  const out: ReferenceSection[] = [];
+  for (let k = 0; queues.some((q) => k < q.length); k++) for (const q of queues) if (k < q.length) out.push(q[k]);
+  return [...out, ...steps.flatMap((s) => referencesForStep(s))];
+}
+
+/**
+ * The reference text for the steps served. All of it, in playbook order, when it fits in `max`. Else the sections
+ * in `sharedOrder`, as many as fit, and the last line names those left out and says how to get the full text.
+ */
+export function referenceFor(steps: readonly PlaybookStep[], max: number = REFERENCE_MAX): string {
+  const whole = referenceText(steps.flatMap((s) => referencesForStep(s)), max);
+  if (!whole.includes(LEFT_OUT)) return whole;
+  const cut = referenceText(sharedOrder(steps), max - FULL_REFERENCE_HINT.length - 1);
+  return `${cut} ${FULL_REFERENCE_HINT}`.slice(0, Math.max(0, max));
+}
 
 type Run = {
   id: string;
@@ -255,6 +342,9 @@ type Run = {
   created_at: Date;
 };
 const finishedAt = (r: Run): number => (r.finished_at ?? r.created_at).getTime();
+const startedAt = (r: Run): number => (r.started_at ?? r.created_at).getTime();
+/** The outcome of a run closed because another run of the same step was reported (report.ts): neither done nor blocked. */
+export const SUPERSEDED = 'superseded';
 /** A run reported `blocked` did not do its step, whatever its status. */
 const isDone = (r: Run): boolean => r.status === 'done' && r.outcome !== 'blocked';
 
@@ -274,13 +364,16 @@ export function choose(steps: readonly PlaybookStep[], runs: readonly Run[], ent
   const byId = new Map(steps.map((s) => [s.id, s]));
 
   const once = steps.filter((s) => s.cadence === 'once');
-  const next = once.find((s) => !sinceEntry.some((r) => r.step_id === s.id && isDone(r)));
-  const last = next ? sinceEntry.find((r) => r.step_id === next.id) : undefined;
+  const onceDone = (id: string | null): boolean => sinceEntry.some((r) => r.step_id === id && isDone(r));
+  const next = once.find((s) => !onceDone(s.id));
+  const last = next ? sinceEntry.find((r) => r.step_id === next.id && r.outcome !== SUPERSEDED) : undefined;
   const waits = !!next && !!last && last.outcome === 'blocked' && t - finishedAt(last) < DAILY_MS;
   const blocked = next && waits ? [next.id] : [];
 
-  // 1. The step hold.
-  const running = sinceEntry.find((r) => r.status === 'running' && r.started_at !== null && t - r.started_at.getTime() < HOLD_MS && r.started_at.getTime() <= t);
+  // 1. The step hold. A once step that a sibling run already did holds nothing.
+  const running = sinceEntry.find(
+    (r) => r.status === 'running' && r.started_at !== null && t - r.started_at.getTime() < HOLD_MS && r.started_at.getTime() <= t && !(r.step_id !== ROUTINE && onceDone(r.step_id)),
+  );
   if (running) {
     const routine = running.step_id === ROUTINE;
     const held = routine ? (running.step_ids ?? []).map((id) => byId.get(id)) : [byId.get(running.step_id ?? '')];
@@ -293,18 +386,18 @@ export function choose(steps: readonly PlaybookStep[], runs: readonly Run[], ent
   // 3. The next once step, alone.
   if (next && !waits) return { kind: 'serve', steps: [next], routine: false, blocked };
   // 4. The routine.
-  const routines = runs.filter((r) => r.step_id === ROUTINE && r.status === 'done');
+  const routines = runs.filter((r) => r.step_id === ROUTINE && isDone(r));
   const daily = steps.filter((s) => s.cadence === 'daily');
   const dailyIds = new Set(daily.map((s) => s.id));
   const lastDaily = routines.find((r) => r.created_at.getTime() >= entered && (r.step_ids === null || r.step_ids.some((id) => dailyIds.has(id))));
-  const dailyDue = !lastDaily || t - finishedAt(lastDaily) >= DAILY_MS;
-  const weeklyDone = (id: string) => routines.some((r) => (r.step_ids ?? []).includes(id) && t - finishedAt(r) < WEEKLY_MS);
+  const dailyDue = !lastDaily || t - startedAt(lastDaily) >= DAILY_MS;
+  const weeklyDone = (id: string) => routines.some((r) => (r.step_ids ?? []).includes(id) && t - startedAt(r) < WEEKLY_MS);
   const due = steps.filter((s) => (s.cadence === 'daily' && dailyDue) || (s.cadence === 'weekly' && !weeklyDone(s.id)));
   if (due.length > 0) return { kind: 'serve', steps: due, routine: true, blocked };
   return { kind: 'nothing', reason: NOTHING_NOW_REASON, blocked };
 }
 
-/** The gates asked and not yet answered: a trusted `gate_asked` with no trusted `founder_yes` for the same gate after it. */
+/** The gates asked and not yet answered: a trusted `gate_asked` with no trusted `founder_yes` for the same gate after it. At most 10, the one asked longest ago first. */
 async function pendingGates(tx: postgres.TransactionSql, projectId: string): Promise<string[]> {
   const rows = await tx<{ type: string; gate: string | null }[]>`
     SELECT type, payload->>'gate' AS gate FROM brain_events
@@ -316,7 +409,7 @@ async function pendingGates(tx: postgres.TransactionSql, projectId: string): Pro
     if (r.type === 'gate_asked') open.add(r.gate);
     else open.delete(r.gate);
   }
-  return [...open].map((gate) => `${GATE_REMINDER}${gate}`);
+  return [...open].slice(0, PENDING_GATES_MAX).map((gate) => `${GATE_REMINDER}${gate}`);
 }
 
 /** Whether the usage rule stops this caller now. */
@@ -336,15 +429,32 @@ async function usageStops(tx: postgres.TransactionSql, project: Project, role: R
   return !isEssential({ role, stage: project.stage, moneyToday });
 }
 
-/** The reply for a project, decided and written under its row lock. */
-async function serve(tx: postgres.TransactionSql, project: Project, role: Role, now: Date, created: boolean): Promise<CheckinReply> {
-  const steps = [...stepsFor(project.stage, role)];
+/** The role's runs the choice reads, newest first: those of this stage entry, and of the last 7 days. */
+async function runsFor(tx: postgres.TransactionSql, project: Project, role: Role, now: Date): Promise<Run[]> {
   const since = new Date(Math.min(project.stage_entered_at.getTime(), now.getTime() - 7 * 24 * HOUR));
-  const runs = await tx<Run[]>`
+  return tx<Run[]>`
     SELECT id, step_id, step_ids, status, outcome, started_at, finished_at, created_at FROM brain_runs
     WHERE project_id = ${project.id} AND role = ${role} AND created_at >= ${since}
     ORDER BY created_at DESC, id DESC`;
-  const choice = choose(steps, runs, project.stage_entered_at, now, await usageStops(tx, project, role, now));
+}
+
+/**
+ * Whether work of this role waits right now: what a checkin at `now` would serve, decided as `choose` decides it and
+ * with nothing opened or written. `notAgain`: the step id (or `routine`) of a run just reported `failed`; the same
+ * step alone is not "more", so a failing step is not asked for again at once. Run it under the project's row lock.
+ */
+export async function moreWaits(tx: postgres.TransactionSql, project: Project, role: Role, now: Date, notAgain: string | null = null): Promise<boolean> {
+  const choice = choose([...stepsFor(project.stage, role)], await runsFor(tx, project, role, now), project.stage_entered_at, now, await usageStops(tx, project, role, now));
+  if (choice.kind !== 'serve') return false;
+  return (choice.routine ? ROUTINE : choice.steps[0].id) !== notAgain;
+}
+
+/** The reply for a project, decided and written under its row lock. */
+async function serve(tx: postgres.TransactionSql, project: Project, role: Role, now: Date, created: boolean): Promise<CheckinReply> {
+  const steps = [...stepsFor(project.stage, role)];
+  const runs = await runsFor(tx, project, role, now);
+  const stopped = await usageStops(tx, project, role, now);
+  const choice = choose(steps, runs, project.stage_entered_at, now, stopped);
   const version = playbookVersion();
   const base = {
     project: { slug: project.slug, stage: project.stage },
@@ -352,9 +462,6 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
     ...(created ? { created: true as const } : {}),
   };
   const rest = {
-    playbook_version: version,
-    limits: limitsFor(project),
-    ...nextDue(project.stage, role, now),
     pending_gates: await pendingGates(tx, project.id),
     blocked: choice.blocked,
     ...(role === 'chief' ? { overdue: [] as string[] } : {}),
@@ -373,6 +480,9 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
       step_ids: null,
       run_id: null,
       already_running: false,
+      playbook_version: version,
+      limits: limitsFor(project),
+      ...nextDue(project.stage, role, now),
       ...rest,
     };
   const step_id = choice.routine ? ROUTINE : choice.steps[0].id;
@@ -388,6 +498,10 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
       INSERT INTO brain_events (project_id, run_id, type, state, source, payload, created_at)
       VALUES (${project.id}, ${run.id}, 'checkin', 'done', 'trusted', ${tx.json({ role, step_id, step_ids, playbook_version: version })}, ${now})`;
   }
+  // What waits behind this run: the choice again, with this run read as done.
+  const opened = choice.kind === 'held' ? choice.run : null;
+  const asDone: Run = { id: run_id, step_id, step_ids, status: 'done', outcome: 'done', started_at: opened?.started_at ?? now, finished_at: now, created_at: opened?.created_at ?? now };
+  const behind = choose(steps, [asDone, ...runs.filter((r) => String(r.id) !== run_id)], project.stage_entered_at, now, stopped);
   return {
     ...base,
     nothing_due: false,
@@ -398,30 +512,37 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
     step_ids,
     run_id,
     already_running: choice.kind === 'held',
+    playbook_version: version,
+    limits: limitsFor(project),
+    ...nextDue(project.stage, role, now, behind.kind === 'serve'),
     ...rest,
   };
 }
 
 /**
  * One role's checkin. `args` is the tool's input as the caller sent it. A Chief checkin that carries `idea` (the
- * founder's words, or "none") starts a project when the founder has no live one, or says `new_project: true`.
+ * founder's words, or "none") starts a project when the founder has no live one, or says `new_project: true`. With
+ * `reference_for` it only reads: one step's text and its full reference.
  */
-export async function checkin(ctx: CheckinContext, args: unknown, db: Db = sql()): Promise<CheckinReply | CheckinRefusal> {
+export async function checkin(ctx: CheckinContext, args: unknown, db: Db = sql()): Promise<CheckinReply | CheckinReference | CheckinRefusal> {
   const builderId = ctx.builderId;
   if (builderId === null) return signInRefusal(ctx, 'checkin');
   const parsed = CheckinInput.safeParse(args);
   if (!parsed.success) return badInput(inputDetail(parsed.error));
-  const { role, project: named, idea, name, new_project } = parsed.data;
-  const result = await inTx(db, async (tx): Promise<CheckinReply | CheckinRefusal | 'sign_in'> => {
-    const isNamed = named !== undefined && named.trim() !== '';
-    const starts = !isNamed && role === 'chief' && idea !== undefined;
+  const { role, project: named, idea, name, new_project, reference_for } = parsed.data;
+  const result = await inTx(db, async (tx): Promise<CheckinReply | CheckinReference | CheckinRefusal | 'sign_in'> => {
+    const starts = reference_for === undefined && named === undefined && role === 'chief' && idea !== undefined;
     const locked = await lockedProject(tx, builderId, 'checkin', (t) =>
       starts
         ? openProject(builderId, { idea, ...(name === undefined ? {} : { name }), ...(new_project === undefined ? {} : { new_project }) }, ctx.now, t)
         : resolveProject(builderId, named, t),
     );
     if (locked === 'sign_in' || 'refused' in locked) return locked;
-    return serve(tx, locked.project, role, ctx.now, locked.created);
+    if (reference_for === undefined) return serve(tx, locked.project, role, ctx.now, locked.created);
+    const { slug, stage } = locked.project;
+    const step = stepsFor(stage, role).find((s) => s.id === reference_for.trim().toLowerCase());
+    if (!step) return refusal('no_step', NO_STEP_LINE, NO_STEP_NOTE);
+    return { project: { slug, stage }, step_id: step.id, instruction: step.text, reference: referenceText(referencesForStep(step), REFERENCE_FOR_MAX) };
   });
   return result === 'sign_in' ? signInRefusal(ctx, 'checkin') : result;
 }
