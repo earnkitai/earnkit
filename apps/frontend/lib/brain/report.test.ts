@@ -52,10 +52,10 @@ async function check(p: Seeded, role: Role, now: Date = NOW): Promise<CheckinRep
   return r as CheckinReply;
 }
 type Ev = { id: string; run_id: string; type: string; idempotency_key: string | null; state: string; source: string; channel: string | null; payload: Record<string, unknown>; created_at: Date };
-/** The project's events, without the brain's own `checkin` and `report` rows. */
+/** The project's events, without the brain's own `checkin` and `report` rows and the seeded `founder_yes`. */
 const eventsOf = (p: Seeded) =>
   sql()<Ev[]>`SELECT id, run_id, type, idempotency_key, state, source, channel, payload, created_at FROM brain_events
-              WHERE project_id = ${p.id} AND type NOT IN ('checkin', 'report') ORDER BY id`;
+              WHERE project_id = ${p.id} AND type NOT IN ('checkin', 'report', 'founder_yes') ORDER BY id`;
 type RunRow = { id: string; role: string; step_id: string | null; status: string; outcome: string | null; next_due: Date | null; finished_at: Date | null; cost: Record<string, unknown> | null; playbook_version: string | null };
 const runsOf = (p: Seeded) =>
   sql()<RunRow[]>`SELECT id, role, step_id, status, outcome, next_due, finished_at, cost, playbook_version FROM brain_runs WHERE project_id = ${p.id} ORDER BY id`;
@@ -63,7 +63,14 @@ const counts = async (p: Seeded) => {
   const [r] = await sql()`SELECT (SELECT count(*)::int FROM brain_runs WHERE project_id = ${p.id}) AS runs, (SELECT count(*)::int FROM brain_events WHERE project_id = ${p.id}) AS events`;
   return r as unknown as { runs: number; events: number };
 };
-const deploy = (key: string, state: string, more: Record<string, unknown> = {}) => ({ type: 'deploy', idempotency_key: key, state, ...more });
+/** The founder's standing OK, seeded as a row: the basis a deploy names (guards.ts, A6). Its id. */
+async function standing(p: Seeded): Promise<string> {
+  const [e] = await sql()`
+    INSERT INTO brain_events (project_id, type, state, source, payload, created_at)
+    VALUES (${p.id}, 'founder_yes', 'done', 'trusted', ${sql().json({ gate: 'standing_ok', quote: 'act inside the limits' })}, ${at(-DAY)}) RETURNING id`;
+  return String(e.id);
+}
+const deploy = (basis: string, key: string, state: string, more: Record<string, unknown> = {}) => ({ type: 'deploy', idempotency_key: key, state, basis, ...more });
 
 test('a report closes the run it was served: outcome, cost, next_due and a report event', { skip }, async () => {
   const p = await seed('validate');
@@ -144,11 +151,12 @@ test('a report with no run_id closes the running run, and with none open makes i
 
 test('duplicate idempotency key returns duplicate true and does not double-write', { skip }, async () => {
   const p = await seed('build');
-  const first = await ok(p, { role: 'cto', events: [deploy('deploy-1', 'intended', { payload: { target: 'railway' } })] });
+  const yes = await standing(p);
+  const first = await ok(p, { role: 'cto', events: [deploy(yes, 'deploy-1', 'intended', { payload: { target: 'railway' } })] });
   assert.equal(first.events[0].result, 'stored');
   assert.equal(first.events[0].duplicate, false);
   const before = await counts(p);
-  const again = await ok(p, { role: 'cto', events: [deploy('deploy-1', 'intended', { payload: { target: 'somewhere else' } })] }, at(60_000));
+  const again = await ok(p, { role: 'cto', events: [deploy(yes, 'deploy-1', 'intended', { payload: { target: 'somewhere else' } })] }, at(60_000));
   assert.deepEqual(again.events, [{ index: 0, type: 'deploy', result: 'duplicate', duplicate: true, event_id: first.events[0].event_id, reason: ALREADY_RECORDED }]);
   assert.match(again.events[0].reason!, /already recorded; do not act again/);
   const rows = await eventsOf(p);
@@ -159,19 +167,20 @@ test('duplicate idempotency key returns duplicate true and does not double-write
   assert.deepEqual(await counts(p), { runs: before.runs + 1, events: before.events + 1 });
 
   // Twice in one report: the first is stored, the second is the duplicate.
-  const both = await ok(p, { role: 'cto', events: [deploy('deploy-2', 'intended'), deploy('deploy-2', 'intended')] });
+  const both = await ok(p, { role: 'cto', events: [deploy(yes, 'deploy-2', 'intended'), deploy(yes, 'deploy-2', 'intended')] });
   assert.deepEqual(both.events.map((e) => [e.result, e.duplicate]), [['stored', false], ['duplicate', true]]);
   // A plain event with a key follows the same rule; without a key every one is stored.
   const plain = await ok(p, { role: 'cto', events: [{ type: 'qa_result', idempotency_key: 'qa-1' }, { type: 'qa_result', idempotency_key: 'qa-1' }, { type: 'qa_result' }, { type: 'qa_result' }] });
   assert.deepEqual(plain.events.map((e) => e.result), ['stored', 'duplicate', 'stored', 'stored']);
   // Another project may use the same key.
   const other = await seed('build');
-  assert.equal((await ok(other, { role: 'cto', events: [deploy('deploy-1', 'intended')] })).events[0].result, 'stored');
+  assert.equal((await ok(other, { role: 'cto', events: [deploy(await standing(other), 'deploy-1', 'intended')] })).events[0].result, 'stored');
 });
 
 test('done without intended is rejected', { skip }, async () => {
   const p = await seed('build');
-  const r = await ok(p, { role: 'cto', events: [deploy('never-intended', 'done'), deploy('never-intended-2', 'failed')] });
+  const yes = await standing(p);
+  const r = await ok(p, { role: 'cto', events: [deploy(yes, 'never-intended', 'done'), deploy(yes, 'never-intended-2', 'failed')] });
   assert.deepEqual(r.events, [
     { index: 0, type: 'deploy', result: 'rejected', reason: INTENDED_FIRST },
     { index: 1, type: 'deploy', result: 'rejected', reason: INTENDED_FIRST },
@@ -184,8 +193,9 @@ test('done without intended is rejected', { skip }, async () => {
 
 test('intended then done updates one row; done twice is a duplicate; a different type on the same key is rejected', { skip }, async () => {
   const p = await seed('build');
-  const a = await ok(p, { role: 'cto', events: [deploy('d-1', 'intended', { payload: { target: 'railway' }, channel: 'other' })] });
-  const done = await ok(p, { role: 'cto', events: [deploy('d-1', 'done', { payload: { ignored: true } })] }, at(HOUR));
+  const yes = await standing(p);
+  const a = await ok(p, { role: 'cto', events: [deploy(yes, 'd-1', 'intended', { payload: { target: 'railway' }, channel: 'other' })] });
+  const done = await ok(p, { role: 'cto', events: [deploy(yes, 'd-1', 'done', { payload: { ignored: true } })] }, at(HOUR));
   assert.deepEqual(done.events, [{ index: 0, type: 'deploy', result: 'stored', duplicate: false, event_id: a.events[0].event_id }]);
   let rows = await eventsOf(p);
   assert.equal(rows.length, 1);
@@ -194,7 +204,7 @@ test('intended then done updates one row; done twice is a duplicate; a different
   assert.equal(String(rows[0].run_id), a.run_id);
   assert.equal(rows[0].channel, 'other');
 
-  const twice = await ok(p, { role: 'cto', events: [deploy('d-1', 'done'), deploy('d-1', 'failed'), deploy('d-1', 'intended')] }, at(2 * HOUR));
+  const twice = await ok(p, { role: 'cto', events: [deploy(yes, 'd-1', 'done'), deploy(yes, 'd-1', 'failed'), deploy(yes, 'd-1', 'intended')] }, at(2 * HOUR));
   assert.deepEqual(twice.events.map((e) => [e.result, e.duplicate, e.reason]), [
     ['duplicate', true, ALREADY_RECORDED],
     ['rejected', undefined, 'already recorded as done'],
@@ -204,8 +214,8 @@ test('intended then done updates one row; done twice is a duplicate; a different
   assert.deepEqual(rows[0].payload, { target: 'railway', done_at: at(HOUR).toISOString() });
 
   // failed is stamped the same way.
-  await ok(p, { role: 'cto', events: [deploy('d-2', 'intended')] });
-  await ok(p, { role: 'cto', events: [deploy('d-2', 'failed')] }, at(HOUR));
+  await ok(p, { role: 'cto', events: [deploy(yes, 'd-2', 'intended')] });
+  await ok(p, { role: 'cto', events: [deploy(yes, 'd-2', 'failed')] }, at(HOUR));
   rows = await eventsOf(p);
   assert.equal(rows[1].state, 'failed');
   assert.deepEqual(rows[1].payload, { failed_at: at(HOUR).toISOString() });
@@ -213,7 +223,7 @@ test('intended then done updates one row; done twice is a duplicate; a different
   // The key belongs to the type that took it.
   const cross = await ok(p, {
     role: 'cto',
-    events: [{ type: 'post', idempotency_key: 'd-1', state: 'intended' }, { type: 'post', idempotency_key: 'd-1', state: 'done' }, { type: 'qa_result', idempotency_key: 'd-1' }],
+    events: [{ type: 'post', idempotency_key: 'd-1', state: 'intended', basis: yes }, { type: 'post', idempotency_key: 'd-1', state: 'done' }, { type: 'qa_result', idempotency_key: 'd-1' }],
   });
   for (const e of cross.events) {
     assert.equal(e.result, 'rejected');
@@ -238,7 +248,7 @@ test('events are read one by one: a bad one is rejected and the rest are stored 
       { type: 'big', payload: { text: 'x'.repeat(PAYLOAD_MAX_BYTES) } },
       { type: 'nul', payload: { text: 'a\u0000b' } },
       { type: 'half', payload: { text: 'a\ud83d' } },
-      { type: 'send_dm', idempotency_key: 'dm-1', state: 'intended' },
+      { type: 'refund_request', idempotency_key: 'rr-1', state: 'intended' },
       { type: 'sitting_done', state: 'intended', payload: { cards: 15 } },
     ],
   });
@@ -254,7 +264,7 @@ test('events are read one by one: a bad one is rejected and the rest are stored 
     [8, 'big', 'rejected'],
     [9, 'nul', 'rejected'],
     [10, 'half', 'rejected'],
-    [11, 'send_dm', 'stored'],
+    [11, 'refund_request', 'rejected'],
     [12, 'sitting_done', 'stored'],
   ]);
   assert.match(r.events[2].reason!, /needs idempotency_key and state/);
@@ -264,7 +274,6 @@ test('events are read one by one: a bad one is rejected and the rest are stored 
   const rows = await eventsOf(p);
   assert.deepEqual(rows.map((e) => [e.type, e.state, e.source, e.channel]), [
     ['reply_seen', 'done', 'untrusted', null],
-    ['send', 'intended', 'trusted', 'x_dm'],
     ['sitting_done', 'done', 'trusted', null],
   ]);
   assert.ok(rows.every((e) => String(e.run_id) === r.run_id));
@@ -292,11 +301,12 @@ test('readEvent and unstorable are pure checks', () => {
 
 test('a closed run reported again writes nothing', { skip }, async () => {
   const p = await seed('validate');
+  const yes = await standing(p);
   const c = await check(p, 'chief');
-  const first = await ok(p, { run_id: c.run_id, events: [{ type: 'handoff_made' }, { type: 'Bad' }, deploy('x-1', 'intended')], cost: { tokens: 5 } }, at(HOUR));
+  const first = await ok(p, { run_id: c.run_id, events: [{ type: 'handoff_made' }, { type: 'Bad' }, deploy(yes, 'x-1', 'intended')], cost: { tokens: 5 } }, at(HOUR));
   const before = await counts(p);
   const rows = await eventsOf(p);
-  const again = await ok(p, { run_id: c.run_id, outcome: 'failed', note: 'retry', events: [{ type: 'handoff_made' }, deploy('x-2', 'intended')], cost: { tokens: 99 } }, at(2 * HOUR));
+  const again = await ok(p, { run_id: c.run_id, outcome: 'failed', note: 'retry', events: [{ type: 'handoff_made' }, deploy(yes, 'x-2', 'intended')], cost: { tokens: 99 } }, at(2 * HOUR));
   assert.equal(again.already_reported, true);
   assert.equal(again.run_id, c.run_id);
   assert.equal(again.outcome, 'done');
@@ -449,7 +459,8 @@ test('a routine report marks the routine done, and a once step reported done mak
 
 test('two concurrent intended reports with the same key give exactly one stored and one duplicate', { skip }, async () => {
   const p = await seed('build');
-  const one = () => ok(p, { role: 'cto', events: [deploy('race-1', 'intended')] });
+  const yes = await standing(p);
+  const one = () => ok(p, { role: 'cto', events: [deploy(yes, 'race-1', 'intended')] });
   const [a, b] = await Promise.all([one(), one()]);
   assert.deepEqual([a.events[0].result, b.events[0].result].sort(), ['duplicate', 'stored']);
   assert.equal(a.events[0].event_id, b.events[0].event_id);

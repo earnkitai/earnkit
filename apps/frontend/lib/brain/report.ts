@@ -1,5 +1,5 @@
 /**
- * Brain v1 A5: `report`. A role says how its run went and what happened in it. The brain closes the run and records
+ * Brain v1 A5 and A6: `report`. A role says how its run went and what happened in it. The brain closes the run and records
  * each event, and answers one result per event, in order: `stored`, `duplicate` or `rejected` with a reason.
  *
  * Everything is decided in one transaction under the same locks `checkin` takes (the founder's row, then the
@@ -24,10 +24,13 @@
  *   `intended` row it is rejected. A key used with another type is rejected.
  * - Any other event is stored with state `done`. With a key, a second one with the same key is a duplicate.
  * - `checkin` and `report` are the brain's own event types and are rejected.
+ * - A6: before a new event is stored it must pass the rules in guards.ts (approvals never untrusted, the excerpt
+ *   cap, the basis rule, gates, the send guard). A stored `stage_change` moves the project to its new stage at the
+ *   report's time; the first `send` that reaches `done` sets `first_send_at` and `review_at` (30 days on).
  * One rejected event undoes nothing else.
  *
  * The reply: `{ project: { slug, stage }, role, run_id, outcome, next_due, events }`, plus `next_due_reason` when
- * there is no next run and `already_reported: true` on a repeat. A refusal is shaped like checkin's, with one more
+ * there is no next run, `already_reported: true` on a repeat and `show_to_builder` after a stage change. A refusal is shaped like checkin's, with one more
  * reason, `no_run`.
  */
 import type postgres from 'postgres';
@@ -36,18 +39,13 @@ import { inTx, sql, type Db } from '../v5/db';
 import { tooDeep } from '../v5/secrets';
 import { inputDetail, refuse, type Refused } from '../v5/tool-input';
 import { badInput, lockedProject, nextDue, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal } from './checkin';
+import { EVENT_STATES, REVIEW_AFTER_MS, SIDE_EFFECT_TYPES, SOURCES, guard, isSideEffect, prepare, type EventState, type GuardEvent, type Source } from './guards';
 import { ROLES, playbookVersion, type Role, type Stage } from './playbook';
 import { resolveProject, type Project } from './projects';
 
 export const OUTCOMES = ['done', 'blocked', 'failed'] as const;
 export type Outcome = (typeof OUTCOMES)[number];
-export const EVENT_STATES = ['intended', 'done', 'failed'] as const;
-export type EventState = (typeof EVENT_STATES)[number];
-export const SOURCES = ['trusted', 'untrusted'] as const;
-export type Source = (typeof SOURCES)[number];
-/** Events that say a bot is about to act, or has acted, on the world. */
-export const SIDE_EFFECT_TYPES = ['send', 'post', 'refund_request', 'deploy'] as const;
-export const isSideEffect = (type: string): boolean => (SIDE_EFFECT_TYPES as readonly string[]).includes(type);
+export { EVENT_STATES, SIDE_EFFECT_TYPES, SOURCES, isSideEffect, type EventState, type Source };
 /** Event types only the brain writes. */
 export const OWN_TYPES: readonly string[] = ['checkin', 'report'];
 export const EVENT_TYPE = /^[a-z][a-z0-9_]{1,39}$/;
@@ -141,8 +139,11 @@ const noRun = (): ReportRefusal => refuse({ reason: 'no_run' as const, show_to_b
 
 type RunRow = { id: string; role: string; step_id: string | null; status: string; outcome: string | null; next_due: Date | null; finished_at: Date | null };
 type EventRow = { id: string; type: string; state: EventState };
-/** What an event is stored under: the project (its row is locked), the report's run and the report's time. */
-export type Scope = { tx: postgres.TransactionSql; project: Project; runId: string; now: Date };
+/**
+ * What an event is stored under: the project (its row is locked; a stored stage change or first send replaces it),
+ * the report's run, the report's time, and the lines the reply shows the founder.
+ */
+export type Scope = { tx: postgres.TransactionSql; project: Project; runId: string; now: Date; lines: string[] };
 
 /** An event as read from the caller, or why it could not be read. `send_dm` becomes `send` on channel `x_dm`. Pure. */
 export function readEvent(raw: unknown): { ok: true; event: EventInput } | { ok: false; type: string; reason: string } {
@@ -170,6 +171,10 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
   const side = isSideEffect(e.type);
   if (side && (e.idempotency_key === undefined || e.state === undefined)) return rejected(`${e.type} needs idempotency_key and state`);
   const state: EventState = side ? e.state! : 'done';
+  const guarded: GuardEvent = { type: e.type, state, source: e.source, channel: e.channel, basis: e.basis, payload: e.payload };
+  // The checks that need no stored fact come first, so an untrusted side effect is refused whatever its key says.
+  const shape = prepare(guarded);
+  if (!shape.ok) return rejected(shape.reason);
 
   let prior: EventRow | undefined;
   if (e.idempotency_key !== undefined) {
@@ -183,14 +188,27 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     if (prior.state !== 'intended') return rejected(`already recorded as ${prior.state}`);
     const stamp = { [state === 'done' ? 'done_at' : 'failed_at']: s.now.toISOString() };
     await s.tx`UPDATE brain_events SET state = ${state}, payload = payload || ${s.tx.json(stamp)} WHERE id = ${prior.id}`;
+    if (e.type === 'send' && state === 'done' && s.project.first_send_at === null) {
+      const review_at = new Date(s.now.getTime() + REVIEW_AFTER_MS);
+      await s.tx`UPDATE brain_projects SET first_send_at = ${s.now}, review_at = ${review_at} WHERE id = ${s.project.id} AND first_send_at IS NULL`;
+      s.project = { ...s.project, first_send_at: s.now, review_at };
+    }
     return { index, type, result: 'stored', duplicate: false, event_id: String(prior.id) };
   }
   if (prior) return { index, type, result: 'duplicate', duplicate: true, event_id: String(prior.id), reason: ALREADY_RECORDED };
 
+  const allowed = await guard(s.tx, s.project, guarded, s.now);
+  if (!allowed.ok) return rejected(allowed.reason);
   const [row] = await s.tx<{ id: string }[]>`
     INSERT INTO brain_events (project_id, run_id, type, idempotency_key, state, source, channel, payload, created_at)
-    VALUES (${s.project.id}, ${s.runId}, ${e.type}, ${e.idempotency_key ?? null}, ${state}, ${e.source}, ${e.channel ?? null}, ${s.tx.json(e.payload as never)}, ${s.now})
+    VALUES (${s.project.id}, ${s.runId}, ${e.type}, ${e.idempotency_key ?? null}, ${state}, ${e.source}, ${e.channel ?? null}, ${s.tx.json(allowed.payload as never)}, ${s.now})
     RETURNING id`;
+  if (e.type === 'stage_change') {
+    const stage = allowed.payload.to as Stage;
+    await s.tx`UPDATE brain_projects SET stage = ${stage}, stage_entered_at = ${s.now} WHERE id = ${s.project.id}`;
+    s.project = { ...s.project, stage, stage_entered_at: s.now };
+    s.lines.push(`The project is now in ${stage}.`);
+  }
   return { index, type, result: 'stored', duplicate: false, event_id: String(row.id) };
 }
 
@@ -262,10 +280,18 @@ export async function report(ctx: CheckinContext, args: unknown, db: Db = sql())
       INSERT INTO brain_events (project_id, run_id, type, state, source, payload, created_at)
       VALUES (${project.id}, ${run.id}, 'report', 'done', 'trusted',
         ${tx.json({ role, step_id: run.step_id, outcome, ...(input.note === undefined ? {} : { note: input.note }) })}, ${ctx.now})`;
-    const scope: Scope = { tx, project, runId: String(run.id), now: ctx.now };
+    const scope: Scope = { tx, project, runId: String(run.id), now: ctx.now, lines: [] };
     const events: EventResult[] = [];
     for (const [index, raw] of (input.events ?? []).entries()) events.push(await storeEvent(scope, index, raw));
-    return { project: { slug: scope.project.slug, stage: scope.project.stage }, role, run_id: String(run.id), outcome, ...due, events };
+    return {
+      project: { slug: scope.project.slug, stage: scope.project.stage },
+      role,
+      run_id: String(run.id),
+      outcome,
+      ...due,
+      events,
+      ...(scope.lines.length > 0 ? { show_to_builder: scope.lines.join(' ') } : {}),
+    };
   });
   return result === 'sign_in' ? signInRefusal(ctx, 'report') : result;
 }
