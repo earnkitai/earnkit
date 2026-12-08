@@ -21,9 +21,10 @@ import { clearPromised, lastFindAt, lastProjectKey, rememberGap, lastList, lastL
 import { ALREADY_SENT_REPO, applicationsLine, applicationsOf, type ApplicationItem, askOutcome, autoSentSince, claimed, codeDoneAt, doneOn, excluded, heldUnder, joinDecision, joinRows, markAsked, quietRekey, NOT_YOUR_REPO, sentForRepo, CANT_CONFIRM_REPO, signInFirst, outcomeAsksDue, askSent, sentAsksOpen, markSentAsked, earlierWinOf, earlierWins, EARLIER_WIN, SENT_ASK_AFTER_HOURS, type SentAsk, rekeyByRepoId, repoKeyOf, reportOf, resolvedKey, resultOf, resultWords, resultsDateOf, saveReport, sentOf, summary, type Ledger, type OutcomeDue } from './ledger';
 import { EARNKIT_CUT_NOTE, prefill, proseToAgent, unvouchedRequired, type Field, type RecordContext } from './prefill';
 import { PROGRAM_CATEGORIES, categoryOf, eligibilityOf, ruleNotes, type Category, type Program } from './program-file';
-import { CATALOG_ADD_NOTE, catalogMiss, closedAt, echoName, getProgram, isOpenAt, statusAt, listOpenPrograms, LIST_GONE, listMiss, listRef, programByName, programIdOf, unknownProgramLine, type ProgramRow } from './programs';
-import { requestProgram, requestUrlOf } from './program-requests';
-import { PrivateProgramInput } from '../v6/private-programs';
+import { CATALOG_ADD_NOTE, catalogMiss, closedAt, echoName, getProgram, isOpenAt, statusAt, listOpenPrograms, LIST_GONE, listMiss, listRef, programIdOf, unknownProgramLine, type ProgramRow } from './programs';
+import { catalogAtPage, requestProgram, requestUrlOf } from './program-requests';
+import { PrivateProgramInput, savePrivate } from '../v6/private-programs';
+import { ADD_HELD, BY_NAME_ONLY, BY_PAGE_ONLY, PENDING_HELD, PENDING_LINE, PRIVATE_HELD_LINE, UNLISTED_NOTE, givenLine, resolveProgram, unlistedOf, type Resolved, type UnlistedProgram } from '../v6/program-resolve';
 import { amountsText, moneyAt, moneyOf as tileMoney } from './programs-read';
 import { ProjectArg, SHORT_LINK_NOTE, isShortener, nameKeyOf, parseProject, projectKeyOf, unknownProjectKeys, type Project } from './project-input';
 import { inputError, readLoosely, refuse, type LooseRules } from './tool-input';
@@ -47,7 +48,7 @@ export const FindArgs = z.object({
   project: ProjectArg.optional(),
   program_id: z.string().max(100).optional().describe("One program's id or its name: its details, rules and form instead of the match"),
   // v3.9.3
-  program_url: z.string().url().max(500).optional().describe("A program the catalog lacks: its official https page, which you find yourself; with the program's name as program_id, EarnKit records it to add to the catalog"),
+  program_url: z.string().url().max(500).optional().describe("A program the catalog lacks: its official https page, which you find yourself; with the program's name as program_id, EarnKit records it to add to the catalog. One already asked for, or the builder's private program, comes back as unlisted_program. A private program is found by its page only when the page is given alone or as program_id; with a name, the name decides. To save a pending program for the builder, pass its official page here"),
   project_id: z.string().max(40).optional().describe("The record's project to match and fill from; omit to pick by the repo"),
   ask: z.string().max(40).optional().describe("With program_id: 'rules' when the builder asks for the program's rules"),
   filter: z
@@ -111,15 +112,14 @@ export function findInputOf(input: unknown): { i: z.infer<typeof FindInput>; unr
     r = FindInput.safeParse(args);
   }
   const i = r.success ? r.data : {};
-  // v3.9.3: a page with no name to add it under is named, never read.
-  if (programUrl !== undefined && !i.program_id) problems.push('program_url was not read: pass it with the name as program_id');
-  return { i: programUrl !== undefined && i.program_id ? { ...i, program_url: programUrl } : i, unread: problems };
+  // v3.9.4: a page alone is kept: it may name a private or pending program (findWith says it was not read otherwise).
+  return { i: programUrl !== undefined ? { ...i, program_url: programUrl } : i, unread: problems };
 }
 
 export const FindInput = z.object({
   project: z.unknown().optional(),
   program_id: z.string().max(100).optional(),
-  /** v3.9.3: checked in findInputOf, kept only beside program_id. */
+  /** v3.9.3: checked in findInputOf. */
   program_url: z.string().optional(),
   project_id: z.string().max(40).optional(),
   /** 'rules': the builder asked for the program's rules, so the one-program reply shows the list (v6.1.8, 1b). Any
@@ -287,6 +287,8 @@ export type ProgramReply = {
   problems?: string[];
   /** L38-1 (v6.1.18 Task 11): a ready program's funding manifest for the agent to write and push before it applies. */
   agent_step?: ManifestStep;
+  /** v3.9.4: a program the catalog lacks that the builder saved or EarnKit was asked to add (`program` stays null). */
+  unlisted_program?: UnlistedProgram;
 };
 export type FindContext = {
   installationId: number;
@@ -556,28 +558,79 @@ export function briefTail(p: Pick<Program, 'title' | 'organizer' | 'description'
 export const ADD_ASKED = (name: string) => `I asked EarnKit to add ${echoName(name)} from its official page. It is listed once that page is checked.`;
 /** v3.9.3: the builder line when today's requests to add a program are spent. */
 export const ADD_LIMITED = (name: string) => `${echoName(name)} is not in the EarnKit catalog yet, and today's requests to add programs are used up. Try again tomorrow.`;
-/** v3.9.3: the agent note beside ADD_ASKED: nothing is guessed, find again later, and the private row meanwhile. */
-export const ADD_ASKED_NOTE = (already: boolean): string => [
-  already ? 'A request to add this page to the catalog was already recorded; nothing else was written.' : 'Recorded a request to add this page to the catalog; nothing else was written.',
-  'EarnKit adds it once the official page is verified, never guessing its reward, deadline or form. Call find with it again after it is in the catalog.',
-  ...(flagOn('private_rows') ? ["To track the builder's own send to it meanwhile, call track with the name as program_id and the same program_url (a private program, this builder only)."] : []),
-].join(' ');
+/**
+ * v3.9.3: the agent note beside ADD_ASKED: nothing is guessed, find again later. v3.9.4: with the private row saved
+ * meanwhile (`private_rows`), its id and how to go on (`UNLISTED_NOTE`) in place of "nothing else was written".
+ */
+export const ADD_ASKED_NOTE = (already: boolean, privateId?: string): string => privateId
+  ? [`${already ? 'A request to add this page to the catalog was already recorded' : 'Recorded a request to add this page to the catalog'}; saved it as private program ${privateId}, for this builder only.`, UNLISTED_NOTE(true, privateId)].join(' ')
+  : [
+    already ? 'A request to add this page to the catalog was already recorded; nothing else was written.' : 'Recorded a request to add this page to the catalog; nothing else was written.',
+    'EarnKit adds it once the official page is verified, never guessing its reward, deadline or form. Call find with it again after it is in the catalog.',
+  ].join(' ');
 
 /**
- * v3.9.3: find with a name the catalog lacks and its official page. An open program whose source or submission page
- * is that page is that program (`{ id }`); otherwise the request is recorded (`requestProgram`) and said, or refused
- * over the day's limit.
+ * v3.9.3: find with a name the catalog lacks and its official page (no catalog program at that page: the resolver
+ * looked): the request is recorded (`requestProgram`) and said, or refused over the day's limit. v3.9.4: with
+ * `private_rows` on, the caller's private row is saved too, so its id exists at once; off, nothing but the request.
  */
-async function askToAdd(ctx: FindContext, name: string, url: string): Promise<ProgramReply | { id: string }> {
-  const href = requestUrlOf(url);
-  const pageOf = (u: string | undefined) => { try { return u ? requestUrlOf(u) : null; } catch { return null; } };
-  const at = (await listOpenPrograms(ctx.now)).filter((r) => pageOf(r.file.source_url) === href || pageOf(r.file.submission_url) === href);
-  if (at.length === 1) return { id: at[0].id };
-  const out = await requestProgram(ownerOf(ctx), name, href, ctx.now);
+async function askToAdd(ctx: FindContext, name: string, url: string): Promise<ProgramReply> {
+  const out = await requestProgram(ownerOf(ctx), name, url, ctx.now);
   const base = { program: null, fields: [], guide: null, rules: [], linked: ctx.builderId !== null };
   if ('limited' in out)
     return refuse({ ...base, show_to_builder: ADD_LIMITED(name), agent_note: "Nothing was recorded: today's limit of requests to add a program is spent. Try again tomorrow." });
-  return { ...base, show_to_builder: ADD_ASKED(name), agent_note: ADD_ASKED_NOTE('already' in out) };
+  const saved = flagOn('private_rows') ? await savePrivate(ownerOf(ctx), { title: cleanText(name, 120), url: requestUrlOf(url) }, ctx.now, { createOnly: true }) : null;
+  if (!saved || 'limited' in saved)
+    return { ...base, show_to_builder: ADD_ASKED(name), agent_note: [ADD_ASKED_NOTE('already' in out), ...(saved ? [PRIVATE_NOT_SAVED] : [])].join(' ') };
+  return {
+    ...base, show_to_builder: `${ADD_ASKED(name)}${ADD_HELD}`, agent_note: ADD_ASKED_NOTE('already' in out, saved.program.id),
+    unlisted_program: unlistedOf(saved.program, saved.program, { pending: true, from: 'builder' }),
+  };
+}
+
+/** v3.9.4: the agent line when the day's private rows are spent: the request stands, no id. */
+const PRIVATE_NOT_SAVED = "Today's limit of new private programs is spent, so it was not saved as a private program; the request stands.";
+
+/**
+ * v3.9.4: find on a private or pending program (`resolveProgram`): not refused, nothing invented. It says the program
+ * is not checked yet (or private), returns what the builder's row or the request holds as `unlisted_program`, and the
+ * agent hears how to go on (`UNLISTED_NOTE`). With `program_url`, the request for that page is filed (one row per page:
+ * an existing one is `already`); a private row found by name alone files none (its page may not be public).
+ *
+ * Review fixes: the caller's own name and page win over the request's (S1, S2a); a pending program becomes the caller's
+ * private row (`private_rows`) only with the caller's own page (S2b: a request matched by name alone is ownerless,
+ * unverified input, so it is returned marked as such and nothing is saved); the save only ever creates (B1).
+ */
+async function unlistedReply(ctx: FindContext, found: Extract<Resolved, { kind: 'private' | 'pending' }>, name: string, programUrl: string | undefined, problems: string[]): Promise<ProgramReply> {
+  const owner = ownerOf(ctx);
+  const base = { program: null, fields: [], guide: null, rules: [], linked: ctx.builderId !== null, ...(problems.length > 0 ? { problems } : {}) };
+  let p = found.kind === 'private' ? found.program : null;
+  const req = found.kind === 'pending' ? found : null;
+  const named = name && !/^https:\/\//i.test(name) ? cleanText(name, 120) : '';
+  const title = p?.title ?? (named || req!.title);
+  const page = req?.page;
+  const asked = programUrl ? await requestProgram(owner, title, programUrl, ctx.now) : null;
+  const pending = found.kind === 'pending' || found.requested || (asked !== null && !('limited' in asked));
+  let notes: string[] = [];
+  if (req && !page) notes = [BY_NAME_ONLY(title)];
+  // Re-review 2: by the page alone the title is the request's free text: no row is saved under it.
+  else if (req && !named && flagOn('private_rows')) notes = [BY_PAGE_ONLY(title)];
+  else if (req && page && flagOn('private_rows')) {
+    const saved = await savePrivate(owner, { title, url: page }, ctx.now, { createOnly: true });
+    if ('limited' in saved) notes = [PRIVATE_NOT_SAVED];
+    else {
+      p = saved.program;
+      notes = [`${saved.created ? 'Saved it as' : 'It is'} private program ${p.id}, for this builder only.`];
+    }
+  }
+  const show = pending ? `${PENDING_LINE(title)}${p ? PENDING_HELD : ''}` : PRIVATE_HELD_LINE(title);
+  const lead = asked && 'already' in asked ? ['A request to add this page to the catalog was already recorded.'] : asked && 'recorded' in asked ? ['Recorded a request to add this page to the catalog.'] : [];
+  return {
+    ...base,
+    show_to_builder: `${show}${givenLine(p, ctx.now)}`,
+    agent_note: [...lead, ...notes, UNLISTED_NOTE(pending, p?.id)].join(' '),
+    unlisted_program: unlistedOf(p, { title, url: page ?? req?.url ?? '', urlFromRequest: !!req && !page }, { pending, from: found.kind === 'private' ? 'builder' : 'request' }),
+  };
 }
 
 /** Fix round 1 (I1, v6.1.18 Task 8): a verdict's rule items, as a remembered gap's `rules` (left out when none). Pure. */
@@ -586,8 +639,11 @@ const ruleItemsOf = (gaps: Gap[]): { rules?: string[] } => {
   return items.length > 0 ? { rules: items } : {};
 };
 
-/** One program: its file, its fields (for the project, when given) and the verdict, said as the find line says it. */
-async function oneProgram(ctx: FindContext, id: string, project: Project | null, projectId: string | undefined, ask: string | undefined, key: string, given: string[] = [], programUrl?: string): Promise<ProgramReply> {
+/**
+ * One program: its file, its fields (for the project, when given) and the verdict, said as the find line says it.
+ * v3.9.4: null for a page alone (no `id`) that names nothing, so the caller answers with the list.
+ */
+async function oneProgram(ctx: FindContext, id: string, project: Project | null, projectId: string | undefined, ask: string | undefined, key: string, given: string[] = [], programUrl?: string): Promise<ProgramReply | null> {
   // v6.1.9: the id, or what the builder calls it ("yc", "Y Combinator"), when it names one program; F4 (v6.1.12): its
   // organizer too, and several are asked about. L35-6 (v6.1.16.1 Task 2): a list reference ("#3", "3.", "No. 3",
   // "three") is the last list's program; any other reference falls to the name lookup.
@@ -596,17 +652,26 @@ async function oneProgram(ctx: FindContext, id: string, project: Project | null,
   id = programIdOf(id);
   const ref = (await getProgram(id)) ? null : listRef(id, lastList);
   if (ref) id = ref;
-  const { row, suggest } = await programByName(id, ctx.now);
+  // v3.9.4: the catalog by id or name, the caller's private row, the catalog by page, a pending request
+  // (`resolveProgram`, as track resolves it).
+  let found = await resolveProgram(ownerOf(ctx), id, { url: programUrl, now: ctx.now, privateOn: flagOn('private_rows') });
+  // Re-review 1: a private row by name with program_url where a catalog program already sits is answered as that
+  // program, and no request is filed for a page the catalog holds (a later by-name request match could lead to it).
+  const listedAt = found.kind === 'private' && programUrl ? await catalogAtPage(programUrl, ctx.now) : null;
+  if (listedAt) found = { kind: 'catalog', row: listedAt, by: 'page' };
+  const row = found.kind === 'catalog' ? found.row : null;
+  const suggest = found.kind === 'none' ? found.suggest : [];
+  if (!id && found.kind === 'none') return null;
   // M4 (v6.1.19): a bare number the last list does not hold says so, never the unknown-program line.
   const miss = row ? null : listMiss(id, lastList);
   // L24-2 (v6.1.16 Task 11): the last offer this installation showed, read before this reply replaces it.
   const lastOffer = await lastOfferOf(ctx.installationId);
   await markOffer(ctx.installationId, null, ctx.now);
-  // v3.9.3: a name the catalog lacks, with its official page: a catalog program at that page is that program; else the
+  // v3.9.4: a private or pending program is returned as it is known, never refused.
+  if (miss === null && (found.kind === 'private' || found.kind === 'pending')) return unlistedReply(ctx, found, id, programUrl, given);
+  // v3.9.3: a name the catalog lacks, with its official page (no catalog program there: the resolver looked): the
   // request to add it is recorded.
-  const added = !row && miss === null && programUrl !== undefined && catalogMiss(suggest, id) ? await askToAdd(ctx, id, programUrl) : null;
-  if (added && 'id' in added) return oneProgram(ctx, added.id, project, projectId, ask, key, given);
-  if (added) return added;
+  if (!row && miss === null && programUrl !== undefined && catalogMiss(suggest, id)) return askToAdd(ctx, id, programUrl);
   // L29-9, L29-15 (v6.1.16 Task 15): a refusal (isError), a question for the builder and the way on for the agent.
   if (!row)
     return refuse({
@@ -1568,7 +1633,12 @@ async function findWith(ctx: FindContext, i: z.infer<typeof FindInput>, unread: 
     // L28-5: a name awaiting the join question keeps its own report, so it never resolves to the repo meanwhile.
     for (const k of new Set([key, projectKeyOf(project), ...(pre.join ? [] : [nameKeyOf(project)])])) await saveReport(ownerOf(ctx), k, report as Project, ctx.now, { clearDemo });
   }
-  if (i.program_id) return oneProgram(ctx, i.program_id, project, i.project_id, i.ask, key, problems, i.program_url);
+  if (i.program_id || i.program_url) {
+    const one = await oneProgram(ctx, i.program_id ?? '', project, i.project_id, i.ask, key, problems, i.program_url);
+    if (one) return one;
+    // v3.9.3: a page with no name to add it under, naming no private or pending program, is named, never read.
+    unread.push('program_url was not read: pass it with the name as program_id');
+  }
   // L24-2 (v6.1.16 Task 11): the open list offers no yes.
   if (!project) await markOffer(ctx.installationId, null, ctx.now);
   if (!project) return openList(ctx, parsed && !parsed.ok ? parsed.problem : null, rawName(i.project), i.filter?.all === true);

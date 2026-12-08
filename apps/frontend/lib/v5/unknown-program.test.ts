@@ -10,6 +10,7 @@ import { programFixture } from './fixtures/program';
 import { mcpCall } from './fixtures/mcp-call';
 import { CATALOG_ADD_NOTE, upsertProgram } from './programs';
 import { ADD_ASKED, ADD_LIMITED } from './find';
+import { ADD_HELD } from '../v6/program-resolve';
 import { PRIVATE_OR_CATALOG, track } from './track';
 import { markList } from './installations';
 import { ownerDigest } from './owner-digest';
@@ -44,24 +45,32 @@ test('v3.9.3: an unknown name with its official page records one request, says s
   const url = 'https://Grants.Example.org/zqx-fund';
   const r = await mcpCall(ctx(id), 'find', { program_id: 'Zqx Grant Fund', program_url: url });
   assert.equal(r.isError, false, r.text);
-  assert.equal(r.reply!.show_to_builder, ADD_ASKED('Zqx Grant Fund'));
-  assert.equal(r.reply!.show_to_builder, 'I asked EarnKit to add "Zqx Grant Fund" from its official page. It is listed once that page is checked.');
-  assert.match(r.reply!.agent_note as string, /^Recorded a request to add this page to the catalog; nothing else was written\. EarnKit adds it once the official page is verified, never guessing its reward, deadline or form\. Call find with it again after it is in the catalog\./);
+  // v3.9.4: with private_rows on (flags-on run), find also saves the builder's private row, and says so.
+  const privateOn = flagOn('private_rows');
+  assert.equal(r.reply!.show_to_builder, `${ADD_ASKED('Zqx Grant Fund')}${privateOn ? ADD_HELD : ''}`);
+  if (!privateOn) {
+    assert.equal(r.reply!.show_to_builder, 'I asked EarnKit to add "Zqx Grant Fund" from its official page. It is listed once that page is checked.');
+    assert.match(r.reply!.agent_note as string, /^Recorded a request to add this page to the catalog; nothing else was written\. EarnKit adds it once the official page is verified, never guessing its reward, deadline or form\. Call find with it again after it is in the catalog\./);
+  } else assert.match(r.reply!.agent_note as string, /^Recorded a request to add this page to the catalog; saved it as private program private-zqx-grant-fund, for this builder only\. Pending verification: /);
   assert.equal(r.reply!.program, null);
   // The host is lower-cased as the URL parser writes it; one row, no program id, nothing in programs.
   assert.deepEqual(await requests(), [{ program_id: null, result: 'requested', reason: 'Zqx Grant Fund: https://grants.example.org/zqx-fund', body: { title: 'Zqx Grant Fund', url: 'https://grants.example.org/zqx-fund' } }]);
   assert.equal((await sql()`SELECT count(*)::int AS n FROM programs WHERE file->>'source_url' = 'https://grants.example.org/zqx-fund'`)[0].n, 0);
-  // The same page again, from another installation: already recorded, still one row.
+  // The same page again, from another installation: already recorded, still one row. v3.9.4: said as pending
+  // verification (the request is found), with that installation's own private row under private_rows.
   const again = await mcpCall(ctx(await installation()), 'find', { program_id: 'Zqx Grant Fund', program_url: 'https://grants.example.org/zqx-fund' });
   assert.equal(again.isError, false, again.text);
-  assert.match(again.reply!.agent_note as string, /^A request to add this page to the catalog was already recorded; nothing else was written\./);
+  assert.match(again.reply!.agent_note as string, privateOn
+    ? /^A request to add this page to the catalog was already recorded\. Saved it as private program private-zqx-grant-fund, for this builder only\. Pending verification: /
+    : /^A request to add this page to the catalog was already recorded\. Pending verification: /);
   assert.equal((await requests()).length, 1);
   // The owner's digest names it.
   const digest = await ownerDigest(new Date(NOW.getTime() + 3_600_000));
   assert.ok(digest.writes.requested?.includes('Zqx Grant Fund: https://grants.example.org/zqx-fund'), JSON.stringify(digest.writes));
   assert.match(digest.text ?? '', /Programs builders asked to add\n- Zqx Grant Fund: https:\/\/grants\.example\.org\/zqx-fund/);
-  // With private_rows on (flags-on run), the agent also hears the builder's private row through track.
-  assert.equal((r.reply!.agent_note as string).includes('call track with the name as program_id and the same program_url'), flagOn('private_rows'));
+  // v3.9.4: with private_rows on, the row exists at once and the note names its id (no "call track with the name").
+  assert.equal((r.reply!.agent_note as string).includes('saved it as private program private-zqx-grant-fund'), privateOn);
+  assert.equal((r.reply!.agent_note as string).includes('call track with the name as program_id'), false);
 });
 
 test('v3.9.3: a bad program_url is an input error and records nothing', async () => {

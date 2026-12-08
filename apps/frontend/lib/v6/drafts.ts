@@ -26,11 +26,13 @@ export const CheckInput = z
     project_id: z.string().max(40).optional(),
     /** v3.8 G-B E: the project, as track's own (find's) project argument: the row the draft goes on, or starts. */
     project: z.record(z.string(), z.unknown()).optional(),
+    /** v3.9.4: the program's official https page, as track reads its own: a private or pending program by its page. */
+    program_url: z.string().url().max(500).refine((u) => /^https:\/\//i.test(u), 'url: an https link').optional(),
   })
   .strict();
 
 /** Runs the check on the draft (cleaned as stored). Pure. */
-export function runCheck(program: Program, fields: Record<string, string>, record: BuilderRecord, o: { proof_links?: string[]; now: Date; login?: string | null }): { clean: Record<string, string>; check: DraftCheck } {
+export function runCheck(program: Program, fields: Record<string, string>, record: BuilderRecord, o: { proof_links?: string[]; now: Date; login?: string | null; generic?: boolean }): { clean: Record<string, string>; check: DraftCheck } {
   const clean = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, cleanText(v, DRAFT_FIELD_CHARS)]));
   return { clean, check: checkDraft(program, clean, record, o) };
 }

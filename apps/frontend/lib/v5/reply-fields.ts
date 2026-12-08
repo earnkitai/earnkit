@@ -51,6 +51,8 @@ const TRACK_STATE: Record<string, ReplyState> = {
 /** find's reply (the list, or one program): where the builder stands and whether the line asks them for something. */
 function findFields(r: Obj): ReplyFields {
   if ('program' in r) {
+    // v3.9.4: a private or pending program: nothing to send for EarnKit yet, and the line asks the builder nothing.
+    if ('unlisted_program' in r) return { status: 'ok', state: 'nothing_ready' };
     const verdict = obj(r.verdict).status;
     if (r.linked === false && typeof r.sign_in === 'string') return { status: 'needs_builder', state: 'not_signed_in' };
     if (verdict === 'ready') return { status: 'needs_builder', state: 'ready' };

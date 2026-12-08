@@ -20,6 +20,10 @@
  *   (`unproven_claim`, draft-facts.ts); a number a proof item holds is labelled by how it is known, with its link; and
  *   `proof` lists the record's proof in `proofOrder`, each marked `used` when the draft cites its figure or link.
  *
+ * - v3.9.4 (`generic`): a private or pending program has no form, no rules and no checked name, so `unknown_field`,
+ *   `missing` and `program_not_named` are not raised; every other check runs unchanged (the program's page and the
+ *   builder's own reward count as the program's, never as traction).
+ *
  * Honest limit: it catches unsupported numbers and links, length, the listed phrases and the contradictions it can
  * place. It cannot tell whether a sentence of prose is true.
  */
@@ -115,13 +119,13 @@ function programTerms(p: Program): string[] {
  * Checks `fields` (form key to draft text) for `program` against `record`, the builder's `proof_links`, and the
  * program's own links. `pass` when nothing is listed. Pure.
  */
-export function checkDraft(program: Program, fields: Record<string, string>, record: BuilderRecord, o: { proof_links?: string[]; now: Date; login?: string | null }): DraftCheck {
+export function checkDraft(program: Program, fields: Record<string, string>, record: BuilderRecord, o: { proof_links?: string[]; now: Date; login?: string | null; generic?: boolean }): DraftCheck {
   const problems: DraftProblem[] = [];
   const form = new Map(program.submission_requirements.map((r) => [r.key, r]));
   for (const [key, text] of Object.entries(fields)) {
     const r = form.get(key);
     if (!r) {
-      problems.push({ kind: 'unknown_field', field: key, detail: `${key} is not a field on this form` });
+      if (!o.generic) problems.push({ kind: 'unknown_field', field: key, detail: `${key} is not a field on this form` });
       continue;
     }
     if (r.max_chars !== undefined && text.trim().length > r.max_chars)
@@ -189,7 +193,7 @@ export function checkDraft(program: Program, fields: Record<string, string>, rec
     for (const c of unprovenClaims(fields, record.proof))
       problems.push({ kind: 'unproven_claim', field: c.field, detail: `${c.detail} has no ${c.proof_kind.replace(/_/g, ' ')} proof in the record`, proof_kind: c.proof_kind });
   const all = Object.values(fields).join(' ').toLowerCase();
-  if (Object.keys(fields).length > 0 && !programTerms(program).some((t) => all.includes(t)))
+  if (!o.generic && Object.keys(fields).length > 0 && !programTerms(program).some((t) => all.includes(t)))
     problems.push({ kind: 'program_not_named', detail: `name ${program.title}, ${program.organizer} or what it asks for` });
   const draftNumbers = new Set(Object.values(fields).flatMap(numbersIn));
   const draftLinks = new Set(Object.values(fields).flatMap((t) => [...t.matchAll(URL_RE)].map((m) => normLink(m[0]))));

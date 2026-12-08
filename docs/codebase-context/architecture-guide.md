@@ -2780,3 +2780,72 @@ gives dates only, so no `tz`; the official "proposed schedule until confirmed" c
 $10,000; the Tally form field by field) and `grok-for-builders` (xAI; no deadline, start or cash amount stated, never
 "rolling" in the file; `reward_kind: credits`; Grok sign-in, `submit: builder`; keyword rule `grok`). 54 files.
 
+
+## v3.9.4: a private or pending program never dead-ends find, track or the draft check
+
+Design: `design-docs-and-implementation-plans/v3.9.4-private-program-resolve.md` (ledger `v3.9.4-sdd-ledger.md`). From
+the Solo Founders Program run: a second find said "not in the EarnKit catalog yet" for a program already asked for, and
+`track action: check` on `private-solo-founders-program` refused ("no catalog program by that id or name").
+
+One resolver, `resolveProgram` (`lib/v6/program-resolve.ts`), used by find's `oneProgram` and by track's `answer`,
+`checkAction`, `afterSendAction` and `refileAction` (`listTracked` already joined private rows by id). First hit wins:
+the caller's `private-` id; the catalog by id or name (find non-strict, track strict, as before); the caller's private
+row by whole-title fold, or by page when no name is given (a new name with a row's page is a new program, so two
+programs on one contact page stay two); the catalog by the caller's own page (never the page of a request
+matched by title alone: ownerless input, re-review 1); a pending request (`pendingRequest`, `program_writes` `request`/`requested`, by
+page or whole-title fold, never a word); else none with the catalog's suggestions. A `program_id` that is an https link
+is read as the page. Private rows are read only `WHERE owner = caller` and only with `private_rows`; a pending result
+carries the request's title and page only (requests are global and ownerless). List numbers and track's result on a
+sent id stay in the callers, before the resolver.
+
+find: a private or pending program is not refused: `program`, `fields`, `guide` stay `null`, `[]`, `null` and the
+program comes back as `unlisted_program` (`id` when the caller has a row, `title`, the recorded `url`, `status`
+`pending_verification` or `private`, the builder's own `organizer`, `reward`, `ends_at`/`ends_on`, `tz`, `note` from
+their row only, `details_from`, `sent_by: builder`), with `UNLISTED_NOTE` (nothing stated by EarnKit, read the form on
+the official page, run the generic check, only the builder sends). With `private_rows` on, the first find with a name
+and page saves the caller's private row beside the request (`ADD_HELD`; the note names the id), and a pending program
+found later becomes the caller's row too; off, find writes nothing but the request (v3.9.3 reply byte for byte on the
+first call). A private row found by name with a `program_url` an open catalog program sits at is answered as that
+catalog program and files no request (re-review 1). A `program_url` with a found program files the request again (one row per page, so `already`); a private row
+found by name alone files none. A lone `program_url` is now read; naming nothing, it keeps the "program_url was not
+read" problems line. `reply_fields`: `unlisted_program` reads `ok` / `nothing_ready`.
+
+track: a pending program with `private_rows` and the caller's own page (`program_url`, or the page as `program_id`)
+saves the private row (the name given; always the caller's page) and tracks it; by the page alone (the title would be
+the request's free text) it is refused with `BY_PAGE_ONLY`, and find and the check save nothing either (re-review 2); by name alone
+(the page would be the request's) or with the flag off, it is refused with `PENDING_LINE`, never `NOT_IN_CATALOG`. track still
+files no catalog request. With `private_rows` on, a name track does not know but whose `program_url` is an open catalog
+program's page is that catalog program (before v3.9.4 it became a private row).
+
+The draft check (`checkUnlisted`): on the owner's private row (by id, title or page) or a pending program, the check runs
+on `genericProgramOf` (title, page, the builder's reward and deadline, no form, no rules; typed directly, never parsed
+through `ProgramFile`, never returned or stored) with `checkDraft`'s `generic`, which skips `unknown_field`, `missing` and
+`program_not_named`; numbers, links (the row's page and proof links supported), length, filler and em dashes,
+`never_claim`, `contradicts_record` and proof-first's `unproven_claim` run unchanged. The draft goes on the private
+application (`storeDraft`, no project key), started through `trackPrivate` when there is none. A pending program is
+saved as the private row first (`private_rows`); without the flag, or over the day's limit, the check is returned
+"Not stored" with the reason. Nothing found: `CHECK_NOTHING`, plus `CATALOG_ADD_NOTE` on a catalog miss. The agent-send
+gate is unchanged: an agent's `applied` on a private row is refused by `trackPrivate`, whatever the check said.
+
+Left out (named in the design): a request is not closed when the owner adds the program; a private row is not merged
+into a later catalog program (by title the catalog wins, by `private-` id the row stays reachable).
+
+Review fixes (same release, before merge; design doc "Review fixes"): a request row is ownerless, unverified input, so:
+- `savePrivate(..., { createOnly })`: every save the builder did not ask for (find's `askToAdd` and `unlistedReply`,
+  track's pending and G-B F saves, `checkUnlisted`) only creates; an existing row of that title is returned untouched.
+- The resolver returns the caller's own row (`private`, `requested: true`) when a pending request's title folds to one
+  of their rows, or its page is the page of exactly one of them, so no caller saves over that row.
+- `pending.page` is the caller's own page, normalized; absent when the request matched by name alone. Only with it does
+  a pending program become a private row (find, track, check) or drive a track write; without it find returns
+  `unlisted_program` marked `url_from: 'request_unverified'`, track refuses with `PENDING_LINE` + `BY_NAME_ONLY`, and the
+  check runs and is returned unstored. The caller's name and page win over the request's; a request for the caller's
+  page is filed as in v3.9.3.
+- `details_from: 'request'` for anything reached through a request (even the row just made from it); `'builder'` only
+  for a row the builder already had or saved from their own name and page.
+- track's pending save takes the `privateImport` bucket for a builder's past send, as the G-B F path does.
+- A strict lookup (track, the check) never matches a pending request by a title made only of `COMMON_WORDS`
+  (`namesNothingStrict`), so "next" or "start" still gets the strict refusal.
+- `pendingRequest`'s title fold reads only the newest `PENDING_TITLE_SCAN` (200) pending requests; by page is unlimited.
+- Titles are echoed through `echoName` (`PRIVATE_HELD_LINE`, track's pending note, the unstored check note).
+- Kept as documented: a private row is found by its page only with the page alone or as `program_id`; with a name the
+  name decides (find's `program_url` description says so).
