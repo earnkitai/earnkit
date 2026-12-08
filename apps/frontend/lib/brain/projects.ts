@@ -79,20 +79,28 @@ export const TRUST_WORDS: readonly string[] = [
 ];
 const REFUSED_WORDS = [...BRAND_WORDS, ...TRUST_WORDS];
 /** First parts of a slug that read as infrastructure, with any digits in them dropped (www2, ns1-x, api-docs). */
-export const INFRA_LABELS: readonly string[] = ['www', 'mail', 'ns', 'mx', 'api', 'mcp', 'docs', 'app', 'brain', 'cdn', 'static', 'status'];
+export const INFRA_LABELS: readonly string[] = ['www', 'mail', 'ns', 'mx', 'api', 'mcp', 'docs', 'app', 'brain', 'cdn', 'static', 'status', 'email', 'smtp', 'auth', 'oauth', 'dashboard', 'help', 'pay'];
 const INFRA = new Set(INFRA_LABELS);
 const LOOKALIKE: Readonly<Record<string, string>> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't' };
+/** The letters i and l and the digit 1 pass for each other in a host name: read as one letter. Pure. */
+const sameStroke = (s: string): string => s.replace(/[l1]/g, 'i');
+const REFUSED_STROKES = REFUSED_WORDS.map(sameStroke);
 /**
  * Whether a slug reads as an official or payment address. For the comparison only, hyphens are dropped and the
  * slug is read three ways: with look-alike digits as letters (0 o, 1 i, 3 e, 4 a, 5 s, 7 t), that with the digits
  * left then dropped, and with every digit dropped. Any reading that holds a brand or trust word is refused, and so is
- * a slug whose first hyphen-separated part, digits dropped, is an infrastructure label. Pure.
+ * a slug whose first hyphen-separated part, digits dropped, is an infrastructure label. The first reading is also
+ * compared with i, l and 1 taken as one letter on both sides, so `strlpe`, `paypa1`, `paypai`, `bi11ing`, `logln`
+ * and `earnklt` are refused. Look-alikes made of other letters (`eamkit` for earnkit, `stnpe` for stripe) are out
+ * of reach of a word list and are accepted. Pure.
  */
 function readsAsTrusted(slug: string): boolean {
   const joined = slug.replace(/-/g, '');
   const mapped = joined.replace(/[013457]/g, (d) => LOOKALIKE[d]);
   const readings = [mapped, mapped.replace(/[0-9]/g, ''), joined.replace(/[0-9]/g, '')];
   if (REFUSED_WORDS.some((w) => readings.some((r) => r.includes(w)))) return true;
+  const strokes = sameStroke(mapped);
+  if (REFUSED_STROKES.some((w) => strokes.includes(w))) return true;
   return INFRA.has(slug.split('-')[0].replace(/[0-9]/g, ''));
 }
 /** A slug made from a name is cut here, so a clash suffix always fits in the label. */

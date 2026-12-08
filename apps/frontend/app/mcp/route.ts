@@ -2,7 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { BodyTimeoutError, CORS, bodyTimedOut, json, notAllowed, preflight } from '../../lib/v5/http';
 import { connectInstallation, type Caller } from '../../lib/v5/installations';
 import { createMcpServer } from '../../lib/v5/mcp';
-import { previewForInstallation, withCallerFlags } from '../../lib/v6/flag-preview';
+import { brainForInstallation, previewForInstallation, withBrainFlag, withCallerFlags } from '../../lib/v6/flag-preview';
 import { answerOldTools } from '../../lib/v5/old-tools';
 import { publicOrigin, resourceOf } from '../../lib/v5/oauth';
 import { clientIp } from '../../lib/v5/rate-limit';
@@ -137,7 +137,8 @@ async function handle(request: Request): Promise<Response> {
   }
   // v3.8 owner/test preview: the rest of the request runs in the installation's flag context.
   const known = caller;
-  return withCallerFlags(() => previewForInstallation(known.id), () => serve(request, known));
+  // Brain v1: and `brain` is on only by EARNKIT_FLAGS or for a builder on EARNKIT_BRAIN_LOGINS, never by the preview.
+  return withCallerFlags(() => previewForInstallation(known.id), () => withBrainFlag(() => brainForInstallation(known.id), () => serve(request, known)));
 }
 
 /** The request of a known installation: Accept, the scrub, then the transport. */

@@ -728,19 +728,53 @@ test('A4 fix round S4: a routine reported blocked is not done, and its weekly st
   const first = await check(p, 'cfo');
   assert.deepEqual(first.step_ids, ['sell-cfo-payments', 'sell-cfo-books']);
   const r = await ok(p, { role: 'cfo', run_id: first.run_id, outcome: 'blocked' }, at(HOUR));
-  // The same routine again is what waits; a blocked run is not a failed one, so the bot is told to come back.
-  assert.equal(r.more_now, true);
-  const again = await check(p, 'cfo', at(2 * HOUR));
-  assert.deepEqual([again.step_id, again.step_ids], [ROUTINE, ['sell-cfo-payments', 'sell-cfo-books']]);
+  // A7 fixes: this pinned `more_now: true` and the same routine served again an hour later, which looped a bot
+  // until the hourly limit. A blocked routine waits 20 hours from its report, like a blocked once step.
+  assert.equal('more_now' in r, false);
+  assert.equal(r.next_due, at(HOUR + DAY).toISOString());
+  const soon = await check(p, 'cfo', at(2 * HOUR));
+  assert.deepEqual([soon.nothing_due, soon.run_id, soon.blocked, 'more_now' in soon], [true, null, [ROUTINE], false]);
+  const again = await check(p, 'cfo', at(21 * HOUR));
+  assert.deepEqual([again.step_id, again.step_ids, again.blocked], [ROUTINE, ['sell-cfo-payments', 'sell-cfo-books'], []]);
   assert.notEqual(again.run_id, first.run_id);
   // Whatever its status: a row stored as done with outcome blocked reads the same.
   const q = await seed('sell');
   const c = await check(q, 'cfo');
   await sql()`UPDATE brain_runs SET status = 'done', outcome = 'blocked', finished_at = ${at(HOUR)} WHERE id = ${c.run_id}`;
-  assert.deepEqual((await check(q, 'cfo', at(2 * HOUR))).step_ids, ['sell-cfo-payments', 'sell-cfo-books']);
+  assert.equal((await check(q, 'cfo', at(2 * HOUR))).nothing_due, true);
+  assert.deepEqual((await check(q, 'cfo', at(21 * HOUR))).step_ids, ['sell-cfo-payments', 'sell-cfo-books']);
   // Done for real: the weekly step is done for 6.5 days.
-  await ok(p, { role: 'cfo', run_id: again.run_id }, at(3 * HOUR));
-  assert.deepEqual((await check(p, 'cfo', at(2 * DAY))).step_ids, ['sell-cfo-payments']);
+  await ok(p, { role: 'cfo', run_id: again.run_id }, at(22 * HOUR));
+  assert.deepEqual((await check(p, 'cfo', at(3 * DAY))).step_ids, ['sell-cfo-payments']);
+});
+
+test('A7 fixes: a blocked report never sends the bot round in a loop: checkin, report blocked, checkin opens no run', { skip }, async () => {
+  // A role with a routine only (sell, Growth), and one with once steps and a routine (validate, Growth).
+  for (const stage of ['sell', 'validate'] as Stage[]) {
+    const p = await seed(stage);
+    let t = 0;
+    const opened: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const c = await check(p, 'growth', at((t += 60_000)));
+      if (c.run_id === null) {
+        assert.equal(c.nothing_due, true, stage);
+        assert.equal('more_now' in c, false, stage);
+        break;
+      }
+      opened.push(c.step_id!);
+      const r = await ok(p, { role: 'growth', run_id: c.run_id, outcome: 'blocked' }, at((t += 60_000)));
+      // Blocked never says "more now" for the thing just blocked: when more waits, it is another step.
+      if (r.more_now) assert.notEqual((await check(p, 'growth', at(t + 1))).step_id, c.step_id, stage);
+    }
+    // Each thing was opened once: the blocked once step, then the routine, then nothing.
+    assert.equal(new Set(opened).size, opened.length, `${stage}: ${opened.join(', ')}`);
+    assert.ok(opened.length <= 2, `${stage}: ${opened.join(', ')}`);
+    const runs = (await runsOf(p)).length;
+    const last = await check(p, 'growth', at((t += 60_000)));
+    assert.deepEqual([last.nothing_due, last.run_id], [true, null], stage);
+    assert.ok(last.blocked.includes(ROUTINE), stage);
+    assert.equal((await runsOf(p)).length, runs, stage);
+  }
 });
 
 test('A4 fix round N3: a usage percent in cost is a number from 0 to 100', { skip }, async () => {

@@ -27,7 +27,9 @@ test('unknown names are ignored and turn nothing on', () => {
 
 test('the test guard clears EARNKIT_FLAGS, so no test inherits a flag from the shell', () => {
   // v3.8 flags-on suite: the guard clears it; only the flags-on preload (fixtures/flags-on.ts) sets it after, to exactly PREVIEW_FLAGS.
-  const preloaded = process.env.EARNKIT_FLAGS === PREVIEW_FLAGS.join(',');
-  assert.equal(process.env.EARNKIT_FLAGS, preloaded ? PREVIEW_FLAGS.join(',') : undefined);
-  assert.deepEqual(flagsOn(), preloaded ? FLAGS.filter((f) => PREVIEW_FLAGS.includes(f)) : []);
+  // Brain v1 A7 fixes: `brain` left PREVIEW_FLAGS (no preview turns it on), so the preload names it after them.
+  const suite = [...PREVIEW_FLAGS, 'brain'].join(',');
+  const preloaded = process.env.EARNKIT_FLAGS === suite;
+  assert.equal(process.env.EARNKIT_FLAGS, preloaded ? suite : undefined);
+  assert.deepEqual(flagsOn(), preloaded ? [...FLAGS] : []);
 });

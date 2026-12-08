@@ -28,10 +28,10 @@ export type Flag = (typeof FLAGS)[number];
 /**
  * The flags a preview caller gets: the shipping flags whose code is on main. `auto_live` (E6r) sends an owner/test
  * caller's program adds through the automated check; normal callers keep main's approval path. `private_rows` (E8r)
- * lets an owner/test caller save and track private program rows. `brain` (Brain v1) lists the checkin and report
- * tools for an owner/test caller only.
+ * lets an owner/test caller save and track private program rows. `brain` is not one of them: a client name can earn
+ * the preview, and must never turn the brain tools on (see `withBrainCaller`).
  */
-export const PREVIEW_FLAGS: readonly Flag[] = ['auto_live', 'private_rows', 'install_signin', 'x_signin', 'track_v2', 'draft_check', 'form', 'reply_fields', 'copy_v38', 'screen_v2', 'proof_first', 'apply_ready', 'brain'];
+export const PREVIEW_FLAGS: readonly Flag[] = ['auto_live', 'private_rows', 'install_signin', 'x_signin', 'track_v2', 'draft_check', 'form', 'reply_fields', 'copy_v38', 'screen_v2', 'proof_first', 'apply_ready'];
 
 const preview = new AsyncLocalStorage<boolean>();
 /** Runs `fn` with the preview on or off for everything it awaits (the request's flag context). */
@@ -39,12 +39,21 @@ export const withFlagPreview = <T>(on: boolean, fn: () => T): T => preview.run(o
 /** Whether the current request is a preview caller's. */
 export const flagPreviewOn = (): boolean => preview.getStore() === true;
 
+/**
+ * Brain v1: `brain` is on for a request when EARNKIT_FLAGS names it, or when the request runs inside
+ * `withBrainCaller(true, ...)`: lib/v6/flag-preview.ts decides that once per request, from the caller's linked
+ * builder's GitHub login and the env list EARNKIT_BRAIN_LOGINS. Nothing else turns it on.
+ */
+const brainCaller = new AsyncLocalStorage<boolean>();
+export const withBrainCaller = <T>(on: boolean, fn: () => T): T => brainCaller.run(on, fn);
+
 const isFlag = (s: string): s is Flag => (FLAGS as readonly string[]).includes(s);
 
 /** The known flags `EARNKIT_FLAGS` turns on, each once, in `FLAGS` order, plus `PREVIEW_FLAGS` in a preview request. Pure given `env` and the request's flag context. */
 export function flagsOn(env: Env = process.env): Flag[] {
   const named = new Set<Flag>((env.EARNKIT_FLAGS ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(isFlag));
   if (flagPreviewOn()) for (const f of PREVIEW_FLAGS) named.add(f);
+  if (brainCaller.getStore() === true) named.add('brain');
   return FLAGS.filter((f) => named.has(f));
 }
 

@@ -23,7 +23,7 @@ import { errorReply, replyFieldsOn, withReplyFields, type BrainToolName, type To
 import { flagOn } from './flags';
 import { checkin } from '../brain/checkin';
 import { report } from '../brain/report';
-import { CHECKIN_DESCRIPTION, CHECKIN_TITLE, CheckinAdvertised, REPORT_DESCRIPTION, REPORT_TITLE, ReportAdvertised, helpAsked, reportHelp } from '../brain/tool-text';
+import { CHECKIN_DESCRIPTION, CHECKIN_TITLE, CheckinAdvertised, REPORT_DESCRIPTION, REPORT_TITLE, ReportAdvertised, helpAsked, helpReply } from '../brain/tool-text';
 
 /** `builderId`: the installation's linked builder, or null. `ip`: the caller's address as a rate-limit key, when the route knows it. */
 export type McpContext = {
@@ -157,7 +157,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
       { title: REPORT_TITLE, description: REPORT_DESCRIPTION, inputSchema: lenient(ReportAdvertised) },
       (args) => run(ctx, 'report', args, async () => {
         const asked = helpAsked(args);
-        return asked.help ? reportHelp() : report(brain(), asked.args);
+        return asked.help ? helpReply(asked.args) : report(brain(), asked.args);
       }),
     );
   }

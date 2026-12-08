@@ -846,17 +846,28 @@ test('the pure choice: hold, usage stop, once, routine, nothing', () => {
   const blockedRun = run({ id: '11', step_id: 'build-cfo-credits', status: 'failed', outcome: 'blocked', at: at(-2 * HOUR) });
   assert.deepEqual(choose(steps, [superseded, blockedRun], entered, NOW, false).blocked, ['build-cfo-credits']);
   // S4: a routine reported blocked is never done, whatever its status: its daily and weekly steps are all still due.
+  // A7 fixes (this pinned "served again at once", which sent a bot round in a loop): it waits 20 hours from the
+  // blocked report, listed in `blocked`, and is then served whole.
   for (const status of ['done', 'failed']) {
     const blockedRoutine = run({ id: '14', step_ids: ['build-cfo-payments', 'build-cfo-books'], status, outcome: 'blocked', at: at(-HOUR) });
-    const due = choose(steps, [blockedRoutine, credits], entered, NOW, false);
-    assert.deepEqual([due.kind, due.kind === 'serve' && due.steps.map((s) => s.id)], ['serve', ['build-cfo-payments', 'build-cfo-books']], status);
+    assert.deepEqual(choose(steps, [blockedRoutine, credits], entered, NOW, false), { kind: 'nothing', reason: 'nothing is due now', blocked: ['routine'] }, status);
+    assert.equal(choose(steps, [blockedRoutine, credits], entered, at(19 * HOUR - 1), false).kind, 'nothing', status);
+    const due = choose(steps, [blockedRoutine, credits], entered, at(19 * HOUR), false);
+    assert.deepEqual([due.kind, due.kind === 'serve' && due.steps.map((s) => s.id), due.blocked], ['serve', ['build-cfo-payments', 'build-cfo-books'], []], status);
   }
   const doneRoutine = run({ id: '15', step_ids: ['build-cfo-payments', 'build-cfo-books'], status: 'done', outcome: 'done', at: at(-HOUR) });
   assert.equal(choose(steps, [doneRoutine, credits], entered, NOW, false).kind, 'nothing');
-  // N1: the clocks run from started_at. A routine started 21 hours ago and finished 1 hour ago is due again.
+  // N1: the clocks run from started_at. A7 fixes (this pinned "started 21 hours ago and finished 1 hour ago is due
+  // again", which served a routine reported late straight back): it is due when it started 20 or more hours ago
+  // AND was reported 4 or more hours ago.
   const long = { ...doneRoutine, started_at: at(-21 * HOUR), created_at: at(-21 * HOUR), finished_at: at(-HOUR) };
-  const longDue = choose(steps, [long, { ...credits, created_at: at(-22 * HOUR) }], entered, NOW, false);
+  const older = { ...credits, created_at: at(-22 * HOUR) };
+  assert.equal(choose(steps, [long, older], entered, NOW, false).kind, 'nothing');
+  assert.equal(choose(steps, [long, older], entered, at(3 * HOUR - 1), false).kind, 'nothing');
+  const longDue = choose(steps, [long, older], entered, at(3 * HOUR), false);
   assert.deepEqual([longDue.kind, longDue.kind === 'serve' && longDue.steps.map((s) => s.id)], ['serve', ['build-cfo-payments']]);
+  // Reported 5 hours ago but started only 19 hours ago: not yet.
+  assert.equal(choose(steps, [{ ...long, started_at: at(-19 * HOUR), created_at: at(-19 * HOUR), finished_at: at(-5 * HOUR) }, older], entered, NOW, false).kind, 'nothing');
   // No steps at all.
   assert.deepEqual(choose([], [], entered, NOW, false), { kind: 'nothing', reason: 'this role has no steps in this stage', blocked: [] });
   assert.equal(instructionFor([{ id: 'a', text: 'Only step.' }], false), 'Only step.');

@@ -261,6 +261,45 @@ test('deleteBuilder locks the installation rows before the builder row, as a lin
   assert.deepEqual([inst.builder_id, inst.unlinked_reason], [null, 'deleted']);
 });
 
+test('Brain v1 A7 fixes: the same for a builder who HAS applications: the delete takes its locks before it touches an application row', async () => {
+  const b = await builder('brain-relink-apps');
+  const x = await install();
+  await linkInstallation(x, b.id, NOW);
+  await prog('bl-relink-a');
+  await prog('bl-relink-b');
+  // The builder's own rows, and rows the installation wrote since (as after an unlink): the link merges them.
+  await record(ownerKey(x, b.id), 'bl-relink-a', 'applied', { now: NOW, installationId: x });
+  await record(ownerKey(x, b.id), 'bl-relink-b', 'applied', { now: NOW, installationId: x });
+  await record(ownerKey(x, null), 'bl-relink-a', 'applied', { now: new Date(NOW.getTime() + DAY) });
+  const db = sql();
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let locked!: () => void;
+  const gotLock = new Promise<void>((r) => (locked = r));
+  // A re-link in flight: it holds the installation's row, then takes the builder's and writes application rows.
+  const relink = db.begin(async (tx) => {
+    await tx`SELECT id FROM installations WHERE id = ${x} FOR UPDATE`;
+    locked();
+    await held;
+    return linkInstallation(x, b.id, NOW, tx);
+  });
+  await gotLock;
+  let deleted = false;
+  const del = deleteBuilder(b.id, NOW).then(() => (deleted = true));
+  await new Promise((r) => setTimeout(r, 300));
+  // The delete is waiting at its first lock and has deleted nothing yet: the builder's applications are all there.
+  assert.equal(deleted, false);
+  assert.equal((await rows(`b:${b.id}`)).length, 2);
+  release();
+  // Neither raises (a deadlock would abort one of them): the link commits first, then the delete removes the rest.
+  await relink;
+  await del;
+  assert.equal(await getBuilder(b.id), null);
+  assert.deepEqual(await rows(`b:${b.id}`), []);
+  const [inst] = await db`SELECT builder_id, unlinked_reason FROM installations WHERE id = ${x}`;
+  assert.deepEqual([inst.builder_id, inst.unlinked_reason], [null, 'deleted']);
+});
+
 test('an installation linked to one builder is never re-linked to another; the same builder again is a no-op', async () => {
   const a = await builder();
   const b = await builder();

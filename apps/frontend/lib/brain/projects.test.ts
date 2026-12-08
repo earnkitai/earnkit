@@ -350,7 +350,13 @@ test('a slug that reads as EarnKit, a payment company or a mail or name server i
   // (0 o, 1 i, 3 e, 4 a, 5 s, 7 t); so is a slug whose first part is an infrastructure label. A longer word that
   // holds one by chance is refused too: the founder picks another name.
   assert.deepEqual([...TRUST_WORDS], ['login', 'signin', 'checkout', 'support', 'secure', 'official', 'verify', 'verified', 'billing', 'payment', 'account', 'admin', 'security']);
-  assert.deepEqual([...INFRA_LABELS], ['www', 'mail', 'ns', 'mx', 'api', 'mcp', 'docs', 'app', 'brain', 'cdn', 'static', 'status']);
+  // A7 fixes: seven more first parts, and i, l and 1 read as one letter.
+  assert.deepEqual([...INFRA_LABELS], ['www', 'mail', 'ns', 'mx', 'api', 'mcp', 'docs', 'app', 'brain', 'cdn', 'static', 'status', 'email', 'smtp', 'auth', 'oauth', 'dashboard', 'help', 'pay']);
+  for (const s of ['strlpe', 'paypa1', 'paypai', 'bi11ing', 'logln', 'earnklt', 'str1pe-shop', 'my-paypai', 'slgnin', 'offlcial', 'verlfy-me', 'adm1n', 'admln', 'b1lling', 'earnk1t', 'tokenfl',
+    'email-me', 'smtp-relay', 'auth-2', 'oauth-app', 'dashboard-x', 'help-desk', 'pay-me', 'pay2-now'])
+    assert.equal(slugProblem(s), 'reserved', s);
+  // Look-alikes made of other letters are out of reach of a word list: accepted.
+  for (const s of ['eamkit', 'stnpe', 'emails', 'helper-bots', 'paying-guests', 'author-tools', 'dashboards']) assert.equal(slugProblem(s), null, s);
   for (const s of ['stripe2-pay', 'earnkit2', 'earnkitsupport', 'getearnkit', 'officialstripe', 'securepay', 'supports', 'logins', 'admins', 'administrator', 'verified',
     'my-payments', 'my-accounts', 'str1pe', 'earnk1t', 'earn-kit', 'log-in', 'sign-in', 'www-2', 'mail-server', 'ns1-x', 'api-docs', 'mcp-server', 'brain-api',
     'administer', 'supporters', 'accounting', 'mx-tools', 'verified-plumbers', 'api-2', 's7r1p3', 'p4yp4l', '5ecure-shop', 'l0g1n-page', 'st1ripe', 'pay-ment', 'app-2', 'cdn9-files', 'docs-site',

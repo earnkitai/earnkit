@@ -17,8 +17,10 @@
  *    reported `blocked` less than 20 hours ago, it and the once steps after it wait: it is listed in `blocked` and
  *    the routine is served instead.
  * 4. The routine: every daily step when the role's last done routine with daily steps in this stage entry started
- *    20 or more hours ago (or never), plus every weekly step not done in a routine started in the last 6.5 days, in
- *    playbook order. A routine reported `blocked` did none of its steps.
+ *    20 or more hours ago and was reported 4 or more hours ago (or there is none), so a routine reported late is
+ *    not served again at once; plus every weekly step not done in a routine started in the last 6.5 days, in
+ *    playbook order. A routine reported `blocked` did none of its steps, and waits 20 hours from that report like a
+ *    blocked once step: `routine` is listed in `blocked` and nothing is served in its place.
  * 5. Nothing due.
  *
  * With `reference_for` (a step id of this role in the project's stage) nothing is served, opened or written: the
@@ -43,7 +45,7 @@
  *   the line "More is waiting. Check in again now." in `agent_note`.
  * - `pending_gates`: one "remind the founder in the daily brief: <gate>" per gate asked and not yet answered, the
  *   10 asked longest ago.
- * - `blocked`: ids of once steps waiting after a `blocked` report. `overdue`: Chief only; empty until task B3.
+ * - `blocked`: ids of once steps (and `routine`) waiting after a `blocked` report. `overdue`: Chief only; empty until task B3.
  * A refusal (`sign_in`, `no_project`, `which_project`, `too_many`, `not_found`, `no_step`, `bad_input`) is marked `refused`
  * (lib/v5/tool-input.ts) and carries `reason`, `show_to_builder` and `agent_note`.
  *
@@ -80,6 +82,8 @@ export const HOLD_MS = 2 * HOUR;
 export const DAILY_MS = 20 * HOUR;
 /** A weekly step done in a routine started inside this is not due. */
 export const WEEKLY_MS = 6.5 * 24 * HOUR;
+/** A routine is not served again inside this of the report that closed its last done run. */
+export const ROUTINE_REST_MS = 4 * HOUR;
 export const REFERENCE_MAX = 12_000;
 /** The cap on one step's full reference text (`reference_for`). */
 export const REFERENCE_FOR_MAX = 30_000;
@@ -368,7 +372,10 @@ export function choose(steps: readonly PlaybookStep[], runs: readonly Run[], ent
   const next = once.find((s) => !onceDone(s.id));
   const last = next ? sinceEntry.find((r) => r.step_id === next.id && r.outcome !== SUPERSEDED) : undefined;
   const waits = !!next && !!last && last.outcome === 'blocked' && t - finishedAt(last) < DAILY_MS;
-  const blocked = next && waits ? [next.id] : [];
+  // A routine reported blocked waits the same 20 hours from its report, so a bot is never sent round in a loop.
+  const lastRoutine = sinceEntry.find((r) => r.step_id === ROUTINE && r.status !== 'running' && r.status !== 'overdue' && r.outcome !== SUPERSEDED);
+  const routineWaits = !!lastRoutine && lastRoutine.outcome === 'blocked' && t - finishedAt(lastRoutine) < DAILY_MS;
+  const blocked = [...(next && waits ? [next.id] : []), ...(routineWaits ? [ROUTINE] : [])];
 
   // 1. The step hold. A once step that a sibling run already did holds nothing.
   const running = sinceEntry.find(
@@ -386,11 +393,12 @@ export function choose(steps: readonly PlaybookStep[], runs: readonly Run[], ent
   // 3. The next once step, alone.
   if (next && !waits) return { kind: 'serve', steps: [next], routine: false, blocked };
   // 4. The routine.
+  if (routineWaits) return { kind: 'nothing', reason: NOTHING_NOW_REASON, blocked };
   const routines = runs.filter((r) => r.step_id === ROUTINE && isDone(r));
   const daily = steps.filter((s) => s.cadence === 'daily');
   const dailyIds = new Set(daily.map((s) => s.id));
   const lastDaily = routines.find((r) => r.created_at.getTime() >= entered && (r.step_ids === null || r.step_ids.some((id) => dailyIds.has(id))));
-  const dailyDue = !lastDaily || t - startedAt(lastDaily) >= DAILY_MS;
+  const dailyDue = !lastDaily || (t - startedAt(lastDaily) >= DAILY_MS && t - finishedAt(lastDaily) >= ROUTINE_REST_MS);
   const weeklyDone = (id: string) => routines.some((r) => (r.step_ids ?? []).includes(id) && t - startedAt(r) < WEEKLY_MS);
   const due = steps.filter((s) => (s.cadence === 'daily' && dailyDue) || (s.cadence === 'weekly' && !weeklyDone(s.id)));
   if (due.length > 0) return { kind: 'serve', steps: due, routine: true, blocked };

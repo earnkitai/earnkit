@@ -6,7 +6,7 @@
  * Design: docs/design-docs-and-implementation-plans/v3.8-owner-test-flag-preview.md.
  */
 import { sql } from '../v5/db';
-import { PREVIEW_FLAGS, flagsOn, withFlagPreview } from '../v5/flags';
+import { PREVIEW_FLAGS, flagOn, flagsOn, withBrainCaller, withFlagPreview } from '../v5/flags';
 import { envListReason } from './people';
 import { sessionBuilderId } from './sessions';
 
@@ -67,6 +67,44 @@ export async function withCallerFlags<T>(resolve: () => Promise<boolean>, fn: ()
     }
   }
   return withFlagPreview(on, fn);
+}
+
+/**
+ * Brain v1: the GitHub logins EARNKIT_BRAIN_LOGINS names (a comma list, trimmed, any letter case, a leading @
+ * dropped). Unset or empty names nobody. Pure.
+ */
+export const brainLogins = (env: Env = process.env): string[] =>
+  (env.EARNKIT_BRAIN_LOGINS ?? '').split(',').map((s) => s.trim().replace(/^@/, '').toLowerCase()).filter(Boolean);
+/** Whether a proven GitHub login is on the list. Pure. */
+export const isBrainLogin = (login: string | null | undefined, env: Env = process.env): boolean =>
+  typeof login === 'string' && login !== '' && brainLogins(env).includes(login.toLowerCase());
+
+/**
+ * Whether an installation's caller gets the brain tools: it is linked to a builder whose GitHub login is on
+ * EARNKIT_BRAIN_LOGINS. An unlinked caller never does, and a client name, a person's test reason and the owner/test
+ * preview play no part. With the list empty there is no query.
+ */
+export async function brainForInstallation(installationId: number, env: Env = process.env): Promise<boolean> {
+  if (brainLogins(env).length === 0) return false;
+  const [r] = await sql()<{ login: string | null }[]>`
+    SELECT b.login FROM installations i JOIN builders b ON b.id = i.builder_id WHERE i.id = ${installationId}`;
+  return r ? isBrainLogin(r.login, env) : false;
+}
+
+/**
+ * Runs `fn` with `brain` on for this request when `resolve` says the caller is on the list. A lookup that throws is
+ * logged and follows EARNKIT_FLAGS. When EARNKIT_FLAGS already names `brain` there is nothing to look up.
+ */
+export async function withBrainFlag<T>(resolve: () => Promise<boolean>, fn: () => Promise<T>): Promise<T> {
+  let on = false;
+  if (!flagOn('brain')) {
+    try {
+      on = await resolve();
+    } catch (err) {
+      console.error('[flags] brain lookup failed, EARNKIT_FLAGS only', err instanceof Error ? err.name : typeof err);
+    }
+  }
+  return withBrainCaller(on, fn);
 }
 
 /** `withCallerFlags` by the request's /me session cookie (the /me, sign-in and install consent routes). */

@@ -265,6 +265,15 @@ export async function takeUnlinkedNotice(installationId: number): Promise<boolea
 export async function deleteBuilder(id: number, now: Date = new Date()): Promise<void> {
   const owner = `b:${id}`;
   await sql().begin(async (tx) => {
+    // Brain v1: the locks come first, before any row of the account is touched, in the order a re-link takes them
+    // (installation, then builder, then its application rows), so a re-link and a delete at once never deadlock,
+    // whether or not the builder has applications. The builder row is locked before the brain project rows, the
+    // order checkin takes those two in. A report in flight holds its project's row lock (lockProject), so this
+    // waits for it to commit and the deletes below see the rows it wrote; no row is added under a project once its
+    // lock is held here.
+    await tx`SELECT id FROM installations WHERE builder_id = ${id} ORDER BY id FOR UPDATE`;
+    await tx`SELECT id FROM builders WHERE id = ${id} FOR UPDATE`;
+    await tx`SELECT id FROM brain_projects WHERE builder_id = ${id} ORDER BY id FOR UPDATE`;
     await tx`DELETE FROM sessions WHERE builder_id = ${id}`;
     // v3.8 G-B B: the cached repo ties read for their login or X handle.
     await tx`DELETE FROM repo_ties WHERE who IN (SELECT lower(login) FROM builders WHERE id = ${id} AND login IS NOT NULL UNION SELECT 'x:' || lower(x_handle) FROM builders WHERE id = ${id} AND x_handle IS NOT NULL)`;
@@ -283,16 +292,7 @@ export async function deleteBuilder(id: number, now: Date = new Date()): Promise
     // v3.8 E17: their backtest entries and scores (children first; the foreign keys carry no ON DELETE action).
     await tx`DELETE FROM backtest_scores WHERE entry_id IN (SELECT id FROM backtest_entries WHERE builder_id = ${id})`;
     await tx`DELETE FROM backtest_entries WHERE builder_id = ${id}`;
-    // Brain v1: their brain projects and everything under them (children first, for the same reason). The project
-    // rows are locked first: a report in flight holds its project's row lock (lockProject), so this waits for it to
-    // commit and the deletes below see the rows it wrote; no row is added under a project once its lock is held here.
-    // The builder row is locked before them, the order checkin takes the two locks in (builder, then project), so
-    // a checkin and a delete at once wait for each other and never deadlock. The builder's installation rows are
-    // locked before the builder row, the order linkInstallation takes them in (installation, then builder in
-    // linkPerson), so a re-link and a delete at once never deadlock either: this transaction updates those rows below.
-    await tx`SELECT id FROM installations WHERE builder_id = ${id} ORDER BY id FOR UPDATE`;
-    await tx`SELECT id FROM builders WHERE id = ${id} FOR UPDATE`;
-    await tx`SELECT id FROM brain_projects WHERE builder_id = ${id} ORDER BY id FOR UPDATE`;
+    // Brain v1: their brain projects and everything under them (children first; the rows were locked at the top).
     await tx`DELETE FROM brain_money WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;
     await tx`DELETE FROM brain_events WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;
     await tx`DELETE FROM brain_runs WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;

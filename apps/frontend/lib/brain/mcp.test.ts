@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sql } from '../v5/db';
 import { mcpCall, mcpInstructions, mcpListTools } from '../v5/fixtures/mcp-call';
-import { FLAGS, PREVIEW_FLAGS, flagOn, withFlagPreview } from '../v5/flags';
+import { FLAGS, PREVIEW_FLAGS, flagOn, withBrainCaller, withFlagPreview } from '../v5/flags';
 import { LLMS_TEXT, llmsText } from '../v5/llms';
 import { answerOldTools } from '../v5/old-tools';
 import { windowStart } from '../v5/rate-limit';
@@ -23,7 +23,7 @@ import { BRAIN_INSTRUCTIONS } from '../v5/tool-text';
 import { CheckinInput, MORE_NOW_LINE } from './checkin';
 import { APPROVAL_TYPES, NOT_YET_TYPES, SIDE_EFFECT_TYPES } from './guards';
 import { ReportInput } from './report';
-import { CHECKIN_DESCRIPTION, CHECKIN_TITLE, CheckinAdvertised, MOVE_NAMES, REPORT_DESCRIPTION, REPORT_TITLE, ReportAdvertised, helpAsked, reportHelp } from './tool-text';
+import { CHECKIN_DESCRIPTION, CHECKIN_TITLE, CheckinAdvertised, MOVE_NAMES, REPORT_DESCRIPTION, REPORT_TITLE, ReportAdvertised, HELP_WITH_REPORT_NOTE, helpAsked, reportHelp } from './tool-text';
 import base from './fixtures/tools-067a2cec.json';
 
 const skip = !process.env.DATABASE_URL;
@@ -136,16 +136,22 @@ test('brain tools are absent when the flag is off', { skip }, async () => {
     assert.deepEqual(await counts(c.builderId), before);
     assert.equal((await sql()`SELECT 1 FROM rate_windows WHERE key = ${'mcp:' + c.installationId}`).length, 0);
   });
-  // `brain` is a known flag and a preview flag: off for the public, on for an owner or test caller's request.
+  // A7 fixes (this part pinned `brain` as a preview flag): `brain` is a known flag and NOT a preview flag, because a
+  // client name can earn the preview. It is on by EARNKIT_FLAGS, or for one request inside withBrainCaller(true).
   assert.ok((FLAGS as readonly string[]).includes('brain'));
-  assert.ok(PREVIEW_FLAGS.includes('brain'));
+  assert.equal(PREVIEW_FLAGS.includes('brain'), false);
   await withFlags('', async () => {
     assert.equal(flagOn('brain'), false);
     await withFlagPreview(true, async () => {
+      assert.equal(flagOn('brain'), false);
+      assert.equal((await mcpListTools(await ctx())).length, 4);
+    });
+    await withBrainCaller(true, async () => {
       assert.equal(flagOn('brain'), true);
       assert.deepEqual((await mcpListTools(await ctx())).map((t) => t.name).slice(4), ['checkin', 'report']);
     });
-    await withFlagPreview(false, async () => assert.equal((await mcpListTools(await ctx())).length, 4));
+    await withBrainCaller(false, async () => assert.equal((await mcpListTools(await ctx())).length, 4));
+    assert.equal(flagOn('brain'), false);
   });
 });
 
@@ -275,6 +281,17 @@ test('with the flag on, a full checkin then report round trip works through the 
     const help = await mcpCall(c, 'report', { help: true });
     assert.equal(help.isError, false);
     assert.deepEqual(help.reply, JSON.parse(JSON.stringify(reportHelp())));
+    assert.deepEqual(await counts(c.builderId), before);
+    // A7 fixes: help with a report in the same call is refused, so the report is not dropped without a word.
+    assert.equal((help.reply as { agent_note: string }).agent_note, 'Nothing was recorded.');
+    for (const more of [{ events: [{ type: 'cards_made' }] }, { run_id: '1' }, { step_id: 'routine' }, { note: 'done' }]) {
+      const mixed = await mcpCall(c, 'report', { help: true, role: 'chief', outcome: 'done', ...more });
+      assert.deepEqual([mixed.isError, mixed.reply!.reason, mixed.reply!.show_to_builder, mixed.reply!.agent_note], [true, 'bad_input', 'Nothing was recorded.', HELP_WITH_REPORT_NOTE], JSON.stringify(more));
+    }
+    assert.match(HELP_WITH_REPORT_NOTE, /Call report again without help/);
+    assert.deepEqual(await counts(c.builderId), before);
+    // A role and an outcome may ride along (a client that enforces the schema must send them).
+    assert.deepEqual((await mcpCall(c, 'report', { help: true, role: 'chief', outcome: 'done', events: [] })).reply, JSON.parse(JSON.stringify(reportHelp())));
     assert.deepEqual(await counts(c.builderId), before);
     // help false is just the report.
     assert.equal((await mcpCall(c, 'report', { help: false, role: 'chief', outcome: 'done' })).isError, false);
