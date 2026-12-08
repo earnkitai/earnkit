@@ -22,9 +22,8 @@ Applies in stage `validate` (Chief, CTO, Growth). Rule above all: **anyone can b
 
 ### validate · Growth
 1. Build the buyer list from the same X reads as drafting: name, handle, why they fit, rough fit to the profile, mutual contacts (for warm intros). Start with the founder's warm contacts. If you cannot name 100, say so (intake check 3). Show it to the founder for go / skip / warm intro before anyone is contacted (sell.md). {#validate-growth-list}
-2. Draft the daily sitting (sell.md). Log every draft, approval, delivery, reply and payment in the funnel log. {#validate-growth-sitting daily}
-3. Read replies (sell.md). {#validate-growth-replies daily}
-4. Draft short, non-pitch check-ins for "no" and "not now" replies. Aim for 10 logged "no" reasons by day 30. Ask about the last time they hit the problem; never "would you pay". [S13] {#validate-growth-checkins daily}
+2. Confirm ready: payment link tested, terms page live with the legal minimum, DM template approved, buyer list approved. If not, report "blocked". {#validate-growth-ready daily}
+3. Draft short, non-pitch check-ins for "no" and "not now" replies. Aim for 10 logged "no" reasons by day 30. Ask about the last time they hit the problem; never "would you pay". [S13] {#validate-growth-checkins daily}
 
 ## Proof of demand -> stage `build`
 

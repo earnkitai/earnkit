@@ -1,7 +1,7 @@
 # EarnKit playbook (v0.6, Dec 8, 2026)
 
 Changelog:
-- v0.6: every step has a fixed id and a cadence tag; sends go on any channel the founder already uses with that person; missed runs are found at the Chief's `checkin`, no cron; one or more bots run the five roles; the brain stores no client content. v0.5 is the owner's original in `docs/earnkit-v1/playbook/`.
+- v0.6: every step has a fixed id and a cadence tag; the founder sends by hand on any channel and the bots draft; missed runs are found at the Chief's `checkin`, no cron; one or more bots run the five roles; the brain stores no client content beyond a short excerpt; the brain verifies a payment only from a Stripe id a bot reports; refund and dispute procedures are one step each and reachable in every stage from `validate`; each stage has a Chief exit step. v0.5 is the owner's original in `docs/earnkit-v1/playbook/`.
 - v0.3: three bots, X and Stripe only, intake stage, one four-check audit, new send math and targets, legal minimum, merchant rules, cost per run.
 - v0.5: silence is never a go (every gate needs the founder's yes); DM template approved once, one tap per Send card; buyer-list approval (go / skip / warm intro); pre-sale in DMs with a Stripe payment link replaces the offer-page step, legal minimum on a minimal terms page. v0.4 saved in `/workspace/cto/playbook-v0.4/`.
 - v0.4: five bots (Chief, Researcher, CTO, Growth, CFO); `discover` stage before intake (intake.md); CFO books and credits (money.md); one global playbook version; missing daily brief replaces the 24h Chief alert. v0.3.1 saved in `/workspace/cto/playbook-v0.3.1/`.
@@ -26,7 +26,7 @@ Only a verified payment is proof. Grants and prizes are not in v1.
 
 Every bot runs one loop: `checkin(role)` -> do the one step returned -> `report(role, outcome, events)`.
 
-`checkin` looks up the project's stage and the caller's role and returns: (1) the next unfinished numbered step for that role in that stage (headings read `### <stage> · <Role>`), (2) the standing limits that apply, (3) `next_due`. The bot gets its step, not the file. Editing a file changes the next run.
+`checkin` looks up the project's stage and the caller's role and returns: (1) the next unfinished numbered step for that role in that stage (headings read `### <stage> · <Role>`), (2) the standing limits that apply, (3) `next_due`. The bot gets its step, not the file. Editing a file changes the next deploy.
 
 ## Step ids and cadence (v0.6)
 
@@ -34,6 +34,7 @@ Every bot runs one loop: `checkin(role)` -> do the one step returned -> `report(
 - An id is fixed for good and unique across all files. Adding, moving or renumbering steps never changes an id, so a finished step never looks unfinished. A new step gets a new id. A step with no tag fails the loader's test.
 - A step that waits for an event or a date ("on each payment", "a buyer asks for a refund", "day 30") is tagged `daily`: the bot checks for the event on each run and reports "nothing yet" when there is none. This also keeps a waiting step from holding up the once steps behind it.
 - `### all roles · every run` (defaults.md) is standing text, returned with every step. It is not a list of steps and carries no tags.
+- Text outside the step sections (the `##` sections: math, formats, rules, legal text) is reference text. `checkin` may return the reference sections of the step's own file and of any file the step names, so a step that says "format below" or "(sell.md)" can be followed.
 - When several files have the same heading, the steps merge in the file order of the table below. A cell with "–" means no steps for that role in that stage. The judgment calls behind the tags are listed in `TAGS.md`.
 
 ## Stages
@@ -54,25 +55,25 @@ Delivery and support are the Chief's duty from the first payment in any stage.
 
 | | discover | intake | validate | build | sell | deliver | killed |
 |---|---|---|---|---|---|---|---|
-| **Chief** | – | defaults, intake | defaults, validate, offer, money, sell | defaults, offer, sell, measure, money | defaults, sell, measure, money | defaults, measure, money | – |
-| **CTO** | – | intake (delivery plan), build | build (terms page, payment link), offer, money | build, offer | build (QA) | build | – |
+| **Chief** | – | defaults, intake | defaults, validate, offer, money, sell | defaults, offer, sell, money, measure | defaults, sell, money, measure | defaults, measure, money | measure |
+| **CTO** | – | intake (delivery plan) | money, build (terms page, payment link), offer | build, offer | build (QA) | build | – |
 | **Growth** | – | intake (buyer count) | validate, sell | sell | sell | sell (follow-ups) | – |
 | **Researcher** | intake | intake (demand evidence) | – | – | – | – | – |
 | **CFO** | – | – | money (payment reporting) | money (payment reporting, books, credits) | money (payment reporting, books) | money (payment reporting, books) | – |
 
-Researcher in `discover`: intake.md. CFO in every stage: the weekly books line (money.md).
+Researcher in `discover`: intake.md. CFO: payment reporting from `validate` on, the weekly books line from `build` on (money.md).
 
 `measure.md` applies to every role. Payment verification is the brain function `money` (code, not a bot).
 
 ## Cadence (`next_due`, all `[D]`)
 
-| Role | intake | validate | build | sell | deliver |
-|---|---|---|---|---|---|
-| Researcher | daily in `discover`; once per idea | weekly re-scan only if usage allows | – | – | – |
-| CFO | – | on payment | weekly books; credit scan once | weekly books | weekly books |
-| Chief | daily | daily brief | daily brief | daily brief | daily brief |
-| CTO | on handoff | on handoff | daily | weekly QA | weekly |
-| Growth | once | daily, drafts ready before the founder's sitting | daily | daily | daily |
+| Role | discover | intake | validate | build | sell | deliver | killed |
+|---|---|---|---|---|---|---|---|
+| Researcher | daily | once per idea | weekly re-scan only if usage allows | – | – | – | – |
+| CFO | – | – | on payment | weekly books; credit scan once | weekly books | weekly books | – |
+| Chief | daily | daily | daily brief | daily brief | daily brief | daily brief | daily |
+| CTO | – | on handoff | on handoff | daily | weekly QA | weekly | – |
+| Growth | – | once | daily, drafts ready before the founder's sitting | daily | daily | daily | – |
 
 The five roles, run by one bot or several, share one weekly Grok pool. At 75% `[D]` non-essential runs stop. Essential: Chief brief, Growth daily draft run before the founder's sitting, CFO payment check on days with a payment. Non-essential: Researcher after `discover`, CTO outside build, repeat scans. Jenil's weekly Grok usage was about 60% by Tuesday with his current bots (CheckSubscriptionUsage, Dec 8) `[D]`, so watch the pool.
 

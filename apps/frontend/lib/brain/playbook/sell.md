@@ -10,7 +10,7 @@ Applies to Growth (drafts), the Chief (buyer replies, delivery) and the founder 
 
 ## Channel (v0.6)
 
-The founder sends by hand on whichever channel they already use with that person: X DM, X reply, email, WhatsApp, LinkedIn or other. The bot drafts; the founder sends. Every send is logged with its channel. X Chat Send cards (below) are one such channel, and the send math, template approval and list approval hold on every channel.
+The founder sends by hand on any channel: X DM, X reply, email, WhatsApp, LinkedIn or other. The bot drafts; the founder sends. Every send is logged with its channel. X Chat Send cards (below) are one such channel, and the send math, template approval and list approval hold on every channel.
 
 ## How X works here (internal Grok Bot guide [M4])
 
@@ -36,12 +36,11 @@ The founder sends by hand on whichever channel they already use with that person
 ## Steps
 
 ### validate · Growth
-1. Confirm ready: payment link tested, terms page live with the legal minimum, DM template approved, buyer list approved. If not, report "blocked". {#validate-growth-ready daily}
-2. **Template approval (once):** show the founder the first-DM template and one filled example. Approved once; again only if it changes. {#validate-growth-template}
-3. **Buyer-list approval (before anyone is contacted):** show the list (validate.md). The founder marks each person **go**, **skip** or **warm intro**. Warm intro: Growth writes a short intro-request note to a mutual contact, shown as its own Send card for the founder. Nobody unapproved, and nobody marked skip, is ever contacted. New names added later wait for the same approval. {#validate-growth-list-approval}
-4. Each day, have the cards ready before the founder's sitting, in priority order (above): replies, 15 first DMs, due follow-ups, at most 1 optional post. Only go and warm-intro people get cards. {#validate-growth-cards daily}
-5. Log the variant id on every card. After each sitting, log sent, delivered, `dm_unreachable`, cards cleared and minutes taken. {#validate-growth-log daily}
-6. Report counts and 5 sample threads (measure.md). {#validate-growth-report daily}
+1. **Template approval (once):** show the founder the first-DM template and one filled example. Approved once; again only if it changes. {#validate-growth-template}
+2. **Buyer-list approval (before anyone is contacted):** show the list (validate.md). The founder marks each person **go**, **skip** or **warm intro**. Warm intro: Growth writes a short intro-request note to a mutual contact, shown as its own Send card for the founder. Nobody unapproved, and nobody marked skip, is ever contacted. New names added later wait for the same approval. {#validate-growth-list-approval}
+3. Each day, have the cards ready before the founder's sitting, in priority order (above): replies, 15 first DMs, due follow-ups, at most 1 optional post. Only go and warm-intro people get cards. {#validate-growth-cards daily}
+4. Log the variant id on every card. After each sitting, log sent, delivered, `dm_unreachable`, cards cleared and minutes taken. {#validate-growth-log daily}
+5. Report counts and 5 sample threads (measure.md). {#validate-growth-report daily}
 
 ### validate · Chief
 1. Draft a reply to every buyer message within 12 hours `[D]`. On X it uses the approved reply template and is sent by the founder's tap; payment and delivery questions are no exception. The Chief answers directly only in the founder's own Grok chat. Short, personal, one next step. {#validate-chief-buyer-replies daily}
@@ -49,14 +48,18 @@ The founder sends by hand on whichever channel they already use with that person
 3. Refund request: follow money.md. Never argue. {#validate-chief-refund-request daily}
 
 ### build · Chief
-1. Each day, keep the `validate` buyer duties going: draft a reply to every buyer message within 12 hours `[D]`, send the welcome within 24 hours of every verified payment, and follow money.md on a refund request. Never argue. {#build-chief-buyer-replies daily}
+1. Draft a reply to every buyer message within 12 hours `[D]`. On X it uses the approved reply template and is sent by the founder's tap; payment and delivery questions are no exception. The Chief answers directly only in the founder's own Grok chat. Short, personal, one next step. {#build-chief-buyer-replies daily}
+2. After every verified payment, within 24 hours: send a welcome (what happens next, the date) from the approved welcome template and log it. {#build-chief-welcome daily}
+3. Refund request: follow money.md. Never argue. {#build-chief-refund-request daily}
 
 ### build · Growth
 1. Keep drafting first DMs to the rest of the list, same limits. {#build-growth-first-dms daily}
 2. Draft one short public update per 2 days, real progress only, as one card for a yes. {#build-growth-update daily}
 
 ### sell · Chief
-1. Each day, keep the `validate` buyer duties going: draft a reply to every buyer message within 12 hours `[D]`, send the welcome within 24 hours of every verified payment, and follow money.md on a refund request. Never argue. {#sell-chief-buyer-replies daily}
+1. Draft a reply to every buyer message within 12 hours `[D]`. On X it uses the approved reply template and is sent by the founder's tap; payment and delivery questions are no exception. The Chief answers directly only in the founder's own Grok chat. Short, personal, one next step. {#sell-chief-buyer-replies daily}
+2. After every verified payment, within 24 hours: send a welcome (what happens next, the date) from the approved welcome template and log it. {#sell-chief-welcome daily}
+3. Refund request: follow money.md. Never argue. {#sell-chief-refund-request daily}
 
 ### sell · Growth
 1. Same daily loop with the live product. Draft an ask for one intro from every new customer. {#sell-growth-loop daily}

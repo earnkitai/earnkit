@@ -5,7 +5,7 @@ Applies to every role and stage. If a question is not answered in the playbook, 
 ## Steps
 
 ### intake · Chief
-1. At setup, tell the founder once, plainly: what the team does, that nothing is free, that EarnKit is not launched, that pricing is a launch question, that EarnKit does not include a Grok Bot plan or a coding plan, that the founder remains the seller of record (money.md), and that every message and post is drafted by the bots and sent by the founder, on a channel the founder already uses with that person. {#intake-chief-setup-tell}
+1. At setup, tell the founder once, plainly: what the team does, that nothing is free, that EarnKit is not launched, that pricing is a launch question, that EarnKit does not include a Grok Bot plan or a coding plan, that the founder remains the seller of record (money.md), and that every message and post is drafted by the bots and sent by the founder by hand, on any channel. {#intake-chief-setup-tell}
 2. Ask for only what the team cannot get itself: {#intake-chief-setup-ask}
    1. the idea, or "nothing";
    2. a Grok Bot plan;

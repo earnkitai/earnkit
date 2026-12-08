@@ -64,18 +64,24 @@ Only `verified` counts, net of refunds: a live payment EarnKit looked up in Stri
 
 ### build · Chief
 1. Each day, read the funnel log and write the brief (format below). {#build-chief-brief daily}
+2. When the exit is met (delivered to the first buyers), ask the founder for a yes. Move the stage only after the yes; no answer means remind in the daily brief and wait. {#build-chief-exit daily}
 
 ### sell · Chief
 1. Each day, read the funnel log and write the brief (format below). {#sell-chief-brief daily}
+2. When the exit is met (10 verified customers, or the Chief review at day 70 from the first send `[D]`), ask the founder for a yes. Move the stage only after the yes; no answer means remind in the daily brief and wait. {#sell-chief-exit daily}
 
 ### deliver · Chief
 1. Each day, read the funnel log and write the brief (format below). {#deliver-chief-brief daily}
+2. Record the one decision within 1 day: continue (`sell`), repeat (new offer), or stop. Ask the founder for a yes. Move the stage only after the yes; no answer means remind in the daily brief and wait. {#deliver-chief-exit daily}
+
+### killed · Chief
+1. Show the founder the next offer from the roadmap once, by the pick rule (intake.md). It waits for the founder's yes. Ask the founder for a yes. Move the stage only after the yes; no answer means remind in the daily brief and wait. {#killed-chief-next-offer daily}
 
 ## Daily brief (Chief, 120 words max)
 
 1. Verified money: today and total; paying customers against the target.
 2. The real funnel rate against 0.4%.
-3. One line per bot.
+3. One line per role.
 4. Sittings: done or skipped, cards cleared, minutes, and yesterday's delivered count.
 5. Needed from you: one item or "nothing". A pending yes (idea pick, first-offer card, stage gate, DM template, buyer list) is repeated here every day until answered; the project waits.
 6. Any gap: what was missed, why, when it resumes.
