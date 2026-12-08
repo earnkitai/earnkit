@@ -52,11 +52,15 @@ const toProgram = (r: Row): PrivateProgram => ({ ...r.file, id: r.id, owner: r.o
  * `importing`, a builder's own record of a past send: `LIMITS.privateImport`) per owner a
  * day. A new title whose slug another of the owner's rows already uses gets `-2`, `-3` and so on. `limited` with the
  * seconds to wait when over the limit; nothing is written then.
+ *
+ * v3.9.4 (review B1): `createOnly` (a save the builder did not ask for: find, a pending match, the check) never
+ * touches an existing row of that title: it is returned as it is (`created: false`), its details kept.
  */
-export async function savePrivate(owner: string, input: PrivateProgramIn, now: Date, o: { importing?: boolean } = {}): Promise<{ program: PrivateProgram; created: boolean } | { limited: number }> {
+export async function savePrivate(owner: string, input: PrivateProgramIn, now: Date, o: { importing?: boolean; createOnly?: boolean } = {}): Promise<{ program: PrivateProgram; created: boolean } | { limited: number }> {
   const db = sql();
   const mine = await db<Row[]>`SELECT owner, id, file FROM private_programs WHERE owner = ${owner}`;
   const same = mine.find((r) => sameTitle(r.file.title, input.title));
+  if (same && o.createOnly) return { program: toProgram(same), created: false };
   if (!same) {
     // v3.8 G-B I C: the builder's own past send (`importing`) counts against the import bucket, not the 20.
     const bucket = o.importing ? 'privateImport' : 'privateRows';

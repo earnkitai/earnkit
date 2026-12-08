@@ -15,7 +15,7 @@ import { cachedRepoFacts, cachedRepoMiss, cachedRepoId, cachedRepoLink, cachedRe
 import { findAutoWas, forgetGap, lastGaps, lastListIds, lastProjectKey, markOffer, rememberGap, unmarkNightFind } from './installations';
 import { PROJECT_DESCRIPTION, ProjectArg, identityOf, nameKeyOf, parseProject, projectKeyOf, unknownProjectKeys, type Project } from './project-input';
 import { UNKNOWN_PROJECT, pickProject, recordProjectKey, recordProjectOf } from './track-project';
-import { CATALOG_ADD_NOTE, catalogMiss, closedAt, isOpenAt, statusAt, getProgram, listOpenPrograms, LIST_GONE, listMiss, listRef, looksLikeListRef, programByName, programIdOf, unknownProgramLine } from './programs';
+import { CATALOG_ADD_NOTE, catalogMiss, closedAt, echoName, isOpenAt, statusAt, getProgram, listOpenPrograms, LIST_GONE, listMiss, listRef, looksLikeListRef, programIdOf, unknownProgramLine } from './programs';
 import { closeDay, dayWords } from './deadline';
 import { ALREADY_SENT_PROJECT, ALREADY_SENT_REPO, ALREADY_SENT_UNLINKED, CANT_CONFIRM_NAME_NOTE, COFOUNDER_CLAIM_NOTE, COFOUNDER_SENT_NOTE, COFOUNDER_STARTED, HELD_SENT_NOTE, OFF_HOST_SENT_NOTE, KEPT_APART, NAME_ONLY_NOTE, NAME_ONLY_SENT_NOTE, NOT_YOUR_REPO, OTHER_CLAIM_NOTE, OWN_CLAIM_NOTE, CANT_CONFIRM_REPO, SENT_TWICE, SIGN_IN_FIRST, SIGN_IN_USERS, SIGN_IN_USERS_NOTE, claimed, doneItems, gapItemOf, isEarlierRound, type EarlierWin, heldUnder, joinRows, pickRow, projectWords, rekeyByRepoId, repoKeyOf, record, reportOf, saveJoinDecision, saveReport, resolvedKey, resultOf, summary, titleOf, type Ledger, type ParentRepo, type Status } from './ledger';
 import { clock, midSentence, unreadNote } from './reply';
@@ -35,7 +35,8 @@ import { correctSentAt, type SentAtFix } from '../v6/sent-at-fix';
 import { DATE_FIELDS, DateReportInput, reportDate } from '../v6/date-reports';
 import type { PageReader } from './official-page';
 import type { WriteDeps } from './programs-api';
-import { PRIVATE_LIMIT, PRIVATE_SAVED, PRIVATE_UPDATED, PrivateProgramInput, privateProgramOf, privateSavedNote, savePrivate, trackPrivate, type PrivateProgram } from '../v6/private-programs';
+import { PRIVATE_LIMIT, PRIVATE_SAVED, PRIVATE_UPDATED, PrivateProgramInput, privateIdOf, privateProgramOf, privateSavedNote, savePrivate, trackPrivate, type PrivateProgram } from '../v6/private-programs';
+import { BY_NAME_ONLY, BY_PAGE_ONLY, CHECK_NOTHING, PENDING_LINE, genericCheckNote, genericProgramOf, resolveProgram, type Resolved } from '../v6/program-resolve';
 import { EMPTY_RECORD } from '../v6/record';
 import { AFTER_SEND, BEFORE_SEND, LIST_MAX, ListInput, UnitField, V2Fields, reasonNeeded, zoneUnstated, afterWrite, deadlineZoneUnknown, listTracked, sentAtOf, sentAtProblem, splitV2, stageAfterSend, stageLine, type TrackedItem, type V2 } from '../v6/track-states';
 
@@ -132,7 +133,7 @@ export const V2_TRACK_TEXT =
 
 /** v3.8 E11: the words `draft_check` adds. */
 export const DRAFT_TRACK_TEXT =
-  ' Before an agent sends, call track with action check, program_id and fields (form key to text); it lists unsupported numbers and links, claims the builder record contradicts, length, filler and never-claim phrases. An agent\'s applied then needs final, the same text the check passed.';
+  ' Before an agent sends, call track with action check, program_id and fields (form key to text); it lists unsupported numbers and links, claims the builder record contradicts, length, filler and never-claim phrases. An agent\'s applied then needs final, the same text the check passed. On a private or pending program (its private- id, name or page as program_id) the check is generic: your own snake_case keys, no form or rules.';
 
 /** v3.9 proof-first (#159): the words `proof_first` adds to the check's. */
 export const PROOF_TRACK_TEXT =
@@ -142,7 +143,7 @@ export const UNPROVEN_NOTE = 'For each unproven claim, collect its proof from th
 
 /** v3.8 E8: the words `private_rows` adds. */
 export const PRIVATE_TRACK_TEXT =
-  " With action add_private and private { title, url, organizer, reward, ends_at, tz, note }, save a program the catalog cannot list, for this builder only; track it by the id the reply gives. A private program is never sent by an agent: record the builder's own send with submitted_by builder.";
+  " With action add_private and private { title, url, organizer, reward, ends_at, tz, note }, save a program the catalog cannot list, for this builder only; track it by the id the reply gives. A private program is never sent by an agent: record the builder's own send with submitted_by builder. A program EarnKit was asked to add resolves by its name or page too.";
 
 /** The track description by the flags on (`trackAdvertised`). Pure given `env`. */
 export const trackDescription = (env: Record<string, string | undefined> = process.env): string =>
@@ -679,9 +680,11 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   const numberish = !listed && looksLikeListRef(raw);
   const sentRow = RESULT_STATUSES.includes(given.status) && (await sentHere(owner, raw, '', true));
   // L24-3 (v6.1.16 Task 11): the strict lookup: an exact id or title, or title words with one that is not a common word.
-  const { row, suggest } = sentRow ? { row: null, suggest: [] }
-    : numberish ? { row: await getProgram(raw), suggest: [] as string[] }
-    : await programByName(raw, ctx.now, { strict: true });
+  // v3.9.4: by name, the catalog, then the owner's private row (title or page), a catalog program at the page, a pending
+  // request (`resolveProgram`, as find and the check resolve it).
+  const found = sentRow || numberish ? null : await resolveProgram(owner, raw, { url: programUrl, now: ctx.now, strict: true, privateOn });
+  const row = sentRow ? null : numberish ? await getProgram(raw) : found?.kind === 'catalog' ? found.row : null;
+  const suggest = found?.kind === 'none' ? found.suggest : [];
   let data: TrackIn = row ? { ...given, program_id: row.id } : given;
   // v3.8 G-B C: signed in, a call that names no project is filed under the one it can only be, or refused naming the
   // choices; never the last find's project between several, nor a repo the builder only looked up.
@@ -698,17 +701,31 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   const known = project_id === undefined || (await knownProject(ctx.builderId, project_id));
   // L36-10 (v6.1.18), M4 (v6.1.19): a number the last list does not hold (left it, or past its end) says so.
   const hole = !row && !sentRow && numberish ? listMiss(raw, await lastListIds(ctx.installationId)) : null;
-  const mineByTitle = privateOn && !row && !sentRow && !numberish ? await privateProgramOf(owner, raw) : null;
-  if (mineByTitle) return onPrivate(mineByTitle);
+  if (found?.kind === 'private') return onPrivate(found.program);
+  // v3.8 G-B I C: the builder's own record of a past send (an import of their history) takes the import limit.
+  const importing = given.submitted_by === 'builder' && ['applied', 'rejected', 'won'].includes(given.status) && Boolean(v2?.proof || v2?.sent_at);
+  // v3.9.4: a program EarnKit was asked to add and has not checked: with private_rows and the caller's own page
+  // (program_url) and their own name, the builder's private row is saved (only ever created) and tracked. Review S2b: a request matched by name alone is ownerless, unverified input
+  // and drives no write; with private_rows off it is said as pending too.
+  if (found?.kind === 'pending') {
+    // Re-review 2: by the page alone the title is the request's free text, so no row is saved under it.
+    const pageOnly = /^https:\/\//i.test(raw);
+    const title = pageOnly ? found.title : cleanText(raw, 120);
+    if (!privateOn || !found.page || pageOnly)
+      return refuse(PENDING_LINE(title), `${WHICH_PROGRAM_NOTE} EarnKit has been asked to add ${echoName(title)} and has not checked its page yet; ${!privateOn ? 'call track again once find returns it from the catalog.' : found.page ? BY_PAGE_ONLY(title) : BY_NAME_ONLY(title)}`);
+    // Review S1, S3: the caller's page; a builder's past send takes the import bucket, as below.
+    const saved = await savePrivate(owner, { title, url: found.page }, ctx.now, { importing, createOnly: true });
+    if ('limited' in saved) return refused({ show_to_builder: PRIVATE_LIMIT, agent_note: 'Nothing was recorded: the daily limit of new private programs is spent.', ledger: await summary(owner, programs, ctx.now) });
+    const r = await onPrivate(saved.program);
+    return { ...r, program_id: saved.program.id, agent_note: `${saved.created ? 'Saved' : 'Found'} ${saved.program.id} as a private program (EarnKit has been asked to add it; not checked yet). ${r.agent_note}`.trim() };
+  }
   const unsettled = row || sentRow ? await settleV2(row?.file ?? null) : null;
   if (unsettled) return unsettled;
   // v3.8 G-B F: no catalog program by that name: with its https page it is saved as a private row and tracked there;
   // with none, the agent hears what a private row needs.
   if (privateOn && !row && !sentRow && !numberish && hole === null) {
     if (programUrl) {
-      // v3.8 G-B I C: the builder's own record of a past send (an import of their history) takes the import limit.
-      const importing = given.submitted_by === 'builder' && ['applied', 'rejected', 'won'].includes(given.status) && Boolean(v2?.proof || v2?.sent_at);
-      const saved = await savePrivate(owner, { title: cleanText(raw, 120), url: programUrl }, ctx.now, { importing });
+      const saved = await savePrivate(owner, { title: cleanText(raw, 120), url: programUrl }, ctx.now, { importing, createOnly: true });
       if ('limited' in saved) return refused({ show_to_builder: PRIVATE_LIMIT, agent_note: 'Nothing was recorded: the daily limit of new private programs is spent.', ledger: await summary(owner, programs, ctx.now) });
       const r = await onPrivate(saved.program);
       return { ...r, program_id: saved.program.id, agent_note: `${saved.created ? 'Saved' : 'Found'} ${saved.program.id} as a private program. ${r.agent_note}`.trim() };
@@ -754,14 +771,21 @@ async function answer(ctx: TrackContext, input: unknown): Promise<Result> {
   return known ? p : { ...p, agent_note: `${p.agent_note} project_id ${project_id} is not known; ignored.`.trim() };
 }
 
-/** v3.8 E11: `action: check`: the draft check on one catalog program's form, stored on the builder's unsent row. */
+/**
+ * v3.8 E11: `action: check`: the draft check on one catalog program's form, stored on the builder's unsent row.
+ * v3.9.4: on the owner's private row or a pending program (by id, name or program_url), the generic check
+ * (`checkUnlisted`); never a dead end while either exists.
+ */
 async function checkAction(ctx: TrackContext, owner: string, args: Record<string, unknown>, programs: Awaited<ReturnType<typeof listOpenPrograms>>): Promise<Result> {
   const ledger = await summary(owner, programs, ctx.now);
   const parsed = CheckInput.safeParse(args);
   if (!parsed.success) return { ...inputError(`Nothing was checked. ${inputDetail(parsed.error)}`), ledger };
   const name = programIdOf(parsed.data.program_id);
-  const row = (await getProgram(name)) ?? (await programByName(name, ctx.now, { strict: true })).row;
-  if (!row) return refused({ show_to_builder: '', agent_note: 'Nothing was checked: no catalog program by that id or name.', ledger });
+  const found = await resolveProgram(owner, name, { url: parsed.data.program_url, now: ctx.now, strict: true, privateOn: flagOn('private_rows') });
+  if (found.kind === 'none')
+    return refused({ show_to_builder: '', agent_note: [CHECK_NOTHING, ...(catalogMiss(found.suggest, name) ? [CATALOG_ADD_NOTE] : [])].join(' '), ledger });
+  if (found.kind !== 'catalog') return checkUnlisted(ctx, owner, found, parsed.data, programs);
+  const row = found.row;
   const record = ctx.builderId !== null ? await getRecord(ctx.builderId) : EMPTY_RECORD;
   // v3.9.2 (review NB5): the signed-in GitHub login is the builder's own GitHub profile in a draft.
   const login = ctx.builderId !== null ? ((await getBuilder(ctx.builderId))?.login ?? null) : null;
@@ -793,6 +817,53 @@ async function checkAction(ctx: TrackContext, owner: string, args: Record<string
   };
 }
 
+/**
+ * v3.9.4: the draft check on the owner's private row, or a pending program (saved as the owner's private row first with
+ * `private_rows`): the generic check (no form, no rules: `genericProgramOf`), stored on the row's application, which it
+ * starts when there is none. Without a row to hold it, the check is returned unstored, with the reason. A passing
+ * generic check lets no agent send: track refuses an agent's applied on a private row.
+ */
+async function checkUnlisted(ctx: TrackContext, owner: string, found: Extract<Resolved, { kind: 'private' | 'pending' }>, data: z.infer<typeof CheckInput>, programs: Awaited<ReturnType<typeof listOpenPrograms>>): Promise<Result> {
+  let p = found.kind === 'private' ? found.program : null;
+  let notStored: string | undefined;
+  // Review S1, S2: the caller's name and page win; a request matched by name alone (no page of the caller's) saves no row.
+  const given = programIdOf(data.program_id);
+  const pageOnly = /^https:\/\//i.test(given);
+  const title = found.kind === 'private' ? found.program.title : pageOnly ? found.title : cleanText(given, 120);
+  if (found.kind === 'pending') {
+    if (!found.page) notStored = 'it matched a request by name only, whose page EarnKit has not checked; pass the official page as program_url to store it on the builder\'s private program';
+    else if (!flagOn('private_rows')) notStored = 'no row can hold it until the program is in the catalog';
+    // Re-review 2: by the page alone the title is the request's free text, so no row is saved under it.
+    else if (pageOnly) notStored = 'it matched a request by its page alone, whose title is not the builder\'s; pass the name they call it as program_id with the page as program_url to store it on their private program';
+    else {
+      const saved = await savePrivate(owner, { title, url: found.page }, ctx.now, { createOnly: true });
+      if ('limited' in saved) notStored = 'the daily limit of new private programs is spent, so no private row holds it';
+      else p = saved.program;
+    }
+  }
+  const target = p ?? (found.kind === 'pending' ? { id: privateIdOf(title), title, url: found.page ?? found.url } : found.program);
+  const record = ctx.builderId !== null ? await getRecord(ctx.builderId) : EMPTY_RECORD;
+  const login = ctx.builderId !== null ? ((await getBuilder(ctx.builderId))?.login ?? null) : null;
+  const { clean, check } = runCheck(genericProgramOf(target, ctx.now), data.fields, record, { proof_links: data.proof_links, now: ctx.now, login, generic: true });
+  let stored = false;
+  if (p) {
+    stored = await storeDraft(owner, p.id, clean, check);
+    if (!stored) {
+      // No application yet: the check starts it, as on a catalog program (one row, no project).
+      const start = await trackPrivate(ctx, owner, p, { status: 'started' });
+      if (start.refused) notStored = start.agent_note;
+      else stored = await storeDraft(owner, p.id, clean, check);
+    }
+  }
+  const listed = check.problems.slice(0, 8).map((x) => `${x.field ? `${x.field}: ` : ''}${x.kind.replace(/_/g, ' ')} (${x.detail})`).join('; ');
+  const note = genericCheckNote(p?.id ?? echoName(target.title), {
+    pass: check.pass, listed: `${listed}${check.problems.length > 8 ? `; and ${check.problems.length - 8} more` : ''}`, stored, notStored,
+    unproven: check.problems.some((x) => x.kind === 'unproven_claim') ? UNPROVEN_NOTE : undefined,
+  });
+  const unread = data.project !== undefined || data.project_id !== undefined ? ' project and project_id were not read: a private program has one application, under no project.' : '';
+  return { show_to_builder: '', agent_note: `${note}${unread}`, ledger: await summary(owner, programs, ctx.now), check, ...(p ? { program_id: p.id } : {}) };
+}
+
 /** v3.8 E9: `action: list`: one page of the owner's tracked applications (`listTracked`). */
 async function listAction(ctx: TrackContext, owner: string, args: Record<string, unknown>, programs: Awaited<ReturnType<typeof listOpenPrograms>>): Promise<Result> {
   const ledger = await summary(owner, programs, ctx.now);
@@ -822,8 +893,10 @@ async function afterSendAction(ctx: TrackContext, owner: string, args: Record<st
     if (!p) return { ...inputError(UNKNOWN_PROJECT(args.project_id, record)), ledger: await ledger() };
     projectKey = recordProjectKey(p);
   } else if (args.project && typeof args.project === 'object') projectKey = projectKeyOf(args.project as Project) || undefined;
-  const mine = privateOn && name.toLowerCase().startsWith(PRIVATE_PREFIX) ? await privateProgramOf(owner, name) : null;
-  const row = mine ? null : (await getProgram(name)) ?? (await programByName(name, ctx.now, { strict: true })).row;
+  // v3.9.4: own private rows by id, title or page (`resolveProgram`); an id the catalog lost is read as given.
+  const found = await resolveProgram(owner, name, { now: ctx.now, strict: true, privateOn });
+  const mine = found.kind === 'private' ? found.program : null;
+  const row = found.kind === 'catalog' ? found.row : null;
   const id = mine?.id ?? row?.id ?? name;
   const title = mine?.title ?? (row ? shortTitle(row.file.title, row.file.short_title) : name);
   const done = await stageAfterSend(owner, id, title, v2.stage as 'interview' | 'delivered', v2, projectKey);
@@ -880,9 +953,11 @@ async function refileAction(ctx: TrackContext, owner: string, args: Record<strin
       return refused({ show_to_builder: against ? NOT_YOUR_REPO : CANT_CONFIRM_REPO(key), agent_note: 'Nothing was moved: a row goes onto a repo key only once the repo is shown to be the builder\'s. Refile under the project name instead, or once the repo is confirmed.', ledger: await ledger() });
     }
   }
-  const mine = privateOn && name.toLowerCase().startsWith(PRIVATE_PREFIX) ? await privateProgramOf(owner, name) : null;
+  // v3.9.4: own private rows by id, title or page (`resolveProgram`).
+  const found = await resolveProgram(owner, name, { now: ctx.now, strict: true, privateOn });
+  const mine = found.kind === 'private' ? found.program : null;
   // A program that left the catalog is still the ledger's (Fe Builders Challenge): its id is read as given.
-  const row = mine ? null : (await getProgram(name)) ?? (await programByName(name, ctx.now, { strict: true })).row;
+  const row = found.kind === 'catalog' ? found.row : null;
   const id = mine?.id ?? row?.id ?? name;
   const title = mine?.title ?? (row ? shortTitle(row.file.title, row.file.short_title) : name);
   const from = typeof args.from_project === 'string' ? args.from_project.trim() : undefined;

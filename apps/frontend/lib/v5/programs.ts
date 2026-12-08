@@ -182,6 +182,15 @@ export const COMMON_WORDS: ReadonlySet<string> = new Set(['next', 'build', 'star
 const ARTICLES = new Set(['the', 'and', 'for', 'of', 'a', 'an', 'to']);
 
 /**
+ * v3.9.4 (review S2d): a name a strict lookup never reads as a program on its own ("next", "start", "the program"):
+ * every word, articles and years dropped, is a COMMON_WORDS word. Pure.
+ */
+export function namesNothingStrict(name: string): boolean {
+  const asked = plain(name).split(' ').filter((w) => w && !ARTICLES.has(w) && !YEAR.test(w));
+  return asked.length === 0 || asked.every((w) => COMMON_WORDS.has(w));
+}
+
+/**
  * The strict lookup track uses (L24-3): the exact id (already tried), the exact folded title, or the one title whose
  * words hold every lookup word (articles and years dropped) with at least one of them outside COMMON_WORDS. Several
  * fitting are `suggest`; none is no program. Pure over `rows`.
