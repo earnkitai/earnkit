@@ -788,3 +788,96 @@ CREATE TABLE IF NOT EXISTS date_reports (
   at          timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS date_reports_at ON date_reports (at);
+
+-- Brain v1 A1 (docs/design-docs-and-implementation-plans/brain-v1-design.md, "Tables"): the shared record behind a
+-- founder's bot team (lib/brain/). A project belongs to a founder (`builder_id`), not to a bot. Its runs are one row
+-- per step a role took (a checkin opens one as `running`, a report closes it); its events are what the bots report
+-- (a side effect goes `intended` then `done` under one idempotency key; inbound text is `untrusted`); its money rows
+-- are payments the brain looked up in Stripe itself (`verified` live, `verified_test` test) or that a bot only
+-- stated. Additive and idempotent: four new tables and five indexes, no existing table touched, no backfill. The
+-- foreign keys carry no ON DELETE action (the schema guard rejects DELETE anywhere in a statement); every delete is
+-- explicit, children first (money, events, runs, then the project).
+CREATE TABLE IF NOT EXISTS brain_projects (
+  id                    bigserial PRIMARY KEY,
+  builder_id            int NOT NULL REFERENCES builders(id),
+  -- Also the terms page's path (/t/<slug>) and host (<slug>.earnkit.com): a lower-case DNS label of 1 to 63.
+  slug                  text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+  stage                 text NOT NULL CHECK (stage IN ('discover', 'intake', 'validate', 'build', 'sell', 'deliver', 'killed')),
+  idea_raw              text,
+  first_offer           jsonb,
+  roadmap               jsonb,
+  -- The offer.
+  product_name          text,
+  price_cents           int CHECK (price_cents >= 0),
+  currency              text,
+  promise               text,
+  delivery_days         int NOT NULL DEFAULT 7 CHECK (delivery_days > 0),
+  payment_link_url      text,
+  -- The seller, for the terms page.
+  seller_legal_name     text,
+  seller_country        text,
+  seller_contact        text,
+  governing_law         text,
+  sensitive_data        boolean NOT NULL DEFAULT false,
+  first_send_at         timestamptz,
+  review_at             timestamptz,
+  extensions_used       int NOT NULL DEFAULT 0 CHECK (extensions_used BETWEEN 0 AND 2),
+  merchant_of_record    text,
+  -- The NAME of the env var that holds each Stripe key, never a key: upper-case env names only.
+  stripe_test_key_name  text NOT NULL DEFAULT 'STRIPE_SECRET_KEY' CHECK (stripe_test_key_name ~ '^[A-Z][A-Z0-9_]*$'),
+  stripe_live_key_name  text NOT NULL DEFAULT 'STRIPE_LIVE_SECRET_KEY' CHECK (stripe_live_key_name ~ '^[A-Z][A-Z0-9_]*$'),
+  flags                 jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at            timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS brain_projects_builder ON brain_projects (builder_id);
+
+CREATE TABLE IF NOT EXISTS brain_runs (
+  id                bigserial PRIMARY KEY,
+  project_id        bigint NOT NULL REFERENCES brain_projects(id),
+  role              text NOT NULL CHECK (role IN ('chief', 'researcher', 'cto', 'growth', 'cfo')),
+  step_id           text,
+  outcome           text,
+  status            text NOT NULL CHECK (status IN ('due', 'running', 'done', 'failed', 'overdue')),
+  next_due          timestamptz,
+  started_at        timestamptz,
+  finished_at       timestamptz,
+  playbook_version  text,
+  cost              jsonb,                 -- as the bot gave it: tokens, usd, source, grok_pct_after, claude minutes
+  created_at        timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS brain_runs_project_role_status ON brain_runs (project_id, role, status, started_at);
+
+CREATE TABLE IF NOT EXISTS brain_events (
+  id               bigserial PRIMARY KEY,
+  project_id       bigint NOT NULL REFERENCES brain_projects(id),
+  run_id           bigint REFERENCES brain_runs(id),
+  type             text NOT NULL,
+  -- Null on an event that is not a side effect; two nulls never collide, two equal keys in a project always do.
+  idempotency_key  text CHECK (idempotency_key <> ''),
+  state            text NOT NULL CHECK (state IN ('intended', 'done', 'failed')),
+  source           text NOT NULL CHECK (source IN ('trusted', 'untrusted')),
+  channel          text,
+  payload          jsonb NOT NULL DEFAULT '{}'::jsonb,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (project_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS brain_events_project_type ON brain_events (project_id, type, id);
+CREATE INDEX IF NOT EXISTS brain_events_run ON brain_events (run_id);
+
+CREATE TABLE IF NOT EXISTS brain_money (
+  id                bigserial PRIMARY KEY,
+  project_id        bigint NOT NULL REFERENCES brain_projects(id),
+  stripe_object_id  text UNIQUE,           -- the charge id (a refund or dispute row: its own id); null on a stated row
+  kind              text NOT NULL CHECK (kind IN ('payment', 'refund', 'dispute')),
+  amount            bigint NOT NULL CHECK (amount >= 0),   -- in the currency's smallest unit, as Stripe gives it
+  currency          text NOT NULL,
+  livemode          boolean,
+  status            text NOT NULL CHECK (status IN ('verified', 'verified_test', 'stated')),
+  counts_as_proof   boolean NOT NULL DEFAULT false,
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT brain_money_stated_has_no_stripe_id CHECK ((status = 'stated') = (stripe_object_id IS NULL)),
+  CONSTRAINT brain_money_status_matches_livemode CHECK (
+    (status <> 'verified' OR livemode IS TRUE) AND (status <> 'verified_test' OR livemode IS FALSE)),
+  CONSTRAINT brain_money_proof_is_verified CHECK (NOT counts_as_proof OR status = 'verified')
+);
+CREATE INDEX IF NOT EXISTS brain_money_project ON brain_money (project_id, id);
