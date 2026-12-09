@@ -38,7 +38,7 @@ export const CHECKIN_DESCRIPTION =
   'reference (the playbook text the step leans on), limits, pending_gates (remind the founder of each in the daily brief) and next_due (when to check in again). ' +
   'Do only that, then call report with the run_id and step_id you were given. ' +
   'Wait for report to return before you call checkin again: never send the two together. ' +
-  'who, when present, names the roles that do parts of the step: hand those parts over and wait for their answers. not_done (Chief only) names the roles with a step not done. ' +
+  'When a step names another role for a part, hand that part over and wait for the answer. not_done (Chief only) names the roles with a step not done. ' +
   `project carries payment_tag: the value a Stripe payment link must hold as metadata ${PROJECT_TAG}. ` +
   'The Chief also gets overdue (each role that missed its run, with a line to put in the daily brief) and cost_this_week (what the reports since Monday said they cost). ' +
   'more_now true means more is waiting: check in again as soon as you have reported. nothing_due true means stop until next_due; the brain notes that you came, so it is not read as a missed run. ' +
@@ -180,12 +180,12 @@ export function reportHelp(): { agent_note: string; help: { summary: string; loo
     {
       type: 'intake_classified',
       fields: `payload.kind (${list(KINDS)})`,
-      checked: `Recorded only while the project is in intake. It sets the class of the idea on the project: checkin then serves only the intake steps for that class and gives it in project.kind. The latest one counts. A report that ends the classify step done is refused, and nothing in it is written, until the project has a class. ${APPROVAL}`,
+      checked: `Recorded only from the Chief, while the project is in intake. It sets the class of the idea on the project: checkin then serves only the intake steps for that class and gives it in project.kind. The latest one counts, and it closes an open run of a step that no longer applies. A report that ends the classify step done is refused, and nothing in it is written, until the project has a class. ${APPROVAL}`,
     },
     {
       type: 'stage_change',
       fields: `payload.to (${list(STAGES)}); payload.idea on discover to intake`,
-      checked: `The move is one of the moves below (any stage may move to killed); a trusted founder_yes whose gate is <from>><to> exists since the project entered its stage; discover to intake carries payload.idea, the idea the founder picked, which is stored as the project's idea; intake to validate needs a done run of every once step the CTO, Researcher and Growth have in intake, and the reason names the missing ones; validate to build with no verified payment, and sell to deliver with fewer than ${CUSTOMERS_FOR_DELIVER} verified payments, are recorded with one warning line in show_to_builder; a project with sensitive data moving to build also needs privacy_review_logged; a move out of killed is refused while the founder has ${LIVE_MAX} projects running. Recorded, it moves the project and closes the runs still open in the stage it left. ${APPROVAL}`,
+      checked: `The move is one of the moves below (any stage may move to killed); a trusted founder_yes whose gate is <from>><to> exists since the project entered its stage; discover to intake carries payload.idea, the idea the founder picked, which is stored as the project's idea; intake to validate needs a done run of every once step the CTO, Researcher and Growth have in intake, and the reason names the missing ones; validate to build with no verified payment, and sell to deliver with fewer than ${CUSTOMERS_FOR_DELIVER} verified payments, are recorded with one warning line in show_to_builder; a project with sensitive data moving to build also needs privacy_review_logged; a move out of killed is refused for a project that never reached validate, and while the founder has ${LIVE_MAX} projects running. Recorded, it moves the project and closes the runs still open in the stage it left. ${APPROVAL}`,
     },
     {
       type: 'payment_reported',

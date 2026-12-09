@@ -181,7 +181,7 @@ test('a numbered step with no tag fails', () => {
     let inSteps = false;
     for (const line of text.split(/\r?\n/)) {
       if (line.startsWith('#')) inSteps = /^### .+ · /.test(line) && !/all roles/.test(line);
-      else if (inSteps && /^\d+\. /.test(line)) assert.match(line, /\{#[a-z0-9-]+( daily| weekly)?( (only|who)=[a-z_,]+)*\}$/, `${name}: ${line.slice(0, 50)}`);
+      else if (inSteps && /^\d+\. /.test(line)) assert.match(line, /\{#[a-z0-9-]+( daily| weekly)?( only=[a-z_,]+)?\}$/, `${name}: ${line.slice(0, 50)}`);
     }
   }
 });
@@ -770,19 +770,17 @@ test('the run cadence of every role in every stage matches the README Cadence ta
   formatError({ ...FIXTURE, 'README.md': README.replace('## Cadence (`next_due`)', '## Rhythm') }, /no "Cadence" section/);
 });
 
-// ---- v1.1: tag words only= and who= ----
+// ---- v1.1: tag word only= ----
 
-test('v1.1: a tag may carry only= and who=, and a wrong one is an error', () => {
+test('v1.1: a tag may carry only=, and a wrong one is an error', () => {
   const two = (tag: string) => parsePlaybook({ ...FIXTURE, 'two.md': TWO.replace('{#two-first}', tag) }).steps.validate.chief.find((s) => s.id === 'two-first') as PlaybookStep;
-  assert.deepEqual([two('{#two-first}').only, two('{#two-first}').who], [undefined, undefined]);
+  assert.equal(two('{#two-first}').only, undefined);
   assert.deepEqual(two('{#two-first only=master_plan,vague}').only, ['master_plan', 'vague']);
-  assert.deepEqual(two('{#two-first who=growth,cto}').who, ['growth', 'cto']);
-  const both = two('{#two-first only=narrow who=researcher}');
-  assert.deepEqual([both.only, both.who, both.cadence, both.text], [['narrow'], ['researcher'], 'once', 'First of two.']);
-  assert.deepEqual(two('{#two-first daily who=cfo}').who, ['cfo']);
+  const narrow = two('{#two-first only=narrow}');
+  assert.deepEqual([narrow.only, narrow.cadence, narrow.text], [['narrow'], 'once', 'First of two.']);
   const bad = (tag: string, message: RegExp) => formatError({ ...FIXTURE, 'two.md': TWO.replace('{#two-first}', tag) }, message);
   bad('{#two-first only=huge}', /unknown class "huge"/);
-  bad('{#two-first who=ceo}', /unknown role "ceo"/);
+  bad('{#two-first who=cto}', /the tag is not valid/);
   bad('{#two-first only=vague only=narrow}', /only= twice/);
   bad('{#two-first daily only=vague}', /only= goes on a step done once/);
   bad('{#two-first if=vague}', /the tag is not valid/);
@@ -797,8 +795,7 @@ test('v1.1: the real intake steps branch by class and name who does each check',
   assert.deepEqual(by('intake-chief-master-plan').only, ['master_plan']);
   assert.deepEqual(by('intake-chief-vague').only, ['vague']);
   assert.deepEqual(chief.filter((s) => s.only).map((s) => s.id), ['intake-chief-master-plan', 'intake-chief-vague']);
-  assert.deepEqual(by('intake-chief-checks').who, ['researcher', 'growth', 'cto']);
-  assert.deepEqual(by('intake-chief-vague').who, ['researcher']);
+  assert.match(by('intake-chief-vague').text, /get the Researcher's demand report on the idea first/);
   const checks = by('intake-chief-checks').text;
   assert.match(checks, /\*Proven pain\* \(Researcher, X search\)/);
   assert.match(checks, /buyers nameable on X\* `\[D\]` \(Growth, X search\)/);

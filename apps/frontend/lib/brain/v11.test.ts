@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import postgres from 'postgres';
 import { sql } from '../v5/db';
 import { isRefused } from '../v5/tool-input';
-import { HELD_NOTE, NO_KIND_NOTE, NO_KIND_REASON, checkin, choose, whoLine, type CheckinReply } from './checkin';
+import { HELD_NOTE, NO_KIND_NOTE, NO_KIND_REASON, checkin, choose, type CheckinReply } from './checkin';
 import { KIND_NEEDED, KIND_ONLY_IN_INTAKE } from './guards';
 import { stepsFor, type Role, type Stage } from './playbook';
 import { OFFICIAL_NAME_LINE, createProject, intakeKind, isOwnerGithubId, newPaymentTag, ownerGithubIds, slugProblem } from './projects';
@@ -179,14 +179,18 @@ const STEPS = [
   { id: 'b', cadence: 'once' as const, text: 'B', file: 'x.md' },
 ];
 
-test('v1.1, pure: a run with a recorded outcome is closed and is never held, whatever its status says', () => {
+test('v1.1: a report closes a run in one update, so no run is ever running with an outcome; an open run is held', { skip }, async () => {
   const entered = at(-3_600_000);
-  const held = choose(STEPS, [RUN], entered, at(1000), false);
-  assert.equal(held.kind, 'held');
-  for (const row of [{ ...RUN, outcome: 'done' }, { ...RUN, outcome: 'done', finished_at: NOW }, { ...RUN, finished_at: NOW }]) {
-    const c = choose(STEPS, [row], entered, at(1000), false);
-    assert.equal(c.kind, 'serve', JSON.stringify(row));
+  assert.equal(choose(STEPS, [RUN], entered, at(1000), false).kind, 'held');
+  // Every outcome, and a report sent twice: status, outcome and finished_at change together.
+  for (const outcome of ['done', 'failed', 'blocked']) {
+    const p = await seed('validate');
+    const c = await check(p, 'chief');
+    await Promise.all([send(p, { run_id: c.run_id, outcome }, at(1000)), send(p, { run_id: c.run_id, outcome }, at(1000))]);
+    assert.notEqual((await check(p, 'chief', at(2000))).run_id, c.run_id, outcome);
   }
+  const [torn] = await sql()`SELECT count(*)::int AS c FROM brain_runs WHERE status = 'running' AND (outcome IS NOT NULL OR finished_at IS NOT NULL)`;
+  assert.equal(torn.c, 0);
   // A step that applies to some classes only stops the choice while the class is unknown.
   const branch = [{ ...STEPS[0], only: ['vague' as const] }, STEPS[1]];
   assert.deepEqual(choose(branch, [], entered, NOW, false, true), { kind: 'nothing', reason: NO_KIND_REASON, blocked: [] });
@@ -287,7 +291,7 @@ test('v1.1: a report with an outcome that names no run says which run is still o
 
 // ---- 4. who does a step ----
 
-test('v1.1: the checks step names its roles in one short line; a step with none adds nothing', { skip }, async () => {
+test('v1.1: the checks step names its roles in its own text, and the reply carries no field for it', { skip }, async () => {
   const p = await seed('intake', { intake_kind: 'narrow' });
   for (const id of chiefIds((only) => !only)) {
     if (id === 'intake-chief-checks') break;
@@ -295,11 +299,10 @@ test('v1.1: the checks step names its roles in one short line; a step with none 
   }
   const c = await check(p, 'chief', at(1000));
   assert.equal(c.step_id, 'intake-chief-checks');
-  assert.equal(c.who, 'Parts of this step belong to Researcher, Growth, CTO. Hand them over and wait for their answers.');
-  assert.equal(c.who, whoLine(['researcher', 'growth', 'cto']));
-  assert.ok(c.who!.length <= 110);
+  assert.match(c.instruction ?? '', /Hand checks 1, 3 and 4 to their roles and wait for their answers\. Do not search X yourself\./);
+  assert.equal('who' in c, false);
   const growth = await check(p, 'growth', at(1000));
-  assert.deepEqual([growth.step_id, 'who' in growth], ['intake-growth-count', false]);
+  assert.equal(growth.step_id, 'intake-growth-count');
   // The Growth step no longer pulls in the sell file: its reply is small.
   assert.ok(JSON.stringify(growth).length < 3500, String(JSON.stringify(growth).length));
 });

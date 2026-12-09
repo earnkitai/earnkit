@@ -77,7 +77,7 @@ import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
 import { tooDeep } from '../v5/secrets';
 import { inputDetail, refuse, type Refused } from '../v5/tool-input';
-import { SUPERSEDED, badInput, dueFor, kindMissing, lockedProject, moreWaits, nextDue, optionalText, servableFor, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
+import { SUPERSEDED, badInput, kindMissing, lockedProject, moreWaits, nextDue, optionalText, signInRefusal, whenNext, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
 import { CUSTOMERS_FOR_DELIVER, EVENT_STATES, INTAKE_CLASSIFIED, NO_PAYMENT_WARNING, REVIEW_AFTER_MS, fewPaymentsWarning, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, storedSource, type EventState, type GuardEvent, type Source } from './guards';
 import { ALREADY_RECORDED_PAYMENT, STRIPE_UNREACHABLE, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
 import { changedPageFields, offerLine, offerStatus, type OfferFields, type OfferStatus } from './offer';
@@ -519,8 +519,8 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     else {
       const more = await moreWaits(tx, scope.project, role, ctx.now, run && outcome === 'failed' ? run.step_id : null);
       // v1.1 D and G: after a failed or blocked report the real time the step is served again, not the cadence.
-      const real = more || outcome === 'done' ? null : await dueFor(tx, scope.project, role, ctx.now);
-      due = nextDue(scope.project.stage, role, ctx.now, more, more ? null : await servableFor(tx, scope.project, role, ctx.now), real);
+      const next = more ? { servable: null, real: null } : await whenNext(tx, scope.project, role, ctx.now);
+      due = nextDue(scope.project.stage, role, ctx.now, more, next.servable, outcome === 'done' ? null : next.real);
       if (run) await tx`UPDATE brain_runs SET next_due = ${due.next_due} WHERE id = ${run.id}`;
     }
     // v1.1: an outcome that named no run closed none. Say which run of this role is still open.

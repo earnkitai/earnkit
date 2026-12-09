@@ -35,8 +35,6 @@ export type PlaybookStep = {
   file: string;
   /** v1.1, tag word `only=`: the intake classes the step applies to. Absent: every project. */
   only?: readonly Kind[];
-  /** v1.1, tag word `who=`: the other roles that do parts of the step. The role it is served to hands those over and waits. */
-  who?: readonly Role[];
 };
 
 /** Whether a step applies to a project of this intake class. A step with `only` never applies while the class is unknown. Pure. */
@@ -99,7 +97,7 @@ const HEADING = /^(#{1,6})\s+(.*\S)\s*$/;
 const HYPHEN_HEADING = /^`?([A-Za-z]+)`?\s*[-–]\s*([A-Za-z]+)$/;
 const STANDING = /^all roles\s*[·–-]\s*every run$/i;
 const NUMBERED = /^\d+\.\s+(.*)$/;
-const TAG = /\s*\{#([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+(daily|weekly))?((?:\s+(?:only|who)=[a-z_]+(?:,[a-z_]+)*)*)\}\s*$/;
+const TAG = /\s*\{#([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+(daily|weekly))?((?:\s+only=[a-z_]+(?:,[a-z_]+)*)*)\}\s*$/;
 
 type Section = { stage: Stage; role: Role; steps: PlaybookStep[] };
 type FileParse = { sections: Section[]; standing: string[] };
@@ -236,23 +234,16 @@ function parseStepLine(rest: string, file: string, where: string): PlaybookStep 
     if (/\{#[^}]*\}\s*\S/.test(rest))
       throw new PlaybookFormatError(`${where}: the tag is not at the end of the step's first line. Move it to the end.`);
     throw new PlaybookFormatError(
-      `${where}: the tag is not valid. Use {#id}, {#id daily} or {#id weekly}; an id is lower-case letters, digits and hyphens. After it may come only=<classes> and who=<roles>, comma lists.`,
+      `${where}: the tag is not valid. Use {#id}, {#id daily} or {#id weekly}; an id is lower-case letters, digits and hyphens. After it may come only=<classes>, a comma list.`,
     );
   }
-  const more: { only?: Kind[]; who?: Role[] } = {};
+  const more: { only?: Kind[] } = {};
   for (const word of tag[3].trim().split(/\s+/).filter(Boolean)) {
-    const [key, list] = word.split('=') as ['only' | 'who', string];
-    const values = list.split(',');
-    if (more[key]) throw new PlaybookFormatError(`${where}: the tag has ${key}= twice.`);
-    if (key === 'only') {
-      const bad = values.find((v) => !isKind(v));
-      if (bad !== undefined) throw new PlaybookFormatError(`${where}: unknown class "${bad}" in only=. Use ${KINDS.join(', ')}.`);
-      more.only = values as Kind[];
-    } else {
-      const bad = values.find((v) => !isRole(v));
-      if (bad !== undefined) throw new PlaybookFormatError(`${where}: unknown role "${bad}" in who=. Use ${ROLES.join(', ')}.`);
-      more.who = values as Role[];
-    }
+    const values = word.slice('only='.length).split(',');
+    if (more.only) throw new PlaybookFormatError(`${where}: the tag has only= twice.`);
+    const bad = values.find((v) => !isKind(v));
+    if (bad !== undefined) throw new PlaybookFormatError(`${where}: unknown class "${bad}" in only=. Use ${KINDS.join(', ')}.`);
+    more.only = values as Kind[];
   }
   const body = rest.slice(0, tag.index).trim();
   if (!body) throw new PlaybookFormatError(`${where}: this step has a tag and no text.`);

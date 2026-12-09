@@ -52,12 +52,12 @@
  */
 import type postgres from 'postgres';
 import { scrubSecrets } from '../v5/secrets';
-import { GATE_NAME } from './checkin';
+import { GATE_NAME, onceNotDone } from './checkin';
 import { FIRST_MESSAGES_RANGE } from './limits';
 import { UNTRUSTED_PAYMENT, readPayment } from './money';
 import { KILLED_OFFER, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, PAGE_FIELDS, SENSITIVE_STAYS, changedPageFields, readOffer, type OfferFields } from './offer';
-import { KINDS, ROLES, STAGES, appliesTo, isKind, isStage, stepsFor, type Role, type Stage } from './playbook';
-import { IDEA_MAX, LIVE_MAX, ideaText, intakeKind, type Project } from './projects';
+import { KINDS, STAGES, isKind, isStage, type Role, type Stage } from './playbook';
+import { IDEA_MAX, LIVE_MAX, ideaText, type Project } from './projects';
 
 export const EVENT_STATES = ['intended', 'done', 'failed'] as const;
 export type EventState = (typeof EVENT_STATES)[number];
@@ -415,15 +415,7 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
             AND payload->>'gate' = ${gateFor(project.stage, to)} AND created_at >= ${project.stage_entered_at} LIMIT 1`
       : [];
     // v1.1 I: the once steps the other roles have in intake, for this project's class, each need a done run.
-    let helpersMissing: string[] = [];
-    if (project.stage === 'intake' && to === 'validate') {
-      const kind = intakeKind({ flags: project.flags ?? {} });
-      const need = ROLES.filter((r) => r !== 'chief').flatMap((role) => stepsFor('intake', role).filter((s) => s.cadence === 'once' && (kind === null ? !s.only : appliesTo(s, kind))).map((s) => ({ role, id: s.id })));
-      const done = await tx<{ role: string; step_id: string }[]>`
-        SELECT DISTINCT role, step_id FROM brain_runs
-        WHERE project_id = ${project.id} AND status = 'done' AND outcome IS DISTINCT FROM 'blocked' AND created_at >= ${project.stage_entered_at} AND step_id IN ${tx(need.length > 0 ? need.map((n) => n.id) : [''])}`;
-      helpersMissing = need.filter((n) => !done.some((d) => d.role === n.role && d.step_id === n.id)).map((n) => `${n.id} (${n.role})`);
-    }
+    const helpersMissing = project.stage === 'intake' && to === 'validate' ? (await onceNotDone(tx, { ...project, flags: project.flags ?? {} })).map((n) => `${n.id} (${n.role})`) : [];
     problem = stageProblem(project, to, { yes: yes.length > 0, privacyReviewed: await exists(tx, project.id, 'privacy_review_logged'), helpersMissing, idea: prepared.payload.idea, everValidated: project.stage !== 'killed' || (await tx`SELECT 1 FROM brain_events WHERE project_id = ${project.id} AND type = 'stage_change' AND payload->>'to' = 'validate' LIMIT 1`).length > 0 });
     // A project that leaves `killed` is live again: the cap a new project meets (the founder's row is locked).
     if (problem === null && project.stage === 'killed') {
