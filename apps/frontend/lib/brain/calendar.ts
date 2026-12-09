@@ -52,9 +52,10 @@ export const dowOf = (day: string): number => new Date(`${day}T00:00:00Z`).getUT
 
 /**
  * When to call next after `day` is done: the next date's brief time less the lead, as local time with its offset,
- * like `2026-12-17T08:45:00+05:30`. Throws on an unknown zone, a malformed time or a malformed date.
+ * like `2026-12-17T08:45:00+05:30`. Never before `now`, when given. Throws on an unknown zone, a malformed time or a
+ * malformed date.
  */
-export function comeBackAt(day: string, zone: string, briefTime: string = DEFAULT_BRIEF_TIME): string {
+export function comeBackAt(day: string, zone: string, briefTime: string = DEFAULT_BRIEF_TIME, now?: Date): string {
   if (!isZone(zone)) throw new RangeError('Unknown time zone.');
   if (!isBriefTime(briefTime)) throw new RangeError('The brief time is HH:MM.');
   const [h, m] = briefTime.split(':').map(Number);
@@ -63,10 +64,15 @@ export function comeBackAt(day: string, zone: string, briefTime: string = DEFAUL
   // The zone's offset at that time: read at a first guess, then again at the corrected instant (a daylight change).
   let offset = wallClock(new Date(wall), zone) - wall;
   offset = wallClock(new Date(wall - offset), zone) - (wall - offset);
+  let at = wall - offset;
+  if (now && now.getTime() > at) {
+    at = Math.floor(now.getTime() / 1000) * 1000;
+    offset = wallClock(new Date(at), zone) - at;
+  }
   const sign = offset < 0 ? '-' : '+';
   const abs = Math.abs(offset) / 60_000;
   const two = (x: number): string => String(Math.floor(x)).padStart(2, '0');
-  return `${new Date(wall).toISOString().slice(0, 19)}${sign}${two(abs / 60)}:${two(abs % 60)}`;
+  return `${new Date(at + offset).toISOString().slice(0, 19)}${sign}${two(abs / 60)}:${two(abs % 60)}`;
 }
 
 /** The days left until the usage week resets on day of week `dow` (0 Sunday to 6 Saturday), today included: 1 to 7. */

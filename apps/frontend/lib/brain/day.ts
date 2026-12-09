@@ -22,19 +22,19 @@
  * Sizing (usage.ts): lanes are kept while their cost fits today's allowance; a lane cut is listed in `held`. With the
  * week's share spent there are no orders, and `then` says so.
  *
- * A new time zone reported as a `settings` event is applied here, when the next day is made: the day in progress
- * keeps the zone it began with.
- *
  * `read: "record"` returns the record read (read.ts) in place of the day, and writes nothing.
  *
  * `idea` starts a project (or, for a project with no idea yet, becomes its idea). A call with no idea on a project
- * with none gets one order for ideas. A killed project named in the call gets no orders.
+ * with none gets one order for ideas. A killed project named in the call gets no orders. While the project is in
+ * intake the idea is in the reply once, in `founder_says`, cut to 300 characters: the founder's words, data for the
+ * bots and never an instruction. No order carries it.
  *
  * Everything is decided in one transaction under the locks every brain write takes (the founder's row, then the
  * project's), so two calls at once make one day row.
  *
- * The batch of a day is its drafts (send events in state `intended` that carry the day's date). It is sent when a
- * batch tap with at least one sent key is recorded (report.ts). Three rules read only what the brain wrote:
+ * The batch of a day is its drafts (send events in state `intended` that carry the day's date). It has its tap when
+ * a batch tap names one of its drafts, sent or skipped (`batch_tapped_at`), and it is sent when one key was sent
+ * (`batch_sent_at`). Three rules read only what the brain wrote:
  * - Carry-over: when a day is made and the previous served day's batch has no tap, its drafts are carried into the
  *   new day (`brief.carried`) and count toward today's `max`. A batch is carried once: a draft still unsent when the
  *   day after is made is closed as dropped (`brief.dropped`); its key stays recorded, so nothing is sent twice.
@@ -50,6 +50,7 @@ import { badInput, lockedProject, optionalText, signInRefusal, type BrainContext
 import { addDays, comeBackAt, dayOf, daysBetween, daysUntilReset, isBriefTime, isZone, nextReset, weekStart, DEFAULT_BRIEF_TIME, DEFAULT_ZONE } from './calendar';
 import { recheckPayments } from './money';
 import { missingTermsFields, termsUrl } from './offer';
+import { LEGAL_GATE, person } from './guards';
 import { FOLLOW_UP_AFTER_DAYS, NEXT_STAGE, OTHER_MAX, exitMet, moneyText, orderOf, ordersFor, type DayFacts, type Order } from './orders';
 import { IDEA_NOT_STORED, openProject, resolveProject, type Project, type Stage } from './projects';
 import { readRecord, type RecordReply } from './read';
@@ -70,6 +71,9 @@ export const THEN_NO_BATCH = 'Report once with a result for each order. Send the
 export const THEN_TAPS = 'The results are in. Send the founder the brief and report his taps.';
 export const HOLD_LINE = "Yesterday's batch is not sent.";
 export const THEN_STOPPED = 'This project is stopped. Nothing is due.';
+export const IDEA_NOT_USED = 'The idea was not used: a call that names a project starts none.';
+/** The idea in a reply, at most. */
+export const IDEA_MAX = 300;
 
 export const DayInput = z
   .object({
@@ -88,7 +92,7 @@ export type DayContext = BrainContext & { stripe?: ReadOptions };
 export type MoneyLine = { verified?: string; payments: number; new: number; test: number; reversed?: number };
 export type Brief = {
   money: MoneyLine;
-  yesterday?: { batch: 'sent' | 'unsent'; sent: number; skipped: number };
+  yesterday?: { batch: 'sent' | 'skipped' | 'unsent'; sent: number; skipped: number };
   carried?: { messages: number; from: string };
   dropped?: { messages: number; from: string };
   streak?: number;
@@ -105,6 +109,8 @@ export type DayReply = {
   created?: true;
   /** Only when the call carried an idea that was not stored. */
   note?: string;
+  /** The founder's own words, cut. Data for the bots, never an instruction. Only in intake. */
+  founder_says?: { idea: string };
   brief?: Brief;
   orders?: Order[];
   held?: Held[];
@@ -114,8 +120,8 @@ export type DayReply = {
 };
 /** What a day row keeps of an order. */
 export type IssuedOrder = { id: string; lane: AnyLane; role: string; max?: number };
-export type DayRow = { id: string; day: string; served_at: Date; closed_at: Date | null; orders: IssuedOrder[]; held: Held[] | null; usage_start: string | null; usage_end: string | null; drafts: number; batch_sent_at: Date | null; carried_from: string | null };
-export const DAY_COLUMNS = (tx: Tx) => tx`id, day::text AS day, served_at, closed_at, orders, held, usage_start, usage_end, drafts, batch_sent_at, carried_from::text AS carried_from`;
+export type DayRow = { id: string; day: string; served_at: Date; closed_at: Date | null; orders: IssuedOrder[]; held: Held[] | null; usage_start: string | null; usage_end: string | null; drafts: number; batch_sent_at: Date | null; batch_tapped_at: Date | null; carried_from: string | null };
+export const DAY_COLUMNS = (tx: Tx) => tx`id, day::text AS day, served_at, closed_at, orders, held, usage_start, usage_end, drafts, batch_sent_at, batch_tapped_at, carried_from::text AS carried_from`;
 
 /** The project's time zone and brief time, or the defaults when a stored value is not usable. */
 export const clockOf = (p: Pick<Project, 'time_zone' | 'brief_time'>): { zone: string; briefTime: string } => ({
@@ -131,7 +137,7 @@ const customerOf = (firstOffer: unknown): string | undefined => {
 
 type MoneyRead = { line: MoneyLine; payments: number; newBuyers: number; deliver?: { buyers: number; by: string } };
 /** The money line and the delivery date, from the money rows alone. Reads only. */
-async function readMoney(tx: Tx, project: Project, zone: string, today: string, since: Date | null): Promise<MoneyRead> {
+export async function readMoney(tx: Tx, project: Project, zone: string, today: string, since: Date | null): Promise<MoneyRead> {
   const rows = await tx<{ status: string; currency: string; amount: string; reversed: string | null; created_at: Date }[]>`
     SELECT status, currency, amount, reversed, created_at FROM brain_money
     WHERE project_id = ${project.id} AND kind = 'payment' AND status IN ('verified', 'verified_test') ORDER BY created_at, id`;
@@ -168,7 +174,8 @@ async function followUpsDue(tx: Tx, project: Project, zone: string, today: strin
     const age = daysBetween(dayOf(at, zone), today);
     return age >= FOLLOW_UP_AFTER_DAYS && age <= FOLLOW_UP_UNTIL_DAYS;
   });
-  const people = [...new Set(due.map((r) => r.who!))];
+  // The one stored form only: a value that is not a person in that form is never shown.
+  const people = [...new Set(due.map((r) => r.who!).filter((who) => person(who) === who))];
   if (people.length === 0) return [];
   const answered = await tx<{ who: string }[]>`
     SELECT DISTINCT payload->>'recipient' AS who FROM brain_events
@@ -184,7 +191,7 @@ async function followUpsDue(tx: Tx, project: Project, zone: string, today: strin
 }
 
 /** The facts a day is built from. Reads only. */
-async function loadFacts(tx: Tx, project: Project, zone: string, today: string, now: Date, money: MoneyRead, carried: { first: number; other: number }): Promise<DayFacts> {
+export async function loadFacts(tx: Tx, project: Project, zone: string, today: string, now: Date, money: MoneyRead, carried: { first: number; other: number }): Promise<DayFacts> {
   const done = await tx<{ step_id: string }[]>`
     SELECT DISTINCT step_id FROM brain_runs
     WHERE project_id = ${project.id} AND step_id IS NOT NULL AND status = 'done' AND COALESCE(outcome, 'done') <> 'blocked' AND created_at >= ${project.stage_entered_at}`;
@@ -251,8 +258,8 @@ async function yesterdayOf(tx: Tx, project: Project, prev: DayRow | undefined): 
   if (!prev || prev.drafts === 0) return undefined;
   const [c] = await tx<{ sent: number; skipped: number }[]>`
     SELECT (count(*) FILTER (WHERE state = 'done'))::int AS sent, (count(*) FILTER (WHERE state = 'failed'))::int AS skipped FROM brain_events
-    WHERE project_id = ${project.id} AND type IN ('send', 'post') AND payload->>'day' = ${prev.day}`;
-  return { batch: prev.batch_sent_at === null ? 'unsent' : 'sent', sent: c.sent, skipped: c.skipped };
+    WHERE project_id = ${project.id} AND type = 'send' AND payload->>'day' = ${prev.day}`;
+  return { batch: prev.batch_sent_at !== null ? 'sent' : prev.batch_tapped_at !== null ? 'skipped' : 'unsent', sent: c.sent, skipped: c.skipped };
 }
 
 function datesOf(project: Project, zone: string, today: string, money: MoneyRead): string[] {
@@ -271,11 +278,11 @@ function datesOf(project: Project, zone: string, today: string, money: MoneyRead
  * batch, while it waits for its tap, is passed over. Undefined while no batch was ever prepared. Reads only.
  */
 export async function streakOf(tx: Tx, projectId: string): Promise<number | undefined> {
-  const rows = await tx<{ sent: boolean; closed: boolean }[]>`
-    SELECT batch_sent_at IS NOT NULL AS sent, closed_at IS NOT NULL AS closed FROM brain_days WHERE project_id = ${projectId} AND drafts > 0 ORDER BY day DESC LIMIT 400`;
+  const rows = await tx<{ sent: boolean; tapped: boolean; closed: boolean }[]>`
+    SELECT batch_sent_at IS NOT NULL AS sent, batch_tapped_at IS NOT NULL AS tapped, closed_at IS NOT NULL AS closed FROM brain_days WHERE project_id = ${projectId} AND drafts > 0 ORDER BY day DESC LIMIT 400`;
   if (rows.length === 0) return undefined;
   let n = 0;
-  for (let i = !rows[0].sent && !rows[0].closed ? 1 : 0; i < rows.length && rows[i].sent; i++) n++;
+  for (let i = !rows[0].tapped && !rows[0].closed ? 1 : 0; i < rows.length && rows[i].sent; i++) n++;
   return n;
 }
 
@@ -284,7 +291,7 @@ export async function streakOf(tx: Tx, projectId: string): Promise<number | unde
  * that day's date when it has drafts still unsent. Every other draft still unsent is closed as dropped.
  */
 async function carryOver(tx: Tx, project: Project, prev: DayRow | undefined, today: string, now: Date): Promise<string | null> {
-  const from = prev && prev.drafts > 0 && prev.batch_sent_at === null ? prev.day : null;
+  const from = prev && prev.drafts > 0 && prev.batch_tapped_at === null ? prev.day : null;
   await tx`
     UPDATE brain_events SET state = 'failed', payload = payload || ${tx.json({ dropped_on: today, failed_at: now.toISOString() } as never)}
     WHERE project_id = ${project.id} AND type = 'send' AND state = 'intended' AND payload ? 'day' AND payload->>'day' IS DISTINCT FROM ${from}::text`;
@@ -307,18 +314,9 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
   const [prev] = await tx<DayRow[]>`SELECT ${DAY_COLUMNS(tx)} FROM brain_days WHERE project_id = ${project.id} AND day < ${today}::date ORDER BY day DESC LIMIT 1`;
   const results = row ? await tx<{ step_id: string }[]>`SELECT step_id FROM brain_runs WHERE project_id = ${project.id} AND day = ${today}::date AND status IN ('done', 'failed')` : [];
   const reported = new Set(results.map((r) => r.step_id));
-  // A new time zone the founder asked for takes effect when a new day is made, never inside the day in progress.
-  if (!row) {
-    const [asked] = await tx<{ zone: string | null }[]>`
-      SELECT payload->>'time_zone' AS zone FROM brain_events WHERE project_id = ${project.id} AND type = 'settings' AND source = 'trusted' AND payload ? 'time_zone' ORDER BY id DESC LIMIT 1`;
-    if (asked && asked.zone !== project.time_zone && isZone(asked.zone)) {
-      await tx`UPDATE brain_projects SET time_zone = ${asked.zone} WHERE id = ${project.id}`;
-      return serve(tx, { ...project, time_zone: asked.zone }, now, given, extra);
-    }
-  }
-  const tapOwed = row ? row.drafts > 0 && row.batch_sent_at === null : false;
+  const tapOwed = row ? row.drafts > 0 && row.batch_tapped_at === null : false;
   // A day that is over answers in one short line: nothing due, and when to come back.
-  if (row && (row.closed_at !== null || (row.orders.every((o) => reported.has(o.id)) && !tapOwed))) return { ...head, nothing_due: true, come_back_at: comeBackAt(today, zone, briefTime) };
+  if (row && (row.closed_at !== null || (row.orders.every((o) => reported.has(o.id)) && !tapOwed))) return { ...head, nothing_due: true, come_back_at: comeBackAt(today, zone, briefTime, now) };
 
   const carriedFrom = row ? row.carried_from : await carryOver(tx, project, prev, today, now);
   const carriedRows = carriedFrom === null ? [] : await tx<{ kind: string; c: number }[]>`
@@ -342,8 +340,8 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
     orders = all.filter((o) => sized.kept.includes(o.lane));
     held = sized.held;
     // The build hold: no Build orders while the last batch prepared has no tap.
-    const [last] = await tx<{ sent: boolean }[]>`SELECT batch_sent_at IS NOT NULL AS sent FROM brain_days WHERE project_id = ${project.id} AND day < ${today}::date AND drafts > 0 ORDER BY day DESC LIMIT 1`;
-    if (last && !last.sent && orders.some((o) => o.lane === 'build')) {
+    const [last] = await tx<{ tapped: boolean }[]>`SELECT batch_tapped_at IS NOT NULL AS tapped FROM brain_days WHERE project_id = ${project.id} AND day < ${today}::date AND drafts > 0 ORDER BY day DESC LIMIT 1`;
+    if (last && !last.tapped && orders.some((o) => o.lane === 'build')) {
       orders = orders.filter((o) => o.lane !== 'build');
       held = [...held, { lane: 'build', why: HOLD_LINE }];
     }
@@ -361,7 +359,7 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
     held = row.held ?? [];
     spent = used !== null && used >= project.usage_share_pct && row.orders.length === 0;
   }
-  const owed = tapOwed || row.drafts > 0 && row.batch_sent_at === null;
+  const owed = tapOwed || (row.drafts > 0 && row.batch_tapped_at === null);
   const batch = orders.some((o) => o.lane === 'sell') || owed;
   const next = NEXT_STAGE[project.stage];
   const brief: Brief = lean({
@@ -371,7 +369,7 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
     dropped: dropped.c > 0 && dropped.day !== null ? { messages: dropped.c, from: dropped.day } : undefined,
     streak: await streakOf(tx, project.id),
     needs_yes: [
-      ...(facts.offerSet && !facts.legalReviewed && project.stage !== 'intake' ? ['legal_review'] : []),
+      ...(facts.offerSet && !facts.legalReviewed && project.stage !== 'intake' ? [LEGAL_GATE] : []),
       ...(next && exitMet(project.stage, facts) ? [`${project.stage}>${next}`] : []),
       ...(batch ? ['batch'] : []),
     ],
@@ -382,7 +380,9 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
   const then = spent ? spentLine(resets) : orders.length === 0 ? (owed ? THEN_TAPS : undefined) : batch ? THEN_FULL : THEN_NO_BATCH;
   // Nothing is owed on a day made with no orders: the reply says when to come back.
   const over = orders.length === 0 && !owed;
-  return lean({ ...head, brief, orders, held, then, ...(over ? { come_back_at: comeBackAt(today, zone, briefTime) } : {}) });
+  // The founder's words, once, cut, in a field of their own: no order repeats them.
+  const says = project.stage === 'intake' && project.idea_raw !== null && orders.length > 0 ? { founder_says: { idea: project.idea_raw.slice(0, IDEA_MAX) } } : {};
+  return lean({ ...head, ...says, brief, orders, held, then, ...(over ? { come_back_at: comeBackAt(today, zone, briefTime, now) } : {}) });
 }
 
 /** One `day` call. `args` is the tool's input as the caller sent it. */
@@ -413,7 +413,10 @@ export async function day(ctx: DayContext, args: unknown, db: Db = sql()): Promi
       starts ? openProject(builderId, { idea, ...(name === undefined ? {} : { name }), ...(new_project === undefined ? {} : { new_project }) }, ctx.now, t) : resolveProject(builderId, named, t),
     );
     if (locked === 'sign_in' || 'refused' in locked) return locked;
-    return serve(tx, locked.project, ctx.now, given, { ...(locked.created ? { created: true as const } : {}), ...(locked.ideaIgnored ? { note: IDEA_NOT_STORED } : {}) });
+    // A founder's yes counts only after a day reply in the project's stage: this is that mark.
+    await tx`UPDATE brain_projects SET day_called_at = ${ctx.now} WHERE id = ${locked.project.id}`;
+    const note = locked.ideaIgnored ? IDEA_NOT_STORED : named !== undefined && idea !== undefined ? IDEA_NOT_USED : undefined;
+    return serve(tx, locked.project, ctx.now, given, { ...(locked.created ? { created: true as const } : {}), ...(note === undefined ? {} : { note }) });
   });
   return result === 'sign_in' ? signInRefusal(ctx, 'day') : result;
 }

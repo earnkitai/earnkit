@@ -22,11 +22,11 @@ export type RecordReply = {
   gates?: Record<string, string>;
   offer?: { product?: string; promise?: string; price?: string; delivery_days?: number; pay?: string; terms?: string; customer?: string; legal_review: boolean };
   settings: { time_zone: string; brief_time: string; usage_share_pct: number; usage_reset_dow: number };
-  money: { verified?: string; payments: number; test: number; stated: number; reversed: number; rows?: { on: string; status: string; amount: string; id?: string }[] };
+  money: { verified?: string; payments: number; test: number; reversed: number; rows?: { on: string; status: string; amount: string; id?: string }[] };
   sends: { drafted: number; sent: number; not_sent: number; first_on?: string };
   streak?: number;
   /** The last served days, newest first. `usage`: the figure at the day call and at the last report. */
-  days?: { day: string; orders: number; done: number; drafts: number; batch?: 'sent' | 'unsent'; usage?: (number | null)[] }[];
+  days?: { day: string; orders: number; done: number; drafts: number; batch?: 'sent' | 'skipped' | 'unsent'; usage?: (number | null)[] }[];
 };
 
 const customerOf = (firstOffer: unknown): string | undefined => {
@@ -55,8 +55,8 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
   const [sends] = await tx<{ drafted: number; sent: number; not_sent: number }[]>`
     SELECT (count(*) FILTER (WHERE state = 'intended'))::int AS drafted, (count(*) FILTER (WHERE state = 'done'))::int AS sent, (count(*) FILTER (WHERE state = 'failed'))::int AS not_sent
     FROM brain_events WHERE project_id = ${project.id} AND type = 'send'`;
-  const days = await tx<{ day: string; orders: number; done: number; drafts: number; sent: boolean; usage_start: string | null; usage_end: string | null }[]>`
-    SELECT d.day::text AS day, jsonb_array_length(d.orders) AS orders, d.drafts, d.batch_sent_at IS NOT NULL AS sent, d.usage_start, d.usage_end,
+  const days = await tx<{ day: string; orders: number; done: number; drafts: number; sent: boolean; tapped: boolean; usage_start: string | null; usage_end: string | null }[]>`
+    SELECT d.day::text AS day, jsonb_array_length(d.orders) AS orders, d.drafts, d.batch_sent_at IS NOT NULL AS sent, d.batch_tapped_at IS NOT NULL AS tapped, d.usage_start, d.usage_end,
       (SELECT count(*)::int FROM brain_runs r WHERE r.project_id = d.project_id AND r.day = d.day AND r.status = 'done' AND COALESCE(r.outcome, 'done') <> 'blocked') AS done
     FROM brain_days d WHERE d.project_id = ${project.id} ORDER BY d.day DESC LIMIT ${RECORD_DAYS}`;
   const offerSet = project.price_cents !== null && project.currency !== null;
@@ -79,7 +79,6 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
       verified: live.map((t) => moneyText(Number(t.amount), t.currency)).join(', ') || undefined,
       payments: n((t) => t.status === 'verified' && !t.reversed),
       test: n((t) => t.status === 'verified_test'),
-      stated: n((t) => t.status === 'stated'),
       reversed: n((t) => t.reversed),
       rows: rows.map((r) => lean({ on: on(r.created_at), status: r.reversed ?? r.status, amount: moneyText(Number(r.amount), r.currency), id: r.last4 ?? undefined })),
     }),
@@ -87,7 +86,7 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
     streak,
     days: days.map((d) => lean({
       day: d.day, orders: d.orders, done: d.done, drafts: d.drafts,
-      batch: d.drafts > 0 ? (d.sent ? ('sent' as const) : ('unsent' as const)) : undefined,
+      batch: d.drafts > 0 ? (d.sent ? ('sent' as const) : d.tapped ? ('skipped' as const) : ('unsent' as const)) : undefined,
       usage: d.usage_start === null && d.usage_end === null ? undefined : [num(d.usage_start), num(d.usage_end)],
     })),
   });

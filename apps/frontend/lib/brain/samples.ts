@@ -49,9 +49,9 @@ export async function seedProject(stage: Stage, columns: Record<string, unknown>
 export const seedEvent = (p: Seeded, type: string, payload: Record<string, unknown> = {}, more: { state?: string; key?: string; at?: Date; channel?: string; source?: string } = {}) =>
   sql()`INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at)
         VALUES (${p.id}, ${type}, ${more.key ?? null}, ${more.state ?? 'done'}, ${more.source ?? 'trusted'}, ${more.channel ?? null}, ${sql().json(payload as never)}, ${more.at ?? ago(1)})`;
-export const seedMoney = (p: Seeded, status: 'verified' | 'verified_test' | 'stated', amount: number, more: { id?: string; at?: Date; currency?: string; reversed?: string } = {}) =>
+export const seedMoney = (p: Seeded, status: 'verified' | 'verified_test', amount: number, more: { id?: string; at?: Date; currency?: string; reversed?: string } = {}) =>
   sql()`INSERT INTO brain_money (project_id, stripe_object_id, kind, amount, currency, livemode, status, counts_as_proof, reversed, created_at)
-        VALUES (${p.id}, ${status === 'stated' ? null : (more.id ?? `ch_SAMPLE_${randomInt(1, 2_000_000_000)}`)}, 'payment', ${amount}, ${more.currency ?? 'usd'}, ${status === 'stated' ? null : status === 'verified'},
+        VALUES (${p.id}, ${more.id ?? `ch_SAMPLE_${randomInt(1, 2_000_000_000)}`}, 'payment', ${amount}, ${more.currency ?? 'usd'}, ${status === 'verified'},
                 ${status}, ${status === 'verified' && !more.reversed}, ${more.reversed ?? null}, ${more.at ?? ago(4)})`;
 /** A done send to `who`, drafted on `day` and sent `daysAgo` days before `now`. */
 export const seedSend = (p: Seeded, who: string, daysAgo: number, more: { kind?: string; state?: string; day?: string; now?: Date } = {}) => {
@@ -62,10 +62,16 @@ export const seedSend = (p: Seeded, who: string, daysAgo: number, more: { kind?:
 export const seedResult = (p: Seeded, order: string, more: { day?: string | null; status?: string; outcome?: string; at?: Date; role?: string } = {}) =>
   sql()`INSERT INTO brain_runs (project_id, role, step_id, status, outcome, day, finished_at, created_at)
         VALUES (${p.id}, ${more.role ?? 'cto'}, ${order}, ${more.status ?? 'done'}, ${more.outcome ?? more.status ?? 'done'}, ${more.day ?? null}, ${more.at ?? ago(1)}, ${more.at ?? ago(1)})`;
-export const seedDay = (p: Seeded, date: string, more: { orders?: unknown[]; drafts?: number; sent?: boolean; usage?: number; closed?: boolean } = {}) =>
-  sql()`INSERT INTO brain_days (project_id, day, served_at, closed_at, orders, usage_start, usage_end, drafts, batch_sent_at)
+/** A served day. `sent`: its batch was tapped with a key sent. `tapped`: tapped, every key skipped. It also marks the `day` call on the project. */
+export const seedDay = async (p: Seeded, date: string, more: { orders?: unknown[]; drafts?: number; sent?: boolean; tapped?: boolean; usage?: number; closed?: boolean } = {}) => {
+  const tap = more.sent || more.tapped ? new Date(`${date}T06:00:00Z`) : null;
+  await sql()`INSERT INTO brain_days (project_id, day, served_at, closed_at, orders, usage_start, usage_end, drafts, batch_sent_at, batch_tapped_at)
         VALUES (${p.id}, ${date}::date, ${new Date(`${date}T04:00:00Z`)}, ${more.closed === false ? null : new Date(`${date}T12:00:00Z`)}, ${sql().json((more.orders ?? []) as never)},
-                ${more.usage ?? null}, ${more.usage ?? null}, ${more.drafts ?? 0}, ${more.sent ? new Date(`${date}T06:00:00Z`) : null})`;
+                ${more.usage ?? null}, ${more.usage ?? null}, ${more.drafts ?? 0}, ${more.sent ? tap : null}, ${tap})`;
+  await sql()`UPDATE brain_projects SET day_called_at = GREATEST(day_called_at, ${new Date(`${date}T04:00:00Z`)}) WHERE id = ${p.id}`;
+};
+/** The founder's yes for `gate`, as a tap in an earlier report stored it. */
+export const seedYes = (p: Seeded, gate: string, at: Date = ago(1)) => seedEvent(p, 'founder_yes', { gate, quote: 'Yes.', call: 'seeded' }, { at });
 
 /**
  * The plan's example: a build-stage project on a normal sell day. Ready to sell, 2 verified live payments and 1
@@ -78,7 +84,6 @@ export async function seedSteady(): Promise<Seeded> {
   await seedMoney(p, 'verified_test', 4900, { at: ago(14) });
   await seedMoney(p, 'verified', 4900, { at: ago(4) });
   await seedMoney(p, 'verified', 4900, { at: ago(4) });
-  await seedMoney(p, 'stated', 99900);
   await seedResult(p, 'build-cto-plan', { at: ago(10) });
   await seedResult(p, 'sell-welcome', { at: ago(3), role: 'chief' });
   for (const who of ['asha_builds', 'devkiran', 'mlopez_io', 'tomhsu', 'nadia_codes', 'peterw']) await seedSend(p, who, 4);
@@ -149,7 +154,7 @@ function journeyStripe(ids: { test: string; live: string }, tag: () => string): 
 
 /**
  * Idea to the first verified payment, over four dates, every call the real tool against Stripe fixtures:
- * date 1 the idea, the three checks and the offer; date 2 the payment link and its test payment; date 3 the first
+ * date 1 the idea, the three checks, the founder's taps and then the offer; date 2 the payment link and its test payment; date 3 the first
  * batch and its tap; date 4 the second batch, its tap and the first live payment; then the record.
  */
 export async function journey(): Promise<{ builderId: number; slug: string; replies: Reply[] }> {
@@ -176,7 +181,10 @@ export async function journey(): Promise<{ builderId: number; slug: string; repl
   tag = (await db`SELECT payment_tag FROM brain_projects WHERE builder_id = ${builderId}`)[0].payment_tag as string;
   await say(report(on(0, 1), {
     usage_pct: 9, results: done(d1),
-    taps: [{ gate: 'first_offer', quote: 'Yes, that offer.' }, { gate: 'intake>validate', quote: 'Go.' }],
+    taps: [{ gate: 'first_offer', quote: 'Yes, that offer.' }, { gate: 'legal_review', quote: 'Read it. Fine.' }, { gate: 'intake>validate', quote: 'Go.' }],
+  }));
+  // What the taps allow goes in the next report.
+  await say(report(on(0, 2), {
     events: [{ type: 'offer_set', payload: { ...offer, product_name: 'Founder bot team', customer: first_offer.customer } }, { type: 'legal_review_logged', payload: { note: 'Read by the founder.' } }, { type: 'stage_change', payload: { to: 'validate' } }],
   }));
   // Date 2: the payment link, proved with a test payment.

@@ -926,6 +926,12 @@ CREATE TABLE IF NOT EXISTS brain_days (
   UNIQUE (project_id, day)
 );
 
+-- Brain v2.0 review round: `batch_tapped_at` is when the founder's tap on the batch was stored, whether he sent or
+-- skipped (batch_sent_at needs one sent key). `day_called_at` is the last `day` call for the project: a founder's yes
+-- counts only after a day reply in the project's current stage.
+ALTER TABLE brain_days ADD COLUMN IF NOT EXISTS batch_tapped_at timestamptz;
+ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS day_called_at timestamptz;
+
 -- Brain v2.0: the discover stage is gone (a project with no idea is in intake with one order for ideas). A no-op
 -- once no row is in discover; the stage CHECK keeps the value.
 UPDATE brain_projects SET stage = 'intake' WHERE stage = 'discover';

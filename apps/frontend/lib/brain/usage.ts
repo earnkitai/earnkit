@@ -2,14 +2,12 @@
  * Brain v2.0: which lanes fit today's share of the week's usage. Pure. The brain cannot read usage: `usedPct` is the
  * number Chief reported. Lanes, their cut order and their cost are data, so a later lane is one more entry.
  */
-/** The lanes that have orders in v2.0. */
-export const LANES = ['start', 'sell', 'build'] as const;
-export type Lane = (typeof LANES)[number];
-/** Every lane, first cut first. v2.1 and v2.2 add the lanes v2.0 has no orders for. */
-export const LANE_CUT_ORDER = ['materials', 'content', 'grants', 'build', 'grants_deadline', 'start', 'sell'] as const;
-export type AnyLane = (typeof LANE_CUT_ORDER)[number];
+/** The lanes, first cut first: Build, then Start, and Sell last. */
+export const LANE_CUT_ORDER = ['build', 'start', 'sell'] as const;
+export type Lane = (typeof LANE_CUT_ORDER)[number];
+export type AnyLane = Lane;
 /** What a lane is guessed to cost: percent of the week's usage, per day. The day rows store real usage to correct these. */
-export const LANE_COST_PCT: Record<AnyLane, number> = { materials: 2, content: 2, grants: 2, build: 3, grants_deadline: 2, start: 2, sell: 2 };
+export const LANE_COST_PCT: Record<Lane, number> = { build: 3, start: 2, sell: 2 };
 export const SHARE_DEFAULT = 75;
 export const SHARE_MIN = 10;
 export const SHARE_MAX = 90;

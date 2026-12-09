@@ -2,7 +2,7 @@
  * Brain v2.0: the orders and the gates, as data, and one pure function from a project's facts to a day's orders.
  * This file replaces the playbook's step text. An order is a goal, what done looks like, and facts: no how-to. The
  * `goal` and `done` of an order are fixed text written here; nothing a founder, a buyer or a web page wrote is ever
- * in them. What the founder wrote (the idea, the offer, the customer line) travels in `facts` only.
+ * in them. The offer and the customer line travel in `facts`; the idea travels once, in the day reply's own field.
  */
 import type { Role, Stage } from './projects';
 import type { Lane } from './usage';
@@ -97,28 +97,24 @@ export const ORDERS: readonly OrderDef[] = [
     goal: 'Check that people already pay to solve this problem.',
     done: 'One paragraph of evidence with its sources.',
     due: (f) => f.idea !== null && once('intake-researcher-demand')(f),
-    facts: (f) => ({ idea: f.idea }),
   },
   {
     id: 'intake-cto-delivery-paragraph', stages: ['intake'], lane: 'start', role: 'cto',
     goal: 'Say what can be delivered to a buyer in 7 days.',
     done: 'One paragraph the offer can promise.',
     due: (f) => f.idea !== null && once('intake-cto-delivery-paragraph')(f),
-    facts: (f) => ({ idea: f.idea }),
   },
   {
     id: 'intake-growth-count', stages: ['intake'], lane: 'start', role: 'growth',
     goal: 'Count the people with this problem the founder can reach.',
     done: 'A number, and where those people are.',
     due: (f) => f.idea !== null && once('intake-growth-count')(f),
-    facts: (f) => ({ idea: f.idea }),
   },
   {
     id: 'intake-chief-card', stages: ['intake'], lane: 'start', role: 'chief',
     goal: 'Agree the first offer with the founder.',
     done: 'The offer is set: product, promise, one-time price, delivery days, seller and ideal customer.',
     due: (f) => f.idea !== null && !f.offerSet,
-    facts: (f) => ({ idea: f.idea }),
   },
   {
     id: 'validate-cto-payment-link', stages: ['validate'], lane: 'start', role: 'cto',
@@ -205,6 +201,15 @@ export const GATES: readonly { id: string; from: Stage | 'start' | 'any'; to: re
 export const INTAKE_CHECKS = ['intake-researcher-demand', 'intake-cto-delivery-paragraph', 'intake-growth-count'] as const;
 /** The stage a project moves to when its exit is met and the founder says yes. */
 export const NEXT_STAGE: Partial<Record<Stage, Stage>> = { intake: 'validate', validate: 'build', build: 'sell', sell: 'deliver' };
+
+/** What each exit asks for, in words: the hint in the brief and the warning on a move come from `exitMet` and this. */
+export const EXIT_TEXT: Partial<Record<Stage, string>> = {
+  validate: `${PAYMENTS_FOR_BUILD} verified live payments, or 1 by day ${REVIEW_AFTER_DAYS}`,
+  build: 'a deploy recorded since the build began',
+  sell: `${PAYMENTS_FOR_DELIVER} verified payments, or ${DAYS_FOR_DELIVER} days after the first send`,
+};
+/** The line a move gets when the founder said yes and the exit is not met. */
+export const exitWarning = (stage: Stage): string => `Warning: the exit of ${stage} is not met. It asks for ${EXIT_TEXT[stage]}.`;
 
 /** Whether the exit of `stage` is met by the facts, so the brief can ask the founder for the yes. Pure. */
 export function exitMet(stage: Stage, f: DayFacts): boolean {

@@ -14,7 +14,7 @@ import {
   holdsDomain,
 } from './offer';
 import { BRAND_WORDS, CURRENCIES, TRUST_WORDS, allowedCurrency, newPaymentTag, type Stage } from './projects';
-import { report, type EventResult, type EventsReply } from './report';
+import { DAY_FIRST, YES_IS_A_TAP, report, type EventResult, type EventsReply, type ReportReply } from './report';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -26,16 +26,28 @@ async function seed(stage: Stage = 'validate'): Promise<Seeded> {
   n++;
   const [b] = await sql()`INSERT INTO builders (github_id, login) VALUES (${930000 + n}, ${'brain-offer-' + n}) RETURNING id`;
   const slug = `offer-${stage}-${n}`;
-  const [p] = await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at) VALUES (${b.id}, ${slug}, ${newPaymentTag()}, ${stage}, ${new Date(NOW.getTime() - 86_400_000)}) RETURNING id, payment_tag`;
+  const entered = new Date(NOW.getTime() - 86_400_000);
+  const [p] = await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at, day_called_at) VALUES (${b.id}, ${slug}, ${newPaymentTag()}, ${stage}, ${entered}, ${entered}) RETURNING id, payment_tag`;
+  // A report needs a served day.
+  await sql()`INSERT INTO brain_days (project_id, day, served_at, orders) VALUES (${p.id}, '2026-12-08', ${entered}, '[]'::jsonb)`;
   return { builderId: b.id as number, id: p.id as string, slug, tag: p.payment_tag as string };
 }
 type Event = { type: string; source?: string; idempotency_key?: string; payload?: Record<string, unknown> };
-async function send(p: Seeded, events: Event[], now: Date = NOW): Promise<EventsReply> {
+/**
+ * `yes()` among the events stands for the founder's tap in an earlier report: it is stored as that report would have
+ * stored it, one second before `now`. The tap rules themselves are tested with real taps (`tap`).
+ */
+async function send(p: Seeded, all: Event[], now: Date = NOW): Promise<EventsReply> {
+  const events = all.filter((e) => e.type !== 'founder_yes');
+  for (const e of all.filter((x) => x.type === 'founder_yes'))
+    await sql()`INSERT INTO brain_events (project_id, type, state, source, payload, created_at) VALUES (${p.id}, 'founder_yes', 'done', 'trusted', ${sql().json({ ...e.payload, call: 'earlier' } as never)}, ${new Date(now.getTime() - 1000)})`;
+  if (events.length === 0) return { project: { slug: p.slug, stage: 'validate' }, events: [{ index: 0, type: 'founder_yes', result: 'stored' }] };
   const r = await report({ builderId: p.builderId, installationId: 1, now }, { project: p.slug, events });
   assert.ok('events' in r, JSON.stringify(r));
   return r as EventsReply;
 }
 const one = async (p: Seeded, event: Event, now: Date = NOW): Promise<EventResult> => (await send(p, [event], now)).events[0];
+const tap = (p: Seeded, gate: string, now: Date = NOW, more: Record<string, unknown> = {}) => report({ builderId: p.builderId, installationId: 1, now }, { project: p.slug, taps: [{ gate, quote: 'yes', ...more }] }) as Promise<ReportReply>;
 const yes = (gate = 'first_offer') => ({ type: 'founder_yes', payload: { gate, quote: 'yes, sell that' } });
 const set = (payload: Record<string, unknown>, more: Partial<Event> = {}): Event => ({ type: 'offer_set', payload, ...more });
 /** A character by its code point: the tests never hold an invisible or look-alike character as itself. */
@@ -73,21 +85,32 @@ test('an offer_set from an untrusted source is rejected', { skip }, async () => 
   assert.equal((await sql()`SELECT 1 FROM brain_events WHERE project_id = ${p.id} AND type = 'offer_set'`).length, 0);
 });
 
-test('an offer_set without the founder_yes for the first-offer card is rejected; either gate name opens it, at any age', { skip }, async () => {
+test('an offer_set needs the founder\'s tap for first_offer from an earlier report, in the current stage, after a day reply', { skip }, async () => {
   const p = await seed();
   await rejected(p, FULL, NO_OFFER_YES);
-  // A yes for another gate, and an untrusted yes, open nothing.
-  await one(p, yes('validate>build'));
-  await one(p, { ...yes(), source: 'untrusted' });
-  await rejected(p, FULL, NO_OFFER_YES);
-  assert.equal((await row(p)).product_name, null);
-  // The yes on the card, logged long ago, still counts.
-  await one(p, yes(), new Date(NOW.getTime() - 200 * 24 * 3_600_000));
-  assert.equal((await one(p, set({ product_name: 'Ledger Lint' }))).result, 'stored');
-  // The same yes logged as the move it opens.
+  // A yes is a tap, never an event; a tap for another gate and an untrusted tap open nothing.
+  assert.equal((await one(p, { type: 'founder_yes', payload: { gate: 'first_offer', quote: 'yes' } })).result, 'stored');
+  const asEvent = await report({ builderId: p.builderId, installationId: 1, now: NOW }, { project: p.slug, events: [{ type: 'founder_yes', payload: { gate: 'first_offer', quote: 'yes' } }] }) as EventsReply;
+  assert.deepEqual([asEvent.events[0].result, asEvent.events[0].reason], ['rejected', YES_IS_A_TAP]);
   const q = await seed();
-  await one(q, yes('intake>validate'));
-  assert.equal((await one(q, set({ product_name: 'Ledger Lint' }))).result, 'stored');
+  await tap(q, 'validate>build');
+  assert.equal((await tap(q, 'first_offer', NOW, { source: 'untrusted' })).rejected?.[0].reason, UNTRUSTED_APPROVAL);
+  await rejected(q, FULL, NO_OFFER_YES);
+  // The tap and the offer in one report: refused. In the next report: stored, and again (an offer comes in parts).
+  const both = await report({ builderId: q.builderId, installationId: 1, now: NOW }, { project: q.slug, taps: [{ gate: 'first_offer', quote: 'yes' }], events: [set(FULL)] }) as EventsReply;
+  assert.deepEqual([both.stored, both.events[0].reason], [{ taps: 1 }, NO_OFFER_YES]);
+  const later = new Date(NOW.getTime() + 1000);
+  assert.equal((await one(q, set({ product_name: 'Ledger Lint' }), later)).result, 'stored');
+  assert.equal((await one(q, set({ promise: FULL.promise }), later)).result, 'stored');
+  // A tap is taken only after a day reply in the current stage; a yes from an earlier stage opens nothing.
+  await sql()`UPDATE brain_projects SET stage = 'build', stage_entered_at = ${later} WHERE id = ${q.id}`;
+  assert.equal((await one(q, set({ product_name: 'Ledger Lint Two' }), new Date(later.getTime() + 1000))).reason, NO_OFFER_YES);
+  assert.equal((await tap(q, 'first_offer', new Date(later.getTime() + 2000))).rejected?.[0].reason, DAY_FIRST);
+  // After the first send the first-offer yes is over.
+  const r = await seed();
+  await one(r, yes());
+  await sql()`UPDATE brain_projects SET first_send_at = ${NOW} WHERE id = ${r.id}`;
+  await rejected(r, { product_name: 'Ledger Lint' }, NO_OFFER_CHANGE_YES);
 });
 
 test('partial sets accumulate, and the result lists the fields the terms page still needs, then its URL', { skip }, async () => {
@@ -483,7 +506,7 @@ test('the contact is an email address only, with nothing that could add a mailto
   assert.equal(mailto('ada+x@example.com'), 'mailto:ada%2Bx@example.com');
 });
 
-test('the currency is one of ten, for an offer and for a stated payment', { skip }, async () => {
+test('the currency is one of ten', { skip }, async () => {
   const p = await seed();
   await one(p, yes());
   assert.deepEqual([...CURRENCIES], ['usd', 'eur', 'gbp', 'cad', 'aud', 'nzd', 'sgd', 'chf', 'inr', 'jpy']);
@@ -492,14 +515,9 @@ test('the currency is one of ten, for an offer and for a stated payment', { skip
   for (const c of CURRENCIES) assert.equal((await one(p, set({ currency: c.toUpperCase() }))).result, 'stored', c);
   assert.equal((await row(p)).currency, 'jpy');
   assert.deepEqual([allowedCurrency(' EUR '), allowedCurrency('isk'), allowedCurrency('')], ['eur', null, null]);
-  // A stated payment names its currency the same way.
-  const stated = await one(p, { type: 'payment_reported', payload: { amount: 100, currency: 'isk', note: 'bank transfer' } });
-  assert.equal(stated.result, 'rejected');
-  assert.match(stated.reason!, /payload\.currency \(one of usd, eur, gbp, cad, aud, nzd, sgd, chf, inr, jpy\)/);
-  assert.equal((await one(p, { type: 'payment_reported', payload: { amount: 100, currency: 'INR', note: 'bank transfer' } })).result, 'stored');
 });
 
-test('after the first send, a change to what the page shows needs a founder_yes for offer_change from the last 7 days', { skip }, async () => {
+test('after the first send, each change to the offer needs its own tap for offer_change from the last 7 days', { skip }, async () => {
   const p = await seed();
   await one(p, yes());
   assert.equal((await one(p, set(FULL))).result, 'stored');
@@ -510,33 +528,31 @@ test('after the first send, a change to what the page shows needs a founder_yes 
   const changes: Record<string, unknown>[] = [
     { product_name: 'Ledger Lint Three' }, { promise: 'Something else entirely.' }, { price_cents: 99900 }, { currency: 'eur' }, { delivery_days: 30 },
     { seller_legal_name: 'Someone Else LLC' }, { seller_country: 'Canada' }, { seller_contact: 'other@example.com' }, { governing_law: 'Ontario, Canada' },
+    { payment_link_url: 'https://buy.stripe.com/other' }, { sensitive_data: true }, { customer: 'Someone else.' },
   ];
   for (const change of changes) await rejected(p, change, NO_OFFER_CHANGE_YES);
-  // A change beside a free field refuses the whole event.
-  await rejected(p, { payment_link_url: 'https://buy.stripe.com/other', price_cents: 99900 }, NO_OFFER_CHANGE_YES);
   let r = await row(p);
   assert.deepEqual([r.product_name, r.price_cents, r.currency, r.seller_contact, r.payment_link_url], ['Ledger Lint Two', 5900, 'usd', 'ada@example.com', FULL.payment_link_url]);
-  // The link and sensitive_data (false to true) never need it; nor does a report that repeats the stored values.
-  assert.equal((await one(p, set({ payment_link_url: 'https://buy.stripe.com/other' }))).result, 'stored');
-  assert.equal((await one(p, set({ sensitive_data: true }))).result, 'stored');
+  // A report that repeats the stored values needs none.
   assert.equal((await one(p, set({ product_name: ' Ledger Lint Two ', price_cents: 5900, currency: 'USD', period: 'once', delivery_days: 5 }))).result, 'stored');
-  // The first-offer yes does not open it, and neither does an offer_change yes that no founder gave (untrusted).
-  await one(p, yes('intake>validate'));
-  await rejected(p, { price_cents: 99900 }, NO_OFFER_CHANGE_YES);
-  await send(p, [{ ...yes('offer_change'), source: 'untrusted' }]);
-  await rejected(p, { price_cents: 99900 }, NO_OFFER_CHANGE_YES);
-  // The yes, then the change, in one report or a later one.
-  const both = await send(p, [yes('offer_change'), set({ price_cents: 6900 })]);
-  assert.deepEqual(both.events.map((e) => e.result), ['stored', 'stored']);
+  // The tap and the change in one report: refused. An untrusted tap opens nothing.
+  const t1 = new Date(NOW.getTime() + 1000);
+  const both = await report({ builderId: p.builderId, installationId: 1, now: t1 }, { project: p.slug, taps: [{ gate: 'offer_change', quote: 'yes' }, { gate: 'offer_change', quote: 'yes', source: 'untrusted' }], events: [set({ price_cents: 6900 })] }) as EventsReply;
+  assert.deepEqual([both.stored, both.events[0].reason], [{ taps: 1 }, NO_OFFER_CHANGE_YES]);
+  // In the next report the yes allows one change, once.
+  const t2 = new Date(NOW.getTime() + 2000);
+  const twice = await send(p, [set({ price_cents: 6900 }), set({ price_cents: 100, promise: 'Something else entirely for you.' })], t2);
+  assert.deepEqual(twice.events.map((e) => e.reason ?? e.result), ['stored', NO_OFFER_CHANGE_YES]);
+  assert.equal((await one(p, set({ price_cents: 500 }), new Date(NOW.getTime() + 6 * 86_400_000))).reason, NO_OFFER_CHANGE_YES);
+  const [used] = await sql()`SELECT payload->>'used_by' AS by FROM brain_events WHERE project_id = ${p.id} AND type = 'founder_yes' AND payload->>'gate' = 'offer_change'`;
+  assert.match(used.by, /^\d+$/);
+  // A yes older than 7 days is too old.
+  await tap(p, 'offer_change', t2);
   const day = 86_400_000;
-  assert.equal((await one(p, set({ promise: 'A weekly report, and a call.' }), new Date(NOW.getTime() + 7 * day))).result, 'stored');
-  // Eight days on the yes is too old: a new one is needed.
-  const late = new Date(NOW.getTime() + 7 * day + 1000);
-  assert.equal((await one(p, set({ price_cents: 7900 }), late)).reason, NO_OFFER_CHANGE_YES);
-  assert.equal((await one(p, yes('offer_change'), late)).result, 'stored');
-  assert.equal((await one(p, set({ price_cents: 7900 }), late)).result, 'stored');
+  assert.equal((await one(p, set({ price_cents: 7900 }), new Date(t2.getTime() + 7 * day + 1000))).reason, NO_OFFER_CHANGE_YES);
+  assert.equal((await one(p, set({ promise: 'A weekly report, and a call.' }), new Date(t2.getTime() + 7 * day))).result, 'stored');
   r = await row(p);
-  assert.deepEqual([r.price_cents, r.promise], [7900, 'A weekly report, and a call.']);
+  assert.deepEqual([r.price_cents, r.promise], [6900, 'A weekly report, and a call.']);
 });
 
 test('offer_set_at moves only when a field the page shows changes', { skip }, async () => {

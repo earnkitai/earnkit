@@ -66,12 +66,14 @@ export type Project = {
   usage_reset_dow: number;
   /** The date the verified payments were last read in Stripe again, or null. */
   money_checked_on: Date | null;
+  /** The last `day` call for the project. */
+  day_called_at: Date | null;
 };
 const COLUMNS = [
   'id', 'builder_id', 'slug', 'payment_tag', 'stage', 'stage_entered_at', 'idea_raw', 'first_offer', 'roadmap', 'product_name', 'price_cents', 'currency', 'promise',
   'period', 'delivery_days', 'payment_link_url', 'offer_set_at', 'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law', 'sensitive_data',
   'first_send_at', 'review_at', 'extensions_used', 'merchant_of_record', 'flags', 'created_at',
-  'time_zone', 'brief_time', 'usage_share_pct', 'usage_reset_dow', 'money_checked_on',
+  'time_zone', 'brief_time', 'usage_share_pct', 'usage_reset_dow', 'money_checked_on', 'day_called_at',
 ];
 
 /**

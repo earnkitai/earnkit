@@ -24,8 +24,7 @@
  * - One payment is one row: the row holds the charge id, so the same id again, or the payment intent after its
  *   charge, is `duplicate: true` and writes nothing. A charge already recorded under another project is rejected with
  *   a reason that names no project.
- * - Without `stripe_id`: a `stated` row with the bot's amount (a whole number in the currency's smallest unit) and
- *   currency, one of CURRENCIES (projects.ts). It never counts as proof. Only the event's `idempotency_key` keeps it from being recorded twice.
+ * - Without `stripe_id` nothing is recorded: only Stripe-checked rows exist.
  * - From an untrusted source it is refused like every typed event; but a verified row does not lean on trust at all.
  *
  * The money rows are read by `day`: the money line of the brief, and the last rows in the record read (read.ts).
@@ -61,29 +60,25 @@ export const BAD_STRIPE_ID = 'payload.stripe_id is not a Stripe charge, payment 
 export const notTagged = (tag: string): string =>
   `That payment is not tagged for this project. Add metadata ${PROJECT_TAG}=${tag} to the payment link in Stripe, then report the checkout session id.`;
 export const UNTRUSTED_PAYMENT = 'payment_reported cannot come from an untrusted source';
-export const STATED_NEEDS = 'payment_reported needs payload.stripe_id, or payload.amount (a whole number in the smallest unit, like 4900 for 49.00) and payload.currency (one of ' + CURRENCIES.join(', ') + ')';
+export const NEEDS_STRIPE_ID = 'payment_reported needs payload.stripe_id: the checkout session, payment intent or charge id from Stripe';
 const noKey = (name: string): string => `the env var ${name} is not set`;
 const KEY_REFUSED = 'Stripe refused the key';
 
 type Payload = Record<string, unknown>;
-/** A reported payment as the brain reads it: an id to look up, or a stated amount. */
-export type PaymentClaim = { stripe_id: string; note?: string } | { stripe_id?: undefined; amount: number; currency: string; note?: string };
+/** A reported payment as the brain reads it: an id to look up. */
+export type PaymentClaim = { stripe_id: string; note?: string };
 
 /**
  * A `payment_reported` payload, checked: the claim, or why it cannot be read. With `stripe_id` the bot's amount and
- * currency are dropped (Stripe's are used). Pure.
+ * currency are never read (Stripe's are used). Pure.
  */
 export function readPayment(p: Payload): { ok: true; claim: PaymentClaim } | { ok: false; reason: string } {
   const no = (reason: string) => ({ ok: false as const, reason });
   if (p.note !== undefined && p.note !== null && (typeof p.note !== 'string' || p.note.length > PAYMENT_NOTE_MAX)) return no(`payload.note is at most ${PAYMENT_NOTE_MAX} characters`);
   const note = typeof p.note === 'string' && p.note.trim() !== '' ? { note: p.note } : {};
-  if (p.stripe_id !== undefined && p.stripe_id !== null) {
-    if (kindOf(p.stripe_id) === null) return no(BAD_STRIPE_ID);
-    return { ok: true, claim: { stripe_id: p.stripe_id as string, ...note } };
-  }
-  const currency = typeof p.currency === 'string' ? allowedCurrency(p.currency) : null;
-  if (typeof p.amount !== 'number' || !Number.isSafeInteger(p.amount) || p.amount < 0 || p.amount > AMOUNT_MAX || currency === null) return no(STATED_NEEDS);
-  return { ok: true, claim: { amount: p.amount, currency, ...note } };
+  if (p.stripe_id === undefined || p.stripe_id === null) return no(NEEDS_STRIPE_ID);
+  if (kindOf(p.stripe_id) === null) return no(BAD_STRIPE_ID);
+  return { ok: true, claim: { stripe_id: p.stripe_id as string, ...note } };
 }
 
 export type KeyNames = { test: string; live: string };
@@ -207,12 +202,6 @@ export type Recorded =
  */
 export async function recordPayment(tx: postgres.TransactionSql, projectId: string, claim: PaymentClaim, verified: Verification | undefined, now: Date): Promise<Recorded> {
   const columns = tx`id, project_id, status, amount, currency, livemode, counts_as_proof`;
-  if (claim.stripe_id === undefined) {
-    const [row] = await tx<MoneyRow[]>`
-      INSERT INTO brain_money (project_id, stripe_object_id, kind, amount, currency, livemode, status, counts_as_proof, created_at)
-      VALUES (${projectId}, NULL, 'payment', ${claim.amount}, ${claim.currency}, NULL, 'stated', false, ${now}) RETURNING ${columns}`;
-    return { result: 'stored', money_id: String(row.id), money: facts(row) };
-  }
   if (verified === undefined) return { result: 'rejected', reason: STRIPE_UNREACHABLE };
   if (!verified.ok) return { result: 'rejected', reason: verified.reason };
   const [made] = await tx<MoneyRow[]>`
@@ -229,13 +218,15 @@ export async function recordPayment(tx: postgres.TransactionSql, projectId: stri
 export const RECHECK_DAYS = 60;
 /** Payments read again in one day, at most, newest first. */
 export const RECHECK_MAX = 50;
+/** Failed tries at the daily re-read for one date, at most: a Stripe that is down is not asked again and again. */
+export const RECHECK_TRIES = 3;
 /**
  * Brain v2.0: reads the project's verified live payments of the last RECHECK_DAYS days in Stripe again, at most once
- * per calendar day (`today`, the date in the founder's time zone; the claim on `money_checked_on` is one statement,
- * so two calls at once read once). A payment Stripe now shows refunded (in full or in part) or disputed is marked
- * `reversed` and stops counting as proof. Nothing else is changed, and a read that fails changes nothing: after the
- * first answer that says Stripe could not be reached no more is asked that day. Call it outside a transaction: no
- * lock is held across the network. Null when the day's read was already made.
+ * per date (`today`, in the founder's zone): the first caller on a date claims it by setting `money_checked_on`. A
+ * payment found refunded (in full or in part) or disputed is marked `reversed` and stops counting as proof. When
+ * Stripe cannot be read the date is given back, so the next `day` call tries again, up to RECHECK_TRIES failed tries
+ * a date (counted in `flags.money_recheck`). Runs outside any transaction: no lock is held across the network.
+ * Returns null when the date was already read.
  */
 export async function recheckPayments(projectId: string, today: string, now: Date, o: ReadOptions = {}, db: Db = sql()): Promise<{ read: number; reversed: number } | null> {
   const claimed = await db`UPDATE brain_projects SET money_checked_on = ${today}::date WHERE id = ${projectId} AND money_checked_on IS DISTINCT FROM ${today}::date RETURNING id`;
@@ -253,7 +244,16 @@ export async function recheckPayments(projectId: string, today: string, now: Dat
   for (const row of rows) {
     const got = await readCharge(row.stripe_object_id, keys.live, o);
     if (!got.ok) {
-      if (got.reason === 'unavailable' || got.reason === 'no_key' || got.reason === 'key_problem') break;
+      if (got.reason === 'unavailable' || got.reason === 'no_key' || got.reason === 'key_problem') {
+        // The date is given back while tries are left; the count is this date's alone.
+        await db`
+          UPDATE brain_projects p SET
+            flags = p.flags || jsonb_build_object('money_recheck', jsonb_build_object('on', ${today}::text, 'fails', t.fails)),
+            money_checked_on = CASE WHEN t.fails < ${RECHECK_TRIES} THEN NULL ELSE p.money_checked_on END
+          FROM (SELECT CASE WHEN flags->'money_recheck'->>'on' = ${today} THEN (flags->'money_recheck'->>'fails')::int ELSE 0 END + 1 AS fails FROM brain_projects WHERE id = ${projectId}) t
+          WHERE p.id = ${projectId}`;
+        break;
+      }
       continue;
     }
     read++;
