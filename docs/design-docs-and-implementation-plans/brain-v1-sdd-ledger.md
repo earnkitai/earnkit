@@ -304,11 +304,11 @@ Tool list size. Reference text resent with each routine (a Chief routine reply i
 
 | Reply | main | v1.1 |
 |---|---|---|
-| Chief, intake, classify step | 2,156 | 2,395 |
-| Chief, intake, checks step | 8,836 | 9,325 |
+| Chief, intake, classify step | 2,156 | 2,486 |
+| Chief, intake, checks step | 8,836 | 9,416 |
 | Growth, intake step | 7,990 | 2,269 |
-| Chief walk through intake, master plan | 49,075 (11 steps) | 48,305 (10 steps) |
-| All four roles through intake | 61,272 | 55,331 |
+| Chief walk through intake, master plan | 49,075 (11 steps) | 49,215 (10 steps; each carries the 91 character `not_done` line while helpers lag) |
+| All four roles through intake | 61,272 | 56,241 |
 | Chief nothing due (validate) | 1,272 | 1,351 |
 | Chief routine (validate) | 16,084 | 16,219 |
 
