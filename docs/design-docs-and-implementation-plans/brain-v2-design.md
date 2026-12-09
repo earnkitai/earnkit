@@ -1,0 +1,152 @@
+# Brain v2 design: one loop, one brief a day
+
+Status: draft for the owner's OK. Nothing here is built.
+Date: 2026-12-09.
+
+## Intent
+
+EarnKit runs a company from an idea, with the founder taking part once a day. The owner uses it on EarnKit
+itself first. When it earns for him, it becomes the product for other non-technical founders.
+
+Brain and hands stay. EarnKit is the brain. The founder's personal agent team (Grok Bot in this version) is the
+hands.
+
+## What EarnKit owns, and what it does not
+
+Rule: EarnKit builds only what is still an asset when AI is far better than today.
+
+| EarnKit owns (the asset) | The agent does (not ours to build) |
+|---|---|
+| The company's record: offer, ideal customer, people, sends, replies, posts, materials, applications, payments | Writing, research, X search, code, design, video |
+| Proof: payments checked against Stripe, wins checked against the source | Sending messages and posting, with the founder's tap |
+| The order of work and the gates: what is due today, and what must be true to move on | How to do each piece of work |
+| The program catalog and what happened to every application | Reading a program's page |
+| What worked across companies: which offers sold, which messages got replies, which programs said yes | |
+| The day's budget: how much work fits in the founder's usage | |
+
+What this deletes from v1: the brain stops teaching. v1 sends up to 12,000 characters of how-to text with every
+reply. A better model needs less of it each year, and it is the largest cost today. v2 sends the goal, what
+done looks like and the facts the brain already holds.
+
+## Goals
+
+1. The full loop runs every day without the founder starting it.
+2. The founder deals with Chief only: one brief a day, answered with taps.
+3. A week of the loop fits inside the founder's usage limit, with room left for his own work.
+4. Selling and grants run side by side and share the same materials.
+5. Every number the founder sees is checked, not claimed.
+
+## Not goals in v2
+
+- Agents other than Grok Bot.
+- A second founder on their own Stripe account. It stays the owner's setup step.
+- Subscriptions. One-time prices only, as in v1.
+- EarnKit sending or posting anything itself. The founder's account sends, after his tap.
+
+## Anti-goals
+
+- A reply that repeats text the bot was already given.
+- A step that asks a bot for something no tool can record.
+- A number in the brief that came from a bot's claim.
+- Posting or replying on X with no founder tap. It risks the account that the whole plan depends on.
+
+## The loop
+
+```
+idea -> validate -> build + sell -> money
+                        |
+        four lanes run every day after validate:
+        Sell      X, then LinkedIn, then email
+        Grants    find, draft, apply, track (the tools that exist today)
+        Content   one post a day, and replies to other people's posts
+        Materials one-pager, deck, website, demo video, founder video
+```
+
+An idea comes from one of three places: the founder's own project, the founder's idea, or the system. For the
+system case the brain offers ideas from open programs' requests in the catalog.
+
+Selling starts in validate, before the build. The build is the smallest thing the first buyer needs.
+
+Materials are made once and stored as links on the project. Sell and Grants both read them. A grant draft and a
+sales message point at the same one-pager, deck and demo.
+
+## The day
+
+One routine, once a day, run by Chief.
+
+1. **Chief checks in once.** The reply is the whole day for every role: the work orders, each with a goal, what
+   done looks like, the facts needed and who does it. Specialists do not call EarnKit.
+2. **The team works.** Chief hands each order to its role and collects the results.
+3. **Chief reports once.** One report carries every result.
+4. **Chief sends the founder one brief.** Money first, then what needs a yes: the messages to send, the post, the
+   grant application, any stage move. The founder taps. Chief reports the taps.
+
+If nothing is due, the check-in says so in one line with the time to come back, and the routine ends.
+
+The founder still sees a card from Growth or Researcher only when he opens one from the brief.
+
+## Usage budget
+
+- The founder sets how much of the week's usage EarnKit may spend. Chief reports the usage figure with each
+  report, as it does today.
+- The brain sizes the day to what is left: it cuts lanes in a fixed order, Materials first, then Content, then
+  Grants without a deadline this week, and Sell last.
+- Only Chief's session loads EarnKit's tools, and only the brain's tools. Today every bot loads seven tools.
+
+| | v1 today | v2 target |
+|---|---|---|
+| Tool text loaded per session | about 7,300 tokens, in each of five bots | under 1,500, in Chief only |
+| Brain text on a steady day | 8,400 to 9,400 tokens, 8 to 9 calls | under 1,500, 2 to 3 calls |
+| A day with nothing due | about 1,500 tokens, 5 calls | under 150, 1 call |
+| Idea to first payment | about 62 calls, 52,000 tokens | under 15 calls, 8,000 tokens |
+
+These count EarnKit's text only. The bots' own thinking is theirs, and smaller orders reduce it too.
+
+## What the brain stores that it does not store today
+
+| New | Why |
+|---|---|
+| The plan and the ideal customer, in full | Every lane reads them; today a plan over 4,000 characters is refused |
+| Materials: kind, link, date | Shared by Sell and Grants |
+| People: who they are, how the founder knows them, last contact, channel | Warm intros first; channel order per person |
+| Posts: text, link, and the counts a day later | Tone comes from the founder's own best posts |
+| The link from a project to its grant applications | One company, one record |
+
+One read call returns this record, so a bot that starts fresh has the state.
+
+## What gets deleted
+
+| Deleted | Replaced by |
+|---|---|
+| Five roles checking in on their own | One check-in by Chief |
+| How-to reference text in replies | Goal, done-looks-like, facts |
+| One step per round trip | The day's orders in one reply |
+| The 20-hour wait | Calendar days in the founder's time zone |
+| The CFO's own routine | Money lines in Chief's brief |
+| A separate discover stage | Intake with no idea given |
+| Grant tools loaded in brain sessions | Grants lane orders that name the tool call |
+| `screen` and `record` in Chief's tool list | The brain's read call |
+
+## Owner decisions needed
+
+1. **Replies and posts on X.** Recommended: bots draft, the founder taps once a day to send the batch. The
+   alternative is posting with no tap, which is faster and risks the account.
+2. **Gates.** Recommended: a yes is needed only for money, stage moves and the day's outbound batch. Everything
+   else runs.
+3. **Budget.** What share of the week's usage EarnKit may spend. Recommended start: half.
+4. **The daily brief time**, and the time zone.
+
+## Build order
+
+Each version is used by the owner on EarnKit for some days before the next starts.
+
+| Version | What | Proves |
+|---|---|---|
+| v1.1 | The loop fixes in progress | The v1 loop reaches a payment |
+| v2.0 | One check-in, one report, one brief; thin replies; the read call; budget; calendar days | The loop runs daily inside the limit |
+| v2.1 | Materials and the Grants lane joined to the project | Two branches on shared materials |
+| v2.2 | Content lane, people and warm intros, channel order | Daily posts and outreach from the record |
+
+## Left to the builder
+
+Table shapes, the reply format, the migration from v1 runs, and how v1's steps map to orders.
