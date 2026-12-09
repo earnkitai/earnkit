@@ -169,20 +169,82 @@ parallel. F (11, 13) in parallel. G (15, 16) in parallel. H (17, then 18).
 13. When a day is made, every unsent draft that is not carried is closed as dropped.
 14. The 25 cap is first messages done in any 24 hours, by the time the brain stamped (coordinator, after the
     security review). This replaces plan ruling 20.
-15. `settings` needs a `founder_yes` for the gate `settings` from an earlier report in the last 7 days. Four
+15. (Replaced by the review round: the `settings` event is deleted.) `settings` needed a `founder_yes` for the gate `settings` from an earlier report in the last 7 days. Four
     named values, each checked. The usage share stays 10 to 90, the schema's range, not 1 to 100.
-16. A new time zone starts when the next day is made.
+16. (Replaced by the review round.) A new time zone started when the next day was made.
 17. A `send` or `send_dm` event is refused in every state. Done and failed come only from the batch tap.
 18. Intake to validate needs the three intake checks done and the offer set, as well as the yes.
 19. The record read: stage, gates, offer, settings, money totals and the last 10 rows, sends by status, the
     streak, the last 7 days. No list of people.
-20. A refund basis is still a `founder_yes` sent as an event, because a tap returns no id.
+20. (Replaced by the review round: `refund_request`, `post` and the basis are deleted.)
 21. A token with no audience (issued before v6.1.16) is refused at `/mcp/brain`. The token exchange must name
     the resource the code was issued for.
 22. `/mcp` makes no brain lookup. The HTTP handler moved to `lib/v5/mcp-http.ts`; each route file is one line
     of scope.
 23. At `/mcp/brain` a caller without `brain` gets 404. A grant tool called there is an unknown tool.
 24. `pnpm brain:seed-check` was deleted with the check-in (task 2). `journey.test.ts` does its job.
+
+## Review round (2026-12-09, after task 18)
+
+The independent review found one blocker and eight should-fixes; a security review of the person form followed.
+All are applied. Commits: 70559330 (the rules), then the tests, then this ledger.
+
+### Deleted (D1)
+
+- The `post` and `refund_request` events and the `basis` field and its check.
+- The `settings` event, its fields, its yes and the pending time zone code.
+- `gate_asked`. The generic `send` and `send_dm` branches (both are refused as events). `checkin` as an own type.
+- `report.day`: a report is always for the latest served day. `OLD_BATCH` and the old-day paths went with it.
+- Stated payments: a payment with no Stripe id is not recorded. The record read has no `stated` count.
+- `LANE_CUT_ORDER` is `build`, `start`, `sell`. `LANES` is gone.
+- The second "exit met" computation and `NO_PAYMENT_WARNING`. `exitMet` in `orders.ts` is the one place: the
+  brief's hint, the intake gate and the warning on a move read it.
+
+### Rulings taken alone in the review round
+
+1. B1. A yes is a tap stored with the id of the report call that carried it. `findYes` accepts it only from
+   another call, strictly earlier than now, stored since the current stage began, not used. A tap that is not
+   the batch is refused (`DAY_FIRST`) until a `day` reply was served in the current stage: new column
+   `brain_projects.day_called_at`, set by every `day` call that is not a read. So "a day reply after the stage
+   began and before the yes" holds for every stored yes.
+2. `founder_yes` sent as an event is refused. A yes from v1 (no call id) opens nothing.
+3. One `stage_change` in a report. A report on a project with no day served is refused whole, events too.
+4. The legal review needs a yes for the gate `legal_review`.
+5. B2. The thing a yes allows stamps the yes `used_by` (in its payload). Each stage move, each `offer_change`
+   and the legal review use one. `first_offer` is not used up, because an offer is reported in parts; it counts
+   only until the first send and only in the stage it was given in.
+6. After the first send, any change to a stored offer value needs an `offer_change` yes (7 days). A repeat of
+   the stored values needs none. `intake>validate` no longer allows `offer_set`: only `first_offer` does.
+7. S1. A skip is final: a later `go` is refused. Follow-ups never list a person who was ever skipped.
+8. S2. A person is stored in one form (`person`). A value with a space, or over 100 characters, is refused.
+   Security follow-up: every match against a stored row reads the stored value through `person` in code, so a
+   row in an older form (`https://X.com/Bob/`, `x.com/dave?s=20`, `Frank <frank@example.com>`) is the same
+   person. No data is rewritten. A skip mark holds across all of the founder's projects. An old stored name
+   with a space in it matches nothing, as before.
+9. S3. In any 24 hours, across the founder's projects: 25 first messages and 10 follow-ups. One follow-up per
+   person per project, drafted or sent; a failed one does not count.
+10. S4. `brain_days.batch_tapped_at` is set when a batch tap names one draft of the batch, sent or skipped. It
+    decides tap owed, carry-over, the build hold and "the batch takes no more drafts". The streak still needs
+    one sent key. Yesterday's batch reads `sent`, `skipped` or `unsent`. A tap whose keys are all refused by a
+    send check still closes the batch; a tap that names no draft closes nothing.
+11. S5. A failed Stripe re-read gives the date back, 3 failed tries a date at most (`flags.money_recheck`).
+12. S6. `usage_pct` in a report is stored only while the latest day is today; otherwise the reply has a note.
+13. S7. The idea is in no order. It is in `founder_says.idea` in the reply of the project's first day only, cut
+    to 300 characters. The `sell-follow` people are in the stored form.
+14. S8. `come_back_at` is clamped to now. A report with no day served is refused before any Stripe read. The
+    malformed date case is gone with `report.day` (an unknown key is a plain refusal). `day` with a project and
+    an idea carries a note.
+15. The journey sample takes 12 calls: date 1 is `day`, a report with the results and three taps, and a report
+    with the offer, the legal review and the move.
+
+### Probes turned into tests
+
+P1 and P1b (one report from intake to deliver moves nothing), P2 (no day served), P4 (offer reuse), P6 (skip
+variants as drafts, go after skip, a tap whose keys are refused), P7 (the cap across projects, follow-ups), P8
+and probe 3 (a batch skipped whole), P11 (usage), P13 (`come_back_at` at 23:50 with the brief at 00:10), P14
+(the re-read retry, no Stripe read for a refused report), the idea marker, the rate limit at `/mcp/brain`,
+people in older forms. Not made a test: the four parallel taps of probe 3 (the project lock already orders
+them, and the probe showed no fault).
 
 ## Open owner items
 
@@ -194,6 +256,9 @@ parallel. F (11, 13) in parallel. G (15, 16) in parallel. H (17, then 18).
 6. Read each verified charge again once a day, so a refund or dispute lowers the total. Free; not planned.
 7. v2.2: how a Grants order runs in a session with only the brain tools (see the plan's last section).
 8. Carried over from v1.1: should "Pay once by Stripe" be allowed in an offer text?
+10. Time zone, brief time, usage share and reset day are columns with defaults (Asia/Kolkata, 09:30, 75,
+    Monday). No tool changes them in v2.0: the operator updates the row. Say if a founder should change them.
+11. A skip mark now holds for the person in every project of the founder, and is final. Confirm.
 9. Closed by this plan, to confirm: v1.1 items 2 (idea class), 4 (the cap counts drafts), 6 (the 20-hour
    rule), 9 (a reply to a person not on the list).
 
@@ -201,7 +266,9 @@ parallel. F (11, 13) in parallel. G (15, 16) in parallel. H (17, then 18).
 
 1. Read-only check of the live project before the deploy: run the dry run below. It reads only.
 2. Deploy with `railway up`. `pnpm db:migrate` adds `brain_days`, the settings columns, `brain_runs.day` and
-   `note`, `brain_money.reversed`, and runs the two carry-over statements. No new env var.
+   `note`, `brain_money.reversed`, `brain_days.batch_tapped_at`, `brain_projects.day_called_at`, and runs the two
+   carry-over statements. No new env var. Both new columns are nullable; `brain_days` is new with this
+   deploy, so there is nothing to backfill.
 2a. Run the dry run again: both counts are 0. Run `pnpm db:migrate` again: "Schema is up to date."
 2b. Live checks (the Gates table): `/mcp` equals the pin; `/mcp/brain` 401 with no token; two tools for the
    owner; 404 for a test account; one `day` and one `read: "record"` on the owner's project.
@@ -245,8 +312,8 @@ first day row.
 | Start through turbo with PORT set | `PORT=3999 pnpm start`: ready. `/mcp/brain` with no token 401, pointing at `/.well-known/oauth-protected-resource/mcp/brain`; that metadata names `resource` `<origin>/mcp/brain`; `/mcp` names `/mcp`; a bad token 401; GET 405 |
 | Schema guard and a second migrate run | schema tests green; the second `pnpm db:migrate` says "Schema is up to date." |
 | Budget test fails when a sample is padded (shown once) | Shown 2026-12-09: `day` sample padded by 13,000 characters, `every sample is inside its budget` failed; restored |
-| Code review | not run by this agent |
-| Security review | coordinator's review of report.ts and guards.ts: 3 findings, all fixed (fee48192 and task 13) |
+| Code review | independent review after task 18: see "Review round" |
+| Security review | coordinator's review of report.ts and guards.ts: 3 findings, all fixed (fee48192 and task 13). Review round: 1 blocker, 8 should-fixes and the person form finding, all fixed |
 | Live: `/mcp` tool list equals the pin | |
 | Live: `/mcp/brain` lists two tools for the owner, 404 for a test account | |
 | Live: one `day` call and one read on the owner's project, sizes inside budget | |
@@ -282,7 +349,7 @@ live payment on date 4. Real selling takes more dates; each adds 3 calls and abo
 | Count | v1.1 | v2.0 planned | v2.0 as used |
 |---|---|---|---|
 | Founder minutes a day | 10 to 15 | 10 to 15 | not measured: no day has run with the owner yet |
-| Decisions asked a day | 1 to 3 | 1 | 1 (the batch). Over a project's life: the offer, the legal review, the stage moves, and `settings` when he changes one |
+| Decisions asked a day | 1 to 3 | 1 | 1 (the batch). Over a project's life: the offer, the legal review, the stage moves |
 | Setup steps | about 13 | 5 | 5 for a new founder; 3 for the owner's switch |
 
 ## Deferred
@@ -317,6 +384,7 @@ stays owner only. `find` and `track` are unchanged.
 - `/mcp/brain`: `day` and `report` only, its own OAuth resource. A token works only at the address it was
   issued for. `/mcp` lists the four grant tools for everyone.
 - Days by the founder's calendar, orders as data in three lanes, sizing by the week's usage.
+- A founder's yes takes effect in the report after the one that records it, once.
 - The batch: drafts are recorded, the founder's tap marks them sent. Unsent drafts carry over once, then drop.
   No Build orders while a batch is unsent. A streak of sent days.
 - Money checked in Stripe, read again once a day so a refund or dispute stops counting.
@@ -326,7 +394,8 @@ stays owner only. `find` and `track` are unchanged.
 ## What is deleted
 
 The playbook and its loader, `checkin`, the `money` tool, the five roles checking in, missed runs, waits, the
-idea class, the list mark and template approval as send conditions, `brain:seed-check`. 8,685 lines removed,
+idea class, the list mark and template approval as send conditions, `brain:seed-check`, the settings, post and
+refund events, stated payments. 8,685 lines removed,
 4,128 added in `apps` and `db`.
 
 ## What is not in it
@@ -343,7 +412,7 @@ answers 401 with its own metadata.
 ## Owner steps
 
 1. Run the read-only dry run in the ledger on production.
-2. Deploy with `railway up` (the migrate runs the two carry-over statements).
+2. Deploy with `railway up` (the migrate adds two nullable columns and runs the two carry-over statements).
 3. In Chief: add https://earnkit.com/mcp/brain and sign in. Remove EarnKit from the four other bots.
 4. Replace the five routines with the one in `docs/earnkit-v2/chief-routine.md`, daily at 8:45.
 

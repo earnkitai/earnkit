@@ -192,7 +192,8 @@ test('the rate limit applies to the brain tools at /mcp/brain', { skip }, async 
   const before = await counts(c.builderId);
   for (const [name, args] of [['day', { idea: 'A thing' }], ['report', { events: [{ type: 'note_made' }] }]] as const) {
     const r = await mcpCall(c, name, args);
-    assert.deepEqual([r.isError, r.text, r.structured], [true, "Your agent has used this hour's limit. Try again in about 60 minutes.", { retry_after_seconds: 3_600 }], name);
+    // The words are the grant server's, whichever reply shape the flags give them.
+    assert.deepEqual([r.isError, r.text.includes("Your agent has used this hour's limit. Try again in about 60 minutes."), (r.structured as { retry_after_seconds: number }).retry_after_seconds], [true, true, 3_600], name);
   }
   assert.deepEqual(await counts(c.builderId), before);
   assert.equal((await mcpCall({ ...c, now: new Date(NOW.getTime() + 3_600_000) }, 'day', {})).reply!.reason, 'no_project');

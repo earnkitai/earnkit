@@ -211,8 +211,8 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/frontend/lib/brain/usage.ts`: Lanes, their cut order and guessed cost; `sizeDay`, `readUsage`.
 - `apps/frontend/lib/brain/calendar.ts`: Dates in the founder's time zone (`dayOf`, `comeBackAt`, `daysUntilReset`, `weekStart`); `Intl` only.
 - `apps/frontend/lib/brain/read.ts`: The record read (`readRecord`): EarnKit's side of the company in one reply; writes nothing.
-- `apps/frontend/lib/brain/report.ts`: The `report` tool: `storeTap` (the batch tap marks sends done), `storeResult`, `storeDraft`, `storeEvent`, `key`, the Stripe lookups before the transaction, the thin reply.
-- `apps/frontend/lib/brain/guards.ts`: The rules an event must pass: `prepare` (pure), `basisProblem`, `stageProblem`, `sendProblem` and `sendFacts` (skip mark, 25 first messages in 24 hours), `guard` (stage gates, the intake checks, `settings`, `offer_set`).
+- `apps/frontend/lib/brain/report.ts`: The `report` tool, always for the latest served day: `storeTap` (the batch tap marks sends done and closes the batch), `storeResult`, `storeDraft`, `storeEvent` (one stage move a report, stamps the yes it used), `key`, the Stripe lookups before the transaction, the thin reply.
+- `apps/frontend/lib/brain/guards.ts`: The rules an event must pass: `prepare` (pure), `person` (the one stored form of a person), `findYes` (a yes counts in a later report, once, in its stage), `stageProblem`, `sendProblem` and `sendFacts` (skip marks and the 24 hour limits across the founder's projects, one follow-up per person), `skippedPeople`, `guard` (stage gates, the intake checks, `offer_set`, the legal review).
 - `apps/frontend/lib/brain/access.ts`: What every brain call shares: the context, the refusals, `lockedProject` (the lock order).
 - `apps/frontend/lib/brain/projects.ts`: A founder's projects (`brain_projects`): `openProject`, `resolveProject`, `lockProject`, the slug rules, `STAGES`, `ROLES`, owner accounts.
 - `apps/frontend/lib/brain/stripe-read.ts`: The only door to Stripe: three GET reads through one injectable `fetch`.

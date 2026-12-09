@@ -36,7 +36,7 @@
  */
 import type postgres from 'postgres';
 import { sql, type Db } from '../v5/db';
-import { CURRENCIES, allowedCurrency, normalizeCurrency } from './projects';
+import { normalizeCurrency } from './projects';
 import { PROJECT_TAG, kindOf, readCharge, readCheckoutSession, readPaymentIntent, type Charge, type ReadFailure, type ReadOptions } from './stripe-read';
 
 export const MONEY_STATUSES = ['verified', 'verified_test', 'stated'] as const;

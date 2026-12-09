@@ -2980,9 +2980,11 @@ Foreign keys carry no ON DELETE action; every delete is explicit, children first
   `stage_entered_at`, the offer and seller columns, `first_offer` jsonb (holds `customer`, the ideal customer line),
   `sensitive_data`, `first_send_at`, `review_at`, the two Stripe key NAME columns (no tool writes them). v2 settings:
   `time_zone` (default Asia/Kolkata), `brief_time` (09:30), `usage_share_pct` (75, 10 to 90), `usage_reset_dow` (1,
-  Monday), and `money_checked_on` (the date of the last Stripe re-read).
+  Monday), changed by the operator only (no tool writes them), `money_checked_on` (the date of the last Stripe
+  re-read) and `day_called_at` (the last `day` reply; a founder's yes counts only after one in the current stage).
 - `brain_days`: one row per project per calendar date in the founder's time zone: `orders` (what was issued: id,
-  lane, role, max), `held`, `usage_start`, `usage_end`, `drafts` (the batch size), `batch_sent_at`, `carried_from`,
+  lane, role, max), `held`, `usage_start`, `usage_end`, `drafts` (the batch size), `batch_sent_at` (one key sent), `batch_tapped_at` (a tap named a draft of the batch, sent
+  or skipped: the batch is closed), `carried_from`,
   `closed_at` (set when the next day is made).
 - `brain_runs`: in v2 one row is one order's result on one day: `step_id` (the order id), `role`, `status`,
   `outcome` (done, blocked, failed), `note`, `day`; unique per project, day and order. `step_ids`, `next_due`,
@@ -3009,25 +3011,31 @@ then the project's, in every brain write.
   `come_back_at` (the next date's brief time less 45 minutes).
 - Orders are data (`orders.ts`): 13 orders in three lanes (start, sell, build), each a fixed goal, what done looks
   like, and facts. `ordersFor(stage, facts)` is pure. Nothing a founder, buyer or web page wrote is in `goal` or
-  `done`; the founder's own lines travel in `facts`. Sell orders appear when the project is ready to sell: the offer
+  `done`; the offer lines travel in `facts`. The idea is in no order: it is in the reply of the project's first day
+  only, in `founder_says.idea`, cut to 300 characters. The people of `sell-follow` are in the one stored form.
+  `exitMet` is the one place that says a stage's exit is met: the brief's hint, the intake gate and the warning on a
+  move all read it. Sell orders appear when the project is ready to sell: the offer
   is set, a test payment is verified, the terms page is complete and the legal review is logged.
 - Sizing (`usage.ts`): `allowance = (share - used) / days left`. Lanes are kept from the end of `LANE_CUT_ORDER`
   while their guessed cost fits; a lane cut is in `held`. At `used >= share` there are no orders.
 - The brief holds only what the brain checked (money) or recorded itself: `money`, `yesterday`, `carried`,
   `dropped`, `streak`, `needs_yes`, `dates`, `usage`, `stuck`. A bot's reading never reaches it.
 - Before the day is built, the verified payments of the last 60 days are read in Stripe again, at most once per
-  date (`money.ts` `recheckPayments`); one refunded or disputed stops counting.
-- Carry-over: when a day is made and the previous served day's batch has no tap, its drafts are carried into the
+  date (`money.ts` `recheckPayments`); one refunded or disputed stops counting. A read that fails gives the date
+  back, so the next `day` tries again, 3 failed tries a date at most.
+- A batch has its tap (`batch_tapped_at`) once a tap names one of its drafts, sent or skipped. Carry-over: when a
+  day is made and the previous served day's batch has no tap, its drafts are carried into the
   new day and count toward the day's `max`. A draft still unsent when the day after is made is closed as dropped;
   its key stays recorded. The build hold: no Build orders while the last batch prepared has no tap. The streak:
-  days in a row whose batch was sent (`streakOf`); a day with no batch and a date with no call change nothing.
-- A new time zone the founder asked for is applied when the next day is made, never inside the day in progress.
-- `read: "record"` returns the record read (`read.ts`): stage, gates passed, offer, settings, money totals and the
+  days in a row whose batch had one key sent (`streakOf`; a batch skipped whole adds nothing); a day with no batch and a date with no call change nothing.
+- `come_back_at` is never in the past. `day` with a project and an idea says the idea was not used.
+- `read: "record"` returns the record read (`read.ts`): stage, gates passed, offer, settings, money totals (verified, test, reversed) and the
   last 10 rows (4 characters of each Stripe id), sends by status, the streak, the last 7 days. It writes nothing.
 
 ### `report` (`report.ts`, `guards.ts`)
 
-One call: `day`, `key`, `usage_pct`, `results`, `drafts`, `taps`, `events`. The parts are taken in the order taps,
+One call: `key`, `usage_pct`, `results`, `drafts`, `taps`, `events`. A report is for the latest served day; with no
+day served it is refused whole, before any Stripe read. `usage_pct` is stored only while that day is today. The parts are taken in the order taps,
 results, events, drafts, in one transaction under the project's lock. One rejected part undoes nothing else.
 
 - `key` names the report: the same key again returns the first reply with `already_reported` and writes nothing.
@@ -3035,20 +3043,29 @@ results, events, drafts, in one transaction under the project's lock. One reject
   result can be replaced; a done one never.
 - A draft (`key`, `person`, `channel`, `kind`; no text) becomes a `send` in state `intended` for the latest day,
   before its batch is sent. Checks: the day issued a Sell order for that kind, the legal review is logged, the
-  person is not marked skip, and the batch stays within 15 first messages and 10 others, carried drafts counted in.
-- A tap (`gate`, `quote`) is stored as a `founder_yes`. The gate `batch` carries `sent` and `skipped` keys: each
-  sent key must be a draft of the latest day or of the batch carried into it, and moves to `done` with `done_at`; a
-  skipped key moves to `failed`. With one key sent, `batch_sent_at` is set. Because taps are read before drafts, a
-  draft is never tapped in the call that drafts it. A tap for any day but the latest is refused.
-- A send reaches `done` or `failed` only through the batch tap. A `send` or `send_dm` reported as an event is
-  refused in every state. `first_send_at` is set only by the tap.
-- Two checks hold whatever the tap says: a person marked skip, and at most 25 first messages done in any 24 hours
-  (a rolling window on the time the brain stamped; no setting moves it).
-- Events keep v1's rules (`guards.ts`): an approval or side effect is never untrusted; inbound text is stored
-  untrusted and cut to 500 characters; a `post` or `refund_request` names the `founder_yes` that allows it; a
-  `stage_change` needs the yes for its gate, and intake to validate also needs the three intake checks done and the
-  offer set; `settings` takes four named values, each checked, and needs a `founder_yes` for the gate `settings`
-  from an earlier report in the last 7 days; `offer_set` also takes `customer`.
+  person is not marked skip, a person gets one follow-up ever, and the batch stays within 15 first messages and 10
+  others, carried drafts counted in. A person is stored in one form (`person` in guards.ts: lowercase, no scheme,
+  `www.`, query or trailing slash, x.com and twitter.com as one, the address of `Name <email>`); every match against a
+  stored row reads the stored value through `person`, so an older form is the same person.
+- A tap (`gate`, `quote`) is stored as a `founder_yes` carrying the report's own call id. A tap that is not the
+  batch is refused until a `day` reply was served in the project's current stage. The gate `batch` carries `sent`
+  and `skipped` keys: each sent key must be a draft of the latest day or of the batch carried into it, and moves to
+  `done` with `done_at`; a skipped key moves to `failed`. Because taps are read before drafts, a draft is never
+  tapped in the call that drafts it.
+- A yes allows a thing only in a later report (`findYes`): stored by another call, strictly earlier, since the
+  current stage began, not used yet. The thing that uses it stamps it `used_by`, so one yes opens one thing: a
+  stage move, an `offer_change`, the legal review (gate `legal_review`). `first_offer` is not used up (the offer is
+  reported in parts) and counts only until the first send. One `stage_change` in a report. `founder_yes` sent as an
+  event is refused.
+- A send reaches `done` or `failed` only through the batch tap. `send`, `send_dm`, `post`, `refund_request`,
+  `settings` and `gate_asked` are not events in v2.0. `first_send_at` is set only by the tap.
+- Checks that hold whatever the tap says: a person marked skip in any of the founder's projects (a skip is final:
+  a later `go` is refused), and in any 24 hours across the founder's projects at most 25 first messages and 10
+  follow-ups (on the time the brain stamped).
+- Events (`guards.ts`): an approval or side effect is never untrusted; inbound text is stored untrusted and cut to
+  500 characters; a `stage_change` needs the yes for its gate, and intake to validate also needs the three intake
+  checks done and the offer set; a forward move whose exit is not met is stored with a warning line; `offer_set`
+  also takes `customer`.
 - The reply is thin: counts of what was stored, each rejection once with where it applies, `needs_yes: ["batch"]`
   while the batch waits, the streak, and `come_back_at` once nothing more is owed. Events answer one result each,
   only when the report carried events.
@@ -3074,7 +3091,7 @@ before the report's transaction, so no lock is held across the network (at most 
 - Captured money only: paid, succeeded, captured above zero, not refunded and not disputed. The amount is what was
   captured; it, the currency and the mode are Stripe's, whatever the bot sent.
 - `verified` (live; the only status that counts as proof), `verified_test` (test mode), or rejected with a reason
-  and no row. Without a Stripe id the row is `stated` and never counts.
+  and no row. A payment with no Stripe id is not recorded.
 - One-time only: a subscription checkout has no payment of its own and the tag does not reach its invoices, so it
   is rejected with "v1 verifies one-time payments only", and `offer_set` refuses a monthly or yearly price.
 - One payment is one row: the row holds the charge id, so the same id again, or the intent after its charge, is a
@@ -3085,9 +3102,9 @@ The money rows reach a bot through `day` only: the money line of the brief, and 
 ### `offer_set` and the terms page (`offer.ts`, `terms.ts`, `app/t/[slug]/page.tsx`)
 
 `offer_set` is a trusted event that writes the offer and seller columns, any of them, so an offer is reported in
-parts. It needs a trusted `founder_yes` for the gate `first_offer` or `intake>validate`; a killed project takes
-none; after the first send a change to anything the page shows needs a fresh `founder_yes` for `offer_change` (7
-days). The result carries what the page still needs, its address once complete, and the payment tag.
+parts. Before the first send it needs the founder's yes for `first_offer` from an earlier report; a killed project takes
+none; after the first send any change to a stored value needs an unused yes for `offer_change` (7 days), and a
+repeat of the stored values needs none. The result carries what the page still needs, its address once complete, and the payment tag.
 
 The page is public, on EarnKit's domain, with a third party's words, so the rules for text are narrow: plain text,
 one line except `promise`, no `< > [ ]`, no invisible character or emoji, no space but the plain space, no

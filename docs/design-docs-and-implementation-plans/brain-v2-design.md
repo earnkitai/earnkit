@@ -208,7 +208,13 @@ Table shapes, the reply format, the migration from v1 runs, and how v1's steps m
 - Two tools, `day` and `report`, at their own address `/mcp/brain`. The read is `day` with `read: "record"`.
 - The 25 cap is first messages in any 24 hours, not a calendar day, so a time zone change cannot reset it.
 - A send is marked sent only by the founder's batch tap, reported in a later call than the one that drafted it.
-- A settings change needs the founder's yes, and a new time zone starts with the next day.
+- After the review (2026-12-09): a yes takes effect in the report after the one that records it, once, and only
+  after a `day` reply in the current stage. One stage move in a report. The legal review needs its own yes.
+- Zone, brief time, usage share and reset day are columns the operator changes. No tool changes them.
+- A skip is final and holds across the founder's projects. One follow-up per person. The limits (25 first
+  messages, 10 follow-ups in 24 hours) count across the founder's projects.
+- A batch skipped whole is closed: nothing is carried and Build is not held. The streak still needs one sent.
+- No stated payments, no post or refund events. A report is always for the latest served day.
 - No post drafts in v2.0. The ideal customer is one line on the offer; there is no problem field.
 - Refunds and disputes are read again in Stripe once a day.
 - The minutes do not fall: Grok Bot shows one Send card per message. EarnKit records one tap for the batch.
