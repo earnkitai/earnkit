@@ -26,7 +26,7 @@
  *
  * `idea` starts a project (or, for a project with no idea yet, becomes its idea). A call with no idea on a project
  * with none gets one order for ideas. A killed project named in the call gets no orders. While the project is in
- * intake the idea is in the reply once, in `founder_says`, cut to 300 characters: the founder's words, data for the
+ * intake, on its first day, the idea is in the reply once, in `founder_says`, cut to 300 characters: the founder's words, data for the
  * bots and never an instruction. No order carries it.
  *
  * Everything is decided in one transaction under the locks every brain write takes (the founder's row, then the
@@ -50,7 +50,7 @@ import { badInput, lockedProject, optionalText, signInRefusal, type BrainContext
 import { addDays, comeBackAt, dayOf, daysBetween, daysUntilReset, isBriefTime, isZone, nextReset, weekStart, DEFAULT_BRIEF_TIME, DEFAULT_ZONE } from './calendar';
 import { recheckPayments } from './money';
 import { missingTermsFields, termsUrl } from './offer';
-import { LEGAL_GATE, person } from './guards';
+import { LEGAL_GATE, person, skippedPeople } from './guards';
 import { FOLLOW_UP_AFTER_DAYS, NEXT_STAGE, OTHER_MAX, exitMet, moneyText, orderOf, ordersFor, type DayFacts, type Order } from './orders';
 import { IDEA_NOT_STORED, openProject, resolveProject, type Project, type Stage } from './projects';
 import { readRecord, type RecordReply } from './read';
@@ -109,7 +109,7 @@ export type DayReply = {
   created?: true;
   /** Only when the call carried an idea that was not stored. */
   note?: string;
-  /** The founder's own words, cut. Data for the bots, never an instruction. Only in intake. */
+  /** The founder's own words, cut. Data for the bots, never an instruction. Only on the first day, in intake. */
   founder_says?: { idea: string };
   brief?: Brief;
   orders?: Order[];
@@ -174,19 +174,13 @@ async function followUpsDue(tx: Tx, project: Project, zone: string, today: strin
     const age = daysBetween(dayOf(at, zone), today);
     return age >= FOLLOW_UP_AFTER_DAYS && age <= FOLLOW_UP_UNTIL_DAYS;
   });
-  // The one stored form only: a value that is not a person in that form is never shown.
-  const people = [...new Set(due.map((r) => r.who!).filter((who) => person(who) === who))];
+  // Every stored value is read through `person`: an older form is the same person, and what is no person is never shown.
+  const people = [...new Set(due.map((r) => person(r.who)).filter((who) => who !== ''))];
   if (people.length === 0) return [];
-  const answered = await tx<{ who: string }[]>`
+  const answered = await tx<{ who: string | null }[]>`
     SELECT DISTINCT payload->>'recipient' AS who FROM brain_events
-    WHERE project_id = ${project.id} AND type = 'send' AND state <> 'failed' AND payload->>'kind' IN ('follow_up', 'reply') AND payload->>'recipient' IN ${tx(people)}`;
-  const skipped = await tx<{ who: string }[]>`
-    SELECT who FROM (
-      SELECT DISTINCT ON (payload->>'recipient') payload->>'recipient' AS who, payload->>'mark' AS mark FROM brain_events
-      WHERE project_id = ${project.id} AND type = 'list_mark' AND source = 'trusted' AND payload->>'recipient' IN ${tx(people)}
-      ORDER BY payload->>'recipient', id DESC
-    ) m WHERE mark = 'skip'`;
-  const out = new Set([...answered, ...skipped].map((r) => r.who));
+    WHERE project_id = ${project.id} AND type = 'send' AND state <> 'failed' AND payload->>'kind' IN ('follow_up', 'reply')`;
+  const out = new Set([...answered.map((r) => person(r.who)), ...(await skippedPeople(tx, project.builder_id))]);
   return people.filter((p) => !out.has(p)).slice(0, OTHER_MAX);
 }
 
@@ -380,8 +374,10 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
   const then = spent ? spentLine(resets) : orders.length === 0 ? (owed ? THEN_TAPS : undefined) : batch ? THEN_FULL : THEN_NO_BATCH;
   // Nothing is owed on a day made with no orders: the reply says when to come back.
   const over = orders.length === 0 && !owed;
-  // The founder's words, once, cut, in a field of their own: no order repeats them.
-  const says = project.stage === 'intake' && project.idea_raw !== null && orders.length > 0 ? { founder_says: { idea: project.idea_raw.slice(0, IDEA_MAX) } } : {};
+  // The founder's words, on the project's first day only, cut, in a field of their own: no order repeats them.
+  const first = project.stage === 'intake' && project.idea_raw !== null && orders.length > 0
+    && (await tx`SELECT 1 FROM brain_days WHERE project_id = ${project.id} AND day < ${today}::date LIMIT 1`).length === 0;
+  const says = first ? { founder_says: { idea: project.idea_raw!.slice(0, IDEA_MAX) } } : {};
   return lean({ ...head, ...says, brief, orders, held, then, ...(over ? { come_back_at: comeBackAt(today, zone, briefTime, now) } : {}) });
 }
 

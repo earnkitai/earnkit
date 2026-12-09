@@ -216,7 +216,7 @@ export function stageProblem(project: { stage: Stage; sensitive_data: boolean },
 
 export type SendFacts = {
   legalReviewed: boolean;
-  /** The person has a skip mark in this project. */
+  /** The person has a skip mark in any of the founder's projects. */
   skipped: boolean;
   /** First messages done in the last 24 hours, across the founder's projects. */
   firstToday: number;
@@ -245,10 +245,16 @@ export function sendProblem(payload: Payload, f: SendFacts): string | null {
 type Tx = postgres.TransactionSql;
 const exists = async (tx: Tx, projectId: string, type: string): Promise<boolean> =>
   (await tx`SELECT 1 FROM brain_events WHERE project_id = ${projectId} AND type = ${type} AND source = 'trusted' LIMIT 1`).length > 0;
-const skipped = async (tx: Tx, projectId: string, recipient: string): Promise<boolean> =>
-  (await tx`
-    SELECT 1 FROM brain_events
-    WHERE project_id = ${projectId} AND type = 'list_mark' AND source = 'trusted' AND payload->>'recipient' = ${recipient} AND payload->>'mark' = 'skip' LIMIT 1`).length > 0;
+/**
+ * The people the founder marked skip, in any of the founder's projects: a skip holds for the person. Each stored
+ * value is read through `person`, so a mark stored in an older form still matches. Reads only.
+ */
+export async function skippedPeople(tx: Tx, builderId: number): Promise<Set<string>> {
+  const rows = await tx<{ who: string | null }[]>`
+    SELECT DISTINCT e.payload->>'recipient' AS who FROM brain_events e JOIN brain_projects p ON p.id = e.project_id
+    WHERE p.builder_id = ${builderId} AND e.type = 'list_mark' AND e.source = 'trusted' AND e.payload->>'mark' = 'skip'`;
+  return new Set(rows.map((r) => person(r.who)).filter((w) => w !== ''));
+}
 
 /**
  * The facts `sendProblem` reads, for a prepared send payload. `self` is the send's own row, when it has one. The 24
@@ -262,12 +268,13 @@ export async function sendFacts(tx: Tx, project: { id: string; builder_id: numbe
     FROM brain_events e JOIN brain_projects p ON p.id = e.project_id
     WHERE p.builder_id = ${project.builder_id} AND e.type = 'send' AND e.state = 'done'
       AND e.payload->>'done_at' > ${new Date(now.getTime() - 24 * 3_600_000).toISOString()}`;
-  const sends = await tx<{ id: string; state: string; kind: string | null }[]>`
-    SELECT id, state, payload->>'kind' AS kind FROM brain_events
-    WHERE project_id = ${project.id} AND type = 'send' AND state <> 'failed' AND payload->>'recipient' = ${who}`;
+  // Matched in code through `person`: a row stored in an older form is the same person.
+  const sends = (await tx<{ id: string; state: string; kind: string | null; who: string | null }[]>`
+    SELECT id, state, payload->>'kind' AS kind, payload->>'recipient' AS who FROM brain_events
+    WHERE project_id = ${project.id} AND type = 'send' AND state <> 'failed'`).filter((r) => person(r.who) === who);
   return {
     legalReviewed: await exists(tx, project.id, 'legal_review_logged'),
-    skipped: await skipped(tx, project.id, who),
+    skipped: (await skippedPeople(tx, project.builder_id)).has(who),
     firstToday: done.first,
     followToday: done.follow,
     sentBefore: sends.some((r) => r.state === 'done'),
@@ -319,7 +326,7 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
     const id = await yes([LEGAL_GATE]);
     return id === null ? no(noYes(LEGAL_GATE)) : { ...prepared, yes: id };
   }
-  if (e.type === 'list_mark' && prepared.payload.mark === 'go' && (await skipped(tx, project.id, String(prepared.payload.recipient)))) return no(SKIP_IS_FINAL);
+  if (e.type === 'list_mark' && prepared.payload.mark === 'go' && (await skippedPeople(tx, project.builder_id)).has(String(prepared.payload.recipient))) return no(SKIP_IS_FINAL);
   if (e.type === 'offer_set') {
     if (project.stage === 'killed') return no(KILLED_OFFER);
     // Once a project holds sensitive data, the mark comes off only after the privacy review is logged.

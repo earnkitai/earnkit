@@ -22,7 +22,7 @@ import {
   NOTHING_CAPTURED,
   SUBSCRIPTION_CHECKOUT,
   REFUNDED,
-  STATED_NEEDS,
+  NEEDS_STRIPE_ID,
   STRIPE_UNREACHABLE,
   UNTRUSTED_PAYMENT,
   failureReason,
@@ -112,6 +112,8 @@ async function seed(stage: Stage = 'sell', builderId?: number): Promise<Seeded> 
   const [b] = builderId === undefined ? await sql()`INSERT INTO builders (github_id, login) VALUES (${940000 + n}, ${'brain-money-' + n}) RETURNING id` : [{ id: builderId }];
   const slug = `money-${stage}-${n}`;
   const [p] = await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at) VALUES (${b.id}, ${slug}, ${newPaymentTag()}, ${stage}, ${new Date(NOW.getTime() - 86_400_000)}) RETURNING id, payment_tag`;
+  // A report needs a served day.
+  await sql()`INSERT INTO brain_days (project_id, day, served_at, orders) VALUES (${p.id}, '2026-12-08', ${new Date(NOW.getTime() - 86_400_000)}, '[]'::jsonb)`;
   return { builderId: b.id as number, id: p.id as string, slug, tag: p.payment_tag as string };
 }
 type Stripe = { calls: Call[]; options: stripeRead.ReadOptions };
@@ -263,30 +265,15 @@ test('a checkout session id resolves to its charge', { skip }, async () => {
   assert.ok(live.calls.length === 3 && live.calls.every((c) => c.auth === `Bearer ${LIVE_KEY}`));
 });
 
-test('a report with no id gives stated and never counts_as_proof', { skip }, async () => {
+test('a payment with no Stripe id is not recorded: only Stripe-checked rows exist', { skip }, async () => {
   const p = await seed();
   const stripe = fakeStripe();
-  const r = await one(p, { amount: 250000, currency: ' USD ', note: 'paid by bank transfer', counts_as_proof: true, status: 'verified', livemode: true }, stripe);
-  assert.equal(r.result, 'stored');
-  assert.deepEqual(r.money, { status: 'stated', amount: 250000, currency: 'usd', livemode: null, counts_as_proof: false });
-  const [row] = await moneyOf(p);
-  assert.deepEqual([row.stripe_object_id, row.kind, row.amount, row.currency, row.livemode, row.status, row.counts_as_proof], [null, 'payment', '250000', 'usd', null, 'stated', false]);
-  assert.deepEqual((await eventsOf(p))[0].payload, { amount: 250000, currency: 'usd', note: 'paid by bank transfer', money_id: String(row.id), status: 'stated', livemode: null, counts_as_proof: false });
-  assert.equal(stripe.calls.length, 0);
-  // Stated rows are only kept apart by the event's idempotency key.
-  await one(p, { amount: 250000, currency: 'usd' }, stripe);
-  assert.equal((await moneyOf(p)).length, 2);
-  const keyed = await rep(p, [paid({ amount: 100, currency: 'gbp' }, { idempotency_key: 'bank-1' }), paid({ amount: 100, currency: 'gbp' }, { idempotency_key: 'bank-1' })], stripe);
-  assert.deepEqual(keyed.events.map((e) => e.result), ['stored', 'duplicate']);
-  assert.equal((await moneyOf(p)).length, 3);
-  assert.ok((await moneyOf(p)).every((m) => m.status === 'stated' && m.counts_as_proof === false));
-  // What a stated payment must say.
-  for (const payload of [{}, { amount: 100 }, { currency: 'usd' }, { amount: '100', currency: 'usd' }, { amount: 1.5, currency: 'usd' }, { amount: -1, currency: 'usd' }, { amount: 1e12, currency: 'usd' }, { amount: 100, currency: 'dollars' }, { amount: 100, currency: 7 }])
-    assert.deepEqual(await one(p, payload, stripe), { index: 0, type: 'payment_reported', result: 'rejected', reason: STATED_NEEDS }, JSON.stringify(payload));
-  assert.match((await one(p, { amount: 100, currency: 'usd', note: 'x'.repeat(501) }, stripe)).reason!, /payload\.note is at most 500 characters/);
-  assert.equal((await moneyOf(p)).length, 3);
+  for (const payload of [{}, { amount: 250000, currency: 'usd', note: 'paid by bank transfer', counts_as_proof: true, status: 'verified', livemode: true }, { stripe_id: null, amount: 100, currency: 'usd' }])
+    assert.deepEqual(await one(p, payload, stripe), { index: 0, type: 'payment_reported', result: 'rejected', reason: NEEDS_STRIPE_ID }, JSON.stringify(payload));
+  assert.match((await one(p, { stripe_id: CH_TEST, note: 'x'.repeat(501) }, stripe)).reason!, /payload\.note is at most 500 characters/);
+  assert.deepEqual([(await moneyOf(p)).length, stripe.calls.length], [0, 0]);
   // Pure.
-  assert.deepEqual(readPayment({ amount: 0, currency: 'EUR' }), { ok: true, claim: { amount: 0, currency: 'eur' } });
+  assert.deepEqual(readPayment({ amount: 0, currency: 'EUR' }), { ok: false, reason: NEEDS_STRIPE_ID });
   assert.deepEqual(readPayment({ stripe_id: CH_TEST, amount: 1, currency: 'zzz', note: ' ' }), { ok: true, claim: { stripe_id: CH_TEST } });
 });
 
@@ -484,6 +471,7 @@ test('a charge tagged for another project is rejected and the reply does not con
   const [b] = await sql()`INSERT INTO builders (github_id, login) VALUES (${948000 + ++n}, ${'brain-money-tag-' + n}) RETURNING id`;
   const [row] = await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at) VALUES (${b.id}, 'someone-elses-project', ${OTHER_TAG}, 'sell', ${NOW}) RETURNING id`;
   const owner = { builderId: b.id as number, id: row.id as string, slug: 'someone-elses-project', tag: OTHER_TAG };
+  await sql()`INSERT INTO brain_days (project_id, day, served_at, orders) VALUES (${row.id}, '2026-12-08', ${NOW}, '[]'::jsonb)`;
   pinTag(OTHER_TAG);
   assert.equal((await one(owner, { stripe_id: CH_OTHER }, stripe)).result, 'stored');
   // A charge's own tag wins over its payment intent's and its session's: a matching tag further out does not rescue it.

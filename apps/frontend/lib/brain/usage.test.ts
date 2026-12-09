@@ -1,16 +1,14 @@
 /** Brain v2.0 task 6: usage sizing. Pure. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ASK_USAGE, LANES, LANE_COST_PCT, LANE_CUT_ORDER, TIGHT, readUsage, sizeDay, spentLine } from './usage';
+import { ASK_USAGE, LANE_COST_PCT, LANE_CUT_ORDER, TIGHT, readUsage, sizeDay, spentLine } from './usage';
 
 const day = (usedPct: number | null, daysLeft: number, lanes: readonly (typeof LANE_CUT_ORDER)[number][] = ['sell', 'build'], sharePct = 75) => sizeDay({ usedPct, sharePct, daysLeft, lanes });
 
 test('the lanes, the cut order and the costs are data', () => {
-  assert.deepEqual([...LANES], ['start', 'sell', 'build']);
-  // First cut first. It already holds the lanes v2.1 and v2.2 add.
-  assert.deepEqual([...LANE_CUT_ORDER], ['materials', 'content', 'grants', 'build', 'grants_deadline', 'start', 'sell']);
-  assert.deepEqual([LANE_COST_PCT.sell, LANE_COST_PCT.build], [2, 3]);
-  for (const lane of LANES) assert.ok(LANE_CUT_ORDER.includes(lane), lane);
+  // First cut first: only the lanes that have orders.
+  assert.deepEqual([...LANE_CUT_ORDER], ['build', 'start', 'sell']);
+  assert.deepEqual(LANE_COST_PCT, { build: 3, start: 2, sell: 2 });
 });
 
 test('the full day at 41 of 75 with 5 days left', () => {
@@ -44,12 +42,12 @@ test('a setup day: the last lane to cut that has orders is the one always kept',
   assert.deepEqual([sized.kept, sized.held], [['sell', 'start'], [{ lane: 'build', why: TIGHT }]]);
 });
 
-test('a lane with no orders today is ignored, and so is a later version\'s lane until it has orders', () => {
+test('a lane with no orders today is ignored', () => {
   assert.deepEqual(day(41, 5, ['sell']), { kept: ['sell'], held: [], spent: false, allowance: 6.8 });
   assert.deepEqual(day(41, 5, []), { kept: [], held: [], spent: false, allowance: 6.8 });
-  // Once a later lane has orders it is cut first.
-  const later = day(69, 1, ['sell', 'build', 'content']);
-  assert.deepEqual([later.kept, later.held.map((h) => h.lane)], [['sell', 'build'], ['content']]);
+  // Build is cut first, then Start.
+  const tight = day(70, 1, ['sell', 'build', 'start']);
+  assert.deepEqual([tight.kept, tight.held.map((h) => h.lane)], [['sell', 'start'], ['build']]);
 });
 
 test('with no usage figure the full day is served', () => {

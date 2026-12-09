@@ -17,15 +17,17 @@ after(() => sql().end());
 type Any = Record<string, any>;
 const chars = (replies: readonly unknown[]): number => replies.reduce((n: number, r) => n + JSON.stringify(r).length, 0);
 
-test('idea to the first verified payment: four dates, 11 calls, inside 15 calls and 28,000 characters', { skip }, async () => {
+test('idea to the first verified payment: four dates, 12 calls, inside 15 calls and 28,000 characters', { skip }, async () => {
   const { builderId, slug, replies } = await journey();
   for (const [i, r] of replies.entries()) assert.equal(isRefused(r), false, `call ${i + 1}: ${JSON.stringify(r)}`);
   assert.ok(replies.length <= BUDGETS.idea_to_first_payment.calls && chars(replies) <= BUDGETS.idea_to_first_payment.chars, `${replies.length} calls, ${chars(replies)} characters`);
-  assert.equal(replies.length, 11);
-  const [d1, r1, d2, r2, d3, r3, t3, d4, r4, t4, record] = replies as Any[];
-  // Date 1: the project starts in intake with its four orders; one report takes the checks, the offer and the move.
-  assert.deepEqual([d1.created, d1.orders.map((o: { id: string }) => o.id)], [true, ['intake-researcher-demand', 'intake-cto-delivery-paragraph', 'intake-growth-count', 'intake-chief-card']]);
-  assert.deepEqual([r1.project.stage, r1.stored, r1.rejected, r1.events.map((e: { result: string }) => e.result)], ['validate', { taps: 2, results: 4 }, undefined, ['stored', 'stored', 'stored']]);
+  assert.equal(replies.length, 12);
+  const [d1, r1, m1, d2, r2, d3, r3, t3, d4, r4, t4, record] = replies as Any[];
+  // Date 1: the project starts in intake with its four orders and the founder's idea, once.
+  assert.deepEqual([d1.created, d1.founder_says, d1.orders.map((o: { id: string }) => o.id)], [true, { idea: 'A bot team for solo founders' }, ['intake-researcher-demand', 'intake-cto-delivery-paragraph', 'intake-growth-count', 'intake-chief-card']]);
+  // The results and the founder's three taps in one report; what the taps allow in the next.
+  assert.deepEqual([r1.project.stage, r1.stored, r1.rejected, r1.events], ['intake', { taps: 3, results: 4 }, undefined, undefined]);
+  assert.deepEqual([m1.project.stage, m1.events.map((e: { result: string }) => e.result)], ['validate', ['stored', 'stored', 'stored']]);
   // Date 2: the payment link is the one order left; the test payment is read in Stripe.
   assert.deepEqual([d2.day, d2.orders.map((o: { id: string }) => o.id)], ['2026-12-17', ['validate-cto-payment-link']]);
   assert.deepEqual([r2.events[0].result, r2.events[0].money.status, r2.come_back_at], ['stored', 'verified_test', '2026-12-18T08:45:00+05:30']);
@@ -38,7 +40,6 @@ test('idea to the first verified payment: four dates, 11 calls, inside 15 calls 
   assert.deepEqual([r4.stored, t4.stored, t4.streak], [{ results: 2, drafts: 17 }, { sent: 17, taps: 1 }, 2]);
   assert.deepEqual([t4.events[0].result, t4.events[0].money.status, t4.events[0].money.counts_as_proof], ['stored', 'verified', true]);
   assert.deepEqual([record.project.stage, record.money.payments, record.money.test, record.sends.sent, record.streak], ['validate', 1, 1, 32, 2]);
-  // The next morning the brief says so, and the exit is not met yet with one payment.
   const [row] = await sql()`SELECT first_send_at IS NOT NULL AS sent, stage FROM brain_projects WHERE builder_id = ${builderId} AND slug = ${slug}`;
   assert.deepEqual([row.sent, row.stage], [true, 'validate']);
 });

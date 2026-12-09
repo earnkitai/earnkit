@@ -5,7 +5,7 @@ import { copyProblem } from './budget';
 import { MOVES, gateFor } from './guards';
 import { DRAFT_CHANNELS, FIRST_MAX, GATES, INTAKE_CHECKS, NEXT_STAGE, ORDERS, ORDER_IDS, OTHER_MAX, exitMet, moneyText, ordersFor, readyToSell, type DayFacts } from './orders';
 import { ROLES, STAGES, type Stage } from './projects';
-import { LANES } from './usage';
+import { LANE_CUT_ORDER } from './usage';
 
 const IDEA = 'Invoices for small vet clinics {urgent}';
 /** A project with an idea and nothing else. */
@@ -31,7 +31,7 @@ test('the 13 orders: ids, stages, lanes and roles are the table in the plan', ()
   ]);
   assert.equal(new Set(ORDER_IDS).size, 13);
   for (const o of ORDERS) {
-    assert.ok((LANES as readonly string[]).includes(o.lane) && (ROLES as readonly string[]).includes(o.role), o.id);
+    assert.ok((LANE_CUT_ORDER as readonly string[]).includes(o.lane) && (ROLES as readonly string[]).includes(o.role), o.id);
     assert.match(o.id, /^[a-z0-9][a-z0-9_.:-]{0,79}$/);
   }
   // The three intake checks keep their v1 step ids, so a done v1 run still counts.
@@ -67,8 +67,8 @@ test('intake: one order for ideas with no idea; with one, the three checks and t
   assert.deepEqual(ids('intake', { ...base, done: new Set(INTAKE_CHECKS), offerSet: true }), []);
   // The card is issued while the offer is not set, whatever was reported done.
   assert.deepEqual(ids('intake', { ...base, done: new Set([...INTAKE_CHECKS, 'intake-chief-card']) }), ['intake-chief-card']);
-  // The idea travels in facts only.
-  for (const o of ordersFor('intake', base)) assert.deepEqual(o.facts, { idea: IDEA });
+  // No order carries the idea: it travels once, in the day reply's own field.
+  for (const o of ordersFor('intake', base)) assert.equal(JSON.stringify(o).includes(IDEA), false);
   assert.equal('facts' in ordersFor('intake', { ...base, idea: null })[0], false);
 });
 

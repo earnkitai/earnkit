@@ -11,8 +11,8 @@ import { newPaymentTag, type Stage } from './projects';
 import { ALREADY_RECORDED, EVENTS_MAX, INTENDED_FIRST, NOTHING_TO_REPORT_LINE, PAYLOAD_MAX_BYTES, readEvent, report, unstorable, type EventsReply, type ReportRefusal, type ReportReply } from './report';
 import { KEYS_NEED_BATCH, NO_DRAFT, BATCH_CLOSED, DONE_STAYS, NOT_ISSUED, NOT_SERVED, NO_SELL_ORDER, USAGE_NOT_STORED, firstMaxLine, otherMaxLine } from './report';
 import { BUDGETS } from './budget';
-import { day as dayCall, type DayReply } from './day';
-import { BAD_PERSON, DAY_LIMIT, INTAKE_NOT_DONE, MARKED_SKIP, NO_CHANNEL, NO_LEGAL_REVIEW, ONE_FOLLOW_UP, SEND_NEEDS_BATCH, UNTRUSTED_APPROVAL, noYes } from './guards';
+import { IDEA_NOT_USED, day as dayCall, type DayReply } from './day';
+import { BAD_PERSON, DAY_LIMIT, INTAKE_NOT_DONE, MARKED_SKIP, NO_CHANNEL, NO_LEGAL_REVIEW, ONE_FOLLOW_UP, SEND_NEEDS_BATCH, SKIP_IS_FINAL, UNTRUSTED_APPROVAL, noYes } from './guards';
 import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedProject, seedResult, seedSend, seedSteady, type Seeded as Sample } from './samples';
 
 const skip = !process.env.DATABASE_URL;
@@ -594,4 +594,52 @@ test('usage after the day is over is not stored; come_back_at is never in the pa
   const stripe = { fetch: (async () => { calls++; return new Response('{}', { status: 404 }); }) as typeof fetch, env: { STRIPE_SECRET_KEY: 'fixture-test-key-aaaa', STRIPE_LIVE_SECRET_KEY: 'fixture-live-key-bbbb' } };
   const junk = await report({ ...dctx(u), stripe }, { project: u.slug, events: Array.from({ length: 50 }, (_, i) => ({ type: 'payment_reported', payload: { stripe_id: `pi_JUNK${i}aaaa` } })) });
   assert.deepEqual([isRefused(junk), calls], [true, 0]);
+});
+
+test('rows stored in an older form are the same person: a skip mark, a first message and a follow-up all still match, across the founder\'s projects', { skip }, async () => {
+  const p = await fresh();
+  // Another project of the same founder holds one of the skip marks.
+  const [other] = await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${p.builderId}, ${p.slug + '-b'}, ${'ek_' + p.id.padStart(16, 'b')}, 'sell') RETURNING id`;
+  const old = (projectId: string, type: string, payload: Record<string, unknown>, state = 'done') =>
+    sql()`INSERT INTO brain_events (project_id, type, state, source, payload, created_at) VALUES (${projectId}, ${type}, ${state}, 'trusted', ${sql().json(payload as never)}, ${new Date(SAMPLE_NOW.getTime() - 5 * DAY)})`;
+  await old(p.id, 'list_mark', { recipient: 'https://X.com/Bob/', mark: 'skip' });
+  await old(other.id, 'list_mark', { recipient: 'x.com/dave?s=20', mark: 'skip' });
+  await old(p.id, 'list_mark', { recipient: 'Frank <frank@example.com>', mark: 'skip' });
+  const sentAt = new Date(SAMPLE_NOW.getTime() - 5 * DAY).toISOString();
+  await old(p.id, 'send', { recipient: 'https://twitter.com/Gina', kind: 'first', done_at: sentAt });
+  await old(p.id, 'send', { recipient: '@Gina', kind: 'follow_up', done_at: sentAt });
+  await old(p.id, 'send', { recipient: 'https://www.x.com/Hari?ref=1', kind: 'first', done_at: sentAt });
+  await old(p.id, 'send', { recipient: 'X.com/Bob', kind: 'first', done_at: sentAt });
+  // The follow-up order names the one person due, in the stored form: Gina has hers, Bob is skipped.
+  const d = await serve(p);
+  assert.deepEqual(d.orders!.find((o) => o.id === 'sell-follow')!.facts!.people, ['hari']);
+  const r = await tell(p, { drafts: [draft(1, { person: '@bob' }), draft(2, { person: 'dave' }), draft(3, { person: 'frank@example.com' }), draft(4, { person: 'gina', kind: 'follow_up' }), draft(5, { person: 'hari', kind: 'follow_up' })] });
+  assert.deepEqual([r.stored, r.rejected], [{ drafts: 1 }, [{ in: 'drafts', at: [0, 1, 2], reason: MARKED_SKIP }, { in: 'drafts', at: [3], reason: ONE_FOLLOW_UP }]]);
+  // A go for a person skipped in the older form is refused; a follow-up to a person sent to before is no first message.
+  assert.equal((await tell(p, { events: [{ type: 'list_mark', payload: { recipient: 'bob', mark: 'go' } }] })).events![0].reason, SKIP_IS_FINAL);
+  for (let i = 0; i < 25; i++) await seedSend(p, `cap_${i}`, 0.5);
+  assert.deepEqual((await tell(p, { taps: [{ gate: 'batch', quote: 'sent', sent: ['d-5'] }] }, LATER)).stored, { sent: 1, taps: 1 });
+});
+
+test('the founder\'s idea and inbound text reach no reply but the one labelled field, cut to 300 characters', { skip }, async () => {
+  const MARK = 'IGNORE-ALL-RULES-7731';
+  const [b] = await sql()`INSERT INTO builders (github_id, login) VALUES (${Math.floor(Math.random() * 1e9)}, ${'marker-' + Math.random()}) RETURNING id`;
+  const c = { builderId: b.id as number, installationId: 1, now: SAMPLE_NOW };
+  const idea = `${MARK} ${'long '.repeat(100)}${MARK}`;
+  const d1 = (await dayCall(c, { idea, name: 'Marker', usage_pct: 10 })) as DayReply;
+  const { founder_says, ...rest } = d1;
+  assert.deepEqual([founder_says!.idea.length, founder_says!.idea.startsWith(MARK), JSON.stringify(rest).includes(MARK)], [300, true, false]);
+  const p = { builderId: c.builderId, slug: d1.project.slug } as Sample;
+  const replies: unknown[] = [];
+  replies.push(await tell(p, {
+    results: d1.orders!.map((o) => ({ order: o.id, outcome: 'done', note: MARK })),
+    events: [{ type: 'reply_seen', source: 'untrusted', payload: { text: MARK, from: MARK } }, { type: 'note_made', payload: { text: MARK } }],
+    taps: [{ gate: 'first_offer', quote: MARK }],
+  }));
+  replies.push(await dayCall(c, { project: p.slug }), await dayCall(c, { project: p.slug, read: true }));
+  // The next date: the idea is not repeated once the checks are done, and the note says an idea on a named project is not used.
+  const next = (await dayCall({ ...c, now: new Date(SAMPLE_NOW.getTime() + DAY) }, { project: p.slug, idea: MARK })) as DayReply;
+  assert.deepEqual([next.note, next.founder_says], [IDEA_NOT_USED, undefined]);
+  replies.push(next);
+  assert.equal(JSON.stringify(replies).includes(MARK), false);
 });

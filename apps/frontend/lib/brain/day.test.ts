@@ -130,7 +130,7 @@ test('a closed day answers nothing due with come_back_at, in one short reply', {
   await sql()`UPDATE brain_days SET drafts = 12 WHERE project_id = ${p.id} AND day = '2026-12-16'`;
   const owed = await ok(p, {}, at(0.2));
   assert.deepEqual([owed.orders, owed.then, owed.come_back_at, owed.brief?.needs_yes], [undefined, THEN_TAPS, undefined, ['batch']]);
-  await sql()`UPDATE brain_days SET batch_sent_at = ${NOW} WHERE project_id = ${p.id} AND day = '2026-12-16'`;
+  await sql()`UPDATE brain_days SET batch_sent_at = ${NOW}, batch_tapped_at = ${NOW} WHERE project_id = ${p.id} AND day = '2026-12-16'`;
   assert.equal((await ok(p, {}, at(0.2))).nothing_due, true);
   // The brief time and the zone are the project's.
   await sql()`UPDATE brain_projects SET brief_time = '07:00', time_zone = 'America/New_York' WHERE id = ${p.id}`;
@@ -138,11 +138,10 @@ test('a closed day answers nothing due with come_back_at, in one short reply', {
   assert.equal((await ok(p, {}, new Date('2026-12-17T15:00:00Z'))).come_back_at, '2026-12-18T06:15:00-05:00');
 });
 
-test('the money line equals the verified rows and never adds test or stated amounts', { skip }, async () => {
+test('the money line equals the verified rows and never adds test amounts', { skip }, async () => {
   const p = await seedProject('sell', SAMPLE_OFFER);
   const money = async (now: Date = NOW) => (await ok(p, {}, now)).brief!.money;
   assert.deepEqual(await money(), { payments: 0, new: 0, test: 0 });
-  await seedMoney(p, 'stated', 500000);
   await seedMoney(p, 'verified_test', 4900);
   await seedMoney(p, 'verified_test', 4900);
   assert.deepEqual(await money(), { payments: 0, new: 0, test: 2 });
@@ -224,7 +223,9 @@ test('idea starts a project; with no idea the project gets one order for ideas, 
   const started = (await call(ada, { idea: 'Invoices for small vet clinics', name: 'Vet Invoices', usage_pct: 10 })) as DayReply;
   assert.deepEqual([started.project, started.created], [{ slug: 'vet-invoices', stage: 'intake' }, true]);
   assert.deepEqual(ids(started), ['intake-researcher-demand', 'intake-cto-delivery-paragraph', 'intake-growth-count', 'intake-chief-card']);
-  for (const o of started.orders!) assert.deepEqual([o.lane, o.facts], ['start', { idea: 'Invoices for small vet clinics' }]);
+  // The idea is in the reply once, in its own field; no order carries it.
+  for (const o of started.orders!) assert.deepEqual([o.lane, o.facts], ['start', undefined]);
+  assert.deepEqual([started.founder_says, JSON.stringify(started).split('Invoices for small vet clinics').length - 1], [{ idea: 'Invoices for small vet clinics' }, 1]);
   assert.deepEqual([started.then, started.brief!.needs_yes, started.brief!.money], [THEN_NO_BATCH, undefined, { payments: 0, new: 0, test: 0 }]);
   // A retry, and a plain call, return the same project and day. Another idea is not stored, and the reply says so.
   const retry = (await call(ada, { idea: 'Invoices for small vet clinics' })) as DayReply;
@@ -290,6 +291,7 @@ test('follow-ups: one per person, 4 to 14 dates after the first message, never a
   await seedSend(p, 'replied', 2, { kind: 'reply' });
   await seedSend(p, 'skipped', 5);
   await seedEvent(p, 'list_mark', { recipient: 'skipped', mark: 'skip' });
+  // A skip is final: a later go does not bring the person back.
   await seedSend(p, 'unskipped', 5);
   await seedEvent(p, 'list_mark', { recipient: 'unskipped', mark: 'skip' }, { at: at(-3) });
   await seedEvent(p, 'list_mark', { recipient: 'unskipped', mark: 'go' }, { at: at(-2) });
@@ -297,7 +299,7 @@ test('follow-ups: one per person, 4 to 14 dates after the first message, never a
   await seedSend(p, 'failed_follow', 6);
   await seedSend(p, 'failed_follow', 1, { kind: 'follow_up', state: 'failed' });
   const r = await ok(p);
-  assert.deepEqual(r.orders!.find((o) => o.id === 'sell-follow')!.facts, { people: ['due_4', 'due_14', 'unskipped', 'failed_follow'] });
+  assert.deepEqual(r.orders!.find((o) => o.id === 'sell-follow')!.facts, { people: ['due_4', 'due_14', 'failed_follow'] });
   // At most 10 people in one day.
   const many = await seedProject('sell', SAMPLE_OFFER);
   await seedEvent(many, 'legal_review_logged');
@@ -404,15 +406,14 @@ test('day reads the verified payments of the last 60 days in Stripe again, once 
   await seedMoney(p, 'verified', 4900, { id: CH.disputed, at: at(-59) });
   await seedMoney(p, 'verified', 4900, { id: 'ch_FAKE_live_old_0001', at: at(-61) });
   await seedMoney(p, 'verified_test', 4900, { id: 'ch_FAKE_test_paid_0001', at: at(-2) });
-  await seedMoney(p, 'stated', 700);
   const stripe = fakeStripe();
   const r = await ok(p, {}, NOW, stripe.options);
-  // Three reads: the live payments inside 60 days. The old one, the test one and the stated one are not read.
+  // Three reads: the live payments inside 60 days. The old one and the test one are not read.
   assert.deepEqual(stripe.calls.map((c) => [c.method, c.url.split('/').at(-1)]), [['GET', CH.ok], ['GET', CH.refunded], ['GET', CH.disputed]]);
   assert.equal(RECHECK_DAYS, 60);
   assert.deepEqual(r.brief!.money, { verified: '49.00 usd, 129.00 eur', payments: 2, new: 2, test: 1, reversed: 2 });
   assert.deepEqual((await moneyRows(p)).map((m) => [m.id, m.reversed, m.proof]), [
-    [CH.ok, null, true], [CH.refunded, 'refunded', false], [CH.disputed, 'disputed', false], ['ch_FAKE_live_old_0001', null, true], ['ch_FAKE_test_paid_0001', null, false], [null, null, false],
+    [CH.ok, null, true], [CH.refunded, 'refunded', false], [CH.disputed, 'disputed', false], ['ch_FAKE_live_old_0001', null, true], ['ch_FAKE_test_paid_0001', null, false],
   ]);
   // Once per date: more calls that date, and a direct call, read nothing.
   await ok(p, {}, at(0.2), stripe.options);
@@ -429,7 +430,7 @@ test('day reads the verified payments of the last 60 days in Stripe again, once 
   assert.equal(JSON.stringify(r).includes(LIVE_KEY), false);
 });
 
-test('the re-read: a part refund stops counting; a failed read changes nothing and asks no more that date', { skip }, async () => {
+test('the re-read: a part refund stops counting; a failed read changes nothing and is tried again, 3 times a date at most', { skip }, async () => {
   await sql()`DELETE FROM brain_money WHERE stripe_object_id IN ${sql()(Object.values(CH))}`;
   const p = await seedProject('sell', SAMPLE_OFFER);
   await seedMoney(p, 'verified', 4900, { id: CH.part, at: at(-1) });
@@ -447,8 +448,19 @@ test('the re-read: a part refund stops counting; a failed read changes nothing a
   const r = await ok(q, {}, NOW, down.options);
   assert.equal(down.calls.length, 1);
   assert.deepEqual(r.brief!.money, { verified: '98.00 usd', payments: 2, new: 2, test: 0 });
-  await ok(q, {}, at(0.1), down.options);
-  assert.equal(down.calls.length, 1);
+  // The date is given back: the next two calls try again, the fourth does not. The next date starts over.
+  const checked = async () => (await sql()`SELECT money_checked_on::text AS on, flags->'money_recheck' AS tries FROM brain_projects WHERE id = ${q.id}`)[0];
+  assert.deepEqual(await checked(), { on: null, tries: { on: '2026-12-16', fails: 1 } });
+  for (const calls of [2, 3, 3, 3]) {
+    await ok(q, {}, at(0.1), down.options);
+    assert.equal(down.calls.length, calls);
+  }
+  assert.deepEqual(await checked(), { on: '2026-12-16', tries: { on: '2026-12-16', fails: 3 } });
+  await ok(q, {}, at(1), down.options);
+  assert.deepEqual([down.calls.length, (await checked()).tries], [4, { on: '2026-12-17', fails: 1 }]);
+  // Stripe back on that date: the refund and the dispute are found.
+  const back = await ok(q, {}, at(1.1), fakeStripe().options);
+  assert.deepEqual(back.brief!.money, { payments: 0, new: 0, test: 0, reversed: 2 });
   // With no key set no request is made at all, and a killed project is never read.
   const none = fakeStripe();
   const k = await seedProject('sell', SAMPLE_OFFER);

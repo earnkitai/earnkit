@@ -28,7 +28,6 @@ test('the record: stage and gates, offer and customer, settings, money totals an
   await seedMoney(p, 'verified_test', 4900, { id: 'ch_TESTaaaa1111', at: new Date('2026-12-01T05:00:00Z') });
   await seedMoney(p, 'verified', 4900, { id: 'ch_LIVEbbbb2222', at: new Date('2026-12-10T05:00:00Z') });
   await seedMoney(p, 'verified', 4900, { id: 'ch_LIVEcccc3333', at: new Date('2026-12-11T05:00:00Z'), reversed: 'refunded' });
-  await seedMoney(p, 'stated', 99900, { at: new Date('2026-12-12T05:00:00Z') });
   await seedDay(p, '2026-12-14', { drafts: 2, sent: true, usage: 30, orders: [{ id: 'sell-first', lane: 'sell', role: 'growth' }, { id: 'build-ship', lane: 'build', role: 'cto' }] });
   await seedResult(p, 'sell-first', { day: '2026-12-14' });
   await seedDay(p, '2026-12-15', { drafts: 1 });
@@ -46,9 +45,8 @@ test('the record: stage and gates, offer and customer, settings, money totals an
     },
     settings: { time_zone: 'Asia/Kolkata', brief_time: '09:30', usage_share_pct: 75, usage_reset_dow: 1 },
     money: {
-      verified: '49.00 usd', payments: 1, test: 1, stated: 1, reversed: 1,
+      verified: '49.00 usd', payments: 1, test: 1, reversed: 1,
       rows: [
-        { on: '2026-12-12', status: 'stated', amount: '999.00 usd' },
         { on: '2026-12-11', status: 'refunded', amount: '49.00 usd', id: '3333' },
         { on: '2026-12-10', status: 'verified', amount: '49.00 usd', id: '2222' },
         { on: '2026-12-01', status: 'verified_test', amount: '49.00 usd', id: '1111' },

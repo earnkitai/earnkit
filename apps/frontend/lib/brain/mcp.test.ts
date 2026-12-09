@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sql } from '../v5/db';
+import { windowStart } from '../v5/rate-limit';
 import { mcpCall, mcpInstructions, mcpListTools } from '../v5/fixtures/mcp-call';
 import { FLAGS, PREVIEW_FLAGS, flagOn, withBrainCaller, withFlagPreview } from '../v5/flags';
 import { LLMS_TEXT, llmsText } from '../v5/llms';
@@ -19,7 +20,7 @@ import { answerOldTools } from '../v5/old-tools';
 import { NO_TOOL, TOOL_NAMES, answerParams } from '../v5/tool-input';
 import base from './fixtures/tools-067a2cec.json';
 import { BUDGETS } from './budget';
-import { CHANNELS, FIRST_SENDS_PER_DAY, SETTINGS_FIELDS } from './guards';
+import { CHANNELS, FIRST_SENDS_PER_DAY, FOLLOW_UPS_PER_DAY } from './guards';
 import { OFFER_FIELDS } from './offer';
 import { FIRST_MAX, OTHER_MAX } from './orders';
 import { BRAIN_INSTRUCTIONS, DAY_DESCRIPTION, REPORT_DESCRIPTION } from './tool-text';
@@ -151,7 +152,7 @@ test('the brain server lists exactly day and report, inside the tool list budget
   assert.deepEqual([...BRAIN_TOOL_NAMES], ['day', 'report']);
   assert.deepEqual(tools.map((t) => Object.keys((t.inputSchema as { properties: object }).properties)), [
     ['project', 'usage_pct', 'read', 'idea', 'name', 'new_project'],
-    ['project', 'day', 'key', 'usage_pct', 'results', 'drafts', 'taps', 'events'],
+    ['project', 'key', 'usage_pct', 'results', 'drafts', 'taps', 'events'],
   ]);
   const instructions = (await mcpInstructions(c)) ?? '';
   assert.equal(instructions, BRAIN_INSTRUCTIONS);
@@ -174,9 +175,25 @@ test('the brain server lists exactly day and report, inside the tool list budget
 });
 
 test('every number in the brain tools\' text is built from the constant the code checks', () => {
-  const allowed = new Set([FIRST_MAX, OTHER_MAX, FIRST_SENDS_PER_DAY, 24].map(String));
+  const allowed = new Set([FIRST_MAX, OTHER_MAX, FIRST_SENDS_PER_DAY, FOLLOW_UPS_PER_DAY, 24].map(String));
   for (const t of [BRAIN_INSTRUCTIONS, DAY_DESCRIPTION, REPORT_DESCRIPTION]) for (const n of t.match(/\d+/g) ?? []) assert.ok(allowed.has(n), `${n} in: ${t.slice(0, 40)}`);
   assert.ok(REPORT_DESCRIPTION.includes(`at most ${FIRST_MAX} first messages and ${OTHER_MAX} others`));
-  assert.ok(REPORT_DESCRIPTION.includes(`At most ${FIRST_SENDS_PER_DAY} first messages`));
-  for (const word of [...CHANNELS, ...SETTINGS_FIELDS, ...OFFER_FIELDS]) assert.ok(REPORT_DESCRIPTION.includes(word), word);
+  assert.ok(REPORT_DESCRIPTION.includes(`At most ${FIRST_SENDS_PER_DAY} first messages and ${FOLLOW_UPS_PER_DAY} follow-ups`));
+  // A yes counts in a later report, and the text says so.
+  assert.ok(REPORT_DESCRIPTION.includes('A tap allows nothing in the report that carries it.') && !/in or after the report/.test(REPORT_DESCRIPTION));
+  for (const word of [...CHANNELS, ...OFFER_FIELDS]) assert.ok(REPORT_DESCRIPTION.includes(word), word);
+});
+
+test('the rate limit applies to the brain tools at /mcp/brain', { skip }, async () => {
+  const c = { ...(await ctx()), scope: 'brain' as const };
+  await sql()`INSERT INTO rate_windows (key, window_start, count) VALUES (${'mcp:' + c.installationId}, ${windowStart(NOW, 3_600_000)}, 119)`;
+  // Call 120 goes through and is counted; the 121st is the limit line for both tools, and nothing is written.
+  assert.equal((await mcpCall(c, 'day', {})).reply!.reason, 'no_project');
+  const before = await counts(c.builderId);
+  for (const [name, args] of [['day', { idea: 'A thing' }], ['report', { events: [{ type: 'note_made' }] }]] as const) {
+    const r = await mcpCall(c, name, args);
+    assert.deepEqual([r.isError, r.text, r.structured], [true, "Your agent has used this hour's limit. Try again in about 60 minutes.", { retry_after_seconds: 3_600 }], name);
+  }
+  assert.deepEqual(await counts(c.builderId), before);
+  assert.equal((await mcpCall({ ...c, now: new Date(NOW.getTime() + 3_600_000) }, 'day', {})).reply!.reason, 'no_project');
 });
