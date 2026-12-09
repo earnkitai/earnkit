@@ -8,7 +8,7 @@ import type { Landing } from '../lib/v5/landing';
 import { ME_DELETED_LINE } from '../lib/v5/site-copy';
 
 /**
- * The homepage: the hero (with the money chip), the three steps in one card, the six featured programs
+ * The grants landing, at /grants (site v1; it was the home page): the hero (with the money chip), the three steps in one card, the six featured programs
  * and the link to all of them, then the footer. `landing` is null when the read failed: the hero (without
  * the chip) and the steps render and the programs are skipped, so a failed read claims nothing. It lives
  * outside page.tsx because a page file may only export Next's own fields.

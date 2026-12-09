@@ -29,7 +29,7 @@ export function revalidateCatalog(): void {
   catalogWatcher?.();
   try {
     revalidateTag(PROGRAMS_TAG, { expire: 0 });
-    revalidatePath('/');
+    revalidatePath('/grants');
     revalidatePath('/programs');
     revalidatePath('/programs/[id]', 'page');
     revalidatePath('/sitemap.xml');

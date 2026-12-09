@@ -703,8 +703,8 @@ export async function deletePost(request: Request, deps: Deps = {}): Promise<Res
   await deleteBuilder(g.builder.id, g.now);
   // L31-6 (v6.1.16 Task 17): and the session behind any other cookie the request carries; both names expire.
   await endSession(request.headers.get('cookie'));
-  // L21-9 (v6.1.16): the home page says the account is deleted.
-  return signedOut('/?deleted=1');
+  // L21-9 (v6.1.16): the grants landing says the account is deleted (site v1: that page moved from / to /grants).
+  return signedOut('/grants?deleted=1');
 }
 
 /** POST /me/signout: csrf; ends this session. */
@@ -712,5 +712,6 @@ export async function signoutPost(request: Request, deps: Deps = {}): Promise<Re
   const g = await guard(request, deps);
   if (g instanceof Response) return g;
   await endSession(request.headers.get('cookie'));
-  return signedOut('/');
+  // Site v1: the grants landing, where the record's own navigation is (it was / until the home page changed).
+  return signedOut('/grants');
 }
