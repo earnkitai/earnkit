@@ -12,7 +12,7 @@ import { newPaymentTag } from './projects';
 import { checkSchema, describeViolations } from '../v6/schema-guard';
 
 const SCHEMA = readFileSync(join(import.meta.dirname, '..', '..', 'db', 'schema.sql'), 'utf8');
-const TABLES = ['brain_projects', 'brain_runs', 'brain_events', 'brain_money'];
+const TABLES = ['brain_projects', 'brain_runs', 'brain_events', 'brain_money', 'brain_days'];
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
 
@@ -38,7 +38,7 @@ async function refused(run: () => Promise<unknown>): Promise<{ code?: string; co
 const UNIQUE = '23505';
 const CHECK = '23514';
 
-test('the four brain tables exist after the template is built', { skip }, async () => {
+test('the brain tables exist after the template is built', { skip }, async () => {
   const rows = await sql()<{ table_name: string }[]>`
     SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name LIKE 'brain\\_%'`;
   assert.deepEqual(rows.map((r) => r.table_name).sort(), [...TABLES].sort());
@@ -278,4 +278,69 @@ test('the indexes the brain reads by exist', { skip }, async () => {
   const have = new Set(rows.map((r) => r.indexname));
   for (const name of ['brain_projects_builder', 'brain_runs_project_role_status', 'brain_events_project_type', 'brain_events_run', 'brain_money_project'])
     assert.ok(have.has(name), name);
+});
+
+// Brain v2.0 task 7.
+test('v2.0: a project gets the four settings at their defaults, and each CHECK holds', { skip }, async () => {
+  const p = await project();
+  const [row] = await sql()`SELECT time_zone, brief_time, usage_share_pct, usage_reset_dow, money_checked_on FROM brain_projects WHERE id = ${p.id}`;
+  assert.deepEqual({ ...row }, { time_zone: 'Asia/Kolkata', brief_time: '09:30', usage_share_pct: 75, usage_reset_dow: 1, money_checked_on: null });
+  const set = (column: string, value: string | number) => refused(() => sql()`UPDATE brain_projects SET ${sql()({ [column]: value })} WHERE id = ${p.id}`);
+  for (const bad of ['9:30', '24:00', '09:60', '0930', '']) assert.equal((await set('brief_time', bad)).code, CHECK, bad);
+  for (const bad of [9, 91, 0, 100]) assert.equal((await set('usage_share_pct', bad)).code, CHECK, String(bad));
+  for (const bad of [-1, 7]) assert.equal((await set('usage_reset_dow', bad)).code, CHECK, String(bad));
+  assert.equal((await set('time_zone', '')).code, CHECK);
+  for (const [column, ok] of [['brief_time', '00:00'], ['brief_time', '23:59'], ['usage_share_pct', 10], ['usage_share_pct', 90], ['usage_reset_dow', 0], ['usage_reset_dow', 6], ['time_zone', 'America/New_York']] as const) {
+    assert.deepEqual(await set(column, ok), {}, `${column} ${ok}`);
+  }
+});
+
+test('v2.0: one day row per project and date; usage is a percent; a run takes one result per order per day', { skip }, async () => {
+  const p = await project();
+  const q = await project();
+  const day = (projectId: string, date: string, over: Record<string, unknown> = {}) =>
+    refused(() => sql()`INSERT INTO brain_days ${sql()({ project_id: projectId, day: date, served_at: new Date(), orders: sql().json([]), ...over } as never)}`);
+  assert.deepEqual(await day(p.id, '2026-12-16'), {});
+  assert.equal((await day(p.id, '2026-12-16')).code, UNIQUE);
+  assert.deepEqual(await day(p.id, '2026-12-17'), {});
+  assert.deepEqual(await day(q.id, '2026-12-16'), {});
+  for (const over of [{ usage_start: -1 }, { usage_end: 100.5 }, { drafts: -1 }]) assert.equal((await day(p.id, '2026-12-18', over)).code, CHECK, JSON.stringify(over));
+  const [row] = await sql()`SELECT day::text AS day, closed_at, held, usage_start, drafts, batch_sent_at, carried_from FROM brain_days WHERE project_id = ${p.id} AND day = '2026-12-16'`;
+  assert.deepEqual({ ...row }, { day: '2026-12-16', closed_at: null, held: null, usage_start: null, drafts: 0, batch_sent_at: null, carried_from: null });
+  const run = (date: string | null, order: string) => refused(() => sql()`INSERT INTO brain_runs (project_id, role, step_id, status, day) VALUES (${p.id}, 'cto', ${order}, 'done', ${date})`);
+  assert.deepEqual(await run('2026-12-16', 'build-ship'), {});
+  assert.equal((await run('2026-12-16', 'build-ship')).code, UNIQUE);
+  assert.deepEqual(await run('2026-12-17', 'build-ship'), {});
+  // v1 rows have no day and never collide.
+  assert.deepEqual(await run(null, 'build-ship'), {});
+  assert.deepEqual(await run(null, 'build-ship'), {});
+});
+
+test('v2.0: a reversed money row is refunded or disputed, nothing else', { skip }, async () => {
+  const p = await project();
+  const [m] = await sql()`INSERT INTO brain_money (project_id, stripe_object_id, kind, amount, currency, livemode, status, counts_as_proof) VALUES (${p.id}, ${'ch_rev_' + p.id}, 'payment', 4900, 'usd', true, 'verified', true) RETURNING id, reversed`;
+  assert.equal(m.reversed, null);
+  for (const ok of ['refunded', 'disputed']) assert.deepEqual(await refused(() => sql()`UPDATE brain_money SET reversed = ${ok} WHERE id = ${m.id}`), {});
+  assert.equal((await refused(() => sql()`UPDATE brain_money SET reversed = 'gone' WHERE id = ${m.id}`)).code, CHECK);
+});
+
+test('v2.0: the two carry-over statements: a discover row becomes intake; an open v1 run is closed and a row with a day is not', { skip }, async () => {
+  const p = await project();
+  const other = await project();
+  await sql()`UPDATE brain_projects SET stage = 'discover' WHERE id = ${p.id}`;
+  await sql()`UPDATE brain_projects SET stage = 'build' WHERE id = ${other.id}`;
+  const run = async (status: string, day: string | null, order: string) =>
+    (await sql()`INSERT INTO brain_runs (project_id, role, step_id, status, outcome, day) VALUES (${p.id}, 'cto', ${order}, ${status}, ${status === 'done' ? 'done' : null}, ${day}) RETURNING id`)[0].id as string;
+  const open = [await run('due', null, 'a'), await run('running', null, 'b'), await run('overdue', null, 'c')];
+  const done = await run('done', null, 'd');
+  const failed = await run('failed', null, 'e');
+  const v2 = await run('running', '2026-12-16', 'f');
+  await sql().unsafe(SCHEMA);
+  await sql().unsafe(SCHEMA);
+  const stage = async (id: string) => (await sql()`SELECT stage FROM brain_projects WHERE id = ${id}`)[0].stage;
+  assert.deepEqual([await stage(p.id), await stage(other.id)], ['intake', 'build']);
+  const rows = await sql()<{ id: string; status: string; outcome: string | null }[]>`SELECT id, status, outcome FROM brain_runs WHERE project_id = ${p.id} ORDER BY id`;
+  const by = new Map(rows.map((r) => [r.id, [r.status, r.outcome]]));
+  for (const id of open) assert.deepEqual(by.get(id), ['failed', 'superseded']);
+  assert.deepEqual([by.get(done), by.get(failed), by.get(v2)], [['done', 'done'], ['failed', null], ['running', null]]);
 });

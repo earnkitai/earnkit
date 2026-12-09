@@ -890,3 +890,42 @@ CREATE TABLE IF NOT EXISTS brain_money (
   CONSTRAINT brain_money_proof_is_verified CHECK (NOT counts_as_proof OR status = 'verified')
 );
 CREATE INDEX IF NOT EXISTS brain_money_project ON brain_money (project_id, id);
+
+-- Brain v2.0: one day per calendar date in the founder's time zone. `brain_days` is the day the brain served: the
+-- orders it issued, the lanes it held, the usage Chief reported and the batch (the drafts of that day, and when the
+-- founder's tap on it was stored). Four settings on the project (time zone, brief time, the share of the week's usage
+-- the bots may spend, the day the week resets) and `brain_runs.day`: a v2 row in brain_runs is one order's result on
+-- one day. `money_checked_on` and `brain_money.reversed`: the verified payments of the last 60 days are read in
+-- Stripe again at most once per date, and one found refunded or disputed stops counting. Additive: nothing is
+-- dropped; brain_runs.step_ids, next_due, playbook_version and cost are no longer written.
+ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS time_zone text NOT NULL DEFAULT 'Asia/Kolkata' CHECK (time_zone <> '' AND length(time_zone) <= 64);
+ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS brief_time text NOT NULL DEFAULT '09:30' CHECK (brief_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$');
+ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS usage_share_pct int NOT NULL DEFAULT 75 CHECK (usage_share_pct BETWEEN 10 AND 90);
+ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS usage_reset_dow int NOT NULL DEFAULT 1 CHECK (usage_reset_dow BETWEEN 0 AND 6);   -- 0 Sunday to 6 Saturday
+ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS money_checked_on date;
+ALTER TABLE brain_money ADD COLUMN IF NOT EXISTS reversed text CHECK (reversed IN ('refunded', 'disputed'));
+ALTER TABLE brain_runs ADD COLUMN IF NOT EXISTS day date;
+-- One result per order per day.
+CREATE UNIQUE INDEX IF NOT EXISTS brain_runs_project_day_order ON brain_runs (project_id, day, step_id) WHERE day IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS brain_days (
+  id             bigserial PRIMARY KEY,
+  project_id     bigint NOT NULL REFERENCES brain_projects(id),
+  day            date NOT NULL,                -- in the project's time zone
+  served_at      timestamptz NOT NULL,
+  closed_at      timestamptz,                  -- every order has a result and the batch has a tap, or the next day was made
+  orders         jsonb NOT NULL,               -- what was issued: id, lane, role, max
+  held           jsonb,                        -- lanes not served and why
+  usage_start    numeric CHECK (usage_start BETWEEN 0 AND 100),   -- usage_pct at the day call
+  usage_end      numeric CHECK (usage_end BETWEEN 0 AND 100),     -- usage_pct at the last report
+  drafts         int NOT NULL DEFAULT 0 CHECK (drafts >= 0),      -- the batch size, counted when drafts are stored
+  batch_sent_at  timestamptz,                  -- when the batch tap was stored
+  carried_from   date,                         -- the day whose batch was carried into this one
+  UNIQUE (project_id, day)
+);
+
+-- Brain v2.0: the discover stage is gone (a project with no idea is in intake with one order for ideas). A no-op
+-- once no row is in discover; the stage CHECK keeps the value.
+UPDATE brain_projects SET stage = 'intake' WHERE stage = 'discover';
+-- Brain v2.0: close the runs v1 left open. A v2 row always has `day`, so this touches only v1's rows; a no-op after.
+UPDATE brain_runs SET status = 'failed', outcome = 'superseded' WHERE status IN ('due', 'running', 'overdue') AND day IS NULL;

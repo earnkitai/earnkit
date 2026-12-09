@@ -161,4 +161,14 @@ export const SCHEMA_ALLOWLIST: readonly { why: string; sql: string }[] = [
     why: "owner_people: read grant for the tracker role when it exists; additive.",
     sql: "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'earnkit_ro') THEN GRANT SELECT ON owner_people TO earnkit_ro; END IF; END $$",
   },
+  // UPDATE
+  {
+    why: "Brain v2.0: the discover stage is gone; a project in it moves to intake. A no-op once no row is in discover.",
+    sql: "UPDATE brain_projects SET stage = 'intake' WHERE stage = 'discover'",
+  },
+  // UPDATE
+  {
+    why: "Brain v2.0: closes the runs v1 left open. A v2 row always has day, so only v1 rows match; a no-op after the first run.",
+    sql: "UPDATE brain_runs SET status = 'failed', outcome = 'superseded' WHERE status IN ('due', 'running', 'overdue') AND day IS NULL",
+  },
 ];
