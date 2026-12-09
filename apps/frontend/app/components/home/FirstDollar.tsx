@@ -49,10 +49,8 @@ function Investors({ copy = false }: { copy?: boolean }) {
 export default function FirstDollar() {
   return (
     <div className="fd-site">
-      {/* The hero painting is the first thing drawn: asked for before the stylesheet has laid the page out. */}
-      <link rel="preload" as="image" href={HERO_SRC} imageSrcSet={HERO_SRCSET} imageSizes={HERO_SIZES} fetchPriority="high" />
-
       <section className="fd-hero" aria-labelledby="fd-title">
+        {/* High priority and not lazy, so React preloads it from the head, with the same srcset and sizes. */}
         {/* eslint-disable-next-line @next/next/no-img-element -- pre-sized variants, no image optimizer (plan cost rule) */}
         <img className="fd-art" src={HERO_SRC} srcSet={HERO_SRCSET} sizes={HERO_SIZES} alt="" fetchPriority="high" decoding="async" />
         <nav className="fd-nav" aria-label="Main">

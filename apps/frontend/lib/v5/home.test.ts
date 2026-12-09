@@ -198,12 +198,14 @@ test('the page reads complete with scripts off: no client code, CSS-only motion 
   assert.match(css, /\.fd-site a:focus-visible \{\s*outline: 2px solid #fff;/);
 });
 
-test('the paintings: the hero is preloaded and eager with its three sizes, the rest are lazy; all are decorative', () => {
+test('the paintings: the hero is high priority and eager with its three sizes, the rest are lazy; all are decorative', () => {
   assert.equal(HERO_SRCSET, '/art/hero-eckersberg-800.jpg 800w, /art/hero-eckersberg-1600.jpg 1600w, /art/hero-eckersberg-3200.jpg 3200w');
   const page = html(React.createElement(FirstDollar));
-  // React leaves the href out of an image preload that has a srcset, so an old browser never fetches a second file.
-  const preload = /<link rel="preload" as="image"[^>]*>/.exec(page)![0];
-  assert.ok(preload.toLowerCase().includes(`imagesrcset="${HERO_SRCSET}"`) && preload.toLowerCase().includes(`imagesizes="${HERO_SIZES}"`) && /fetchpriority="high"/i.test(preload), preload);
+  // One preload, the hero's, which React writes itself for a high-priority image: the page adds no second one.
+  const preloads = page.match(/<link rel="preload"[^>]*>/g) ?? [];
+  assert.equal(preloads.length, 1);
+  assert.ok(preloads[0].includes('as="image"') && preloads[0].toLowerCase().includes(`imagesrcset="${HERO_SRCSET}"`), preloads[0]);
+  assert.ok(!read('app/components/home/FirstDollar.tsx').includes('rel="preload"'));
   assert.ok(HERO_SIZES.includes('1328px'));
   const art = [...page.matchAll(/<img class="fd-art"([^>]*)>/g)].map((m) => m[1]);
   assert.equal(art.length, 5);

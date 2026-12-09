@@ -64,6 +64,10 @@ const counts = async (builderId: number | null) => {
   return [c.projects, c.runs, c.events];
 };
 
+// Site v1 put the new direction above the grant tools in llms.txt. The grant part, from its first sentence to the end,
+// is still that commit's text byte for byte: under that commit's heading it has that commit's hash.
+const grantPart = (t: string) => `# EarnKit\n\n${t.slice(t.indexOf('EarnKit finds the grants'))}`;
+
 test('existing find tool is untouched', { skip }, async () => {
   assert.equal(base.commit, '067a2cec');
   await withFlags('', async () => {
@@ -75,8 +79,9 @@ test('existing find tool is untouched', { skip }, async () => {
     assert.deepEqual(JSON.parse(JSON.stringify(tools.map(pinned))), base.tools);
     assert.equal(sha((await mcpInstructions(c)) ?? ''), base.instructions_sha256);
     // llms.txt, and the answers to an unknown and to an old tool name.
-    assert.equal(sha(LLMS_TEXT), base.llms_sha256);
-    assert.equal(sha(llmsText()), base.llms_sha256);
+    assert.ok(LLMS_TEXT.indexOf('EarnKit finds the grants') > LLMS_TEXT.indexOf('\n---\n'));
+    assert.equal(sha(grantPart(LLMS_TEXT)), base.llms_sha256);
+    assert.equal(sha(grantPart(llmsText())), base.llms_sha256);
     assert.deepEqual(answerParams(call('nope')).answers[0], base.unknown_tool);
     assert.deepEqual(answerOldTools(call('score')).answers[0], base.old_tool);
     assert.equal(NO_TOOL('nope'), 'No tool nope. The tools are find, track, record and screen.');
@@ -92,7 +97,7 @@ test('existing find tool is untouched', { skip }, async () => {
     assert.ok(withBrain.endsWith(BRAIN_INSTRUCTIONS));
     assert.equal(sha(withBrain.slice(0, -BRAIN_INSTRUCTIONS.length)), base.instructions_sha256);
     assert.equal(BRAIN_INSTRUCTIONS, " If you run a role in a founder's bot team, call checkin first and report last.");
-    assert.equal(sha(llmsText()), base.llms_sha256);
+    assert.equal(sha(grantPart(llmsText())), base.llms_sha256);
     assert.deepEqual(answerOldTools(call('score')).answers[0], base.old_tool);
   });
   // The existing find and track test files are byte for byte those of 067a2cec: by their pinned hashes, and by git

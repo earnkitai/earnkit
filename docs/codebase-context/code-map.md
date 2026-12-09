@@ -227,7 +227,7 @@ The record behind a founder's bot team: three tools (`checkin`, `report`, `money
 
 - `apps/frontend/app/.well-known/oauth-authorization-server/route.ts`: OAuth authorization server metadata
 - `apps/frontend/app/.well-known/oauth-protected-resource/[[...path]]/route.ts`: OAuth protected resource metadata for /mcp (the bare path and `/mcp` only; any other subpath 404)
-- `apps/frontend/app/HomeView.tsx`: The landing page view: hero, steps, open programs, footer; `DeletedNote` (client, words passed in) shows "Your record is deleted." on /?deleted=1
+- `apps/frontend/app/HomeView.tsx`: The grants landing's view (at /grants since site v1): hero, steps, open programs, footer; `DeletedNote` (client, words passed in) shows "Your record is deleted." on /grants?deleted=1
 - `apps/frontend/app/api/cron/route.ts`: POST /api/cron: the daily freshness probe, screen queue and owner digest; `{ job_id }` triggers one job
 - `apps/frontend/app/api/programs/approve/route.ts`: GET/POST approve link: applies a pending write
 - `apps/frontend/app/api/programs/digest/route.ts`: v3.8 E7r: GET the owner's digest as a read (`digestGet`, programs bearer)
@@ -261,7 +261,7 @@ The record behind a founder's bot team: three tools (`checkin`, `report`, `money
 - `apps/frontend/app/components/site/ui.ts`: Shared class strings: cards, pills, page columns, headings
 - `apps/frontend/app/components/site/useReducedMotion.ts`: Hook for prefers-reduced-motion
 - `apps/frontend/app/components/ui/Logo.tsx`: The EarnKit logo
-- `apps/frontend/app/components/ui/SchemaOrg.tsx`: JSON-LD structured data
+- `apps/frontend/app/components/ui/SchemaOrg.tsx`: The site's one Organization JSON-LD block (`ORGANIZATION_LD` in app/lib/meta.ts), in the layout's head
 - `apps/frontend/app/docs/DocsNav.tsx`: The docs side navigation
 - `apps/frontend/app/docs/DocsView.tsx`: The docs page: install card, how a session goes, your record, screening for programs, for program owners (`DOCS_PROGRAMS`, five lines, full width, L15-20), how programs are checked; v6.1.16 Task 9: `ExpiredNote` (client, `app/docs/ExpiredNote.tsx`) at the top of the record card on `?expired=1`; v6.1.19 L43-12: `ExpiredNote` shows `SIGN_IN_FROM_LINK` on `?signin=1`
 - `apps/frontend/app/docs/InstallCard.tsx`: The per-agent install tabs on /docs
@@ -279,7 +279,8 @@ The record behind a founder's bot team: three tools (`checkin`, `report`, `money
 - `apps/frontend/app/oauth/authorize/route.ts`: Re-exports the OAuth authorize handler
 - `apps/frontend/app/oauth/register/route.ts`: Re-exports the OAuth client registration handler
 - `apps/frontend/app/oauth/token/route.ts`: Calls the OAuth token handler (a wrapper, so Next's context never reaches its test deps)
-- `apps/frontend/app/page.tsx`: Landing route; data from lib/landing-cache, revalidated every 10 minutes
+- `apps/frontend/app/page.tsx`: Site v1: the home page, "Earn your first dollar" (`FirstDollar`), `HOME_METADATA` and the WebSite JSON-LD block; static
+- `apps/frontend/app/grants/page.tsx`: Site v1: /grants, the old home page (`HomeView`); data from lib/landing-cache, revalidated every 10 minutes
 - `apps/frontend/app/programs/[id]/AskAgent.tsx`: The "ask your agent" box on a guide page
 - `apps/frontend/app/programs/[id]/GuideView.tsx`: One program's guide: money, close, who can apply, fields, rules, sources; v6.1.19 L43-13: no separate Rules block when who can apply is the rules (`eligibility_from_rules`), no form block on a closed guide
 - `apps/frontend/app/programs/[id]/error.tsx`: v6.1.17 Task 4: the guide route's error panel (`GUIDE_UNAVAILABLE` from `unavailable.ts`), shown when a guide's first render fails (with JavaScript); never cached; v6.1.17 final round: the shared `Unavailable` panel, footer included
@@ -288,7 +289,7 @@ The record behind a founder's bot team: three tools (`checkin`, `report`, `money
 - `apps/frontend/app/guide-unavailable/page.tsx`: v6.1.17 Task 4: the per-request page proxy.ts sends a guide path to when the guide ids cannot be read (noindex, never cached)
 - `apps/frontend/app/programs/[id]/page.tsx`: /programs/[id] route, metadata and structured data; an unknown id is a 404 (proxy.ts serves the site's 404 page in the server HTML, v6.1.16 L27-3; a record that stops parsing between the two reads is notFound(), noindex); the meta description is `guideMeta`; v6.1.17 Task 4: `generateStaticParams` returns none (each guide ISR on its first request); a failed read throws (never cached), `error.tsx` shows the unavailable line
 - `apps/frontend/app/programs/page.tsx`: /programs: every listed program
-- `apps/frontend/app/sitemap.ts`: /sitemap.xml: site pages plus every listed program guide
+- `apps/frontend/app/sitemap.ts`: /sitemap.xml: /, /grants, /programs, /docs, /docs/start, /terms, /privacy while the `form` flag serves it, plus every listed program guide
 - `apps/frontend/app/terms/page.tsx`: /terms: what EarnKit reads, stores and never does, the record, what programs see
 - `apps/frontend/app/link/[code]/page.tsx`, `LinkView.tsx`: GET /link/<code>, every state in the site shell (v6.1.16 Task 13); v6.1.22 L46-14: the live state asks nothing (`LINK_SIGN_IN_PARTS`, one line, Continue with GitHub)
 - `apps/frontend/app/link/[code]/confirm/route.ts`: POST /link/<code>/confirm (the confirm button, `linkPost`)
@@ -306,6 +307,17 @@ The record behind a founder's bot team: three tools (`checkin`, `report`, `money
 - `apps/frontend/app/t/[slug]/page.tsx`: Brain v1: /t/<slug>, a project's terms page: the seven legal items from the row, per request, never indexed, no site header or footer, one mailto link; `notFound()` when the project has no page, the unavailable panel when the read failed
 - `apps/frontend/app/terms-unavailable/page.tsx`: Brain v1: where proxy.ts sends a terms path whose project could not be read; per request, never a 404
 - `apps/frontend/app/t/[slug]/load.ts`: Brain v1: `loadTerms(slug)`, the one read per request (React `cache`) the terms page, its metadata and the header slot share
+- `apps/frontend/app/@header/page.tsx`: Site v1: the `header` slot at /: nothing (the home page has its own nav)
+- `apps/frontend/app/components/home/FirstDollar.tsx`: Site v1: the home page view (hero, investor line, steps, closing scene, footer, the phone's pinned button); server only; `HERO_SRCSET`, `HERO_SIZES`
+- `apps/frontend/app/components/home/icons.tsx`: Site v1: `StepIcon` (Phosphor light: magnifying glass, hammer, hand with coins) and `Arrow`
+- `apps/frontend/app/home.css`: Site v1: the home page's styles, all under `.fd-`; CSS-only motion; phone and reduced-motion rules; imported by the root layout
+- `apps/frontend/app/docs/start/page.tsx`: Site v1: /docs/start, the three setup steps (`START_DOC`)
+- `apps/frontend/lib/v5/home-copy.ts`: Site v1: the home page's words and links (`START_URL`, `CONTACT_EMAIL`, `HOME_*`, `HOME_INVESTORS`, `HOME_ABOUT`, `START_DOC`); no imports
+- `apps/frontend/lib/v5/home.test.ts`: Site v1: the home page, /grants, /docs/start, the metadata, JSON-LD, sitemap and agent files
+- `apps/frontend/public/investors/*.svg`: Site v1: the nine investor logos, white fills
+- `apps/frontend/public/og-home.jpg`: Site v1: the home page's share card (1200x630); source `docs/design-docs-and-implementation-plans/site-v1-mock/og-card.html`
+- `apps/frontend/public/earnkit.txt`: The owner's `profile:` proof line, then the plain summary for agents (site v1)
+- Site v1 in older files: `app/lib/meta.ts` adds `HOME_METADATA`, `GRANTS_TITLE`, `HOME_IMAGE`, `ORGANIZATION_LD`, `WEBSITE_LD`, `ldText`, and `pageMeta` takes `image`; `lib/v5/llms.ts` opens with the new direction; `lib/v6/me-routes.ts` sends delete and sign-out to /grants; `lib/v5/programs-read.ts` refreshes /grants; `app/docs/DocsView.tsx` links /docs/start
 - `apps/frontend/app/@header/default.tsx`: Brain v1: the layout's `header` slot on every path: the site header
 - `apps/frontend/app/@header/t/[slug]/page.tsx`: Brain v1: the `header` slot at /t/<slug>: nothing when the terms page renders, the site header when the slug has no page or the read failed
 - `apps/frontend/app/components/common/NotFoundHeader.tsx`, `NotFoundFooter.tsx`: Brain v1: the header and footer of the 404 for a path no route serves, as client components, so their words are not in every page's data

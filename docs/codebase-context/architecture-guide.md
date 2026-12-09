@@ -569,7 +569,9 @@ The run reads `CRON_SECRET` trimmed, so a trailing newline neither fails its 32-
 
 | Route | Is |
 |---|---|
-| `/` | Landing: one statement, the install picker, the three steps, six featured programs and a link to all of them, open money |
+| `/` | Site v1 home, "Earn your first dollar": a painted hero with its own nav, the investor line, three painted steps, a closing scene, a one-line footer. Static, no client code, no site header or footer |
+| `/grants` | The grants landing (the home page until site v1): one statement, the install picker, the three steps, six featured programs and a link to all of them, open money |
+| `/docs/start` | Site v1: the three setup steps (connect EarnKit, the team's instructions, payments) |
 | `/programs`, `/programs/[id]` | Public, indexable guide to every listed program; closed ones render without an Apply link |
 | `/docs` | Install steps per agent, how a session goes, your record, screening for programs, how programs are checked |
 | `/install` | Permanent redirect to `/docs#install` (old links) |
@@ -590,7 +592,8 @@ The run reads `CRON_SECRET` trimmed, so a trailing newline neither fails its 32-
 Copy lives in `site-copy.ts`, install steps in `agents.ts` (read by the site, `/docs` and `/llms.txt`), colours in
 `site-theme.ts` (mirrored in `globals.css`). See `apps/frontend/DESIGN.md`.
 v6.1.16 Task 10 (lane 25): one line about EarnKit, `ONE_LINE` ("Your agent finds the grants and prizes your repo fits
-and fills the forms. Free."), is the hero, the meta description, every default share card and SchemaOrg. Each page's
+and fills the forms. Free."), is the grants hero and the grants meta description (site v1: the layout's default card
+and SchemaOrg say the new direction, see "Site v1" at the end). Each page's
 metadata goes through `pageMeta` (`app/lib/meta.ts`): canonical and og:url the same address, the page's own title and
 description on the card (/docs `Add EarnKit to your agent · EarnKit`, /programs, /terms `Terms · EarnKit`; a guide's
 og:title `{Title}: {money}` over its description's first sentence). The layout (`SITE_METADATA`) sets no canonical,
@@ -3203,3 +3206,63 @@ flags-on suite turns `brain` on too); they need `DATABASE_URL` on a test databas
 `pnpm brain:seed-check` (`scripts/brain-seed-check.mts`) runs the real `checkin` and `report` against a database
 whose name ends in `_test`, checks the first intake Chief and discover Researcher steps against the loader, and
 deletes what it made.
+
+## Site v1: Earn your first dollar (the home page, /grants, what crawlers and agents read)
+
+Design: `docs/design-docs-and-implementation-plans/site-v1-design.md`; the approved mock is
+`site-v1-mock/mock.html`; ledger `site-v1-sdd-ledger.md`.
+
+**The home page.** `app/page.tsx` renders `FirstDollar` (`app/components/home/`): the hero on Eckersberg's arches with
+a floating nav (the wordmark, a glass Docs pill, the white Start earning button), the "Backed by" line of nine investor
+logos, three painted step tiles (Find, Build, Sell), a closing scene on Panini's Pantheon and a one-line footer. It is
+a server component with no client code and reads nothing, so `/` is static. Every word and link is in
+`lib/v5/home-copy.ts`; `START_URL` there feeds every Start earning button.
+
+- Styles: `app/home.css`, imported by the root layout. Every selector sits under `.fd-`, and the page colour is set
+  by `body:has(.fd-site)`. Motion is CSS only: the pointed tile widens and loses its dim, its icon circle glows, the
+  button's arrow slides, the logo line drifts and pauses on hover. Under `prefers-reduced-motion` nothing moves and
+  the logos wrap, centred, with the loop copy hidden.
+- Layers inside a painted block: the painting `<img>` (0), its shades as pseudo-elements (1), the words (2). No
+  negative z-index: WebKit drew the block's black fill over a painting on a negative layer.
+- Paintings are plain `<img>` with the pre-sized files in `public/art` (no image optimizer). The hero is eager with
+  `fetchPriority="high"`, so React writes its preload; the rest are lazy. All are absolutely placed, so nothing shifts.
+- Investor logos are white SVG files in `public/investors/`, drawn at 50% opacity with alt text, in a `<ul>` named by
+  the "Backed by" line. The second copy of the list only fills the loop and is `aria-hidden` with empty alt text.
+- Phone (860px and under): the steps stack, the Docs pill leaves the nav, the hero words sit at the bottom, and one
+  Start earning button is pinned to the bottom of the screen (`.fd-pin`, `display: none` on a wider screen). The
+  closing scene's own button is hidden there, and the page has bottom padding so the footer links are never covered.
+- No site header: `app/@header/page.tsx` renders nothing in the layout's header slot at `/`. The site footer is
+  rendered by each page, so the home page does not render it. The home page's internal links are plain `<a>`: a
+  client-side move from `/` would keep the empty slot on the next page, and a full load does not.
+- The page renders inside the layout's `main#content`, after the skip link.
+
+**/grants.** `app/grants/page.tsx` renders `HomeView`, the old home page, with the site header (the slot default) and
+footer, title `Get funded for what you ship · EarnKit`, description `ONE_LINE`, canonical `/grants`, ISR 10 minutes.
+What pointed at the old home follows it: `/me/delete` lands on `/grants?deleted=1`, `/me/signout` on `/grants`, and
+`revalidateCatalog` refreshes `/grants`. The header and footer logos and the 404's "Go home." still go to `/`.
+
+**/docs/start.** `app/docs/start/page.tsx`: "Start", three steps from `START_DOC` (`home-copy.ts`), in the terms
+page's shape. Linked from the docs install card. Step 2 holds no instruction text: Jenil sends it during setup.
+
+**Metadata (`app/lib/meta.ts`).** `HOME_METADATA`: title `EarnKit: Earn your first dollar`, description
+`An AI team that finds the idea, builds it and sells it with you.`, canonical and og:url the home address, its own
+card `public/og-home.jpg`, `applicationName`, robots index. `SITE_METADATA` (the layout's defaults) carries the same
+title, description and card and new keywords; it still sets no canonical and no robots. `pageMeta` takes an optional
+`image`; the grant pages keep `public/og.png`. The share card's source page is
+`site-v1-mock/og-card.html`; it was rendered in a browser and scaled to 1200x630, because no tool in the repo sets
+type in a WOFF2 font.
+
+**JSON-LD.** One Organization block on every page (`SchemaOrg` in the layout, from `ORGANIZATION_LD`): EarnKit, legal
+name Tokenfi Inc., the X and LinkedIn accounts, the contact email. One WebSite block on the home page
+(`WEBSITE_LD`), whose publisher is that Organization. No ratings, prices or FAQ.
+
+**Crawlers and agents.** `app/sitemap.ts`: `/` (priority 1), `/grants`, `/programs`, `/docs`, `/docs/start`,
+`/terms`, the guides, and `/privacy` only while the `form` flag serves it. `/llms.txt` (`lib/v5/llms.ts`) and
+`public/earnkit.txt` open with the new direction (what EarnKit is, who it is for, the three steps, how to start, the
+company and the contact email), then a divider, then the grant tools as before. `lib/brain/mcp.test.ts` pins the
+grant part of llms.txt to the hash it had at 067a2cec. `earnkit.txt` keeps the owner's `profile:` proof line first.
+
+Tests: `lib/v5/home.test.ts` (19 tests): the copy sheet word for word, the block order, headings and landmarks, the
+buttons and `START_URL`, the pinned phone button, the footer links, the nine logos, no site header or footer, the
+CSS-only motion and reduced motion, the paintings, the metadata, the share card, the JSON-LD, the contact email, the
+agent files, the sitemap, robots.txt, `/grants` and `/docs/start`.

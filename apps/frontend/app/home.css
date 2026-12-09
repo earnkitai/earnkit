@@ -33,10 +33,14 @@ body:has(.fd-site) {
   border-radius: 4px;
 }
 
-/* A painting behind its block. */
+/*
+ * A painting behind its block. Layers inside a block, bottom to top: the painting (0), its shades (1), the words (2).
+ * No negative layer: WebKit drew the block's black fill over a painting on a negative one.
+ */
 .fd-art {
   position: absolute;
   inset: 0;
+  z-index: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -56,13 +60,18 @@ body:has(.fd-site) {
 }
 .fd-hero > .fd-art {
   object-position: center 30%;
-  z-index: -2;
+}
+.fd-hero > :not(.fd-art),
+.fd-step > :not(.fd-art),
+.fd-close > :not(.fd-art) {
+  position: relative;
+  z-index: 2;
 }
 .fd-hero::before {
   content: '';
   position: absolute;
   inset: 0;
-  z-index: -1;
+  z-index: 1;
   background:
     linear-gradient(90deg, rgba(4, 6, 14, 0.8) 0%, rgba(4, 6, 14, 0.52) 38%, rgba(4, 6, 14, 0.08) 70%),
     linear-gradient(180deg, rgba(4, 6, 14, 0.45) 0%, rgba(4, 6, 14, 0) 22%);
@@ -184,9 +193,6 @@ body:has(.fd-site) {
   background: #000;
   transition: flex-grow 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
-.fd-step > .fd-art {
-  z-index: -2;
-}
 .fd-step-find > .fd-art {
   object-position: center 22%;
 }
@@ -194,7 +200,7 @@ body:has(.fd-site) {
   content: '';
   position: absolute;
   inset: 0;
-  z-index: -1;
+  z-index: 1;
   background: linear-gradient(180deg, rgba(4, 6, 14, 0.3) 0%, rgba(4, 6, 14, 0.05) 40%, rgba(4, 6, 14, 0.82) 100%);
 }
 /* A tile rests slightly dimmed and comes to full colour when pointed at. */
@@ -202,7 +208,7 @@ body:has(.fd-site) {
   content: '';
   position: absolute;
   inset: 0;
-  z-index: -1;
+  z-index: 1;
   background: rgba(6, 8, 16, 0.42);
   transition: opacity 0.5s ease;
 }
@@ -330,13 +336,12 @@ body:has(.fd-site) {
 }
 .fd-close > .fd-art {
   object-position: center 30%;
-  z-index: -2;
 }
 .fd-close::before {
   content: '';
   position: absolute;
   inset: 0;
-  z-index: -1;
+  z-index: 1;
   background: radial-gradient(ellipse at center, rgba(4, 6, 14, 0.35) 0%, rgba(4, 6, 14, 0.72) 100%);
 }
 .fd-close h2 {
