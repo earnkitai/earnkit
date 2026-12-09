@@ -15,6 +15,11 @@ import {
   ROUTINE,
   ROUTINE_LEAD,
   USAGE_REASON,
+  NO_RUN_MS,
+  OVERDUE_MS,
+  costSummary,
+  missed,
+  missedLine,
   checkin,
   choose,
   instructionFor,
@@ -36,6 +41,7 @@ import {
   type CheckinReply,
 } from './checkin';
 import { PRIVACY_MINIMUM, limitsFor } from './limits';
+import { report, type ReportReply } from './report';
 import { ROLES, STAGES, playbookVersion, referencesForStep, runCadence, standingText, stepsFor, type ReferenceSection, type Role, type Stage } from './playbook';
 import { NOT_FOUND_LINE, NO_PROJECT_LINE, TOO_MANY_LIVE_LINE, TOO_MANY_TOTAL_LINE } from './projects';
 
@@ -82,7 +88,13 @@ const finish = (runId: string | null, when: Date, o: { status?: string; outcome?
   sql()`UPDATE brain_runs SET status = ${o.status ?? 'done'}, outcome = ${o.outcome ?? 'ok'}, finished_at = ${when}, cost = ${o.cost ? sql().json(o.cost as never) : null} WHERE id = ${runId}`;
 const runsOf = (p: Seeded, role?: Role) =>
   sql()<{ id: string; role: string; step_id: string | null; step_ids: string[] | null; status: string; started_at: Date; playbook_version: string }[]>`
-    SELECT id, role, step_id, step_ids, status, started_at, playbook_version FROM brain_runs WHERE project_id = ${p.id} ${role ? sql()`AND role = ${role}` : sql()``} ORDER BY id`;
+    SELECT id, role, step_id, step_ids, status, started_at, playbook_version FROM brain_runs
+    WHERE project_id = ${p.id} AND NOT (status = 'overdue' AND step_id IS NULL) ${role ? sql()`AND role = ${role}` : sql()``} ORDER BY id`;
+// B3: `runsOf` leaves out the marker rows a Chief checkin writes for a role that never ran (status overdue, no step);
+// `markersOf` reads them.
+const markersOf = async (p: Seeded) => [
+  ...(await sql()<{ role: Role; started_at: Date; created_at: Date }[]>`SELECT role, started_at, created_at FROM brain_runs WHERE project_id = ${p.id} AND status = 'overdue' AND step_id IS NULL ORDER BY id`),
+];
 /** A report from some role that carried a usage percent. */
 const usage = (p: Seeded, pct: unknown, when: Date) =>
   sql()`INSERT INTO brain_runs (project_id, role, step_id, status, started_at, finished_at, created_at, cost)
@@ -139,7 +151,8 @@ test('checkin serves the step for stage and role', { skip }, async () => {
     assert.deepEqual(r.pending_gates, [], label);
     // Only the Chief is told of overdue runs.
     assert.equal('overdue' in r, role === 'chief', label);
-    if (role === 'chief') assert.deepEqual(r.overdue, []);
+    // B3: these projects were entered 10 days ago and no other role has run, so the daily ones are listed (was []).
+    if (role === 'chief') assert.deepEqual(r.overdue!.map((o) => o.role), ROLES.filter((x) => x !== 'chief' && stepsFor(stage, x).length > 0 && roleCadence(stage, x) === 'daily'), label);
     // The run it opened.
     const runs = await runsOf(p);
     assert.equal(runs.length, 1, label);
@@ -1011,4 +1024,234 @@ test('A4 fix round S2: the steps of a routine share the reference room, and refe
   const big = (n: number): ReferenceSection[] => Array.from({ length: n }, (_, i) => ({ file: 'a.md', heading: `H${i}`, text: 'x'.repeat(9000) }));
   assert.ok(referenceText(big(4), REFERENCE_FOR_MAX).length <= 30_000);
   assert.match(referenceText(big(4), REFERENCE_FOR_MAX), /Left out for length: a\.md: H3\.$/);
+});
+
+// ---- B3: missed runs and cost ----
+
+const MIN = 60_000;
+const dailyRoles = (stage: Stage): Role[] => ROLES.filter((r) => r !== 'chief' && stepsFor(stage, r).length > 0 && roleCadence(stage, r) === 'daily');
+const tell = async (p: Seeded, role: Role, now: Date, more: Record<string, unknown> = {}): Promise<ReportReply> => {
+  const r = await report({ builderId: p.builderId, installationId: 1, now }, { role, project: p.slug, outcome: 'done', ...more });
+  assert.equal(isRefused(r), false, JSON.stringify(r));
+  return r as ReportReply;
+};
+const growthLine = { role: 'growth', line: 'Tell the founder in the daily brief: Growth missed its run.' };
+const overdueOf = async (p: Seeded, now: Date) => (await ok(p, 'chief', now)).overdue!;
+
+test('missed run is flagged overdue on next chief checkin', { skip }, async () => {
+  // Case 2: a run opened more than 2 hours ago and never reported.
+  const p = await seed('validate', { entered: at(-HOUR) });
+  const g = await ok(p, 'growth');
+  assert.equal(g.nothing_due, false);
+  assert.deepEqual(await overdueOf(p, at(HOUR)), []);
+  assert.deepEqual(await overdueOf(p, at(2 * HOUR)), []);
+  assert.equal((await runsOf(p, 'growth'))[0].status, 'running');
+  const flagged = await ok(p, 'chief', at(2 * HOUR + MIN));
+  assert.deepEqual(flagged.overdue, [{ ...growthLine, since: NOW.toISOString() }]);
+  assert.equal(missedLine('growth'), growthLine.line);
+  assert.deepEqual((await runsOf(p, 'growth')).map((r) => [String(r.id), r.status]), [[g.run_id, 'overdue']]);
+  // Marked once: a second Chief checkin writes nothing more for the same gap, and still says it.
+  const rows = async () => (await sql()`SELECT count(*)::int AS n FROM brain_runs WHERE project_id = ${p.id} AND role <> 'chief'`)[0].n;
+  assert.equal(await rows(), 1);
+  assert.deepEqual(await overdueOf(p, at(3 * HOUR)), flagged.overdue);
+  assert.deepEqual(await overdueOf(p, at(3 * HOUR + MIN)), flagged.overdue);
+  assert.equal(await rows(), 1);
+  assert.deepEqual(await markersOf(p), []);
+  // Only the Chief is told, and the Chief is never listed, however long its own run is left.
+  assert.equal('overdue' in (await ok(p, 'cto', at(3 * HOUR))), false);
+  assert.ok((await overdueOf(p, at(9 * HOUR))).every((o) => (o.role as Role) !== 'chief'));
+  // An overdue run is not held and not done: the role's next checkin is served the same step in a new run.
+  const g2 = await ok(p, 'growth', at(9 * HOUR));
+  assert.deepEqual([g2.step_id, g2.already_running, g2.run_id === g.run_id, g2.nothing_due, g2.blocked], [g.step_id, false, false, false, []]);
+  // Still listed until that role reports again.
+  assert.deepEqual((await overdueOf(p, at(9 * HOUR + MIN))).filter((o) => o.role === 'growth'), flagged.overdue);
+  await tell(p, 'growth', at(9 * HOUR + 2 * MIN), { run_id: g2.run_id, step_id: g2.step_id });
+  assert.deepEqual((await overdueOf(p, at(9 * HOUR + 3 * MIN))).filter((o) => o.role === 'growth'), []);
+  // The run left behind was closed with it, as neither done nor blocked.
+  assert.deepEqual((await sql()`SELECT status, outcome FROM brain_runs WHERE id = ${g.run_id}`)[0], { status: 'failed', outcome: 'superseded' });
+
+  // A late report on the marked run itself closes it, and clears the flag.
+  const q = await seed('validate', { entered: at(-HOUR) });
+  const h = await ok(q, 'growth');
+  assert.deepEqual((await overdueOf(q, at(5 * HOUR))).map((o) => o.role), ['growth']);
+  const late = await tell(q, 'growth', at(5 * HOUR + MIN), { run_id: h.run_id });
+  assert.equal(late.run_id, h.run_id);
+  assert.deepEqual((await sql()`SELECT status, outcome FROM brain_runs WHERE id = ${h.run_id}`)[0], { status: 'done', outcome: 'done' });
+  assert.deepEqual((await overdueOf(q, at(5 * HOUR + 2 * MIN))).filter((o) => o.role === 'growth'), []);
+  // By step id too.
+  const r = await seed('validate', { entered: at(-HOUR) });
+  const i = await ok(r, 'growth');
+  await overdueOf(r, at(5 * HOUR));
+  await tell(r, 'growth', at(5 * HOUR + MIN), { step_id: i.step_id });
+  assert.equal((await sql()`SELECT status FROM brain_runs WHERE id = ${i.run_id}`)[0].status, 'done');
+});
+
+test('overdue: a reported run whose next_due is more than 2 hours past, with no run after it', { skip }, async () => {
+  const p = await seed('validate', { entered: at(-HOUR) });
+  const g = await ok(p, 'growth');
+  await tell(p, 'growth', at(10 * MIN), { run_id: g.run_id, step_id: g.step_id });
+  const [{ next_due: due }] = await sql()<{ next_due: Date }[]>`SELECT next_due FROM brain_runs WHERE id = ${g.run_id}`;
+  assert.ok(due instanceof Date);
+  const past = (ms: number) => new Date(due.getTime() + ms);
+  assert.deepEqual((await overdueOf(p, past(OVERDUE_MS))).filter((o) => o.role === 'growth'), []);
+  assert.deepEqual(await markersOf(p), []);
+  const flagged = (await overdueOf(p, past(OVERDUE_MS + MIN))).filter((o) => o.role === 'growth');
+  assert.deepEqual(flagged, [{ ...growthLine, since: due.toISOString() }]);
+  // The done run stays done: one marker row says the gap, and a second Chief checkin adds none.
+  assert.equal((await sql()`SELECT status FROM brain_runs WHERE id = ${g.run_id}`)[0].status, 'done');
+  const marks = (await markersOf(p)).filter((m) => m.role === 'growth');
+  assert.deepEqual(marks.map((m) => [m.started_at.toISOString(), m.created_at.toISOString()]), [[due.toISOString(), past(OVERDUE_MS + MIN).toISOString()]]);
+  assert.deepEqual((await overdueOf(p, past(OVERDUE_MS + HOUR))).filter((o) => o.role === 'growth'), flagged);
+  assert.equal((await markersOf(p)).filter((m) => m.role === 'growth').length, 1);
+  // The marker is no run of a step: the role's next checkin is served what it would have been, and the done step stays done.
+  const g2 = await ok(p, 'growth', past(OVERDUE_MS + 2 * HOUR));
+  assert.deepEqual([g2.nothing_due, g2.already_running, g2.step_id !== g.step_id], [false, false, true]);
+  // Checked in, not yet reported: still listed. Reported: cleared. And a marker cannot be reported on.
+  assert.deepEqual((await overdueOf(p, past(OVERDUE_MS + 2 * HOUR + MIN))).filter((o) => o.role === 'growth'), flagged);
+  const [marker] = await sql()`SELECT id FROM brain_runs WHERE project_id = ${p.id} AND role = 'growth' AND status = 'overdue' AND step_id IS NULL`;
+  assert.equal(isRefused(await report({ builderId: p.builderId, installationId: 1, now: past(OVERDUE_MS + 2 * HOUR + MIN) }, { role: 'growth', project: p.slug, outcome: 'done', run_id: String(marker.id) })), true);
+  await tell(p, 'growth', past(OVERDUE_MS + 2 * HOUR + 2 * MIN), { run_id: g2.run_id });
+  assert.deepEqual((await overdueOf(p, past(OVERDUE_MS + 2 * HOUR + 3 * MIN))).filter((o) => o.role === 'growth'), []);
+  assert.equal((await markersOf(p)).filter((m) => m.role === 'growth').length, 1);
+});
+
+test('overdue: a daily role with no run at all 26 hours into the stage; a role the usage rule stops is not overdue', { skip }, async () => {
+  const stage: Stage = 'validate';
+  const entered = at(-NO_RUN_MS - MIN);
+  const p = await seed(stage, { entered });
+  const daily = dailyRoles(stage);
+  assert.ok(daily.includes('growth') && daily.length >= 2);
+  const first = await overdueOf(p, NOW);
+  assert.deepEqual(first, daily.map((role) => ({ role, since: entered.toISOString(), line: missedLine(role) })));
+  assert.deepEqual((await markersOf(p)).map((m) => m.role), daily);
+  // Idempotent.
+  assert.deepEqual(await overdueOf(p, at(HOUR)), first);
+  assert.deepEqual(await overdueOf(p, at(30 * HOUR)), first);
+  assert.equal((await markersOf(p)).length, daily.length);
+  // Not yet at 26 hours.
+  const early = await seed(stage, { entered: at(-NO_RUN_MS) });
+  assert.deepEqual(await overdueOf(early, NOW), []);
+  assert.deepEqual(await markersOf(early), []);
+  // A role with no steps in the stage, and one that is not daily, is never listed.
+  for (const s of STAGES) {
+    const x = await seed(s, { entered: at(-9 * DAY) });
+    assert.deepEqual((await overdueOf(x, NOW)).map((o) => o.role), dailyRoles(s), s);
+  }
+  // The first run clears it.
+  const g = await ok(p, 'growth', at(31 * HOUR));
+  assert.equal(g.nothing_due, false);
+  await tell(p, 'growth', at(31 * HOUR + MIN), { run_id: g.run_id });
+  assert.deepEqual((await overdueOf(p, at(31 * HOUR + 2 * MIN))).map((o) => o.role), daily.filter((r) => r !== 'growth'));
+
+  // Usage at the stop: only a role whose run would go on can have missed one.
+  const u = await seed(stage, { entered });
+  await usage(u, 80, at(-HOUR));
+  const essential = daily.filter((role) => role !== 'researcher' && isEssential({ role, stage, moneyToday: false }));
+  assert.deepEqual(essential, ['growth']);
+  assert.deepEqual((await overdueOf(u, NOW)).map((o) => o.role), essential);
+  assert.deepEqual((await markersOf(u)).map((m) => m.role), essential);
+  // A run the stopped role left open is not flagged either.
+  const v = await seed(stage, { entered: at(-HOUR) });
+  await ok(v, 'cto');
+  await ok(v, 'growth');
+  await usage(v, 75, at(HOUR));
+  assert.deepEqual((await overdueOf(v, at(3 * HOUR))).map((o) => o.role), ['growth']);
+  assert.equal((await runsOf(v, 'cto'))[0].status, 'running');
+  // Under the stop it is.
+  const w = await seed(stage, { entered: at(-HOUR) });
+  await ok(w, 'cto');
+  await usage(w, 74, at(HOUR));
+  assert.deepEqual((await overdueOf(w, at(3 * HOUR))).map((o) => o.role), ['cto']);
+});
+
+test('overdue, pure: the three cases, and an overdue run is not done, blocked or held', () => {
+  const entered = at(-DAY);
+  const row = (o: Partial<{ id: string; step_id: string | null; status: string; outcome: string | null; started_at: Date | null; finished_at: Date | null; next_due: Date | null; created_at: Date }>) => ({
+    id: '1', step_id: 'x', status: 'running', outcome: null, started_at: o.created_at ?? NOW, finished_at: null, next_due: null, created_at: NOW, ...o,
+  });
+  assert.equal(missed([], entered, NOW, true), null);
+  assert.equal(missed([], at(-NO_RUN_MS), NOW, true), null);
+  assert.deepEqual(missed([], at(-NO_RUN_MS - 1), NOW, true), { since: at(-NO_RUN_MS - 1), mark: [], marker: true });
+  assert.equal(missed([], at(-9 * DAY), NOW, false), null);
+  // Runs of an earlier stage entry are not this one's.
+  assert.deepEqual(missed([row({ created_at: at(-9 * DAY) })], at(-2 * DAY), NOW, true), { since: at(-2 * DAY), mark: [], marker: true });
+  // Opened and left.
+  assert.equal(missed([row({ created_at: at(-OVERDUE_MS) })], entered, NOW, true), null);
+  assert.deepEqual(missed([row({ id: '7', created_at: at(-OVERDUE_MS - 1) })], entered, NOW, true), { since: at(-OVERDUE_MS - 1), mark: ['7'], marker: false });
+  assert.deepEqual(missed([row({ id: '7', status: 'overdue', created_at: at(-5 * HOUR) })], entered, NOW, true), { since: at(-5 * HOUR), mark: [], marker: false });
+  assert.deepEqual(missed([row({ id: '7', status: 'overdue', created_at: at(-5 * HOUR) }), row({ id: '8', created_at: at(-MIN) })], entered, NOW, true), { since: at(-5 * HOUR), mark: [], marker: false });
+  // Reported since: cleared.
+  const done = (o: Parameters<typeof row>[0]) => row({ status: 'done', outcome: 'done', ...o });
+  assert.equal(missed([row({ id: '7', status: 'overdue', created_at: at(-5 * HOUR) }), done({ id: '8', created_at: at(-HOUR), finished_at: at(-MIN), next_due: at(DAY) })], entered, NOW, true), null);
+  // next_due past.
+  assert.equal(missed([done({ finished_at: at(-5 * HOUR), next_due: at(-OVERDUE_MS) })], entered, NOW, true), null);
+  assert.deepEqual(missed([done({ finished_at: at(-5 * HOUR), next_due: at(-OVERDUE_MS - 1) })], entered, NOW, true), { since: at(-OVERDUE_MS - 1), mark: [], marker: true });
+  assert.equal(missed([done({ finished_at: at(-5 * HOUR), next_due: null })], entered, NOW, true), null);
+  // A run after it, or a marker: nothing new to write.
+  assert.equal(missed([done({ created_at: at(-6 * HOUR), finished_at: at(-5 * HOUR), next_due: at(-3 * HOUR) }), row({ id: '2', created_at: at(-MIN) })], entered, NOW, true), null);
+  assert.deepEqual(missed([done({ created_at: at(-6 * HOUR), finished_at: at(-5 * HOUR), next_due: at(-3 * HOUR) }), row({ id: '2', step_id: null, status: 'overdue', started_at: at(-3 * HOUR), created_at: at(-HOUR) })], entered, NOW, true), {
+    since: at(-3 * HOUR), mark: [], marker: false,
+  });
+  // A superseded run is no report.
+  assert.deepEqual(missed([row({ status: 'failed', outcome: 'superseded', finished_at: at(-HOUR), created_at: at(-5 * HOUR) })], at(-2 * DAY), NOW, true), null);
+
+  // choose: with only an overdue run of the first once step, that step is served again; not held, not blocked.
+  const steps = [...stepsFor('validate', 'growth')];
+  const once = steps.find((s) => s.cadence === 'once')!;
+  const base = { id: '1', step_id: once.id, step_ids: null, outcome: null, started_at: at(-MIN), finished_at: null, created_at: at(-MIN) };
+  const held = choose(steps, [{ ...base, status: 'running' }], entered, NOW, false);
+  assert.equal(held.kind, 'held');
+  const over = choose(steps, [{ ...base, status: 'overdue' }], entered, NOW, false);
+  assert.deepEqual([over.kind, over.kind === 'serve' && over.steps[0].id, over.blocked], ['serve', once.id, []]);
+  // A marker changes nothing about the choice.
+  const none = choose(steps, [], entered, NOW, false);
+  assert.deepEqual(choose(steps, [{ ...base, step_id: null, status: 'overdue' }], entered, NOW, false), none);
+  // An overdue routine is neither the last routine done nor a blocked one.
+  const noOnce = steps.filter((s) => s.cadence !== 'once');
+  const routine = choose(noOnce, [{ ...base, step_id: ROUTINE, step_ids: noOnce.map((s) => s.id), status: 'overdue', outcome: 'blocked', finished_at: at(-MIN) }], entered, NOW, false);
+  assert.deepEqual([routine.kind, routine.blocked], ['serve', []]);
+});
+
+test('cost this week: the sums of usd and minutes, the latest percent, and the runs that gave no cost', { skip }, async () => {
+  // Pure.
+  assert.deepEqual(costSummary([]), { usd: 0, minutes: 0, grok_pct_after: null, runs_without_cost: 0 });
+  assert.deepEqual(
+    costSummary([
+      { cost: { usd: 1.1, minutes: 10, grok_pct_after: 40 }, at: at(-3 * HOUR), run: true },
+      { cost: { usd: 2.2, minutes: 5.5, grok_pct_after: 55, source: 'grok' }, at: at(-HOUR), run: true },
+      { cost: { usd: 0.3, grok_pct_after: 50 }, at: at(-2 * HOUR), run: true },
+      { cost: null, at: at(-HOUR), run: true },
+      { cost: {}, at: at(-HOUR), run: true },
+      { cost: null, at: at(-HOUR) },
+      // Not numbers, or not sane ones: left out of the sums, and the run still gave a cost.
+      { cost: { usd: '9', minutes: -4, grok_pct_after: 900, tokens: 5 }, at: NOW, run: true },
+      { cost: { usd: Number.NaN, minutes: Infinity }, at: NOW, run: true },
+      { cost: [1, 2], at: NOW, run: true },
+      { cost: 'x', at: NOW, run: true },
+    ]),
+    { usd: 3.6, minutes: 15.5, grok_pct_after: 55, runs_without_cost: 4 },
+  );
+  assert.equal(weekStart(NOW).toISOString(), '2026-12-07T00:00:00.000Z');
+
+  const p = await seed('validate', { entered: at(-HOUR) });
+  assert.deepEqual((await ok(p, 'chief')).cost_this_week, { usd: 0, minutes: 0, grok_pct_after: null, runs_without_cost: 0 });
+  const g = await ok(p, 'growth', at(MIN));
+  await tell(p, 'growth', at(2 * MIN), { run_id: g.run_id, cost: { usd: 1.25, minutes: 10, grok_pct_after: 40, source: 'grok' } });
+  const c = await ok(p, 'cto', at(3 * MIN));
+  await tell(p, 'cto', at(4 * MIN), { run_id: c.run_id });
+  // A report outside a step gives a cost too; it is no run.
+  await tell(p, 'cfo', at(5 * MIN), { cost: { usd: 0.5, grok_pct_after: 42 } });
+  await tell(p, 'cfo', at(6 * MIN));
+  // Last week's run, a run still open and a superseded one are left out.
+  await sql()`INSERT INTO brain_runs (project_id, role, step_id, status, outcome, started_at, finished_at, created_at, cost)
+              VALUES (${p.id}, 'growth', 'old', 'done', 'done', ${at(-3 * DAY)}, ${at(-3 * DAY)}, ${at(-3 * DAY)}, ${sql().json({ usd: 100, minutes: 100, grok_pct_after: 99 } as never)}),
+                     (${p.id}, 'growth', 'gone', 'failed', 'superseded', ${NOW}, ${at(MIN)}, ${NOW}, NULL)`;
+  const chief = await ok(p, 'chief', at(7 * MIN));
+  assert.deepEqual(chief.cost_this_week, { usd: 1.75, minutes: 10, grok_pct_after: 42, runs_without_cost: 1 });
+  // Nothing after `now` is counted, and only the Chief is told.
+  assert.deepEqual((await ok(p, 'chief', at(2 * MIN + 1))).cost_this_week, { usd: 1.25, minutes: 10, grok_pct_after: 40, runs_without_cost: 0 });
+  assert.equal('cost_this_week' in (await ok(p, 'growth', at(8 * MIN))), false);
+  // The Chief's own report counts like any other.
+  await tell(p, 'chief', at(9 * MIN), { run_id: chief.run_id, cost: { usd: 0.25, minutes: 2 } });
+  assert.deepEqual((await ok(p, 'chief', at(10 * MIN))).cost_this_week, { usd: 2, minutes: 12, grok_pct_after: 42, runs_without_cost: 1 });
 });

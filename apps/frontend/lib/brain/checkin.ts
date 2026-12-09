@@ -45,7 +45,17 @@
  *   the line "More is waiting. Check in again now." in `agent_note`.
  * - `pending_gates`: one "remind the founder in the daily brief: <gate>" per gate asked and not yet answered, the
  *   10 asked longest ago.
- * - `blocked`: ids of once steps (and `routine`) waiting after a `blocked` report. `overdue`: Chief only; empty until task B3.
+ * - `blocked`: ids of once steps (and `routine`) waiting after a `blocked` report. `overdue`: Chief only (B3, below).
+ *
+ * B3, missed runs. There is no cron: a Chief checkin looks at each other role that has steps in the stage. A role is
+ * overdue when (1) its last reported run's `next_due` is more than 2 hours past and no run came after it, (2) a run
+ * it opened more than 2 hours ago was never reported, or (3) it runs daily and has no run at all 26 hours after the
+ * stage began. A run of case 2 is marked `overdue`; for cases 1 and 3 one marker row is written (status `overdue`,
+ * no step), so a second Chief checkin writes nothing more for the same gap. The role stays listed until it reports
+ * a run again. A role the usage rule stops is not overdue, and the Chief is never listed. An `overdue` row is not
+ * done, blocked or held: the role's next checkin is served as if it were not there, and a late report on a marked
+ * run still closes it (report.ts). The Chief's reply also carries `cost_this_week` (`costSummary`): the cost the
+ * week's reports gave, since Monday 00:00 UTC.
  * A refusal (`sign_in`, `no_project`, `which_project`, `too_many`, `not_found`, `no_step`, `bad_input`) is marked `refused`
  * (lib/v5/tool-input.ts) and carries `reason`, `show_to_builder` and `agent_note`.
  *
@@ -84,6 +94,12 @@ export const DAILY_MS = 20 * HOUR;
 export const WEEKLY_MS = 6.5 * 24 * HOUR;
 /** A routine is not served again inside this of the report that closed its last done run. */
 export const ROUTINE_REST_MS = 4 * HOUR;
+/** B3: how long past `next_due`, or after a run was opened, before a role has missed its run. */
+export const OVERDUE_MS = 2 * HOUR;
+/** B3: how long after the stage began a daily role may have no run at all. */
+export const NO_RUN_MS = 26 * HOUR;
+export const ROLE_NAMES: Record<Role, string> = { chief: 'Chief', researcher: 'Researcher', cto: 'CTO', growth: 'Growth', cfo: 'CFO' };
+export const missedLine = (role: Role): string => `Tell the founder in the daily brief: ${ROLE_NAMES[role]} missed its run.`;
 export const REFERENCE_MAX = 12_000;
 /** The cap on one step's full reference text (`reference_for`). */
 export const REFERENCE_FOR_MAX = 30_000;
@@ -150,8 +166,13 @@ export type CheckinReply = {
   agent_note?: string;
   pending_gates: string[];
   blocked: string[];
-  overdue?: string[];
+  /** Chief only: the roles that missed a run. `since`: when the run was due, or was opened and left. */
+  overdue?: Overdue[];
+  /** Chief only: what the week's reports said they cost, since Monday 00:00 UTC. */
+  cost_this_week?: CostSummary;
 };
+export type Overdue = { role: Role; since: string; line: string };
+export type CostSummary = { usd: number; minutes: number; grok_pct_after: number | null; runs_without_cost: number };
 /** The reply to a checkin with `reference_for`: one step's text and all of its reference. */
 export type CheckinReference = { project: { slug: string; stage: Stage }; step_id: string; instruction: string; reference: string };
 export type CheckinReason = 'sign_in' | 'no_project' | 'which_project' | 'too_many' | 'not_found' | 'no_step' | 'bad_input';
@@ -466,6 +487,91 @@ export async function moreWaits(tx: postgres.TransactionSql, project: Project, r
   return (choice.routine ? ROUTINE : choice.steps[0].id) !== notAgain;
 }
 
+type RoleRun = { id: string; step_id: string | null; status: string; outcome: string | null; started_at: Date | null; finished_at: Date | null; next_due: Date | null; created_at: Date };
+export type Missed = { since: Date; mark: string[]; marker: boolean };
+/**
+ * Whether a role has missed a run, from its runs of this stage entry (any order). `mark`: ids of runs to mark
+ * `overdue`; `marker`: write one marker row. Null when it has missed nothing. Pure.
+ */
+export function missed(runs: readonly RoleRun[], enteredAt: Date, now: Date, daily: boolean): Missed | null {
+  const t = now.getTime();
+  const rows = runs.filter((r) => r.created_at.getTime() >= enteredAt.getTime() && r.created_at.getTime() <= t);
+  const reported = rows.filter((r) => r.finished_at !== null && r.status !== 'overdue' && r.outcome !== SUPERSEDED).sort((a, b) => b.finished_at!.getTime() - a.finished_at!.getTime());
+  const last = reported[0];
+  const after = rows.filter((r) => r.finished_at === null && (!last || r.created_at.getTime() >= last.finished_at!.getTime()));
+  // Already marked, and not reported since.
+  const marked = after.filter((r) => r.status === 'overdue');
+  // Case 2: opened more than 2 hours ago and never reported.
+  const left = after.filter((r) => r.status === 'running' && r.started_at !== null && t - r.started_at.getTime() > OVERDUE_MS);
+  const since = [...marked, ...left].map((r) => (r.started_at ?? r.created_at).getTime());
+  if (since.length > 0) return { since: new Date(Math.min(...since)), mark: left.map((r) => String(r.id)), marker: false };
+  if (after.length > 0) return null;
+  // Case 1: the last reported run's next_due is more than 2 hours past, and nothing came after it.
+  if (last) return last.next_due !== null && t - last.next_due.getTime() > OVERDUE_MS ? { since: last.next_due, mark: [], marker: true } : null;
+  // Case 3: a daily role with no run at all, 26 hours into the stage.
+  return daily && rows.length === 0 && t - enteredAt.getTime() > NO_RUN_MS ? { since: enteredAt, mark: [], marker: true } : null;
+}
+
+/** The roles that missed a run, marked as found. Run on a Chief checkin, under the project's row lock. */
+async function overdueRoles(tx: postgres.TransactionSql, project: Project, now: Date): Promise<Overdue[]> {
+  const all = await tx<(RoleRun & { role: Role })[]>`
+    SELECT id, role, step_id, status, outcome, started_at, finished_at, next_due, created_at FROM brain_runs
+    WHERE project_id = ${project.id} AND role <> 'chief' AND created_at >= ${project.stage_entered_at}`;
+  const out: Overdue[] = [];
+  for (const role of ROLES) {
+    if (role === 'chief' || stepsFor(project.stage, role).length === 0) continue;
+    // A role the usage rule stops has missed nothing.
+    if (await usageStops(tx, project, role, now)) continue;
+    const m = missed(all.filter((r) => r.role === role), project.stage_entered_at, now, roleCadence(project.stage, role) === 'daily');
+    if (!m) continue;
+    if (m.mark.length > 0) await tx`UPDATE brain_runs SET status = 'overdue' WHERE project_id = ${project.id} AND id IN ${tx(m.mark)} AND status = 'running'`;
+    if (m.marker)
+      await tx`
+        INSERT INTO brain_runs (project_id, role, step_id, status, started_at, playbook_version, created_at)
+        VALUES (${project.id}, ${role}, NULL, 'overdue', ${m.since}, ${playbookVersion()}, ${now})`;
+    out.push({ role, since: m.since.toISOString(), line: missedLine(role) });
+  }
+  return out;
+}
+
+const amount = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+/**
+ * What reports said they cost. `rows`: each report's cost as the bot gave it and when it was reported; `run: true`
+ * for a run's report, so one without a cost is counted. Sums the numeric `usd` and `minutes`; `grok_pct_after` is
+ * the latest one given. Pure.
+ */
+export function costSummary(rows: readonly { cost: unknown; at: Date; run?: boolean }[]): CostSummary {
+  let usd = 0;
+  let minutes = 0;
+  let pct: { at: number; value: number } | null = null;
+  let without = 0;
+  for (const r of rows) {
+    const cost = r.cost !== null && typeof r.cost === 'object' && !Array.isArray(r.cost) ? (r.cost as Record<string, unknown>) : null;
+    if (cost === null || Object.keys(cost).length === 0) {
+      if (r.run) without++;
+      continue;
+    }
+    usd += amount(cost.usd) ?? 0;
+    minutes += amount(cost.minutes) ?? 0;
+    const p = amount(cost.grok_pct_after);
+    if (p !== null && p <= 100 && (pct === null || r.at.getTime() >= pct.at)) pct = { at: r.at.getTime(), value: p };
+  }
+  const round = (n: number) => Math.round(n * 10_000) / 10_000;
+  return { usd: round(usd), minutes: round(minutes), grok_pct_after: pct?.value ?? null, runs_without_cost: without };
+}
+
+/** The project's cost since Monday 00:00 UTC: every reported run, and every report outside a step that gave one. */
+async function costThisWeek(tx: postgres.TransactionSql, project: Project, now: Date): Promise<CostSummary> {
+  const rows = await tx<{ cost: unknown; at: Date; run: boolean }[]>`
+    SELECT cost, finished_at AS at, true AS run FROM brain_runs
+    WHERE project_id = ${project.id} AND finished_at >= ${weekStart(now)} AND finished_at <= ${now} AND status IN ('done', 'failed') AND outcome IS DISTINCT FROM ${SUPERSEDED}
+    UNION ALL
+    SELECT payload->'cost', created_at, false FROM brain_events
+    WHERE project_id = ${project.id} AND type = 'report' AND run_id IS NULL AND created_at >= ${weekStart(now)} AND created_at <= ${now}
+    ORDER BY at`;
+  return costSummary(rows);
+}
+
 /** The reply for a project, decided and written under its row lock. */
 async function serve(tx: postgres.TransactionSql, project: Project, role: Role, now: Date, created: boolean): Promise<CheckinReply> {
   const steps = [...stepsFor(project.stage, role)];
@@ -481,7 +587,7 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
   const rest = {
     pending_gates: await pendingGates(tx, project.id),
     blocked: choice.blocked,
-    ...(role === 'chief' ? { overdue: [] as string[] } : {}),
+    ...(role === 'chief' ? { overdue: await overdueRoles(tx, project, now), cost_this_week: await costThisWeek(tx, project, now) } : {}),
   };
   const standing = [...standingText()];
   if (choice.kind === 'nothing')

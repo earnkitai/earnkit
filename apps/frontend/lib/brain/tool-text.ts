@@ -33,6 +33,7 @@ export const CHECKIN_DESCRIPTION =
   `You get one step in instruction, or today's routine as a numbered list of steps (step_id "${ROUTINE}", their ids in step_ids), with standing (the rules for every run), ` +
   'reference (the playbook text the step leans on), limits, pending_gates (remind the founder of each in the daily brief) and next_due (when to check in again). ' +
   'Do only that, then call report with the run_id and step_id you were given. ' +
+  'The Chief also gets overdue (each role that missed its run, with a line to put in the daily brief) and cost_this_week (what the reports since Monday said they cost). ' +
   'more_now true means more is waiting: check in again as soon as you have reported. nothing_due true means stop until next_due. ' +
   `already_running true means a run opened in the last ${HOLD_HOURS} hours already holds this step: finish it and report it, never start it twice. ` +
   "To start a project, the Chief's first call carries idea: the founder's idea in their own words, or the single word none when they have no idea yet. " +

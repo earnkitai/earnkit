@@ -211,6 +211,7 @@ test('with the flag on, checkin, report and money are listed, described in the h
   }
   for (const words of ['It only reads', 'newest first, at most 200', 'verified is a live payment the brain read in Stripe itself as succeeded', 'verified_test', 'stated', 'last 4 characters', 'verified_customers', 'payment_reported', 'it never charges or refunds'])
     assert.ok(MONEY_DESCRIPTION.includes(words), words);
+  for (const words of ['The Chief also gets overdue', 'cost_this_week']) assert.ok(CHECKIN_DESCRIPTION.includes(words), words);
   for (const words of ['Call it first on every run with role', 'one step in instruction', "today's routine", 'limits', 'next_due', 'Do only that', "the Chief's first call carries idea", 'the single word none', 'reference_for', 'full reference text'])
     assert.ok(CHECKIN_DESCRIPTION.includes(words), words);
   for (const words of [

@@ -57,10 +57,13 @@ const eventsOf = (p: Seeded) =>
   sql()<Ev[]>`SELECT id, run_id, type, idempotency_key, state, source, channel, payload, created_at FROM brain_events
               WHERE project_id = ${p.id} AND type NOT IN ('checkin', 'report', 'founder_yes') ORDER BY id`;
 type RunRow = { id: string; role: string; step_id: string | null; status: string; outcome: string | null; next_due: Date | null; finished_at: Date | null; cost: Record<string, unknown> | null; playbook_version: string | null };
+// B3: a Chief checkin on these long-entered projects writes marker rows for the roles that never ran (status
+// overdue, no step; checkin.test.ts). They are not runs of a step, so the helpers below leave them out.
+const MARKER = sql()`(status = 'overdue' AND step_id IS NULL)`;
 const runsOf = (p: Seeded) =>
-  sql()<RunRow[]>`SELECT id, role, step_id, status, outcome, next_due, finished_at, cost, playbook_version FROM brain_runs WHERE project_id = ${p.id} ORDER BY id`;
+  sql()<RunRow[]>`SELECT id, role, step_id, status, outcome, next_due, finished_at, cost, playbook_version FROM brain_runs WHERE project_id = ${p.id} AND NOT ${MARKER} ORDER BY id`;
 const counts = async (p: Seeded) => {
-  const [r] = await sql()`SELECT (SELECT count(*)::int FROM brain_runs WHERE project_id = ${p.id}) AS runs, (SELECT count(*)::int FROM brain_events WHERE project_id = ${p.id}) AS events`;
+  const [r] = await sql()`SELECT (SELECT count(*)::int FROM brain_runs WHERE project_id = ${p.id} AND NOT ${MARKER}) AS runs, (SELECT count(*)::int FROM brain_events WHERE project_id = ${p.id}) AS events`;
   return r as unknown as { runs: number; events: number };
 };
 /** The founder's standing OK, seeded as a row: the basis a deploy names (guards.ts, A6). Its id. */

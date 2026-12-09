@@ -320,7 +320,8 @@ async function findRun(
   if (input.run_id !== undefined) {
     const [run] = await tx<RunRow[]>`SELECT ${columns} FROM brain_runs WHERE id = ${input.run_id} AND project_id = ${project.id} AND role = ${role}`;
     if (!run || (input.step_id !== undefined && run.step_id !== input.step_id)) return noRun();
-    if (run.status === 'running') return { kind: 'open', run };
+    // B3: a run marked overdue was opened and never reported: a late report still closes it. A marker has no step.
+    if (run.status === 'running' || (run.status === 'overdue' && run.step_id !== null)) return { kind: 'open', run };
     return run.finished_at === null ? noRun() : { kind: 'closed', run };
   }
   if (input.step_id === undefined) return { kind: 'none' };
@@ -330,6 +331,8 @@ async function findRun(
     ORDER BY created_at DESC, id DESC LIMIT 1`;
   const [running] = await ofStep(tx`status = 'running'`);
   if (running) return { kind: 'open', run: running };
+  const [late] = await ofStep(tx`status = 'overdue' AND finished_at IS NULL`);
+  if (late) return { kind: 'open', run: late };
   const [closed] = await ofStep(tx`finished_at IS NOT NULL`);
   return closed ? { kind: 'closed', run: closed } : noRun();
 }
@@ -373,7 +376,7 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
       if (run.step_id !== null)
         await tx`
           UPDATE brain_runs SET status = 'failed', outcome = ${SUPERSEDED}, finished_at = ${ctx.now}
-          WHERE project_id = ${project.id} AND role = ${role} AND step_id = ${run.step_id} AND status = 'running' AND id <> ${run.id}`;
+          WHERE project_id = ${project.id} AND role = ${role} AND step_id = ${run.step_id} AND status IN ('running', 'overdue') AND finished_at IS NULL AND id <> ${run.id}`;
     }
     // The report's own event: for a run it closes, for a report outside a step, and whenever it carries a key. A
     // keyless repeat against a closed run adds none, so it changes nothing about the run.
