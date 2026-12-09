@@ -56,8 +56,8 @@ reviewed before the next group starts.
 | 5 | Calendar days | A | done | calendar 6 | not reviewed | f6a75174 |
 | 6 | Usage sizing | A | done | usage 7 | not reviewed | c5fc3ef8 |
 | 7 | Tables and the carry-over statements | A | done | schema 22, builders | not reviewed | 87c9f086 |
-| 8 | Orders and gates as data | C | done | orders 9 | not reviewed | (task 8 commit) |
-| 9 | `day`: the day row, the orders, the money line, nothing due | D | done | day 15 | not reviewed | (task 9 commit) |
+| 8 | Orders and gates as data | C | done | orders 9 | not reviewed | dc65fcde |
+| 9 | `day`: the day row, the orders, the money line, nothing due | D | done | day 15 | not reviewed | 8377577e |
 | 10 | `day`: carry-over, the build hold, the streak | E | todo | | | |
 | 11 | `day` with `read: "record"` | F | todo | | | |
 | 12 | `report`: results, drafts, usage, key | E | todo | | | |
@@ -189,7 +189,7 @@ parallel. F (11, 13) in parallel. G (15, 16) in parallel. H (17, then 18).
 
 To be filled by task 17. Measured after task 9: `day` 1,925 characters (550 tokens, budget 1,000); setup day 871 characters
 (249 tokens, budget 1,200); nothing due 137 characters (40 tokens, budget 150). Lines after task 9 (`apps` and `db`):
-8,240 removed, about 2,700 added.
+8,240 removed, 2,379 added.
 
 | Measure | v1.1 | Budget | v2.0 as built |
 |---|---|---|---|
