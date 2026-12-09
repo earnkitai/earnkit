@@ -1,0 +1,13 @@
+{
+  "id": "pi_FAKE_test_paid_0001",
+  "object": "payment_intent",
+  "amount": 4900,
+  "amount_received": 4900,
+  "currency": "usd",
+  "latest_charge": "ch_FAKE_test_paid_0001",
+  "livemode": false,
+  "status": "succeeded",
+  "metadata": {
+    "earnkit_project": "fixture-project"
+  }
+}

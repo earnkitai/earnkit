@@ -1,5 +1,6 @@
 /**
- * The MCP server: four tools, find, track, record and screen, and the server instructions. Built per request
+ * The MCP server: four tools, find, track, record and screen, and the server instructions. Brain v1: for a caller
+ * with `brain` on, three more, checkin, report and money (lib/brain/), through the same wrapper; with it off they do not exist. Built per request
  * (the route is stateless). Each tool call counts against the installation's hourly limit, and only when that allows
  * it, the IP's; over either it is that limit's line, with the minutes the window has left and retry_after_seconds. A tool's reply is its JSON;
  * arguments nested past MAX_ARG_DEPTH are an input error; a refusal (L29-9, v6.1.16) is isError true with its usual JSON; an unexpected error (a database blip) is one plain
@@ -10,7 +11,7 @@ import { z } from 'zod';
 import { FindArgs, find, type FindContext } from './find';
 import { LIMITS, LIMIT_ADDRESS, LIMIT_OWN, hit, uncountHit } from './rate-limit';
 import { MAX_ARG_DEPTH, tooDeep } from './secrets';
-import { TOO_DEEP_NOTE, inputError, isRefused, lenient } from './tool-input';
+import { BRAIN_TOOL_NAMES, TOO_DEEP_NOTE, inputError, isRefused, lenient } from './tool-input';
 import pkg from '../../package.json';
 import { track, trackAdvertised, trackDescription } from './track';
 import { withCatalog } from './catalog-page';
@@ -18,7 +19,12 @@ import { recordAdvertised, recordTool } from '../v6/record-tool';
 import { ScreenInput, screenTool } from '../v6/screen-tool';
 import { recordDescription, serverInstructions } from './tool-text';
 import { findDescription, screenDescription } from './proof-copy';
-import { errorReply, replyFieldsOn, withReplyFields, type ToolName } from './reply-fields';
+import { errorReply, replyFieldsOn, withReplyFields, type BrainToolName, type ToolName } from './reply-fields';
+import { flagOn } from './flags';
+import { checkin } from '../brain/checkin';
+import { money } from '../brain/money';
+import { report } from '../brain/report';
+import { CHECKIN_DESCRIPTION, CHECKIN_TITLE, CheckinAdvertised, MONEY_DESCRIPTION, MONEY_TITLE, MoneyAdvertised, REPORT_DESCRIPTION, REPORT_TITLE, ReportAdvertised, helpAsked, helpReply } from '../brain/tool-text';
 
 /** `builderId`: the installation's linked builder, or null. `ip`: the caller's address as a rate-limit key, when the route knows it. */
 export type McpContext = {
@@ -88,9 +94,11 @@ const reply = (value: unknown) => ({ content: [{ type: 'text' as const, text: JS
 const errorLine = (line: string, note: string) =>
   ({ content: [{ type: 'text' as const, text: replyFieldsOn() ? JSON.stringify(errorReply(line, note, 'error')) : line }], isError: true });
 
-async function run(ctx: McpContext, name: ToolName, args: unknown, fn: () => Promise<unknown>) {
-  // v3.8 E13: `status` and `state` on every reply with `reply_fields` on; off, the reply is unchanged.
-  const fields = (value: unknown) => (replyFieldsOn() ? withReplyFields(name, value, args) : value);
+async function run(ctx: McpContext, name: ToolName | BrainToolName, args: unknown, fn: () => Promise<unknown>) {
+  // v3.8 E13: `status` and `state` on every reply with `reply_fields` on; off, the reply is unchanged. Brain v1: a
+  // brain tool's reply carries its own fields (nothing_due, more_now, each event's result) and is never changed.
+  const isBrain = (n: ToolName | BrainToolName): n is BrainToolName => (BRAIN_TOOL_NAMES as readonly string[]).includes(n);
+  const fields = (value: unknown) => (replyFieldsOn() && !isBrain(name) ? withReplyFields(name, value, args) : value);
   try {
     // Before any walk of the arguments (v6.1.7, B4); the route refuses these before the transport too.
     if (tooDeep(args, MAX_ARG_DEPTH)) return reply(fields(inputError(TOO_DEEP_NOTE)));
@@ -138,5 +146,27 @@ export function createMcpServer(ctx: McpContext): McpServer {
     { title: 'Screen applicants', description: screenDescription(), inputSchema: lenient(ScreenInput) },
     (args) => run(ctx, 'screen', args, () => screenTool({ installationId: ctx.installationId, builderId: ctx.builderId, now: now() }, args)),
   );
+  // Brain v1: listed only for a caller with `brain` on; off, a call to any of them is a call to a tool EarnKit has not.
+  if (flagOn('brain')) {
+    const brain = () => ({ installationId: ctx.installationId, builderId: ctx.builderId, now: now() });
+    server.registerTool(
+      'checkin',
+      { title: CHECKIN_TITLE, description: CHECKIN_DESCRIPTION, inputSchema: lenient(CheckinAdvertised) },
+      (args) => run(ctx, 'checkin', args, () => checkin(brain(), args)),
+    );
+    server.registerTool(
+      'report',
+      { title: REPORT_TITLE, description: REPORT_DESCRIPTION, inputSchema: lenient(ReportAdvertised) },
+      (args) => run(ctx, 'report', args, async () => {
+        const asked = helpAsked(args);
+        return asked.help ? helpReply(asked.args) : report(brain(), asked.args);
+      }),
+    );
+    server.registerTool(
+      'money',
+      { title: MONEY_TITLE, annotations: { readOnlyHint: true }, description: MONEY_DESCRIPTION, inputSchema: lenient(MoneyAdvertised) },
+      (args) => run(ctx, 'money', args, () => money(brain(), args)),
+    );
+  }
   return server;
 }

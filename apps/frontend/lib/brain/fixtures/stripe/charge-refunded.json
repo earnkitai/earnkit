@@ -1,0 +1,22 @@
+{
+  "id": "ch_FAKE_live_refunded_0001",
+  "object": "charge",
+  "amount": 4900,
+  "amount_captured": 4900,
+  "amount_refunded": 4900,
+  "captured": true,
+  "created": 1796731200,
+  "currency": "usd",
+  "customer": null,
+  "description": "Fixture charge, not a real payment",
+  "dispute": null,
+  "disputed": false,
+  "livemode": true,
+  "paid": true,
+  "payment_intent": null,
+  "refunded": true,
+  "status": "succeeded",
+  "metadata": {
+    "earnkit_project": "fixture-project"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "id": "ch_FAKE_test_paid_0001",
+  "object": "charge",
+  "amount": 4900,
+  "amount_captured": 4900,
+  "amount_refunded": 0,
+  "captured": true,
+  "created": 1796731200,
+  "currency": "usd",
+  "customer": null,
+  "description": "Fixture charge, not a real payment",
+  "dispute": null,
+  "disputed": false,
+  "livemode": false,
+  "paid": true,
+  "payment_intent": "pi_FAKE_test_paid_0001",
+  "refunded": false,
+  "status": "succeeded",
+  "metadata": {
+    "earnkit_project": "fixture-project"
+  }
+}

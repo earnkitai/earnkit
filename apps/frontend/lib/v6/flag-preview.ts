@@ -6,7 +6,7 @@
  * Design: docs/design-docs-and-implementation-plans/v3.8-owner-test-flag-preview.md.
  */
 import { sql } from '../v5/db';
-import { PREVIEW_FLAGS, flagsOn, withFlagPreview } from '../v5/flags';
+import { PREVIEW_FLAGS, flagOn, flagsOn, withBrainCaller, withFlagPreview } from '../v5/flags';
 import { envListReason } from './people';
 import { sessionBuilderId } from './sessions';
 
@@ -67,6 +67,54 @@ export async function withCallerFlags<T>(resolve: () => Promise<boolean>, fn: ()
     }
   }
   return withFlagPreview(on, fn);
+}
+
+/** A GitHub account id as the list may name it: digits, no leading zero. */
+const GITHUB_ID = /^[1-9][0-9]{0,18}$/;
+/**
+ * Brain v1: the GitHub account ids EARNKIT_BRAIN_GITHUB_IDS names (a comma list of numbers, trimmed). Anything that
+ * is not a number is ignored, a login among them: a login can be renamed and then registered by someone else, an
+ * account id cannot. Unset or empty names nobody. Pure.
+ */
+export const brainGithubIds = (env: Env = process.env): string[] =>
+  (env.EARNKIT_BRAIN_GITHUB_IDS ?? '').split(',').map((s) => s.trim()).filter((s) => GITHUB_ID.test(s));
+/** Whether a builder's stored GitHub account id (`builders.github_id`) is on the list. Pure. */
+export function isBrainGithubId(githubId: string | number | bigint | null | undefined, env: Env = process.env): boolean {
+  if (githubId === null || githubId === undefined) return false;
+  const id = String(githubId);
+  return GITHUB_ID.test(id) && brainGithubIds(env).includes(id);
+}
+
+/**
+ * Whether an installation's caller gets the brain tools: it is linked to a builder whose GitHub account id is on
+ * EARNKIT_BRAIN_GITHUB_IDS. An unlinked caller and a builder with no GitHub account never do, and a login, a client
+ * name, a person's test reason and the owner/test preview play no part. With the list empty there is no query.
+ */
+export async function brainForInstallation(installationId: number, env: Env = process.env): Promise<boolean> {
+  if (brainGithubIds(env).length === 0) return false;
+  const [r] = await sql()<{ github_id: string | null }[]>`
+    SELECT b.github_id::text AS github_id FROM installations i JOIN builders b ON b.id = i.builder_id WHERE i.id = ${installationId}`;
+  return r ? isBrainGithubId(r.github_id, env) : false;
+}
+
+/**
+ * Runs `fn` with `brain` on for this request when `resolve` says the caller is on the list. When EARNKIT_FLAGS
+ * already names `brain` there is nothing to look up. A lookup that throws is logged; with `failed` the answer is
+ * `failed()` and `fn` does not run (the /mcp route answers its retryable busy response: with brain off the bot would
+ * be told the tools do not exist, which reads as permanent); without it the request follows EARNKIT_FLAGS.
+ * `brainForInstallation` makes no query with the list empty or unset, so it cannot fail then.
+ */
+export async function withBrainFlag<T>(resolve: () => Promise<boolean>, fn: () => Promise<T>, failed?: () => T): Promise<T> {
+  let on = false;
+  if (!flagOn('brain')) {
+    try {
+      on = await resolve();
+    } catch (err) {
+      console.error(`[flags] brain lookup failed, ${failed ? 'try again' : 'EARNKIT_FLAGS only'}`, err instanceof Error ? err.name : typeof err);
+      if (failed) return failed();
+    }
+  }
+  return withBrainCaller(on, fn);
 }
 
 /** `withCallerFlags` by the request's /me session cookie (the /me, sign-in and install consent routes). */

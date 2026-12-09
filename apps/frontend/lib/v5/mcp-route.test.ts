@@ -15,6 +15,8 @@ const headers = { 'content-type': 'application/json', accept: 'application/json,
 const post = (body: unknown) => POST(new Request('https://earnkit.test/mcp', { method: 'POST', headers, body: JSON.stringify(body) }));
 const call = (id: number, name: string, args: unknown = {}) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
 // v3.8 flags-on suite: with reply_fields on (E13) an old or unknown tool's line is the agent note of a refused reply, no builder line.
+// Brain v1 flags-on suite: with `brain` on the unknown-tool line names the three brain tools too.
+const TOOLS_ARE = flagOn('brain') ? 'The tools are find, track, record, screen, checkin, report and money.' : 'The tools are find, track, record and screen.';
 const agentLine = (line: string) => (flagOn('reply_fields') ? JSON.stringify({ show_to_builder: '', agent_note: line, status: 'refused', state: 'unchanged' }) : line);
 // v3.8 flags-on suite: with reply_fields on (E13) a refusal carries status refused and state unchanged after its own keys.
 const refusal = (r: { show_to_builder: string; agent_note: string; refused: true }) => (flagOn('reply_fields') ? { ...r, status: 'refused', state: 'unchanged' } : r);
@@ -273,9 +275,9 @@ test('L45-17 (v6.1.19): bad params are -32602, a boolean id -32600, and an unkno
   assert.equal(b.status, 400);
   assert.deepEqual(await b.json(), { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'I could not read that request.' } });
   for (const [name, text] of [
-    ['apply', 'No tool apply. The tools are find, track, record and screen.'],
-    ['Find', 'No tool Find. The tools are find, track, record and screen.'],
-    ['fin​d', 'No tool by that name. The tools are find, track, record and screen.'],
+    ['apply', `No tool apply. ${TOOLS_ARE}`],
+    ['Find', `No tool Find. ${TOOLS_ARE}`],
+    ['fin​d', `No tool by that name. ${TOOLS_ARE}`],
   ]) {
     const m = (await (await post(call(46, name))).json()) as Msg;
     assert.equal(m.result.isError, true);
@@ -286,7 +288,7 @@ test('L45-17 (v6.1.19): bad params are -32602, a boolean id -32600, and an unkno
 test('fix round 1 (M5): the unknown-tool reply drops replacement marks and cuts a long name on a word', async () => {
   await saveInstallation(token, null);
   const long = (await (await post(call(47, 'apply now to the very long program name that keeps going'))).json()) as Msg;
-  assert.equal(long.result.content[0].text, agentLine('No tool apply now to the very long program name... The tools are find, track, record and screen.'));
+  assert.equal(long.result.content[0].text, agentLine(`No tool apply now to the very long program name... ${TOOLS_ARE}`));
   const head = Buffer.from('{"jsonrpc":"2.0","id":48,"method":"tools/call","params":{"name":"ap');
   const body = Buffer.concat([head, Buffer.from([0xff]), Buffer.from('ply","arguments":{}}}')]);
   const m = (await (await POST(new Request('https://earnkit.test/mcp', { method: 'POST', headers, body }))).json()) as Msg;

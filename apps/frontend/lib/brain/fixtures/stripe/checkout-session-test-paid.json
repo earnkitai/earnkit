@@ -1,0 +1,14 @@
+{
+  "id": "cs_test_FAKE_paid_0001",
+  "object": "checkout.session",
+  "amount_total": 4900,
+  "currency": "usd",
+  "livemode": false,
+  "mode": "payment",
+  "payment_intent": "pi_FAKE_test_paid_0001",
+  "payment_status": "paid",
+  "status": "complete",
+  "metadata": {
+    "earnkit_project": "fixture-project"
+  }
+}

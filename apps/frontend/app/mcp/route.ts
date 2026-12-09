@@ -2,12 +2,13 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { BodyTimeoutError, CORS, bodyTimedOut, json, notAllowed, preflight } from '../../lib/v5/http';
 import { connectInstallation, type Caller } from '../../lib/v5/installations';
 import { createMcpServer } from '../../lib/v5/mcp';
-import { previewForInstallation, withCallerFlags } from '../../lib/v6/flag-preview';
+import { brainForInstallation, previewForInstallation, withBrainFlag, withCallerFlags } from '../../lib/v6/flag-preview';
 import { answerOldTools } from '../../lib/v5/old-tools';
 import { publicOrigin, resourceOf } from '../../lib/v5/oauth';
 import { clientIp } from '../../lib/v5/rate-limit';
 import { BODY_TOO_LARGE, MAX_ARG_DEPTH, readCapped, scrubToolCalls, withScrubNotes } from '../../lib/v5/secrets';
-import { UNREADABLE_REQUEST, answerParams, answerUnreadable, distinctIds, plainErrors } from '../../lib/v5/tool-input';
+import { BRAIN_TOOL_NAMES, UNREADABLE_REQUEST, answerParams, answerUnreadable, distinctIds, plainErrors } from '../../lib/v5/tool-input';
+import { flagOn } from '../../lib/v5/flags';
 
 /** What /mcp answers to every method it does not serve (L19-1). */
 const ALLOW = 'POST, DELETE, OPTIONS';
@@ -49,7 +50,7 @@ function withHeader(request: Request, name: string, value: string): Request {
  * are scrubbed of secret keys before the transport sees them (only the count is logged), and
  * `scrubbed` holds those calls' ids so their replies lead with the scrub line.
  */
-async function scrubbed(request: Request): Promise<{ request: Request | null; ids: Set<string | number>; old: unknown[]; batch: boolean; back?: (answer: unknown) => unknown } | Response> {
+async function scrubbed(request: Request): Promise<{ request: Request | null; ids: Set<string | number>; brain?: Map<string | number, string>; old: unknown[]; batch: boolean; back?: (answer: unknown) => unknown } | Response> {
   const none = new Set<string | number>();
   const old: unknown[] = [];
   let batch = false;
@@ -111,13 +112,21 @@ async function scrubbed(request: Request): Promise<{ request: Request | null; id
   // The rewritten body has its own length.
   const headers = new Headers(request.headers);
   headers.delete('content-length');
-  return { request: again(JSON.stringify(scrub.body), headers), ids: scrub.ids, old, batch, ...(back && { back }) };
+  // Brain v1: a scrubbed call to a brain tool, for a caller who has them, gets the brain's own line (secrets.ts).
+  const brain = new Map(flagOn('brain') ? [...scrub.tools].filter(([, name]) => (BRAIN_TOOL_NAMES as readonly string[]).includes(name)) : []);
+  return { request: again(JSON.stringify(scrub.body), headers), ids: scrub.ids, brain, old, batch, ...(back && { back }) };
 }
 
 /**
  * The hosted EarnKit MCP server (Streamable HTTP, stateless, a server per request). Requires an
  * installation token. Tool calls are rate limited per installation and per client IP (mcp.ts).
  */
+/** A database blip: a retry, never a bare 500 and never an answer that reads as permanent. */
+const busy = (): Response => json({ error: 'temporarily_unavailable', error_description: 'EarnKit is busy. Try again in a minute.' }, 503, { 'Retry-After': '30' });
+
+/** Brain v1: whether this installation's caller gets the brain tools. Replaced in tests, to make the lookup fail. */
+export const brainLookup = { forInstallation: brainForInstallation };
+
 async function handle(request: Request): Promise<Response> {
   const token = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
   let caller: Caller | null = null;
@@ -126,7 +135,7 @@ async function handle(request: Request): Promise<Response> {
   } catch {
     // A database blip is a retry, never a bare 500 (some clients then restart sign-in).
     console.error('[mcp] installation lookup failed');
-    return json({ error: 'temporarily_unavailable', error_description: 'EarnKit is busy. Try again in a minute.' }, 503, { 'Retry-After': '30' });
+    return busy();
   }
   // L19-5: a token issued for another resource is refused like no token; a null audience (before v6.1.16) is accepted.
   if (caller === null || (caller.audience !== null && caller.audience !== resourceOf(publicOrigin(request)))) {
@@ -137,7 +146,9 @@ async function handle(request: Request): Promise<Response> {
   }
   // v3.8 owner/test preview: the rest of the request runs in the installation's flag context.
   const known = caller;
-  return withCallerFlags(() => previewForInstallation(known.id), () => serve(request, known));
+  // Brain v1: and `brain` is on only by EARNKIT_FLAGS or for a builder whose GitHub account id is on EARNKIT_BRAIN_GITHUB_IDS, never by the preview.
+  // An installation with no linked builder can never be on the list: no lookup, so no lookup failure to answer.
+  return withCallerFlags(() => previewForInstallation(known.id), () => withBrainFlag(() => (known.builderId === null ? Promise.resolve(false) : brainLookup.forInstallation(known.id)), () => serve(request, known), busy));
 }
 
 /** The request of a known installation: Accept, the scrub, then the transport. */
@@ -156,7 +167,7 @@ async function serve(incoming: Request, caller: Caller): Promise<Response> {
   let response: Response;
   try {
     // A refusal by the MCP library is one plain line; its detail goes to the log only (v6.1.7, C35).
-    response = await plainErrors(await withScrubNotes(await transport.handleRequest(s.request), s.ids));
+    response = await plainErrors(await withScrubNotes(await transport.handleRequest(s.request), s.ids, s.brain));
     // L45-8 (v6.1.19): each repeated id's answer carries its own id again.
     if (s.back) {
       const body = await response.clone().json().catch(() => undefined);

@@ -33,6 +33,13 @@ const ENV_ALLOWED = new Set([
   'NEXT_RUNTIME',
   // v3.8 first ship: the feature flags (lib/v5/flags.ts), a comma list; unset turns every flag off.
   'EARNKIT_FLAGS',
+  // Brain v1: the GitHub account ids the `brain` flag is on for (lib/v6/flag-preview.ts), a comma list of numbers;
+  // unset means nobody.
+  'EARNKIT_BRAIN_GITHUB_IDS',
+  // Brain v1 B1: the default names of a project's Stripe keys (brain_projects.stripe_test_key_name and
+  // stripe_live_key_name). lib/brain/stripe-read.ts reads the key by the name on the project row, which must match
+  // ^STRIPE_[A-Z0-9_]+$, so another project may name another STRIPE_ variable. Read-only use; unset means no_key.
+  'STRIPE_SECRET_KEY', 'STRIPE_LIVE_SECRET_KEY',
 ]);
 const REMOVED_DEPS = ['@anthropic-ai/sdk', '@huggingface/transformers', 'aws4fetch', 'fflate', 'ox', 'viem'];
 
@@ -49,6 +56,10 @@ const APP_DIRS = new Set([
   'api/stats', 'api/cron',
   // v6.1.17 Task 4: the header's signed-in check, and the page a guide goes to when its ids cannot be read.
   'api/me', 'api/me/signed-in', 'guide-unavailable',
+  // Brain v1 C2: a project's terms page, and the page it goes to when its project cannot be read.
+  't', 't/[slug]', 'terms-unavailable',
+  // Brain v1, second review pass: the layout's header slot (the site header; nothing where a terms page renders).
+  '@header', '@header/t', '@header/t/[slug]',
   'link', 'link/[code]', 'link/[code]/confirm', 'auth', 'auth/github', 'auth/github/callback', 'auth/x',
   // v3.8 E5: X's callback, at the URI the X app has registered since the pre-v5 X sign-in.
   'x', 'x/callback',

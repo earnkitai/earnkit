@@ -1,0 +1,281 @@
+/**
+ * Brain v1 A1: the four brain tables in db/schema.sql (brain_projects, brain_runs, brain_events, brain_money). This
+ * file's test database comes from the template, which has already run schema.sql twice; the tests prove the tables
+ * are there, the two UNIQUE rules and every enum CHECK hold, and a further run of the file raises nothing.
+ */
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { sql } from '../v5/db';
+import { newPaymentTag } from './projects';
+import { checkSchema, describeViolations } from '../v6/schema-guard';
+
+const SCHEMA = readFileSync(join(import.meta.dirname, '..', '..', 'db', 'schema.sql'), 'utf8');
+const TABLES = ['brain_projects', 'brain_runs', 'brain_events', 'brain_money'];
+const skip = !process.env.DATABASE_URL;
+after(() => sql().end());
+
+let n = 0;
+/** A founder and one project of theirs, with every default. */
+async function project(over: { slug?: string } = {}): Promise<{ builderId: number; id: string; slug: string }> {
+  n++;
+  const [b] = await sql()`INSERT INTO builders (github_id, login) VALUES (${880000 + n}, ${'brain-schema-' + n}) RETURNING id`;
+  const slug = over.slug ?? `brain-schema-${n}`;
+  const [p] = await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${b.id}, ${slug}, ${newPaymentTag()}, 'intake') RETURNING id`;
+  return { builderId: b.id as number, id: p.id as string, slug };
+}
+/** The Postgres error of a statement that must fail: its code and the constraint it names. */
+async function refused(run: () => Promise<unknown>): Promise<{ code?: string; constraint?: string }> {
+  try {
+    await run();
+  } catch (e) {
+    const x = e as { code?: string; constraint_name?: string };
+    return { code: x.code, constraint: x.constraint_name };
+  }
+  return {};
+}
+const UNIQUE = '23505';
+const CHECK = '23514';
+
+test('the four brain tables exist after the template is built', { skip }, async () => {
+  const rows = await sql()<{ table_name: string }[]>`
+    SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name LIKE 'brain\\_%'`;
+  assert.deepEqual(rows.map((r) => r.table_name).sort(), [...TABLES].sort());
+});
+
+test('schema.sql passes the additive-only guard with the brain tables in it', () => {
+  assert.deepEqual(checkSchema(SCHEMA), [], describeViolations(checkSchema(SCHEMA)));
+  for (const t of TABLES) assert.match(SCHEMA, new RegExp(`CREATE TABLE IF NOT EXISTS ${t} \\(`));
+});
+
+test('applying schema.sql again raises no error and keeps the brain rows', { skip }, async () => {
+  const p = await project();
+  await sql().unsafe(SCHEMA);
+  await sql().unsafe(SCHEMA);
+  const [row] = await sql()`SELECT slug FROM brain_projects WHERE id = ${p.id}`;
+  assert.equal(row.slug, p.slug);
+});
+
+test('a new project gets the defaults: 7 delivery days, no extensions, not sensitive, the two Stripe key names', { skip }, async () => {
+  const p = await project();
+  const [row] = await sql()`SELECT * FROM brain_projects WHERE id = ${p.id}`;
+  assert.equal(row.delivery_days, 7);
+  assert.equal(row.extensions_used, 0);
+  assert.equal(row.sensitive_data, false);
+  assert.equal(row.stripe_test_key_name, 'STRIPE_SECRET_KEY');
+  assert.equal(row.stripe_live_key_name, 'STRIPE_LIVE_SECRET_KEY');
+  assert.deepEqual(row.flags, {});
+  assert.ok(row.created_at instanceof Date);
+  // A4: the time it entered its stage defaults to now, and can never be empty.
+  assert.ok(row.stage_entered_at instanceof Date);
+  assert.ok(Math.abs(row.stage_entered_at.getTime() - row.created_at.getTime()) < 5000);
+  assert.equal((await refused(() => sql()`UPDATE brain_projects SET stage_entered_at = NULL WHERE id = ${p.id}`)).code, '23502');
+});
+
+test('a run may carry the step ids of a routine, as a text array; a run with none has null', { skip }, async () => {
+  const p = await project();
+  const db = sql();
+  const [routine] = await db`INSERT INTO brain_runs (project_id, role, status, step_id, step_ids) VALUES (${p.id}, 'cfo', 'running', 'routine', ${['sell-cfo-payments', 'sell-cfo-books']}) RETURNING step_ids`;
+  assert.deepEqual(routine.step_ids, ['sell-cfo-payments', 'sell-cfo-books']);
+  const [once] = await db`INSERT INTO brain_runs (project_id, role, status, step_id) VALUES (${p.id}, 'cfo', 'running', 'build-cfo-credits') RETURNING step_ids`;
+  assert.equal(once.step_ids, null);
+  const [col] = await db`SELECT data_type, udt_name, is_nullable FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'brain_runs' AND column_name = 'step_ids'`;
+  assert.deepEqual({ ...col }, { data_type: 'ARRAY', udt_name: '_text', is_nullable: 'YES' });
+  const [entered] = await db`SELECT data_type, is_nullable FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'brain_projects' AND column_name = 'stage_entered_at'`;
+  assert.deepEqual({ ...entered }, { data_type: 'timestamp with time zone', is_nullable: 'NO' });
+});
+
+test('a project slug is unique', { skip }, async () => {
+  const p = await project();
+  const r = await refused(() => sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${p.builderId}, ${p.slug}, ${newPaymentTag()}, 'discover')`);
+  assert.equal(r.code, UNIQUE);
+});
+
+test('a project slug must be a lower-case DNS label', { skip }, async () => {
+  const p = await project();
+  const bad = ['Acme', 'acme_co', 'acme.co', 'acme/co', '-acme', 'acme-', 'a b', '', 'a'.repeat(64), 'acmé', 'acme\n'];
+  for (const slug of bad) {
+    const r = await refused(() => sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${p.builderId}, ${slug}, ${newPaymentTag()}, 'intake')`);
+    assert.deepEqual(r, { code: CHECK, constraint: 'brain_projects_slug_check' }, JSON.stringify(slug));
+  }
+  for (const slug of ['a', 'a1', 'acme-co-2', 'a'.repeat(63)]) await project({ slug });
+});
+
+test('a project needs a payment tag of the form ek_ and 16 hex characters, and no two projects share one', { skip }, async () => {
+  const p = await project();
+  const [{ payment_tag: tag }] = await sql()<{ payment_tag: string }[]>`SELECT payment_tag FROM brain_projects WHERE id = ${p.id}`;
+  assert.match(tag, /^ek_[0-9a-f]{16}$/);
+  const insert = (slug: string, payment_tag: string | null) => refused(() => sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${p.builderId}, ${slug}, ${payment_tag}, 'intake')`);
+  assert.equal((await refused(() => sql()`INSERT INTO brain_projects (builder_id, slug, stage) VALUES (${p.builderId}, 'no-tag', 'intake')`)).code, '23502');
+  assert.equal((await insert('null-tag', null)).code, '23502');
+  for (const bad of ['', p.slug, 'ek_', 'ek_123', 'EK_0123456789abcdef', 'ek_0123456789ABCDEF', 'ek_0123456789abcdeg', 'ek_0123456789abcdef0', 'xk_0123456789abcdef', 'ek_0123456789abcdef\n'])
+    assert.deepEqual(await insert('bad-tag', bad), { code: CHECK, constraint: 'brain_projects_payment_tag_check' }, JSON.stringify(bad));
+  // Unique across founders and slugs.
+  const taken = await insert('same-tag', tag);
+  assert.deepEqual([taken.code, taken.constraint], [UNIQUE, 'brain_projects_payment_tag_key']);
+  for (let i = 0; i < 50; i++) assert.match(newPaymentTag(), /^ek_[0-9a-f]{16}$/);
+  assert.equal(new Set(Array.from({ length: 200 }, newPaymentTag)).size, 200);
+});
+
+test('a project needs a builder that exists', { skip }, async () => {
+  const r = await refused(() => sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (2147483000, 'no-builder', ${newPaymentTag()}, 'intake')`);
+  assert.equal(r.code, '23503');
+});
+
+test('each project CHECK rejects a bad value: stage, extensions, delivery days, price, key names', { skip }, async () => {
+  const p = await project();
+  const db = sql();
+  const cases: [string, () => Promise<unknown>][] = [
+    ['brain_projects_stage_check', () => db`UPDATE brain_projects SET stage = 'launch' WHERE id = ${p.id}`],
+    ['brain_projects_extensions_used_check', () => db`UPDATE brain_projects SET extensions_used = 3 WHERE id = ${p.id}`],
+    ['brain_projects_extensions_used_check', () => db`UPDATE brain_projects SET extensions_used = -1 WHERE id = ${p.id}`],
+    ['brain_projects_delivery_days_check', () => db`UPDATE brain_projects SET delivery_days = 0 WHERE id = ${p.id}`],
+    ['brain_projects_price_cents_check', () => db`UPDATE brain_projects SET price_cents = -1 WHERE id = ${p.id}`],
+    // A key column holds the NAME of an env var. Something shaped like a key value is refused.
+    ['brain_projects_stripe_test_key_name_check', () => db`UPDATE brain_projects SET stripe_test_key_name = 'sk_test_notARealKey' WHERE id = ${p.id}`],
+    ['brain_projects_stripe_live_key_name_check', () => db`UPDATE brain_projects SET stripe_live_key_name = 'rk_live_notARealKey' WHERE id = ${p.id}`],
+    // And only a STRIPE_ name: a project can never point at another secret's env var.
+    ['brain_projects_stripe_test_key_name_check', () => db`UPDATE brain_projects SET stripe_test_key_name = 'DATABASE_URL' WHERE id = ${p.id}`],
+    ['brain_projects_stripe_live_key_name_check', () => db`UPDATE brain_projects SET stripe_live_key_name = 'DATABASE_URL' WHERE id = ${p.id}`],
+    ['brain_projects_stripe_live_key_name_check', () => db`UPDATE brain_projects SET stripe_live_key_name = 'EARNKIT_AUTH_SECRET' WHERE id = ${p.id}`],
+    ['brain_projects_stripe_test_key_name_check', () => db`UPDATE brain_projects SET stripe_test_key_name = 'STRIPE_' WHERE id = ${p.id}`],
+    ['brain_projects_stripe_test_key_name_check', () => db`UPDATE brain_projects SET stripe_test_key_name = 'XSTRIPE_KEY' WHERE id = ${p.id}`],
+    ['brain_projects_stripe_test_key_name_check', () => db`UPDATE brain_projects SET stripe_test_key_name = 'STRIPE_KEY\nDATABASE_URL' WHERE id = ${p.id}`],
+  ];
+  for (const [constraint, run] of cases) assert.deepEqual(await refused(run), { code: CHECK, constraint });
+  for (const stage of ['discover', 'intake', 'validate', 'build', 'sell', 'deliver', 'killed'])
+    await db`UPDATE brain_projects SET stage = ${stage} WHERE id = ${p.id}`;
+  await db`UPDATE brain_projects SET extensions_used = 2, stripe_test_key_name = 'STRIPE_ACME_KEY_2', stripe_live_key_name = 'STRIPE_ACME_LIVE_KEY' WHERE id = ${p.id}`;
+});
+
+test('a currency is three lower-case letters, on a project (or null) and on a money row', { skip }, async () => {
+  const p = await project();
+  const db = sql();
+  const money = (currency: string | null) =>
+    db`INSERT INTO brain_money (project_id, kind, amount, currency, status) VALUES (${p.id}, 'payment', 4900, ${currency}, 'stated')`;
+  for (const bad of ['USD', 'Usd', 'us', 'usdd', 'u$d', 'us1', '', ' usd', 'usd\n', 'dollars']) {
+    assert.deepEqual(await refused(() => db`UPDATE brain_projects SET currency = ${bad} WHERE id = ${p.id}`), { code: CHECK, constraint: 'brain_projects_currency_check' }, JSON.stringify(bad));
+    assert.deepEqual(await refused(() => money(bad)), { code: CHECK, constraint: 'brain_money_currency_check' }, JSON.stringify(bad));
+  }
+  for (const good of ['usd', 'eur', 'inr']) {
+    await db`UPDATE brain_projects SET currency = ${good} WHERE id = ${p.id}`;
+    await money(good);
+  }
+  // A project has no currency until its offer is set; a money row always has one.
+  await db`UPDATE brain_projects SET currency = NULL WHERE id = ${p.id}`;
+  assert.equal((await refused(() => money(null))).code, '23502');
+});
+
+test('each run CHECK rejects a bad value: role and status', { skip }, async () => {
+  const p = await project();
+  const db = sql();
+  assert.deepEqual(
+    await refused(() => db`INSERT INTO brain_runs (project_id, role, status) VALUES (${p.id}, 'ceo', 'running')`),
+    { code: CHECK, constraint: 'brain_runs_role_check' });
+  assert.deepEqual(
+    await refused(() => db`INSERT INTO brain_runs (project_id, role, status) VALUES (${p.id}, 'chief', 'paused')`),
+    { code: CHECK, constraint: 'brain_runs_status_check' });
+  for (const role of ['chief', 'researcher', 'cto', 'growth', 'cfo'])
+    for (const status of ['due', 'running', 'done', 'failed', 'overdue'])
+      await db`INSERT INTO brain_runs (project_id, role, status, step_id, started_at) VALUES (${p.id}, ${role}, ${status}, 'intake-chief-brief', now())`;
+  const [run] = await db`SELECT status, started_at, finished_at, cost FROM brain_runs WHERE project_id = ${p.id} LIMIT 1`;
+  assert.ok(run.started_at instanceof Date);
+  assert.equal(run.finished_at, null);
+  assert.equal(run.cost, null);
+});
+
+test('each event CHECK rejects a bad value: state, source and an empty key', { skip }, async () => {
+  const p = await project();
+  const db = sql();
+  const cases: [string, () => Promise<unknown>][] = [
+    ['brain_events_state_check', () => db`INSERT INTO brain_events (project_id, type, state, source) VALUES (${p.id}, 'send', 'sent', 'trusted')`],
+    ['brain_events_source_check', () => db`INSERT INTO brain_events (project_id, type, state, source) VALUES (${p.id}, 'send', 'done', 'founder')`],
+    ['brain_events_idempotency_key_check', () => db`INSERT INTO brain_events (project_id, type, idempotency_key, state, source) VALUES (${p.id}, 'send', '', 'intended', 'trusted')`],
+  ];
+  for (const [constraint, run] of cases) assert.deepEqual(await refused(run), { code: CHECK, constraint });
+  for (const state of ['intended', 'done', 'failed'])
+    for (const source of ['trusted', 'untrusted'])
+      await db`INSERT INTO brain_events (project_id, type, state, source) VALUES (${p.id}, 'note', ${state}, ${source})`;
+});
+
+test('an idempotency key is unique inside a project, free across projects, and events with no key never collide', { skip }, async () => {
+  const [a, b] = [await project(), await project()];
+  const db = sql();
+  const add = (projectId: string, key: string | null) =>
+    db`INSERT INTO brain_events (project_id, type, idempotency_key, state, source) VALUES (${projectId}, 'send', ${key}, 'intended', 'trusted')`;
+  await add(a.id, 'send-1');
+  assert.deepEqual(await refused(() => add(a.id, 'send-1')), { code: UNIQUE, constraint: 'brain_events_project_id_idempotency_key_key' });
+  await add(a.id, 'send-2');
+  await add(b.id, 'send-1');
+  await add(a.id, null);
+  await add(a.id, null);
+  const [{ count }] = await db`SELECT count(*)::int AS count FROM brain_events WHERE project_id = ${a.id}`;
+  assert.equal(count, 4);
+  // The first row is the one kept: ON CONFLICT on the pair is usable by the report path.
+  const again = await db`INSERT INTO brain_events (project_id, type, idempotency_key, state, source) VALUES (${a.id}, 'send', 'send-1', 'intended', 'trusted')
+    ON CONFLICT (project_id, idempotency_key) DO NOTHING RETURNING id`;
+  assert.equal(again.length, 0);
+});
+
+test('an event may name a run, and only a run that exists', { skip }, async () => {
+  const p = await project();
+  const db = sql();
+  const [run] = await db`INSERT INTO brain_runs (project_id, role, status) VALUES (${p.id}, 'growth', 'running') RETURNING id`;
+  await db`INSERT INTO brain_events (project_id, run_id, type, state, source, channel, payload) VALUES (${p.id}, ${run.id}, 'send', 'done', 'trusted', 'x_dm', ${db.json({ to: 'someone' })})`;
+  const r = await refused(() => db`INSERT INTO brain_events (project_id, run_id, type, state, source) VALUES (${p.id}, 9007199254740000, 'send', 'done', 'trusted')`);
+  assert.equal(r.code, '23503');
+});
+
+test('a Stripe object id is one money row, across projects; stated rows carry none and never collide', { skip }, async () => {
+  const [a, b] = [await project(), await project()];
+  const db = sql();
+  const verified = (projectId: string, id: string) =>
+    db`INSERT INTO brain_money (project_id, stripe_object_id, kind, amount, currency, livemode, status) VALUES (${projectId}, ${id}, 'payment', 4900, 'usd', false, 'verified_test')`;
+  const stated = (projectId: string) =>
+    db`INSERT INTO brain_money (project_id, kind, amount, currency, status) VALUES (${projectId}, 'payment', 4900, 'usd', 'stated')`;
+  await verified(a.id, 'ch_test_fixture_1');
+  assert.deepEqual(await refused(() => verified(a.id, 'ch_test_fixture_1')), { code: UNIQUE, constraint: 'brain_money_stripe_object_id_key' });
+  assert.deepEqual(await refused(() => verified(b.id, 'ch_test_fixture_1')), { code: UNIQUE, constraint: 'brain_money_stripe_object_id_key' });
+  await stated(a.id);
+  await stated(a.id);
+  const [{ count }] = await db`SELECT count(*)::int AS count FROM brain_money WHERE project_id = ${a.id}`;
+  assert.equal(count, 3);
+  const [row] = await db`SELECT counts_as_proof FROM brain_money WHERE stripe_object_id = 'ch_test_fixture_1'`;
+  assert.equal(row.counts_as_proof, false);
+});
+
+test('each money CHECK rejects a bad value: kind, status, amount, and the rules that tie status to Stripe', { skip }, async () => {
+  const p = await project();
+  const db = sql();
+  const row = (o: { id?: string | null; kind?: string; amount?: number; livemode?: boolean | null; status?: string; proof?: boolean }) =>
+    db`INSERT INTO brain_money (project_id, stripe_object_id, kind, amount, currency, livemode, status, counts_as_proof)
+       VALUES (${p.id}, ${o.id === undefined ? 'ch_' + Math.random().toString(36).slice(2) : o.id}, ${o.kind ?? 'payment'}, ${o.amount ?? 4900}, 'usd',
+               ${o.livemode === undefined ? true : o.livemode}, ${o.status ?? 'verified'}, ${o.proof ?? false})`;
+  const cases: [string, () => Promise<unknown>][] = [
+    ['brain_money_kind_check', () => row({ kind: 'payout' })],
+    ['brain_money_status_check', () => row({ status: 'paid' })],
+    ['brain_money_amount_check', () => row({ amount: -1 })],
+    // A stated row has no Stripe id; a verified one always has.
+    ['brain_money_stated_has_no_stripe_id', () => row({ status: 'stated', livemode: null })],
+    ['brain_money_stated_has_no_stripe_id', () => row({ id: null })],
+    // verified is live mode, verified_test is test mode.
+    ['brain_money_status_matches_livemode', () => row({ status: 'verified', livemode: false })],
+    ['brain_money_status_matches_livemode', () => row({ status: 'verified_test', livemode: true })],
+    ['brain_money_status_matches_livemode', () => row({ status: 'verified', livemode: null })],
+    // Only a verified live row counts as proof.
+    ['brain_money_proof_is_verified', () => row({ status: 'verified_test', livemode: false, proof: true })],
+    ['brain_money_proof_is_verified', () => row({ id: null, status: 'stated', livemode: null, proof: true })],
+  ];
+  for (const [constraint, run] of cases) assert.deepEqual(await refused(run), { code: CHECK, constraint });
+  for (const kind of ['payment', 'refund', 'dispute']) await row({ kind, proof: kind === 'payment' });
+  await row({ status: 'verified_test', livemode: false });
+  await row({ id: null, status: 'stated', livemode: null });
+});
+
+test('the indexes the brain reads by exist', { skip }, async () => {
+  const rows = await sql()<{ indexname: string }[]>`SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename LIKE 'brain\\_%'`;
+  const have = new Set(rows.map((r) => r.indexname));
+  for (const name of ['brain_projects_builder', 'brain_runs_project_role_status', 'brain_events_project_type', 'brain_events_run', 'brain_money_project'])
+    assert.ok(have.has(name), name);
+});

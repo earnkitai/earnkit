@@ -207,7 +207,7 @@ const SIGN_IN_NOTE = 'Show the link once. Ask for a personal fact only when the 
 /** L29-20 (v6.1.16 Task 15): an unlinked record get. */
 export const REMEMBER_YOU = 'Sign in once and I remember you.';
 /** L29-20: an unlinked record get with its link (the record is what signing in keeps). Pure. */
-const rememberYouAt = (link: string): string => `Sign in once at ${link} and I remember you.`;
+export const rememberYouAt = (link: string): string => `Sign in once at ${link} and I remember you.`;
 /** L29-20: an unlinked policy set. */
 export const NO_STANDING_HERE = 'There is no standing approval on this agent.';
 /** L29-4 (v6.1.16 Task 15): a linked policy set, with no missing list. L35-14 (v6.1.17): by the approval's state: on, how

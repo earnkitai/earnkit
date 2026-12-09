@@ -14,6 +14,7 @@ import { cleanText } from './controls';
 import { OLD_TOOLS as OLD_TOOL_NAMES } from './old-tools';
 import { echoName } from './programs';
 import { errorReply, replyFieldsOn } from './reply-fields';
+import { flagOn } from './flags';
 
 /** v3.8 E13: a refusal the route answers before any tool runs, with `status` and `state` when `reply_fields` is on. */
 const refusedFields = <T extends object>(r: T): T | (T & { status: 'refused'; state: 'unchanged' }) =>
@@ -204,13 +205,20 @@ export function answerUnreadable(body: unknown, max: number): { answers: unknown
 export const TOOL_NAMES = ['find', 'track', 'record', 'screen'] as const;
 /** L45-17 (v6.1.19): the reply to a tool EarnKit has not. */
 export const NO_TOOL = (name: string): string =>
-  name ? `No tool ${name}${name.endsWith('...') ? '' : '.'} The tools are find, track, record and screen.` : 'No tool by that name. The tools are find, track, record and screen.';
+  name ? `No tool ${name}${name.endsWith('...') ? '' : '.'} ${toolsLine()}` : `No tool by that name. ${toolsLine()}`;
+/** Brain v1: the brain tools, EarnKit's only for a caller with `brain` on. */
+export const BRAIN_TOOL_NAMES = ['checkin', 'report', 'money'] as const;
+const TOOLS_LINE = 'The tools are find, track, record and screen.';
+const TOOLS_LINE_BRAIN = 'The tools are find, track, record, screen, checkin, report and money.';
+const toolsLine = (): string => (flagOn('brain') ? TOOLS_LINE_BRAIN : TOOLS_LINE);
+/** The tool names this caller has: the four, and the brain tools with `brain` on. */
+const toolNames = (): readonly string[] => (flagOn('brain') ? [...TOOL_NAMES, ...BRAIN_TOOL_NAMES] : TOOL_NAMES);
 
 /**
  * L45-17 (v6.1.19): JSON-RPC params checked before the library: a `tools/call` with no params object or no text name,
  * and an `initialize` with no text protocolVersion or no clientInfo object, are -32602 (invalid params); a tools/call
- * of a name that is none of EarnKit's tools (nor an old one, answered by old-tools.ts) is answered with the four. The
- * rest goes on (null when nothing is left). Pure.
+ * of a name that is none of EarnKit's tools (nor an old one, answered by old-tools.ts) is answered with the four (and
+ * the three brain tools for a caller with `brain` on). The rest goes on (null when nothing is left). Pure given the flags.
  */
 export function answerParams(body: unknown, old: readonly string[] = OLD_TOOL_NAMES): { answers: unknown[]; rest: unknown | null } {
   const items = Array.isArray(body) ? body : [body];
@@ -228,10 +236,10 @@ export function answerParams(body: unknown, old: readonly string[] = OLD_TOOL_NA
       continue;
     }
     const name = m.method === 'tools/call' && isObj(p) && typeof p.name === 'string' ? p.name : null;
-    if (name !== null && !(TOOL_NAMES as readonly string[]).includes(name) && !old.includes(name)) {
+    if (name !== null && !toolNames().includes(name) && !old.includes(name)) {
       // Fix round 1 (M5): replacement marks dropped too, and a long name cut on a word (`echoName`, its quotes off).
       const shown = cleanText(name.replace(/\uFFFD/g, ''), Infinity);
-      const text = NO_TOOL(shown && !(TOOL_NAMES as readonly string[]).includes(shown) ? echoName(shown).slice(1, -1) : '');
+      const text = NO_TOOL(shown && !toolNames().includes(shown) ? echoName(shown).slice(1, -1) : '');
       // v3.8 E13: with `reply_fields` on, a tool reply's JSON, status refused: tool names are for the agent, never the builder line.
       const shownText = replyFieldsOn() ? JSON.stringify(errorReply('', text, 'refused')) : text;
       if (id !== null) answers.push({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: shownText }], isError: true } });

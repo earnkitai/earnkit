@@ -157,7 +157,9 @@ test('L27-16, L27-17 (v6.1.17 Task 4): the server header never carries Your reco
   assert.ok(out.includes('max-[360px]:gap-x-4'));
   // The layout reads no cookie, so the pages it wraps stay static.
   const layout = read('layout.tsx');
-  assert.ok(layout.includes('<Header />'));
+  // Brain v1: the header reaches the layout through its `header` slot (app/@header), whose default is the header.
+  assert.ok(layout.includes('{header ?? <NotFoundHeader />}'));
+  assert.ok(read('@header/default.tsx').includes('<Header />'));
   assert.ok(!/headers\(\)|cookies\(\)|sessionToken/.test(layout), 'no cookie read in the layout');
   // The client upgrade: one no-store ask of the signed-in route, the link only on a true answer, never prefetched.
   const nav = read('components/site/NavLinks.tsx');

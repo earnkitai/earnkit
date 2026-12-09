@@ -1,0 +1,14 @@
+{
+  "id": "cs_test_FAKE_open_0001",
+  "object": "checkout.session",
+  "amount_total": 4900,
+  "currency": "usd",
+  "livemode": false,
+  "mode": "payment",
+  "payment_intent": null,
+  "payment_status": "unpaid",
+  "status": "open",
+  "metadata": {
+    "earnkit_project": "fixture-project"
+  }
+}
