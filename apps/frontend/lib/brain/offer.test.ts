@@ -13,8 +13,7 @@ import {
   TECH_NAMES,
   holdsDomain,
 } from './offer';
-import type { Stage } from './playbook';
-import { BRAND_WORDS, CURRENCIES, TRUST_WORDS, allowedCurrency, newPaymentTag } from './projects';
+import { BRAND_WORDS, CURRENCIES, TRUST_WORDS, allowedCurrency, newPaymentTag, type Stage } from './projects';
 import { report, type EventResult, type ReportReply } from './report';
 
 const skip = !process.env.DATABASE_URL;
@@ -32,7 +31,7 @@ async function seed(stage: Stage = 'validate'): Promise<Seeded> {
 }
 type Event = { type: string; source?: string; idempotency_key?: string; payload?: Record<string, unknown> };
 async function send(p: Seeded, events: Event[], now: Date = NOW): Promise<ReportReply> {
-  const r = await report({ builderId: p.builderId, installationId: 1, now }, { role: 'cto', project: p.slug, outcome: 'done', events });
+  const r = await report({ builderId: p.builderId, installationId: 1, now }, { project: p.slug, events });
   assert.ok('events' in r, JSON.stringify(r));
   return r as ReportReply;
 }

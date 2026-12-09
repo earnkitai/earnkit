@@ -43,9 +43,8 @@ import type postgres from 'postgres';
 import { z } from 'zod';
 import { sql, type Db } from '../v5/db';
 import { inputDetail } from '../v5/tool-input';
-import { badInput, optionalText, projectRefusal, signInRefusal, type CheckinContext, type CheckinRefusal } from './checkin';
-import type { Stage } from './playbook';
-import { CURRENCIES, allowedCurrency, normalizeCurrency, resolveProject } from './projects';
+import { badInput, optionalText, projectRefusal, signInRefusal, type BrainContext, type BrainRefusal } from './access';
+import { CURRENCIES, allowedCurrency, normalizeCurrency, resolveProject, type Stage } from './projects';
 import { PROJECT_TAG, kindOf, readCharge, readCheckoutSession, readPaymentIntent, type Charge, type ReadFailure, type ReadOptions } from './stripe-read';
 
 export const MONEY_STATUSES = ['verified', 'verified_test', 'stated'] as const;
@@ -270,15 +269,15 @@ export type MoneyReply = {
  * What a project has earned, as recorded. `args` is the tool's input as the caller sent it. Reads only, and only
  * the caller's own project: another founder's project name gets the same `not_found` as a name nobody has.
  */
-export async function money(ctx: CheckinContext, args: unknown, db: Db = sql()): Promise<MoneyReply | CheckinRefusal> {
+export async function money(ctx: BrainContext, args: unknown, db: Db = sql()): Promise<MoneyReply | BrainRefusal> {
   const builderId = ctx.builderId;
-  if (builderId === null) return signInRefusal(ctx, 'money');
+  if (builderId === null) return signInRefusal(ctx, 'day');
   const parsed = MoneyInput.safeParse(args ?? {});
   if (!parsed.success) return badInput(inputDetail(parsed.error));
   const found = await resolveProject(builderId, parsed.data.project, db);
   if (!found.ok) {
-    const refused = projectRefusal(found, 'money');
-    return refused === 'sign_in' ? signInRefusal(ctx, 'money') : refused;
+    const refused = projectRefusal(found, 'day');
+    return refused === 'sign_in' ? signInRefusal(ctx, 'day') : refused;
   }
   const project = found.project;
   type Row = { id: string; kind: string; status: MoneyStatus; amount: string; currency: string; livemode: boolean | null; counts_as_proof: boolean; created_at: Date; last4: string | null };

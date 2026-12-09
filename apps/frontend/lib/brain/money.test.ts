@@ -9,9 +9,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { sql } from '../v5/db';
-import { mcpCall, mcpListTools } from '../v5/fixtures/mcp-call';
 import { isRefused } from '../v5/tool-input';
-import type { CheckinRefusal } from './checkin';
+import type { BrainRefusal as CheckinRefusal } from './access';
 import { UNTRUSTED_APPROVAL, prepare } from './guards';
 import {
   ALREADY_RECORDED_PAYMENT,
@@ -38,8 +37,7 @@ import {
   verifyPayment,
   type MoneyReply,
 } from './money';
-import type { Stage } from './playbook';
-import { PAYMENT_TAG, newPaymentTag } from './projects';
+import { PAYMENT_TAG, newPaymentTag, type Stage } from './projects';
 import { PAYMENT_LOOKUPS_MAX, TOO_MANY_PAYMENTS, report, type EventResult, type ReportReply } from './report';
 import * as stripeRead from './stripe-read';
 import { KEY_NAME, STRIPE_ID, kindOf, readCharge, readCheckoutSession, readPaymentIntent } from './stripe-read';
@@ -124,7 +122,7 @@ async function seed(stage: Stage = 'sell', builderId?: number): Promise<Seeded> 
 type Stripe = { calls: Call[]; options: stripeRead.ReadOptions };
 async function rep(p: Seeded, events: Record<string, unknown>[], stripe: Stripe, more: Record<string, unknown> = {}): Promise<ReportReply> {
   if (!pinned) tagged = p.tag;
-  const r = await report({ builderId: p.builderId, installationId: 1, now: NOW, stripe: stripe.options }, { role: 'cfo', project: p.slug, outcome: 'done', events, ...more });
+  const r = await report({ builderId: p.builderId, installationId: 1, now: NOW, stripe: stripe.options }, { project: p.slug, events, ...more });
   assert.equal(isRefused(r), false, JSON.stringify(r));
   return r as ReportReply;
 }
@@ -575,7 +573,7 @@ test('payment_reported is refused from an untrusted source, and no lookup is mad
   assert.deepEqual(prepare({ type: 'payment_reported', state: 'done', source: 'untrusted', payload: { stripe_id: CH_LIVE } }), { ok: false, reason: UNTRUSTED_PAYMENT });
   // No lookup either for a report whose project is not the caller's, or for a repeat of a report_key.
   const other = await seed();
-  const theirs = await report({ builderId: other.builderId, installationId: 1, now: NOW, stripe: stripe.options }, { role: 'cfo', project: p.slug, outcome: 'done', events: [paid({ stripe_id: CH_LIVE })] });
+  const theirs = await report({ builderId: other.builderId, installationId: 1, now: NOW, stripe: stripe.options }, { project: p.slug, events: [paid({ stripe_id: CH_LIVE })] });
   assert.equal(isRefused(theirs), true);
   assert.equal(stripe.calls.length, 0);
   const first = await rep(p, [paid({ stripe_id: CH_TEST })], stripe, { report_key: 'cfo-1' });
@@ -775,7 +773,7 @@ test("money: another founder's project is not found and returns no rows", { skip
   // The same answer as for a name nobody has, and nothing of the other project in it.
   const unknown = (await ask(mine.builderId, { project: 'no-such-project' })) as CheckinRefusal;
   assert.deepEqual(r, unknown);
-  assert.match(r.agent_note, /Call money with no project/);
+  assert.match(r.agent_note, /Call day with no project/);
   for (const leak of ['rows', 'totals', 'verified_payments', '777700', theirs.slug]) assert.equal(JSON.stringify(r).includes(leak), false, leak);
   // With no name: only the caller's own project, never the other founder's rows.
   const own = (await ask(mine.builderId)) as MoneyReply;
@@ -810,40 +808,6 @@ test('money: reads only, and shows at most 200 rows with the totals of all', { s
   assert.deepEqual(r.totals, [{ status: 'verified', currency: 'usd', amount: 20500, count: 205 }]);
   assert.equal(r.verified_payments, 205);
   assert.deepEqual(await snapshot(), before);
-});
-
-test('money: absent with the flag off; registered and callable with the flag on', { skip }, async () => {
-  const saved = process.env.EARNKIT_FLAGS;
-  const p = await seed();
-  await addMoney(p, { id: 'ch_FAKE_mcp_live_0009', amount: 4900, status: 'verified', live: true, proof: true });
-  const [inst] = await sql()`INSERT INTO installations (token_hash, builder_id) VALUES (${'brain-money-mcp-' + Math.random()}, ${p.builderId}) RETURNING id`;
-  const c = { installationId: inst.id as number, builderId: p.builderId, now: NOW, gh: (async () => new Response('', { status: 404 })) as typeof fetch };
-  try {
-    process.env.EARNKIT_FLAGS = '';
-    assert.deepEqual((await mcpListTools(c)).map((t) => t.name), ['find', 'track', 'record', 'screen']);
-    const off = await mcpCall(c, 'money', { project: p.slug });
-    const unknown = await mcpCall(c, 'no-such-tool', {});
-    assert.deepEqual([off.isError, off.text], [true, unknown.text.replaceAll('no-such-tool', 'money')]);
-    assert.equal(off.text.includes('4900'), false);
-    process.env.EARNKIT_FLAGS = 'brain';
-    const tool = (await mcpListTools(c)).find((t) => t.name === 'money')!;
-    assert.deepEqual([tool.title, tool.annotations?.readOnlyHint], ['Money this project has earned', true]);
-    const on = await mcpCall(c, 'money', { project: p.slug });
-    assert.equal(on.isError, false, on.text);
-    const reply = on.reply as unknown as MoneyReply;
-    assert.deepEqual([reply.project.slug, reply.rows.length, reply.rows[0].stripe_id_last4, reply.verified_payments], [p.slug, 1, '0009', 1]);
-    // No arguments at all, and with reply_fields on too: the reply is the tool's own JSON.
-    assert.equal((await mcpCall(c, 'money', {})).isError, false);
-    process.env.EARNKIT_FLAGS = 'brain,reply_fields';
-    const plain = (await mcpCall(c, 'money', {})).reply!;
-    assert.equal('status' in plain || 'state' in plain, false);
-    // A refusal is isError true with its own JSON.
-    const refusedCall = await mcpCall(c, 'money', { project: 'no-such-project' });
-    assert.deepEqual([refusedCall.isError, refusedCall.reply!.reason], [true, 'not_found']);
-  } finally {
-    if (saved === undefined) delete process.env.EARNKIT_FLAGS;
-    else process.env.EARNKIT_FLAGS = saved;
-  }
 });
 
 test("second review: nothing is said about another project's session or intent: the tag is checked before its state", { skip }, async () => {

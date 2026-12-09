@@ -1,6 +1,6 @@
 /**
  * Brain v1 A3: projects. Ownership fails closed (another founder's slug reads exactly like an unknown one), an idea
- * starts at intake and "none" at discover, slugs are safe and unique, a founder may have several projects, and a
+ * starts at intake, with or without an idea, slugs are safe and unique, a founder may have several projects, and a
  * caller with no linked builder is told to sign in.
  */
 import { after, afterEach, beforeEach, test } from 'node:test';
@@ -103,10 +103,10 @@ test('an idea starts at intake', { skip }, async () => {
   assert.equal((await created(await founder(), { idea: 'none of the tools for vets work' })).stage, 'intake');
 });
 
-test('"none" starts at discover', { skip }, async () => {
+test('"none" starts at intake with no idea', { skip }, async () => {
   for (const idea of ['none', 'None', '  NONE \n']) {
     const p = await created(await founder(), { idea });
-    assert.equal(p.stage, 'discover', JSON.stringify(idea));
+    assert.equal(p.stage, 'intake', JSON.stringify(idea));
     assert.equal(p.idea_raw, null);
   }
 });
@@ -171,7 +171,7 @@ test('the resolver: no project, one project, several projects', { skip }, async 
   assert.deepEqual(await resolveProject(ada, undefined), { ok: false, reason: 'which_project', slugs: ['resolver-one', 'resolver-two'] });
   const named = await resolveProject(ada, ' Resolver-Two ');
   assert.equal(named.ok && named.project.id, second.id);
-  assert.equal(named.ok && named.project.stage, 'discover');
+  assert.equal(named.ok && named.project.stage, 'intake');
   assert.deepEqual(await resolveProject(ada, 'resolver-three'), NOT_FOUND);
   const list = await listProjects(ada);
   assert.deepEqual(list.ok && list.projects.map((p) => p.slug), ['resolver-one', 'resolver-two']);
@@ -218,12 +218,18 @@ test('openProject: the marker says whether the project was made now; a retry and
   const second = await openProject(ada, { idea: 'Booking for groomers', name: 'Open Two', new_project: true }, now);
   assert.deepEqual(second.ok && [second.project.slug, second.created], ['open-two', true]);
   assert.deepEqual(await openProject(ada, { idea: 'A third thing' }, now), { ok: false, reason: 'which_project', slugs: ['open-one', 'open-two'] });
-  // "none" is a retry while its project is still in discover with no idea.
+  // "none" is a retry while its project has no idea.
   const bob = await founder();
   const none = await openProject(bob, { idea: 'none' }, now);
-  assert.deepEqual(none.ok && [none.project.stage, none.project.idea_raw, none.created], ['discover', null, true]);
+  assert.deepEqual(none.ok && [none.project.stage, none.project.idea_raw, none.created], ['intake', null, true]);
   const noneAgain = await openProject(bob, { idea: 'NONE', new_project: true }, now);
   assert.deepEqual(noneAgain.ok && [noneAgain.project.id, noneAgain.created], [none.ok && none.project.id, false]);
+  // Brain v2.0: the idea the founder picks later becomes that project's idea; a second idea after it is not stored.
+  const picked = await openProject(bob, { idea: 'Invoices for vets' }, now);
+  assert.deepEqual(picked.ok && [picked.project.id, picked.project.idea_raw, picked.created, 'idea_ignored' in picked], [none.ok && none.project.id, 'Invoices for vets', false, false]);
+  const later = await openProject(bob, { idea: 'Something else' }, now);
+  assert.deepEqual(later.ok && [later.project.idea_raw, later.created, 'idea_ignored' in later && later.idea_ignored], ['Invoices for vets', false, true]);
+  await sql()`UPDATE brain_projects SET idea_raw = NULL WHERE builder_id = ${bob}`;
   // A killed project is not "the one there is": the same idea starts again.
   await sql()`UPDATE brain_projects SET stage = 'killed' WHERE builder_id = ${bob}`;
   const fresh = await openProject(bob, { idea: 'none' }, now);

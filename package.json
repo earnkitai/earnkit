@@ -20,7 +20,6 @@
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
     "preinstall": "node preinstall.js",
     "db:migrate": "tsx apps/frontend/scripts/db-migrate.mts",
-    "brain:seed-check": "tsx apps/frontend/scripts/brain-seed-check.mts",
     "db:v4-tables": "tsx apps/frontend/scripts/v4-tables.mts",
     "test": "node apps/frontend/lib/v5/fixtures/test-db-template.mjs && tsx --test --import ./apps/frontend/lib/v5/fixtures/test-guard.ts \"apps/frontend/lib/v5/**/*.test.ts\" \"apps/frontend/lib/v6/**/*.test.ts\" \"apps/frontend/lib/brain/**/*.test.ts\"",
     "test:flags-on": "node apps/frontend/lib/v5/fixtures/test-db-template.mjs && tsx --test --import ./apps/frontend/lib/v5/fixtures/test-guard.ts --import ./apps/frontend/lib/v5/fixtures/flags-on.ts \"apps/frontend/lib/v5/**/*.test.ts\" \"apps/frontend/lib/v6/**/*.test.ts\" \"apps/frontend/lib/brain/**/*.test.ts\"",

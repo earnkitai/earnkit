@@ -5,7 +5,7 @@
  * have several projects. Nothing here reads or writes the two Stripe key-name columns.
  *
  * A4: a project is live until its stage is `killed`. A call that names no project means a live one. `openProject`
- * is how `checkin` starts one: under a lock on the founder's row it returns the project a retry already made, or
+ * is how `day` starts one: under a lock on the founder's row it returns the project a retry already made, or
  * the founder's live project, before it creates; a founder has at most 3 live projects and 10 in all.
  */
 import { randomBytes } from 'node:crypto';
@@ -13,7 +13,14 @@ import type postgres from 'postgres';
 import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
 import { REMEMBER_YOU, rememberYouAt, signInLink } from '../v6/record-tool';
-import { isKind, type Kind, type Stage } from './playbook';
+
+/** A project's stage. v2.0 has no `discover`: a project with no idea is in intake. */
+export const STAGES = ['intake', 'validate', 'build', 'sell', 'deliver', 'killed'] as const;
+export type Stage = (typeof STAGES)[number];
+export const isStage = (v: unknown): v is Stage => typeof v === 'string' && (STAGES as readonly string[]).includes(v);
+/** The roles an order names. Only Chief calls the brain; it hands each order to its role. */
+export const ROLES = ['chief', 'researcher', 'cto', 'growth'] as const;
+export type Role = (typeof ROLES)[number];
 
 /** What a caller may read of a project. The Stripe key-name columns are never selected here. */
 export type Project = {
@@ -284,7 +291,7 @@ function candidates(base: string): string[] {
 }
 
 /**
- * A new project for the founder. An idea starts it at `intake` with `idea_raw` set; "none" starts it at `discover`.
+ * A new project for the founder. It starts at `intake`: with `idea_raw` set, or with none for "none".
  * The slug comes from `name` when given (refused when malformed or reserved), else it is generated; a slug that is
  * taken, by anyone, gets a suffix. Only the builder, slug, a new payment tag, stage, the time it entered that stage
  * (`now`) and the idea are written: every other column keeps its schema default. No cap is checked here; `openProject` checks them.
@@ -309,7 +316,7 @@ export async function createProject(builderId: number | null, input: unknown, db
     if (slugProblem(slug, { owner })) continue;
     const rows = await db<Project[]>`
       INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at, idea_raw)
-      VALUES (${builderId}, ${slug}, ${newPaymentTag()}, ${none ? 'discover' : 'intake'}, ${now}, ${none ? null : idea})
+      VALUES (${builderId}, ${slug}, ${newPaymentTag()}, 'intake', ${now}, ${none ? null : idea})
       ON CONFLICT (slug) DO NOTHING
       RETURNING ${db(COLUMNS)}`;
     if (rows.length > 0) return { ok: true, project: rows[0] };
@@ -331,14 +338,6 @@ export async function getProject(builderId: number | null, slug: string, db: Db 
 
 const isLive = (p: Project): boolean => p.stage !== 'killed';
 
-/** The key in `brain_projects.flags` that holds the intake class. */
-export const INTAKE_KIND_FLAG = 'intake_kind';
-/** Brain v1.1: the class the Chief gave the founder's idea at intake (an `intake_classified` event wrote it), or null. Pure. */
-export function intakeKind(project: Pick<Project, 'flags'>): Kind | null {
-  const v = project.flags && typeof project.flags === 'object' ? (project.flags as Record<string, unknown>)[INTAKE_KIND_FLAG] : undefined;
-  return isKind(v) ? v : null;
-}
-
 export const OpenInput = CreateInput.extend({ new_project: z.boolean().optional() });
 export type OpenResult =
   | { ok: true; project: Project; /** The marker: true when this call made the project, false when it already was. */ created: boolean; /** v1.1 F: the call carried another idea than the project's, and it was not stored. */ idea_ignored?: true }
@@ -351,7 +350,8 @@ export type OpenResult =
 /**
  * The project a Chief checkin with an idea starts, or the one it already has. One transaction that first locks the
  * founder's row, so two calls at once never both create. In order:
- * 1. a live project with the same idea (for "none": one still in `discover` with no idea) is returned: a bot retry;
+ * 1. a live project with the same idea (for "none": one with no idea yet) is returned: a bot retry;
+ * 1b. the founder's one live project has no idea yet and the call carries one: it becomes that project's idea;
  * 2. a founder with a live project who did not say `new_project: true` gets that project (`which_project` when
  *    there are several);
  * 3. past 3 live projects or 10 in all, `too_many`;
@@ -368,8 +368,12 @@ export async function openProject(builderId: number | null, input: unknown, now:
     if (owner.length === 0) return SIGN_IN;
     const all = await tx<Project[]>`SELECT ${tx(COLUMNS)} FROM brain_projects WHERE builder_id = ${builderId} ORDER BY id`;
     const live = all.filter(isLive);
-    const same = live.find((p) => (none ? p.idea_raw === null && p.stage === 'discover' : p.idea_raw === idea));
+    const same = live.find((p) => (none ? p.idea_raw === null : p.idea_raw === idea));
     if (same) return { ok: true, project: same, created: false };
+    if (!none && new_project !== true && live.length === 1 && live[0].idea_raw === null && live[0].stage === 'intake') {
+      const [picked] = await tx<Project[]>`UPDATE brain_projects SET idea_raw = ${idea} WHERE id = ${live[0].id} RETURNING ${tx(COLUMNS)}`;
+      return { ok: true, project: picked, created: false };
+    }
     if (live.length > 0 && new_project !== true)
       return live.length === 1 ? { ok: true, project: live[0], created: false, idea_ignored: true } : { ok: false, reason: 'which_project', slugs: live.map((p) => p.slug) };
     if (live.length >= LIVE_MAX) return { ok: false, reason: 'too_many', limit: 'live' };

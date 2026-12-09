@@ -16,8 +16,7 @@ import ProjectTermsPage, { dynamic, generateMetadata } from '../../app/t/[slug]/
 import { TERMS_REQUIRED, mailto } from './offer';
 import HeaderDefault from '../../app/@header/default';
 import TermsHeader from '../../app/@header/t/[slug]/page';
-import type { Stage } from './playbook';
-import { newPaymentTag } from './projects';
+import { newPaymentTag, type Stage } from './projects';
 import { HOSTED_LINE, ITEM_TITLES, REFUND_TEXT, REFUND_TEXT_REPEATING, TERMS_UNAVAILABLE, deliveryLine, liveSlugs, refundText, dateText, priceText, readTermsRow, termsPage, termsPageBySlug, termsPageOrNull, termsText, type TermsRow } from './terms';
 
 // tsx compiles the components without the automatic JSX runtime, so they need React in scope.
@@ -180,7 +179,7 @@ test('a killed project is 404', { skip }, async () => {
   await throws404(ProjectTermsPage(params(slug)));
   assert.match(String((await generateMetadata(params(slug))).title), /Not found/);
   // Every other stage with the fields set has a page.
-  for (const stage of ['discover', 'intake', 'validate', 'build', 'sell', 'deliver'] as const) assert.ok(termsPage({ ...FULL, stage }), stage);
+  for (const stage of ['intake', 'validate', 'build', 'sell', 'deliver'] as const) assert.ok(termsPage({ ...FULL, stage }), stage);
   // Killed after it was live: gone on the next request, nothing is kept.
   const live = await seed();
   assert.equal(rewriteOf(await get(`/t/${live}`)), null);
@@ -321,35 +320,17 @@ test('the proxy answers a POST to /t/<slug> with 405', { skip }, async () => {
   assert.equal(/headers\.get\('host'\)|\.hostname|\.host\b/.test(src), false);
 });
 
-test('the fixed sentences of the page are the playbook\'s own (offer.md), and the playbook names the path', () => {
-  const offer = readFileSync(join(import.meta.dirname, 'playbook/offer.md'), 'utf8');
+test('the fixed sentences of the page', () => {
   const text = termsText(termsPage(FULL)!);
-  assert.ok(offer.includes(`"${REFUND_TEXT}"`));
   for (const words of [
     'By paying you agree to these terms.',
     'It is for your own use; do not resell or misuse it. It is provided as is. As far as the law allows, our liability is limited to the amount you paid.',
     'we keep your name, your contact and what you send us. Stripe handles your card; we never see the full number.',
     'We do not sell your data.',
     'we answer within 30 days.',
-    'we tell you before',
-    'and offer a full refund.',
-  ]) {
-    assert.ok(offer.includes(words), `offer.md: ${words}`);
-    assert.ok(text.includes(words), `page: ${words}`);
-  }
-  for (const file of ['offer.md', 'build.md', 'money.md', 'README.md', 'sell.md', 'validate.md', 'defaults.md', 'intake.md', 'measure.md']) {
-    const md = readFileSync(join(import.meta.dirname, 'playbook', file), 'utf8');
-    assert.equal(md.includes('<slug>.earnkit.com'), false, file);
-  }
-  assert.ok(offer.includes('a minimal hosted page at `earnkit.com/t/<slug>`'));
-  const tags = readFileSync(join(import.meta.dirname, 'playbook/TAGS.md'), 'utf8');
-  assert.match(tags, /within N days of your payment/);
-  // Every difference from the starting text is listed for the owner.
-  for (const words of ['If we will miss that, we tell you before then and offer a full refund.', 'within N days of your first payment', 'from a template we approved', 'within 30 days of your most recent payment and we will return the full amount of that payment', HOSTED_LINE]) assert.ok(tags.includes(words), `TAGS.md: ${words}`);
-  assert.ok(text.includes('If we will miss that, we tell you before then and offer a full refund.'));
-  assert.match(tags, /v1 serves the terms page at the path only/);
+    'If we will miss that, we tell you before then and offer a full refund.',
+  ]) assert.ok(text.includes(words), words);
 });
-
 test('the proxy keeps the set of live slugs for 30 seconds: an unknown slug makes no read of its own, and a new project shows once the set is read again', { skip }, async () => {
   assert.equal(TERMS_SLUGS_TTL_MS, 30_000);
   const url = (slug: string) => new URL(`https://earnkit.com/t/${slug}`);

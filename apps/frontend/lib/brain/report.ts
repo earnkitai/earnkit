@@ -1,102 +1,51 @@
 /**
- * Brain v1 A5 and A6: `report`. A role says what happened in its run and, when the run is over, how it went. The brain
- * records each event, and answers one result per event, in order: `stored`, `duplicate` or `rejected` with a reason.
+ * Brain v2.0: `report`, as task 2 leaves it: the events of a report, and nothing of v1's runs. Chief reports what
+ * happened; the brain records each event and answers one result per event, in order: `stored`, `duplicate` or
+ * `rejected` with a reason. Task 12 adds the order results, the drafts and the usage figure; task 13 the taps.
  *
- * `outcome` is optional (Phase B fix round), and it is what closes a run:
- * - Without `outcome` the report is a progress report. Its events are stored (on the run it names with `run_id` or
- *   `step_id`, when it names one), and nothing else changes: no run is closed, no step counts as done, and no cost
- *   is written. `cost` without `outcome` is refused as bad input, so a cost is never dropped without a word, and so
- *   is a report with neither an outcome nor an event. The
- *   reply has `outcome: null`, `run_open: true` when the run it names is still open, and no `next_due`.
- * - With `outcome` and a `run_id` or `step_id` the report closes that run and stores outcome, note and cost.
- * The loop a bot follows: checkin; report the events `intended` with `run_id` and no outcome; act; report the events
- * `done` with `run_id`, `outcome` and `cost`. A bot that dies after `intended` leaves the run running: after the 2
- * hour hold the step is served again in a new run, and the same key answers `duplicate`.
- *
- * Everything is decided in one transaction under the same locks `checkin` takes (the founder's row, then the
+ * Everything is decided in one transaction under the locks every brain write takes (the founder's row, then the
  * project's), so two reports for one project run one after the other and a key is never written twice.
  *
- * The run (A5 fix round: a report closes a run only when it names one):
- * - `run_id` given: it must be a run of this project and role (and of `step_id`, when that is sent too). Any other
- *   run (another project's, another role's, unknown) is refused with `no_run`.
- * - `step_id` alone: the role's newest `running` run of that step opened in this stage entry; with none open, its
- *   newest closed one; with neither, `no_run`.
- * - neither: the report is outside a step. It opens no run and closes none; its events are stored with no run, and
- *   its outcome, note and cost are kept in the `report` event. `run_id` in the reply is null.
- * - a run still `running` is closed: status `done` for outcome `done`, `failed` for `failed` and for `blocked`;
- *   `outcome`, `finished_at`, `cost` and `next_due` are stored. A `report` event keeps the role, the outcome and the
- *   note. Any other `running` run of the same project, role and step is closed with it (status `failed`, outcome
- *   `superseded`), so a late report never leaves a second run holding a finished step.
- * - a run already closed keeps its outcome: the events are read as always (a keyed event is recorded once, so a
- *   repeat is a duplicate and `done` after `intended` still lands), and the reply carries `already_reported: true`,
- *   the stored outcome and `next_due`, and the true result of each event. One thing is added to it: when the stored
- *   run has no cost and the report carries an outcome and a cost, the cost is stored, so a cost that arrives late is
- *   kept and the usage rule reads its `grok_pct_after`. A plain event with no key of its own is stored again by each
- *   such report that carries no `report_key`: send `report_key`.
- * - `report_key` (optional, 1 to 200 characters) names the report itself. It is kept as the idempotency key of the
- *   `report` event with the reply. A second report with the same key for the project gets that stored reply with
- *   `already_reported: true` and nothing at all is written, events without a key of their own included.
- * - `next_due`, decided after the events (so in the stage the project is in then): now, with `more_now: true` and
- *   the line "More is waiting. Check in again now." in `agent_note`, when a checkin for this role would be served
- *   another step at once (not the same step again after a `failed` report); else by the role's cadence
- *   (checkin's `roleCadence`).
- * - `cost.grok_pct_before` and `cost.grok_pct_after`, when sent, are numbers from 0 to 100.
+ * `report_key` (optional, 1 to 200 characters) names the report itself. It is kept as the idempotency key of a
+ * `report` event with the reply. A second report with the same key for the project gets that stored reply with
+ * `already_reported: true` and nothing at all is written.
  *
  * Events (at most 50, each payload at most 8,000 bytes):
  * - A side effect (`send`, `post`, `refund_request`, `deploy`; `send_dm` reads as `send` on channel `x_dm`) must
  *   carry `idempotency_key` and `state`. `intended` with a new key is stored. `intended` with a key the project
- *   already has for that type is `duplicate: true` and nothing is written: the bot must not act again. `done` or
- *   `failed` moves the `intended` row to that state, adds `done_at` or `failed_at` to its payload and keeps the
- *   payload it came with (a message id, a post URL) under `result`, each text cut to 500 characters; with no
- *   `intended` row it is rejected. A key used with another type is rejected.
+ *   already has for that type is `duplicate: true` and nothing is written. `done` or `failed` moves the `intended`
+ *   row to that state, adds `done_at` or `failed_at` to its payload and keeps the payload it came with under
+ *   `result`, each text cut to 500 characters; with no `intended` row it is rejected. A key used with another type
+ *   is rejected.
  * - Any other event is stored with state `done`. With a key, a second one with the same key is a duplicate.
- * - `checkin` and `report` are the brain's own event types and are rejected.
- * - B1: `payment_reported` with a `stripe_id` is looked up in Stripe before the transaction starts (money.ts), so no
- *   lock is held across the network; the money row and the event are written under the lock, and the result carries
- *   `money` (status, amount, currency, livemode, counts_as_proof). Only a payment tagged for the project in Stripe
- *   (metadata `earnkit_project` = its payment tag) is verified. At most 5 such lookups in one report, and when
- *   Stripe does not answer one, the rest of that report's payments are rejected with "Stripe could not be reached;
- *   report it again later" and no further request is made: an outage costs a report one timeout, not one per id.
- * - A6: before a new event is stored it must pass the rules in guards.ts (approvals never untrusted, the excerpt
- *   cap, the basis rule, gates, the send guard). A stored `stage_change` moves the project to its new stage at the
- *   report's time and closes every `running` run of the stage it left (status `failed`, outcome `superseded`); the
- *   first `send` that reaches `done` sets `first_send_at` and `review_at` (30 days on).
- * - C1: a stored `offer_set` writes its fields to the project row and, when a field the terms page shows changed,
- *   sets `offer_set_at` (the page's date); fields it does not name
- *   keep their value, so an offer is reported in parts. Its result carries `offer`: the fields the terms page still
- *   needs (`missing`), once it needs none `terms_url`, and the project's `payment_tag` for the payment link. The
- *   stored payload is the fields that were set.
+ * - `report` is the brain's own event type and is rejected.
+ * - `payment_reported` with a `stripe_id` is looked up in Stripe before the transaction starts (money.ts), so no
+ *   lock is held across the network. Only a payment tagged for the project in Stripe is verified. At most 5 such
+ *   lookups in one report, and none after the first answer that says Stripe could not be reached.
+ * - Before a new event is stored it must pass the rules in guards.ts. A stored `stage_change` moves the project to
+ *   its new stage at the report's time; the first `send` that reaches `done` sets `first_send_at` and `review_at`.
+ * - A stored `offer_set` writes its fields to the project row; its result carries `offer`.
  * One rejected event undoes nothing else.
- *
- * The reply: `{ project: { slug, stage }, role, run_id, outcome, next_due, events }`, plus `next_due_reason` when
- * there is no next run, `run_open: true` on a progress report whose run is still open, `more_now` and `agent_note` when more waits, `already_reported: true` on a repeat and
- * `show_to_builder` after a stage change or an `offer_set`. A refusal is shaped like checkin's, with one more reason, `no_run`.
  */
 import type postgres from 'postgres';
 import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
 import { tooDeep } from '../v5/secrets';
 import { inputDetail, refuse, type Refused } from '../v5/tool-input';
-import { SUPERSEDED, badInput, kindMissing, lockedProject, moreWaits, nextDue, optionalText, signInRefusal, whenNext, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
-import { CUSTOMERS_FOR_DELIVER, EVENT_STATES, INTAKE_CLASSIFIED, NO_PAYMENT_WARNING, REVIEW_AFTER_MS, fewPaymentsWarning, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, storedSource, type EventState, type GuardEvent, type Source } from './guards';
+import { badInput, lockedProject, optionalText, signInRefusal, type BrainContext, type BrainRefusal } from './access';
+import { CUSTOMERS_FOR_DELIVER, EVENT_STATES, NO_PAYMENT_WARNING, REVIEW_AFTER_MS, fewPaymentsWarning, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, storedSource, type EventState, type GuardEvent, type Source } from './guards';
 import { ALREADY_RECORDED_PAYMENT, STRIPE_UNREACHABLE, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
 import { changedPageFields, offerLine, offerStatus, type OfferFields, type OfferStatus } from './offer';
-import { ROLES, appliesTo, stepsFor, type Kind, type Role, type Stage } from './playbook';
 import type { ReadOptions } from './stripe-read';
-import { INTAKE_KIND_FLAG, ideaText, isOwnerGithubId, resolveProject, type Project } from './projects';
+import { isOwnerGithubId, resolveProject, type Project, type Stage } from './projects';
 
-export const OUTCOMES = ['done', 'blocked', 'failed'] as const;
-export type Outcome = (typeof OUTCOMES)[number];
 export { EVENT_STATES, SIDE_EFFECT_TYPES, SOURCES, isSideEffect, type EventState, type Source };
 /** Event types only the brain writes. */
-export const OWN_TYPES: readonly string[] = ['checkin', 'report'];
+export const OWN_TYPES: readonly string[] = ['checkin', 'report', 'day'];
 export const EVENT_TYPE = /^[a-z][a-z0-9_]{1,39}$/;
 export const EVENTS_MAX = 50;
 export const PAYLOAD_MAX_BYTES = 8_000;
 export const PAYLOAD_MAX_DEPTH = 8;
-export const COST_MAX_BYTES = 2_000;
-export const COST_STRING_MAX = 200;
-export const NOTE_MAX = 1_000;
 export const KEY_MAX = 200;
 /** Payments with a Stripe id looked up for one report, at most: each is up to six reads. */
 export const PAYMENT_LOOKUPS_MAX = 5;
@@ -104,17 +53,7 @@ export const TOO_MANY_PAYMENTS = `at most ${PAYMENT_LOOKUPS_MAX} payments with a
 
 export const ALREADY_RECORDED = 'already recorded; do not act again';
 export const INTENDED_FIRST = 'report intended first';
-export const NO_RUN_LINE = 'I could not find that run.';
-export const PERCENT_LINE = 'Send the usage percent as a number from 0 to 100.';
-/** The cost fields that hold a percent of the weekly pool. */
-export const PERCENT_FIELDS = ['grok_pct_before', 'grok_pct_after'] as const;
-const NO_RUN_NOTE = 'Nothing was written. Call checkin for this role and report with the run_id it returns. A report with no run_id and no step_id is outside a step: it closes no run.';
-export const NOTHING_TO_REPORT_LINE = 'That report says nothing: send an outcome, events, or both.';
-export const COST_NEEDS_OUTCOME_LINE = 'Send the cost with the outcome, in the report that ends the run.';
-/** Why a progress report has no `next_due`. */
-export const PROGRESS_REASON = 'this report closed no run: report the outcome with run_id when the step is over';
-/** A step id as checkin gives it: a playbook step id, or the literal `routine`. NUL and every other odd character are outside it. */
-export const STEP_ID = /^[a-z0-9][a-z0-9_.:-]{0,79}$/;
+export const NOTHING_TO_REPORT_LINE = 'That report says nothing: send events.';
 
 /** NUL, or half of a surrogate pair on its own: text Postgres jsonb refuses. */
 const UNSTORABLE = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
@@ -127,29 +66,16 @@ export function unstorable(value: unknown): boolean {
 }
 const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value) ?? '', 'utf8');
 
-const text = optionalText;
 /** A row id as a bot may send it: digits, as a string or a number. */
 const rowId = z.union([z.string().regex(/^[1-9][0-9]{0,17}$/), z.number().int().positive().max(Number.MAX_SAFE_INTEGER)]).transform(String);
 const optional = <T extends z.ZodType>(t: T) => t.nullish().transform((v) => v ?? undefined);
-/** An optional id or key: null, or text that is empty or only spaces, reads as not sent, as checkin reads its text fields. */
+/** An optional key: null, or text that is empty or only spaces, reads as not sent. */
 const optionalId = <T extends z.ZodType>(t: T) => z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), t.nullish()).transform((v) => v ?? undefined);
-
-/** What a run cost, as the bot read it: one flat object of plain numbers and short strings. */
-export const CostInput = z
-  .record(z.string().min(1).max(64), z.union([z.number(), z.string().max(COST_STRING_MAX)]))
-  .refine((c) => !unstorable(c), 'holds text that cannot be stored')
-  .refine((c) => bytes(c) <= COST_MAX_BYTES, `at most ${COST_MAX_BYTES} bytes`);
 
 export const ReportInput = z
   .object({
-    role: z.preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(ROLES)),
-    project: text,
-    run_id: optionalId(rowId),
-    step_id: optionalId(z.string().regex(STEP_ID, 'a step id as checkin returned it')),
-    outcome: optional(z.enum(OUTCOMES)),
-    note: optional(z.string().max(NOTE_MAX).refine((s) => !UNSTORABLE.test(s), 'holds text that cannot be stored')),
+    project: optionalText,
     events: optional(z.array(z.unknown()).max(EVENTS_MAX)),
-    cost: optional(CostInput),
     report_key: optionalId(z.string().min(1).max(KEY_MAX).refine((s) => !UNSTORABLE.test(s), 'holds text that cannot be stored')),
   })
   .strict();
@@ -184,56 +110,24 @@ export type EventResult = {
   /** `offer_set` only: what the terms page still needs, and its address once it needs nothing. */
   offer?: OfferStatus;
 };
-/** `report`'s context: checkin's, and (tests) how the Stripe reads are made. */
-export type ReportContext = CheckinContext & { stripe?: ReadOptions };
+/** `report`'s context: the call's, and (tests) how the Stripe reads are made. */
+export type ReportContext = BrainContext & { stripe?: ReadOptions };
 export type ReportReply = {
   project: { slug: string; stage: Stage };
-  role: Role;
-  /** Null for a report outside a step. */
-  run_id: string | null;
-  /** Null on a progress report (one sent without an outcome) whose run is not closed. */
-  outcome: string | null;
-  /** Only on a progress report that names a run still open: the run is not closed and its step is not done. */
-  run_open?: true;
-  next_due: string | null;
-  next_due_reason?: string;
-  more_now?: true;
-  agent_note?: string;
   already_reported?: true;
   events: EventResult[];
   show_to_builder?: string;
 };
-export type ReportReason = CheckinReason | 'no_run';
-export type ReportRefusal = Refused & { reason: ReportReason; show_to_builder: string; agent_note: string; sign_in?: string; slugs?: string[] };
+export type ReportRefusal = BrainRefusal;
 
-/** v1.1: a step was reported done and the next step depends on the intake class, which nobody reported. */
-export const KIND_MISSING_LINE = 'The step is not closed: the idea has no class yet.';
-const KIND_MISSING_NOTE = 'Nothing was written. Send the report again with an event of type intake_classified, payload kind set to master_plan, vague or narrow.';
-/** Thrown inside the report's transaction to undo all of it and answer a refusal. */
-class Undo extends Error {
-  constructor(readonly refusal: ReportRefusal | CheckinRefusal) {
-    super('report undone');
-  }
-}
-/** v1.1: what a report outside a step is told when the role has a run open: it closed nothing. */
-export const openRunNote = (runId: string): string => `Run ${runId} is still open: this report named no run. Report again with run_id ${runId} to close it.`;
-
-const noRun = (): ReportRefusal => refuse({ reason: 'no_run' as const, show_to_builder: NO_RUN_LINE, agent_note: NO_RUN_NOTE });
-
-type RunRow = { id: string; role: string; step_id: string | null; status: string; outcome: string | null; next_due: Date | null; finished_at: Date | null; cost: unknown; created_at: Date };
-/** Whether a stored run carries no cost: none at all, or an empty object. Pure. */
-const noCost = (cost: unknown): boolean => cost === null || cost === undefined || (typeof cost === 'object' && !Array.isArray(cost) && Object.keys(cost as object).length === 0);
 type EventRow = { id: string; type: string; state: EventState };
 /**
  * What an event is stored under: the project (its row is locked; a stored stage change or first send replaces it),
- * the report's run (null outside a step), the report's time, and the lines the reply shows the founder.
+ * the report's time, and the lines the reply shows the founder.
  */
 export type Scope = {
   tx: postgres.TransactionSql;
   project: Project;
-  runId: string | null;
-  /** The role that reports. */
-  role: Role;
   now: Date;
   lines: string[];
   /** v1.1 J: warning lines for the reply, after the others. */
@@ -280,7 +174,7 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     const [b] = await s.tx<{ github_id: string | null }[]>`SELECT github_id::text AS github_id FROM builders WHERE id = ${s.project.builder_id}`;
     s.owner = isOwnerGithubId(b?.github_id);
   }
-  const by = { owner: s.owner === true, role: s.role };
+  const by = { owner: s.owner === true };
   const shape = prepare(guarded, by);
   if (!shape.ok) return rejected(shape.reason);
 
@@ -318,35 +212,19 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     stored = { payload: { ...claim, money_id: paid.money_id, ...paid.money }, money: paid.money };
   }
   const [row] = await s.tx<{ id: string }[]>`
-    INSERT INTO brain_events (project_id, run_id, type, idempotency_key, state, source, channel, payload, created_at)
-    VALUES (${s.project.id}, ${s.runId}, ${e.type}, ${e.idempotency_key ?? null}, ${state}, ${source}, ${e.channel ?? null}, ${s.tx.json(stored.payload as never)}, ${s.now})
+    INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at)
+    VALUES (${s.project.id}, ${e.type}, ${e.idempotency_key ?? null}, ${state}, ${source}, ${e.channel ?? null}, ${s.tx.json(stored.payload as never)}, ${s.now})
     RETURNING id`;
-  if (e.type === INTAKE_CLASSIFIED) {
-    const flags = { ...s.project.flags, [INTAKE_KIND_FLAG]: allowed.payload.kind };
-    await s.tx`UPDATE brain_projects SET flags = flags || ${s.tx.json({ [INTAKE_KIND_FLAG]: allowed.payload.kind } as never)} WHERE id = ${s.project.id}`;
-    s.project = { ...s.project, flags };
-    // A new class: an open run of a step that no longer applies is closed, as neither done nor blocked.
-    const gone = ROLES.flatMap((r) => stepsFor('intake', r)).filter((st) => st.only && !appliesTo(st, allowed.payload.kind as Kind)).map((st) => st.id);
-    if (gone.length > 0)
-      await s.tx`
-        UPDATE brain_runs SET status = 'failed', outcome = ${SUPERSEDED}, finished_at = ${s.now}
-        WHERE project_id = ${s.project.id} AND step_id IN ${s.tx(gone)} AND status IN ('running', 'overdue') AND finished_at IS NULL`;
-  }
   if (e.type === 'stage_change') {
     const stage = allowed.payload.to as Stage;
     const from = s.project.stage;
-    // v1.1 F: the idea the founder picked in discover is the project's idea from here on.
-    const idea_raw = from === 'discover' && stage === 'intake' ? ideaText.parse(allowed.payload.idea) : s.project.idea_raw;
-    await s.tx`UPDATE brain_projects SET stage = ${stage}, stage_entered_at = ${s.now}, idea_raw = ${idea_raw} WHERE id = ${s.project.id}`;
+    await s.tx`UPDATE brain_projects SET stage = ${stage}, stage_entered_at = ${s.now} WHERE id = ${s.project.id}`;
     // v1.1 J: the exits are the founder's yes alone; a move the playbook's numbers do not back says so in one line.
     if ((from === 'validate' && stage === 'build') || (from === 'sell' && stage === 'deliver')) {
       const [paid] = await s.tx<{ c: number }[]>`SELECT count(*)::int AS c FROM brain_money WHERE project_id = ${s.project.id} AND kind = 'payment' AND counts_as_proof`;
       if (stage === 'build' && paid.c === 0) s.warnings.push(NO_PAYMENT_WARNING);
       if (stage === 'deliver' && paid.c < CUSTOMERS_FOR_DELIVER) s.warnings.push(fewPaymentsWarning(paid.c));
     }
-    s.project = { ...s.project, idea_raw };
-    // The steps of the stage it left are no longer anyone's to finish.
-    await s.tx`UPDATE brain_runs SET status = 'failed', outcome = ${SUPERSEDED}, finished_at = ${s.now} WHERE project_id = ${s.project.id} AND status = 'running'`;
     s.project = { ...s.project, stage, stage_entered_at: s.now };
     s.lines.push(`The project is now in ${stage}.`);
   }
@@ -406,148 +284,47 @@ async function lookUpPayments(builderId: number, input: ReportInput, o: ReadOpti
   return { projectId, byIndex };
 }
 
-/**
- * The run a report names: a refusal, a run already closed, an open run, or none (a report outside a step names
- * neither `run_id` nor `step_id`).
- */
-async function findRun(
-  tx: postgres.TransactionSql,
-  project: Project,
-  role: Role,
-  input: Pick<ReportInput, 'run_id' | 'step_id'>,
-): Promise<{ kind: 'open' | 'closed'; run: RunRow } | { kind: 'none' } | ReportRefusal> {
-  const columns = tx`id, role, step_id, status, outcome, next_due, finished_at, cost, created_at`;
-  if (input.run_id !== undefined) {
-    const [run] = await tx<RunRow[]>`SELECT ${columns} FROM brain_runs WHERE id = ${input.run_id} AND project_id = ${project.id} AND role = ${role}`;
-    if (!run || (input.step_id !== undefined && run.step_id !== input.step_id)) return noRun();
-    // B3: a run marked overdue was opened and never reported: a late report still closes it. A marker has no step.
-    if (run.status === 'running' || (run.status === 'overdue' && run.step_id !== null)) return { kind: 'open', run };
-    return run.finished_at === null ? noRun() : { kind: 'closed', run };
-  }
-  if (input.step_id === undefined) return { kind: 'none' };
-  const ofStep = (status: postgres.PendingQuery<postgres.Row[]>) => tx<RunRow[]>`
-    SELECT ${columns} FROM brain_runs
-    WHERE project_id = ${project.id} AND role = ${role} AND step_id = ${input.step_id!} AND created_at >= ${project.stage_entered_at} AND ${status}
-    ORDER BY created_at DESC, id DESC LIMIT 1`;
-  const [running] = await ofStep(tx`status = 'running'`);
-  if (running) return { kind: 'open', run: running };
-  const [late] = await ofStep(tx`status = 'overdue' AND finished_at IS NULL`);
-  if (late) return { kind: 'open', run: late };
-  const [closed] = await ofStep(tx`finished_at IS NOT NULL`);
-  return closed ? { kind: 'closed', run: closed } : noRun();
-}
-
 type ReportEventRow = { id: string; type: string; payload: { reply?: ReportReply } };
 
-/** One role's report. `args` is the tool's input as the caller sent it. */
-export async function report(ctx: ReportContext, args: unknown, db: Db = sql()): Promise<ReportReply | ReportRefusal | CheckinRefusal> {
+/** One report. `args` is the tool's input as the caller sent it. */
+export async function report(ctx: ReportContext, args: unknown, db: Db = sql()): Promise<ReportReply | ReportRefusal> {
   const builderId = ctx.builderId;
   if (builderId === null) return signInRefusal(ctx, 'report');
   const parsed = ReportInput.safeParse(args);
   if (!parsed.success) return badInput(inputDetail(parsed.error));
   const input = parsed.data;
-  for (const field of PERCENT_FIELDS) {
-    const pct = input.cost?.[field];
-    if (pct !== undefined && !(typeof pct === 'number' && pct >= 0 && pct <= 100)) return badInput(`cost.${field}: a number from 0 to 100, like 80`, PERCENT_LINE);
-  }
-  const { role, outcome } = input;
-  // A closing report names its run: a run_id sent blank, with an outcome and no step_id, names nothing and is refused.
-  // (A report that sends no run_id at all is outside a step, as ever.)
-  const sentRunId = args !== null && typeof args === 'object' ? (args as { run_id?: unknown }).run_id : undefined;
-  if (outcome !== undefined && typeof sentRunId === 'string' && input.run_id === undefined && input.step_id === undefined)
-    return badInput('run_id: the run_id checkin returned, like 12; a report with an outcome names the run it ends');
-  if (outcome === undefined && (input.events ?? []).length === 0) return badInput('outcome or events: a report carries an outcome, events, or both', NOTHING_TO_REPORT_LINE);
-  // A progress report closes no run, so it has nowhere to keep a cost: refused, never dropped without a word.
-  if (outcome === undefined && input.cost !== undefined) return badInput('cost: send it with outcome, in the report that ends the run', COST_NEEDS_OUTCOME_LINE);
+  if ((input.events ?? []).length === 0) return badInput('events: a report carries at least one event', NOTHING_TO_REPORT_LINE);
   // The Stripe reads, before the transaction: a slow answer never holds a row lock.
   const looked = await lookUpPayments(builderId, input, ctx.stripe, db);
-  const result = await inTx(db, async (tx): Promise<ReportReply | ReportRefusal | CheckinRefusal | 'sign_in'> => {
+  const result = await inTx(db, async (tx): Promise<ReportReply | ReportRefusal | 'sign_in'> => {
     const locked = await lockedProject(tx, builderId, 'report', (t) => resolveProject(builderId, input.project, t));
     if (locked === 'sign_in' || 'refused' in locked) return locked;
     const project = locked.project;
     // A report already taken under this key: its stored reply, and nothing is written.
+    let ownId: string | null = null;
     if (input.report_key !== undefined) {
       const [taken] = await tx<ReportEventRow[]>`SELECT id, type, payload FROM brain_events WHERE project_id = ${project.id} AND idempotency_key = ${input.report_key}`;
       if (taken && (taken.type !== 'report' || !taken.payload.reply)) return badInput('report_key: already used as the idempotency_key of an event');
       if (taken) return { ...taken.payload.reply!, already_reported: true };
-    }
-    const found = await findRun(tx, project, role, input);
-    if ('refused' in found) return found;
-    const run = found.kind === 'none' ? null : found.run;
-    // v1.1 C: a run reported blocked is not over: a later done or failed report takes its place and clears the wait.
-    const unblocks = found.kind === 'closed' && found.run.outcome === 'blocked' && found.run.created_at.getTime() >= project.stage_entered_at.getTime() && (outcome === 'done' || outcome === 'failed');
-    const open = found.kind === 'open' || unblocks;
-    // A progress report (no outcome) closes nothing: the run stays as it is and only the events are stored.
-    const progress = outcome === undefined;
-    if (run && !open && !progress && input.cost !== undefined && Object.keys(input.cost).length > 0 && noCost(run.cost))
-      // A cost that arrives after the run was closed is kept; the run's outcome is not changed.
-      await tx`UPDATE brain_runs SET cost = ${tx.json(input.cost as never)} WHERE id = ${run.id}`;
-    if (run && open && !progress) {
-      await tx`
-        UPDATE brain_runs SET status = ${outcome === 'done' ? 'done' : 'failed'}, outcome = ${outcome}, finished_at = ${ctx.now},
-          cost = ${input.cost === undefined ? null : tx.json(input.cost as never)}
-        WHERE id = ${run.id}`;
-      // A second run opened for the same step after the hold ran out: closed with this one, as neither done nor blocked.
-      if (run.step_id !== null)
-        await tx`
-          UPDATE brain_runs SET status = 'failed', outcome = ${SUPERSEDED}, finished_at = ${ctx.now}
-          WHERE project_id = ${project.id} AND role = ${role} AND step_id = ${run.step_id} AND status IN ('running', 'overdue') AND finished_at IS NULL AND id <> ${run.id}`;
-    }
-    // The report's own event: for a run it closes, for a report outside a step, and whenever it carries a key. A
-    // keyless repeat against a closed run adds none, so it changes nothing about the run.
-    const own = { role, step_id: run?.step_id ?? null, ...(progress ? { progress: true } : { outcome }), ...(input.note === undefined ? {} : { note: input.note }), ...(run && !open ? { run_already_closed: true } : {}), ...(!run && input.cost !== undefined ? { cost: input.cost } : {}) };
-    let ownId: string | null = null;
-    // A progress report writes its own event only to keep a key or a note.
-    if (progress ? input.report_key !== undefined || input.note !== undefined : !run || open || input.report_key !== undefined) {
       const [row] = await tx<{ id: string }[]>`
-        INSERT INTO brain_events (project_id, run_id, type, idempotency_key, state, source, payload, created_at)
-        VALUES (${project.id}, ${run?.id ?? null}, 'report', ${input.report_key ?? null}, 'done', 'trusted', ${tx.json(own as never)}, ${ctx.now})
+        INSERT INTO brain_events (project_id, type, idempotency_key, state, source, payload, created_at)
+        VALUES (${project.id}, 'report', ${input.report_key}, 'done', 'trusted', '{}'::jsonb, ${ctx.now})
         RETURNING id`;
       ownId = row.id;
     }
     // Lookups made for another project than the one now locked (a project made or killed in between) are not used.
     const payments = looked.projectId !== null && String(looked.projectId) === String(project.id) ? looked.byIndex : new Map<number, Verification>();
-    const scope: Scope = { tx, project, runId: run ? String(run.id) : null, role, now: ctx.now, lines: [], warnings: [], payments };
+    const scope: Scope = { tx, project, now: ctx.now, lines: [], warnings: [], payments };
     const events: EventResult[] = [];
     for (const [index, raw] of (input.events ?? []).entries()) events.push(await storeEvent(scope, index, raw));
-    // v1.1: a step closed as done whose next step waits on the intake class: all of this report is undone.
-    if (run && open && outcome === 'done' && (await kindMissing(tx, scope.project, role, ctx.now)))
-      throw new Undo(refuse({ reason: 'bad_input' as const, show_to_builder: KIND_MISSING_LINE, agent_note: KIND_MISSING_NOTE }));
-    let due: NextDue;
-    if (run && !open) due = { next_due: run.next_due ? run.next_due.toISOString() : null };
-    else if (progress) due = { next_due: null, next_due_reason: PROGRESS_REASON };
-    else {
-      const more = await moreWaits(tx, scope.project, role, ctx.now, run && outcome === 'failed' ? run.step_id : null);
-      // v1.1 D and G: after a failed or blocked report the real time the step is served again, not the cadence.
-      const next = more ? { servable: null, real: null } : await whenNext(tx, scope.project, role, ctx.now);
-      due = nextDue(scope.project.stage, role, ctx.now, more, next.servable, outcome === 'done' ? null : next.real);
-      if (run) await tx`UPDATE brain_runs SET next_due = ${due.next_due} WHERE id = ${run.id}`;
-    }
-    // v1.1: an outcome that named no run closed none. Say which run of this role is still open.
-    if (!run && !progress) {
-      const [left] = await tx<{ id: string }[]>`
-        SELECT id FROM brain_runs WHERE project_id = ${scope.project.id} AND role = ${role} AND status = 'running' AND outcome IS NULL AND created_at >= ${scope.project.stage_entered_at}
-        ORDER BY created_at DESC, id DESC LIMIT 1`;
-      if (left) due = { ...due, agent_note: [due.agent_note, openRunNote(String(left.id))].filter(Boolean).join(' ') };
-    }
     const lines = [...scope.lines, ...(scope.offerLine === undefined ? [] : [scope.offerLine]), ...scope.warnings];
     const reply: ReportReply = {
       project: { slug: scope.project.slug, stage: scope.project.stage },
-      role,
-      run_id: run ? String(run.id) : null,
-      outcome: run && !open ? (run.outcome ?? '') : (outcome ?? null),
-      // A stage change in the same report closed every open run of the stage it left, this one with them.
-      ...(progress && run && open && scope.project.stage === project.stage ? { run_open: true as const } : {}),
-      ...due,
-      ...(run && !open ? { already_reported: true as const } : {}),
       events,
       ...(lines.length > 0 ? { show_to_builder: lines.join(' ') } : {}),
     };
-    if (input.report_key !== undefined && ownId !== null) await tx`UPDATE brain_events SET payload = payload || ${tx.json({ reply } as never)} WHERE id = ${ownId}`;
+    if (ownId !== null) await tx`UPDATE brain_events SET payload = ${tx.json({ reply } as never)} WHERE id = ${ownId}`;
     return reply;
-  }).catch((err: unknown) => {
-    if (err instanceof Undo) return err.refusal;
-    throw err;
   });
   return result === 'sign_in' ? signInRefusal(ctx, 'report') : result;
 }
