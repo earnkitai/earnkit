@@ -112,18 +112,20 @@ streak.
 
 ## People: the founder's CRM (owner, 2026-12-09)
 
-EarnKit holds the list. Growth fills it and keeps it current. The founder reads it on one page.
+EarnKit holds the list. Growth fills it and keeps it current. The founder sees it only in Chief's chat. There is
+no page to open: the founder's one interface is Chief.
 
 - Growth goes through the founder's followers and marks the ones who fit the ideal customer, with one line on
   why and how the founder knows them.
-- The founder opens one page on earnkit.com for the project: the suggested people, best fit first. He approves
-  or skips each, or approves the top ten in one tap. Chief's brief links to it.
-- Approved people enter the day's send batch, warm ones first, in the channel order X, LinkedIn, email.
+- Chief's daily brief shows the day's suggested people, best fit first, at most ten. The founder answers in the
+  chat: yes to all, or which to skip.
+- Approved people enter the send batch, warm ones first, in the channel order X, LinkedIn, email.
 - Each person's row updates as things happen: drafted, sent, replied, call, paid. Sent is recorded when the
   founder's tap sends it; replied when Growth reads the reply.
 - A payment that matches a person closes the row with the checked amount.
+- When the founder asks Chief "who have I reached" or "who replied", Chief reads the list from EarnKit and answers.
 
-The page is read and approve only. It has no editing, no fields to fill and no pipeline settings.
+Nothing for the founder to edit or maintain, and no web page in this version.
 
 ## Usage budget
 
@@ -185,7 +187,7 @@ Each version is used by the owner on EarnKit for some days before the next start
 |---|---|---|
 | v1.1 | The loop fixes in progress | The v1 loop reaches a payment |
 | v2.0 | One check-in, one report, one brief; thin replies; the read call; budget; calendar days | The loop runs daily inside the limit |
-| v2.1 | People: the follower scan, the approve page, the send batch in channel order, rows that update | Warm outreach from the record, and a reply or payment |
+| v2.1 | People: the follower scan, approval in Chief's chat, the send batch in channel order, rows that update | Warm outreach from the record, and a reply or payment |
 | v2.2 | Materials, the Grants lane joined to the project, Content | Two branches on shared materials, daily posts |
 
 ## Left to the builder
