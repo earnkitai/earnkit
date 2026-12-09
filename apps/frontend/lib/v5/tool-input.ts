@@ -14,7 +14,6 @@ import { cleanText } from './controls';
 import { OLD_TOOLS as OLD_TOOL_NAMES } from './old-tools';
 import { echoName } from './programs';
 import { errorReply, replyFieldsOn } from './reply-fields';
-import { flagOn } from './flags';
 
 /** v3.8 E13: a refusal the route answers before any tool runs, with `status` and `state` when `reply_fields` is on. */
 const refusedFields = <T extends object>(r: T): T | (T & { status: 'refused'; state: 'unchanged' }) =>
@@ -204,26 +203,27 @@ export function answerUnreadable(body: unknown, max: number): { answers: unknown
 /** L45-17 (v6.1.19): EarnKit's tools, as an unknown tool's reply names them. */
 export const TOOL_NAMES = ['find', 'track', 'record', 'screen'] as const;
 /** L45-17 (v6.1.19): the reply to a tool EarnKit has not. */
-export const NO_TOOL = (name: string): string =>
-  name ? `No tool ${name}${name.endsWith('...') ? '' : '.'} ${toolsLine()}` : `No tool by that name. ${toolsLine()}`;
-/** Brain v1: the brain tools, EarnKit's only for a caller with `brain` on. */
-export const BRAIN_TOOL_NAMES = ['checkin', 'report', 'money'] as const;
-const TOOLS_LINE = 'The tools are find, track, record and screen.';
-const TOOLS_LINE_BRAIN = 'The tools are find, track, record, screen, checkin, report and money.';
-const toolsLine = (): string => (flagOn('brain') ? TOOLS_LINE_BRAIN : TOOLS_LINE);
-/** The tool names this caller has: the four, and the brain tools with `brain` on. */
-const toolNames = (): readonly string[] => (flagOn('brain') ? [...TOOL_NAMES, ...BRAIN_TOOL_NAMES] : TOOL_NAMES);
+export const NO_TOOL = (name: string, scope: McpScope = 'grants'): string =>
+  name ? `No tool ${name}${name.endsWith('...') ? '' : '.'} ${TOOLS_LINE[scope]}` : `No tool by that name. ${TOOLS_LINE[scope]}`;
+/** Brain v2.0: the brain tools. None is served at /mcp; /mcp/brain serves these two and nothing else. */
+export const BRAIN_TOOL_NAMES: readonly string[] = ['day', 'report'];
+/** The two MCP addresses: `/mcp` (the grant tools) and `/mcp/brain` (the brain tools). */
+export type McpScope = 'grants' | 'brain';
+const TOOLS_LINE: Record<McpScope, string> = { grants: 'The tools are find, track, record and screen.', brain: 'The tools are day and report.' };
+/** The tool names an address serves. */
+const namesAt = (scope: McpScope): readonly string[] => (scope === 'brain' ? BRAIN_TOOL_NAMES : TOOL_NAMES);
 
 /**
  * L45-17 (v6.1.19): JSON-RPC params checked before the library: a `tools/call` with no params object or no text name,
  * and an `initialize` with no text protocolVersion or no clientInfo object, are -32602 (invalid params); a tools/call
- * of a name that is none of EarnKit's tools (nor an old one, answered by old-tools.ts) is answered with the four (and
- * the three brain tools for a caller with `brain` on). The rest goes on (null when nothing is left). Pure given the flags.
+ * of a name that is none of the address's tools (nor an old one, answered by old-tools.ts) is answered with its tools.
+ * The rest goes on (null when nothing is left). Pure.
  */
-export function answerParams(body: unknown, old: readonly string[] = OLD_TOOL_NAMES): { answers: unknown[]; rest: unknown | null } {
+export function answerParams(body: unknown, old: readonly string[] = OLD_TOOL_NAMES, scope: McpScope = 'grants'): { answers: unknown[]; rest: unknown | null } {
   const items = Array.isArray(body) ? body : [body];
   const answers: unknown[] = [];
   const rest: unknown[] = [];
+  const toolNames = () => namesAt(scope);
   const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
   for (const raw of items) {
     const m = (isObj(raw) ? raw : {}) as Msg & { params?: Record<string, unknown> };
@@ -239,7 +239,7 @@ export function answerParams(body: unknown, old: readonly string[] = OLD_TOOL_NA
     if (name !== null && !toolNames().includes(name) && !old.includes(name)) {
       // Fix round 1 (M5): replacement marks dropped too, and a long name cut on a word (`echoName`, its quotes off).
       const shown = cleanText(name.replace(/\uFFFD/g, ''), Infinity);
-      const text = NO_TOOL(shown && !toolNames().includes(shown) ? echoName(shown).slice(1, -1) : '');
+      const text = NO_TOOL(shown && !toolNames().includes(shown) ? echoName(shown).slice(1, -1) : '', scope);
       // v3.8 E13: with `reply_fields` on, a tool reply's JSON, status refused: tool names are for the agent, never the builder line.
       const shownText = replyFieldsOn() ? JSON.stringify(errorReply('', text, 'refused')) : text;
       if (id !== null) answers.push({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: shownText }], isError: true } });

@@ -1,4 +1,3 @@
-import { flagOn } from './flags';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -293,8 +292,7 @@ test('/mcp with a token lists the four tools; a body over 1 MB is 413', async ()
   const r = await mcpPost(new Request('https://earnkit.test/mcp', { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }));
   assert.equal(r.status, 200);
   const body = (await r.json()) as { result: { tools: { name: string }[] } };
-  // Brain v1 flags-on suite: `brain` lists checkin, report and money after the four.
-  assert.deepEqual(body.result.tools.map((t) => t.name), ['find', 'track', 'record', 'screen', ...(flagOn('brain') ? ['checkin', 'report', 'money'] : [])]);
+  assert.deepEqual(body.result.tools.map((t) => t.name), ['find', 'track', 'record', 'screen']);
   const key = 'sk_live_' + 'a1'.repeat(12);
   const call = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'find', arguments: { project: { name: 'X', description: `my key ${key}` } } } };
   const s = await mcpPost(new Request('https://earnkit.test/mcp', { method: 'POST', headers, body: JSON.stringify(call) }));
@@ -650,6 +648,64 @@ test('L19-5: resource and audience', async () => {
   const old = 'ek_aud_null_' + Math.random();
   await saveInstallation(old, null);
   assert.equal((await mcpWith(old)).status, 200);
+});
+
+test('Brain v2.0: /mcp/brain is its own resource: a token works only at the address it was issued for', async () => {
+  const { resourceOf, scopeOfResource, protectedResourceMetadata } = await import('./oauth');
+  const { POST: brainPost } = await import('../../app/mcp/brain/route');
+  assert.equal(resourceOf('https://earnkit.test', 'brain'), 'https://earnkit.test/mcp/brain');
+  assert.deepEqual(['https://earnkit.test/mcp/brain/', 'https://earnkit.test/mcp', 'https://earnkit.test/mcp/brainx', 'https://earnkit.test/mcp/brain/x', 'https://evil.example/mcp/brain'].map((r) => scopeOfResource(r, 'https://earnkit.test')), ['brain', 'grants', null, null, null]);
+  assert.equal(protectedResourceMetadata('https://earnkit.test', 'brain').resource, 'https://earnkit.test/mcp/brain');
+  const brainWith = (token: string | null) => brainPost(new Request('https://earnkit.test/mcp/brain', {
+    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  }));
+  const BRAIN_META = 'Bearer resource_metadata="https://earnkit.test/.well-known/oauth-protected-resource/mcp/brain"';
+  const unauthorised = async (r: Response, meta: string) => {
+    assert.equal(r.status, 401);
+    assert.equal(r.headers.get('www-authenticate'), meta);
+  };
+  // No token, and a token nobody issued: 401, pointing at the brain address's own metadata.
+  await unauthorised(await brainWith(null), BRAIN_META);
+  await unauthorised(await brainWith('ek_nobody_' + Math.random()), BRAIN_META);
+  const { client_id } = await registerClient({ redirect_uris: [redirect] });
+  const mint = async (resource: string | null, atToken: string | null = resource) => {
+    const code = (await authorize(params(client_id, resource ? { resource } : {}))).searchParams.get('code')!;
+    return tokenReq(new URLSearchParams({ ...Object.fromEntries(tokenForm(client_id, code)), ...(atToken ? { resource: atToken } : {}) }));
+  };
+  const tokenOf = async (r: Response) => ((await r.json()) as { access_token: string }).access_token;
+  // A token issued for the brain address carries that audience. It is refused at /mcp; at /mcp/brain it is known
+  // (the caller has no `brain`, so the answer is 404, never 401).
+  const brainToken = await tokenOf(await mint('https://earnkit.test/mcp/brain'));
+  assert.equal((await connectInstallation(brainToken))?.audience, 'https://earnkit.test/mcp/brain');
+  await unauthorised(await mcpWith(brainToken), 'Bearer resource_metadata="https://earnkit.test/.well-known/oauth-protected-resource/mcp"');
+  const flags = process.env.EARNKIT_FLAGS;
+  process.env.EARNKIT_FLAGS = '';
+  try {
+    const known = await brainWith(brainToken);
+    assert.deepEqual([known.status, await known.json()], [404, { error: 'not_found' }]);
+    // With `brain` on for the caller the same token lists the two brain tools.
+    process.env.EARNKIT_FLAGS = 'brain';
+    const listed = (await (await brainWith(brainToken)).json()) as { result: { tools: { name: string }[] } };
+    assert.deepEqual(listed.result.tools.map((t) => t.name), ['day', 'report']);
+  } finally {
+    if (flags === undefined) delete process.env.EARNKIT_FLAGS;
+    else process.env.EARNKIT_FLAGS = flags;
+  }
+  // A token issued for /mcp, and one with no audience (from before v6.1.16, when /mcp was the only address), are refused at the brain address.
+  const grantToken = await tokenOf(await mint('https://earnkit.test/mcp'));
+  assert.equal((await mcpWith(grantToken)).status, 200);
+  await unauthorised(await brainWith(grantToken), BRAIN_META);
+  const { saveInstallation } = await import('./installations');
+  const old = 'ek_aud_null_brain_' + Math.random();
+  await saveInstallation(old, null);
+  assert.equal((await mcpWith(old)).status, 200);
+  await unauthorised(await brainWith(old), BRAIN_META);
+  // The exchange cannot name another resource than the one the code was issued for, in either direction, or with none asked.
+  for (const [asked, atToken] of [['https://earnkit.test/mcp', 'https://earnkit.test/mcp/brain'], ['https://earnkit.test/mcp/brain', 'https://earnkit.test/mcp'], [null, 'https://earnkit.test/mcp/brain']] as const) {
+    const r = await mint(asked, atToken);
+    assert.deepEqual([r.status, ((await r.json()) as { error: string }).error], [400, 'invalid_target'], `${asked} ${atToken}`);
+  }
 });
 
 test('L19-8: a client_id is 128 random bits, kept with its URIs; more than 10 redirect URIs are refused', async () => {

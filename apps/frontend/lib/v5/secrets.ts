@@ -237,23 +237,23 @@ const withShowLine = (r: Record<string, unknown>, line: string, brain: boolean) 
 };
 /**
  * Whether a brain tool's reply says something was recorded: a `report` that was not refused, is not the replay of a
- * report already taken, and stored at least one event or closed a run. Nothing else a brain tool answers (money,
- * checkin, reference_for, help, a report whose events were all rejected) recorded "the rest". Pure.
+ * report already taken, and stored at least one result, draft, tap or event. Nothing else a brain tool answers (a
+ * `day`, a report with everything rejected) recorded "the rest". Pure.
  */
 export function brainRecorded(tool: string, isError: boolean, text: string | undefined): boolean {
   if (tool !== 'report' || isError || text === undefined) return false;
-  let r: { already_reported?: unknown; run_open?: unknown; run_id?: unknown; outcome?: unknown; events?: unknown };
+  let r: { already_reported?: unknown; stored?: unknown; events?: unknown };
   try {
     r = JSON.parse(text) as typeof r;
   } catch {
     return false;
   }
   if (!r || typeof r !== 'object' || Array.isArray(r) || r.already_reported === true) return false;
-  const stored = Array.isArray(r.events) && r.events.some((e) => (e as { result?: unknown } | null)?.result === 'stored');
-  const closed = typeof r.run_id === 'string' && typeof r.outcome === 'string' && r.outcome !== '' && r.run_open !== true;
-  return stored || closed;
+  const events = Array.isArray(r.events) && r.events.some((e) => (e as { result?: unknown } | null)?.result === 'stored');
+  const parts = !!r.stored && typeof r.stored === 'object' && Object.values(r.stored).some((n) => typeof n === 'number' && n > 0);
+  return events || parts;
 }
-/** `brain`: the brain tool the call named (`report`, `checkin`, `money`), or false for any other call. */
+/** `brain`: the brain tool the call named (`day`, `report`), or false for any other call. */
 export function withScrubNote(message: unknown, brain: string | false = false): unknown {
   const m = message as { result?: { isError?: unknown; content?: { type?: string; text?: unknown }[] } };
   if (!m || typeof m !== 'object' || !m.result || !Array.isArray(m.result.content)) return message;

@@ -66,6 +66,8 @@ export type OfferFields = {
   currency?: string;
   period?: Period;
   delivery_days?: number;
+  /** The ideal customer in one line. Kept in `first_offer`, not a column; the first-message order shows it. */
+  customer?: string;
   payment_link_url?: string;
   seller_legal_name?: string;
   seller_country?: string;
@@ -75,7 +77,7 @@ export type OfferFields = {
 };
 export const OFFER_FIELDS = [
   'product_name', 'promise', 'price_cents', 'currency', 'period', 'delivery_days', 'payment_link_url',
-  'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law', 'sensitive_data',
+  'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law', 'sensitive_data', 'customer',
 ] as const satisfies readonly (keyof OfferFields)[];
 /** What the terms page cannot render without. */
 export const TERMS_REQUIRED = [
@@ -100,19 +102,19 @@ export const DELIVERY_DAYS_MAX = 30;
 export const URL_MAX = 500;
 export const CONTACT_MAX = 200;
 /** The longest each text field may be. */
-export const TEXT_MAX = { product_name: 80, promise: 500, seller_legal_name: 120, seller_country: 60, governing_law: 80 } as const;
+export const TEXT_MAX = { product_name: 80, promise: 500, seller_legal_name: 120, seller_country: 60, governing_law: 80, customer: 300 } as const;
 export type TextField = keyof typeof TEXT_MAX;
 const TEXT_FIELDS = Object.keys(TEXT_MAX) as TextField[];
 
 /** The gates whose trusted `founder_yes` allows an offer: the first-offer card, by its own name or as the move it opens. */
-export const OFFER_GATES: readonly string[] = ['first_offer', 'intake>validate'];
-export const NO_OFFER_YES = `no founder_yes for the first-offer card: report founder_yes with gate "${OFFER_GATES[0]}" and the founder's words, then report offer_set again`;
+export const OFFER_GATES: readonly string[] = ['first_offer'];
+export const NO_OFFER_YES = `no founder yes for the gate "${OFFER_GATES[0]}" from an earlier report in this stage: report the tap, then report offer_set in the next report`;
 export const KILLED_OFFER = 'this project is stopped and takes no offer: move it to validate first (founder_yes with gate "killed>validate", then stage_change)';
 export const SENSITIVE_STAYS = 'sensitive_data can be set back to false only after a privacy_review_logged event: report the privacy review first';
 /** The gate whose founder_yes, at most OFFER_CHANGE_MAX_AGE_MS old, allows a change to the page after the first send. */
 export const OFFER_CHANGE_GATE = 'offer_change';
 export const OFFER_CHANGE_MAX_AGE_MS = 7 * 24 * 3_600_000;
-export const NO_OFFER_CHANGE_YES = `the offer changes after the first send: ask the founder, report founder_yes with gate "${OFFER_CHANGE_GATE}" and their words (it counts for 7 days), then report offer_set again`;
+export const NO_OFFER_CHANGE_YES = `the offer changes after the first send: report the founder's tap for the gate "${OFFER_CHANGE_GATE}" (it counts once, for 7 days), then report offer_set in the next report`;
 /** What a text that reads as EarnKit's, Stripe's or any official page is refused with. */
 export const OFFICIAL_TEXT_LINE = "That text reads like an official or payment page. Use the product's and seller's own names.";
 export const LATIN_ONLY = 'Latin letters only for now';

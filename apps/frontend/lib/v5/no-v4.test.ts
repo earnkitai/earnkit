@@ -49,7 +49,7 @@ const REMOVED_DEPS = ['@anthropic-ai/sdk', '@huggingface/transformers', 'aws4fet
 // Every directory under app/ that may exist (route segments and the folders the pages share).
 const APP_DIRS = new Set([
   'components', 'components/common', 'components/landing', 'components/sections', 'components/site', 'components/ui',
-  'fonts', 'lib', 'docs', 'programs', 'programs/[id]', 'terms', 'llms.txt', 'mcp',
+  'fonts', 'lib', 'docs', 'programs', 'programs/[id]', 'terms', 'llms.txt', 'mcp', 'mcp/brain',
   'install', 'install/consent', 'oauth', 'oauth/authorize', 'oauth/register', 'oauth/token',
   '.well-known', '.well-known/oauth-authorization-server', '.well-known/oauth-protected-resource',
   '.well-known/oauth-protected-resource/[[...path]]',

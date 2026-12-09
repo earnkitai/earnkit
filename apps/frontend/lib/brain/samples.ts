@@ -1,0 +1,223 @@
+/**
+ * Brain v2.0: the registry of real replies the budget and copy tests measure. Each entry makes the reply texts of one
+ * budget by running the real code against the test database: one text per call, as the MCP server sends it (compact
+ * JSON). A task that adds a reply adds its entry at the end. Used by tests only.
+ */
+import { randomInt } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { sql } from '../v5/db';
+import { mcpInstructions, mcpListTools } from '../v5/fixtures/mcp-call';
+import type { BudgetName } from './budget';
+import { day } from './day';
+import { newPaymentTag, type Stage } from './projects';
+import { report } from './report';
+import type { ReadOptions } from './stripe-read';
+
+export type Sample = () => Promise<string[]>;
+
+/** Wednesday 2026-12-16, 10:30 in Asia/Kolkata. */
+export const SAMPLE_NOW = new Date('2026-12-16T05:00:00Z');
+const DAY_MS = 86_400_000;
+const ago = (days: number, from: Date = SAMPLE_NOW): Date => new Date(from.getTime() - days * DAY_MS);
+export type Seeded = { builderId: number; id: string; slug: string; tag: string };
+/** The offer of the plan's example: every field the terms page needs, and the customer line. */
+export const SAMPLE_OFFER = {
+  product_name: 'EarnKit bot team',
+  promise: 'A bot team set up on your idea in 7 days, with your first 15 messages a day drafted.',
+  price_cents: 4900,
+  currency: 'usd',
+  delivery_days: 7,
+  payment_link_url: 'https://buy.stripe.com/aEU00x7yd3fK9Zm5kl',
+  seller_legal_name: 'Sample Seller Ltd',
+  seller_country: 'India',
+  seller_contact: 'founder@example.com',
+  governing_law: 'India',
+  first_offer: { customer: 'Solo founders with a working product and no paying customer yet.' },
+};
+
+/** A founder and one project at `stage`, entered 20 days before `now`, with `columns` set on it. */
+export async function seedProject(stage: Stage, columns: Record<string, unknown> = {}, now: Date = SAMPLE_NOW): Promise<Seeded> {
+  const db = sql();
+  const n = randomInt(1, 2_000_000_000);
+  const [b] = await db`INSERT INTO builders (github_id, login) VALUES (${n}, ${'brain-sample-' + n}) RETURNING id`;
+  const { first_offer, ...plain } = columns;
+  const row = { builder_id: b.id, slug: `sample-${n}`, payment_tag: newPaymentTag(), stage, stage_entered_at: ago(20, now), idea_raw: 'A bot team for solo founders', ...plain, ...(first_offer === undefined ? {} : { first_offer: db.json(first_offer as never) }) };
+  const [p] = await db`INSERT INTO brain_projects ${db(row as never)} RETURNING id, slug, payment_tag`;
+  return { builderId: b.id as number, id: p.id as string, slug: p.slug as string, tag: p.payment_tag as string };
+}
+export const seedEvent = (p: Seeded, type: string, payload: Record<string, unknown> = {}, more: { state?: string; key?: string; at?: Date; channel?: string; source?: string } = {}) =>
+  sql()`INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at)
+        VALUES (${p.id}, ${type}, ${more.key ?? null}, ${more.state ?? 'done'}, ${more.source ?? 'trusted'}, ${more.channel ?? null}, ${sql().json(payload as never)}, ${more.at ?? ago(1)})`;
+export const seedMoney = (p: Seeded, status: 'verified' | 'verified_test', amount: number, more: { id?: string; at?: Date; currency?: string; reversed?: string } = {}) =>
+  sql()`INSERT INTO brain_money (project_id, stripe_object_id, kind, amount, currency, livemode, status, counts_as_proof, reversed, created_at)
+        VALUES (${p.id}, ${more.id ?? `ch_SAMPLE_${randomInt(1, 2_000_000_000)}`}, 'payment', ${amount}, ${more.currency ?? 'usd'}, ${status === 'verified'},
+                ${status}, ${status === 'verified' && !more.reversed}, ${more.reversed ?? null}, ${more.at ?? ago(4)})`;
+/** A done send to `who`, drafted on `day` and sent `daysAgo` days before `now`. */
+export const seedSend = (p: Seeded, who: string, daysAgo: number, more: { kind?: string; state?: string; day?: string; now?: Date } = {}) => {
+  const at = ago(daysAgo, more.now ?? SAMPLE_NOW);
+  const state = more.state ?? 'done';
+  return seedEvent(p, 'send', { recipient: who, kind: more.kind ?? 'first', ...(more.day ? { day: more.day } : {}), ...(state === 'done' ? { done_at: at.toISOString() } : {}) }, { state, key: `send-${who}-${more.kind ?? 'first'}-${randomInt(1, 2_000_000_000)}`, at, channel: 'x_dm' });
+};
+export const seedResult = (p: Seeded, order: string, more: { day?: string | null; status?: string; outcome?: string; at?: Date; role?: string } = {}) =>
+  sql()`INSERT INTO brain_runs (project_id, role, step_id, status, outcome, day, finished_at, created_at)
+        VALUES (${p.id}, ${more.role ?? 'cto'}, ${order}, ${more.status ?? 'done'}, ${more.outcome ?? more.status ?? 'done'}, ${more.day ?? null}, ${more.at ?? ago(1)}, ${more.at ?? ago(1)})`;
+/** A served day. `sent`: its batch was tapped with a key sent. `tapped`: tapped, every key skipped. It also marks the `day` call on the project. */
+export const seedDay = async (p: Seeded, date: string, more: { orders?: unknown[]; drafts?: number; sent?: boolean; tapped?: boolean; usage?: number; closed?: boolean } = {}) => {
+  const tap = more.sent || more.tapped ? new Date(`${date}T06:00:00Z`) : null;
+  await sql()`INSERT INTO brain_days (project_id, day, served_at, closed_at, orders, usage_start, usage_end, drafts, batch_sent_at, batch_tapped_at)
+        VALUES (${p.id}, ${date}::date, ${new Date(`${date}T04:00:00Z`)}, ${more.closed === false ? null : new Date(`${date}T12:00:00Z`)}, ${sql().json((more.orders ?? []) as never)},
+                ${more.usage ?? null}, ${more.usage ?? null}, ${more.drafts ?? 0}, ${more.sent ? tap : null}, ${tap})`;
+  await sql()`UPDATE brain_projects SET day_called_at = GREATEST(day_called_at, ${new Date(`${date}T04:00:00Z`)}) WHERE id = ${p.id}`;
+};
+/** The founder's yes for `gate`, as a tap in an earlier report stored it. */
+export const seedYes = (p: Seeded, gate: string, at: Date = ago(1)) => seedEvent(p, 'founder_yes', { gate, quote: 'Yes.', call: 'seeded' }, { at });
+
+/**
+ * The plan's example: a build-stage project on a normal sell day. Ready to sell, 2 verified live payments and 1
+ * test payment, both buyers welcomed, yesterday's batch of 15 sent (14 sent, 1 skipped), 6 people due a follow-up,
+ * the build plan done.
+ */
+export async function seedSteady(): Promise<Seeded> {
+  const p = await seedProject('build', { ...SAMPLE_OFFER, first_send_at: ago(12), review_at: ago(-18) });
+  await seedEvent(p, 'legal_review_logged', {}, { at: ago(13) });
+  await seedMoney(p, 'verified_test', 4900, { at: ago(14) });
+  await seedMoney(p, 'verified', 4900, { at: ago(4) });
+  await seedMoney(p, 'verified', 4900, { at: ago(4) });
+  await seedResult(p, 'build-cto-plan', { at: ago(10) });
+  await seedResult(p, 'sell-welcome', { at: ago(3), role: 'chief' });
+  for (const who of ['asha_builds', 'devkiran', 'mlopez_io', 'tomhsu', 'nadia_codes', 'peterw']) await seedSend(p, who, 4);
+  await seedDay(p, '2026-12-15', { drafts: 15, sent: true, usage: 36, orders: [{ id: 'sell-first', lane: 'sell', role: 'growth', max: 15 }] });
+  for (let i = 0; i < 14; i++) await seedSend(p, `buyer_${i}`, 1, { day: '2026-12-15' });
+  await seedSend(p, 'buyer_skipped', 1, { day: '2026-12-15', state: 'failed' });
+  return p;
+}
+/** A validate-stage project on its first day: the offer is set, the payment link is not tested, two terms fields are missing. */
+export async function seedSetup(): Promise<Seeded> {
+  const { governing_law: _law, seller_country: _country, ...offer } = SAMPLE_OFFER;
+  void _law;
+  void _country;
+  return seedProject('validate', offer);
+}
+/** A long record: 200 sends done, 30 payments, 30 served days, 12 gates. */
+export async function seedRecord(): Promise<Seeded> {
+  const p = await seedProject('sell', { ...SAMPLE_OFFER, first_send_at: ago(40) });
+  await seedEvent(p, 'legal_review_logged', {}, { at: ago(41) });
+  for (let i = 0; i < 12; i++) await seedEvent(p, 'founder_yes', { gate: `gate_${i}`, quote: 'yes' });
+  await sql()`INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at)
+              SELECT ${p.id}, 'send', 'rec-' || i, 'done', 'trusted', 'x_dm', jsonb_build_object('recipient', 'person_' || i, 'kind', 'first'), ${ago(5)} FROM generate_series(1, 200) AS i`;
+  for (let i = 0; i < 30; i++) await seedMoney(p, 'verified', 4900, { at: ago(i + 1) });
+  for (let i = 1; i <= 30; i++) await seedDay(p, new Date(SAMPLE_NOW.getTime() - i * DAY_MS).toISOString().slice(0, 10), { drafts: 15, sent: true, usage: 40, orders: [{ id: 'sell-first', lane: 'sell', role: 'growth', max: 15 }] });
+  return p;
+}
+const ctx = (p: Seeded, now: Date = SAMPLE_NOW) => ({ builderId: p.builderId, installationId: 1, now });
+const text = (reply: unknown): string => JSON.stringify(reply);
+
+const draftsOf = (prefix: string, first: number, other = 0) => [
+  ...Array.from({ length: first }, (_, i) => ({ key: `${prefix}-f${i}`, person: `@${prefix}_person_${i}`, channel: 'x_dm', kind: 'first' })),
+  ...Array.from({ length: other }, (_, i) => ({ key: `${prefix}-r${i}`, person: `@${prefix}_buyer_${i}`, channel: 'email', kind: 'reply' })),
+];
+type Reply = Record<string, unknown> & { orders?: { id: string }[] };
+/** The steady day in its three calls: day, the report with results and drafts, the report with the taps. */
+export async function steadyDay(): Promise<{ p: Seeded; replies: Reply[] }> {
+  const p = await seedSteady();
+  const c = ctx(p);
+  const d = (await day(c, { usage_pct: 41 })) as Reply;
+  const drafts = draftsOf('s', 15, 10);
+  const work = (await report(c, { key: 'work', usage_pct: 44, results: d.orders!.map((o) => ({ order: o.id, outcome: 'done', note: 'Done.' })), drafts })) as Reply;
+  const taps = (await report(ctx(p, new Date(SAMPLE_NOW.getTime() + 3_600_000)), { key: 'taps', taps: [{ gate: 'batch', quote: 'Sent all but one.', sent: drafts.slice(1).map((x) => x.key), skipped: [drafts[0].key] }] })) as Reply;
+  return { p, replies: [d, work, taps] };
+}
+
+const STRIPE_DIR = join(process.cwd(), 'apps', 'frontend', 'lib', 'brain', 'fixtures', 'stripe');
+/** Made-up words, not keys. */
+const JOURNEY_KEYS = { STRIPE_SECRET_KEY: 'fixture-test-mode-key-value-7f3a', STRIPE_LIVE_SECRET_KEY: 'fixture-live-mode-key-value-9c1d' };
+/**
+ * A stand-in for Stripe for one journey: the test and the live charge fixtures under ids of this run's own, tagged
+ * for `tag()`, each served to the key of its mode only. Nothing else exists there.
+ */
+function journeyStripe(ids: { test: string; live: string }, tag: () => string): ReadOptions {
+  const body = (file: string, id: string): string => {
+    const charge = JSON.parse(readFileSync(join(STRIPE_DIR, file), 'utf8')) as Record<string, unknown>;
+    return JSON.stringify({ ...charge, id, metadata: { earnkit_project: tag() } });
+  };
+  const fetchFake = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const id = String(input).split('/').at(-1);
+    const auth = new Headers(init?.headers).get('authorization');
+    const ok = (text: string) => new Response(text, { status: 200, headers: { 'content-type': 'application/json' } });
+    if (id === ids.test && auth === `Bearer ${JOURNEY_KEYS.STRIPE_SECRET_KEY}`) return ok(body('charge-test-succeeded.json', id));
+    if (id === ids.live && auth === `Bearer ${JOURNEY_KEYS.STRIPE_LIVE_SECRET_KEY}`) return ok(body('charge-live-succeeded.json', id));
+    return new Response('{"error":{"code":"resource_missing"}}', { status: 404 });
+  }) as typeof fetch;
+  return { fetch: fetchFake, env: JOURNEY_KEYS };
+}
+
+/**
+ * Idea to the first verified payment, over four dates, every call the real tool against Stripe fixtures:
+ * date 1 the idea, the three checks, the founder's taps and then the offer; date 2 the payment link and its test payment; date 3 the first
+ * batch and its tap; date 4 the second batch, its tap and the first live payment; then the record.
+ */
+export async function journey(): Promise<{ builderId: number; slug: string; replies: Reply[] }> {
+  const db = sql();
+  const n = randomInt(1, 2_000_000_000);
+  const [b] = await db`INSERT INTO builders (github_id, login) VALUES (${n}, ${'brain-journey-' + n}) RETURNING id`;
+  const builderId = b.id as number;
+  const ids = { test: `ch_FAKE_test_journey_${n}`, live: `ch_FAKE_live_journey_${n}` };
+  let tag = '';
+  const stripe = journeyStripe(ids, () => tag);
+  const on = (date: number, hours = 0) => ({ builderId, installationId: 1, now: new Date(SAMPLE_NOW.getTime() + date * DAY_MS + hours * 3_600_000), stripe });
+  const replies: Reply[] = [];
+  const say = async (r: Promise<unknown>): Promise<Reply> => {
+    const reply = (await r) as Reply;
+    replies.push(reply);
+    return reply;
+  };
+  const done = (d: Reply) => d.orders!.map((o) => ({ order: o.id, outcome: 'done' }));
+  const { first_offer, ...offer } = SAMPLE_OFFER;
+
+  // Date 1: the idea; the three checks and the offer card, with the founder's two yeses.
+  const d1 = await say(day(on(0), { idea: 'A bot team for solo founders', usage_pct: 5 }));
+  const slug = (d1.project as { slug: string }).slug;
+  tag = (await db`SELECT payment_tag FROM brain_projects WHERE builder_id = ${builderId}`)[0].payment_tag as string;
+  await say(report(on(0, 1), {
+    usage_pct: 9, results: done(d1),
+    taps: [{ gate: 'first_offer', quote: 'Yes, that offer.' }, { gate: 'legal_review', quote: 'Read it. Fine.' }, { gate: 'intake>validate', quote: 'Go.' }],
+  }));
+  // What the taps allow goes in the next report.
+  await say(report(on(0, 2), {
+    events: [{ type: 'offer_set', payload: { ...offer, product_name: 'Founder bot team', customer: first_offer.customer } }, { type: 'legal_review_logged', payload: { note: 'Read by the founder.' } }, { type: 'stage_change', payload: { to: 'validate' } }],
+  }));
+  // Date 2: the payment link, proved with a test payment.
+  const d2 = await say(day(on(1), { usage_pct: 12 }));
+  await say(report(on(1, 1), { results: done(d2), events: [{ type: 'payment_reported', payload: { stripe_id: ids.test } }] }));
+  // Date 3: ready to sell. The first batch, then the founder's tap.
+  const d3 = await say(day(on(2), { usage_pct: 15 }));
+  const first = draftsOf('a', 15);
+  await say(report(on(2, 1), { usage_pct: 18, results: done(d3), drafts: first }));
+  await say(report(on(2, 3), { taps: [{ gate: 'batch', quote: 'Sent.', sent: first.map((x) => x.key) }] }));
+  // Date 4: the second batch, its tap, and the first live payment.
+  const d4 = await say(day(on(3), { usage_pct: 21 }));
+  const second = draftsOf('b', 15, 2);
+  await say(report(on(3, 1), { usage_pct: 24, results: done(d4), drafts: second }));
+  await say(report(on(3, 3), { taps: [{ gate: 'batch', quote: 'Sent.', sent: second.map((x) => x.key) }], events: [{ type: 'payment_reported', payload: { stripe_id: ids.live } }] }));
+  await say(day(on(3, 4), { read: 'record' }));
+  return { builderId, slug, replies };
+}
+
+export const SAMPLES: Partial<Record<BudgetName, Sample>> = {
+  day: async () => [text(await day(ctx(await seedSteady()), { usage_pct: 41 }))],
+  setup_day: async () => [text(await day(ctx(await seedSetup()), { usage_pct: 5 }))],
+  nothing_due: async () => {
+    const p = await seedSteady();
+    await seedDay(p, '2026-12-16', { orders: [{ id: 'build-ship', lane: 'build', role: 'cto' }] });
+    return [text(await day(ctx(p), { usage_pct: 44 }))];
+  },
+  tool_list: async () => {
+    const c = { installationId: 1, builderId: null, scope: 'brain' as const };
+    return [text({ instructions: await mcpInstructions(c), tools: await mcpListTools(c) })];
+  },
+  report: async () => [text((await steadyDay()).replies[1])],
+  steady_day: async () => (await steadyDay()).replies.map(text),
+  idea_to_first_payment: async () => (await journey()).replies.map(text),
+  record_read: async () => [text(await day(ctx(await seedRecord()), { read: 'record' }))],
+};

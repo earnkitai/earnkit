@@ -10,7 +10,7 @@
  * seller's contact, an email address checked when it was reported (offer.ts) and again here, linked as a mailto
  * address built from its encoded parts.
  *
- * Where the page's words differ from the playbook's starting text (each is listed in playbook/TAGS.md):
+ * Where the page's words differ from the playbook's starting text (v1 listed each in its playbook TAGS.md):
  * - Delivery. The playbook says "You get [deliverable] by [date]. If we will miss that date, we tell you before it
  *   and offer a full refund." The page is read before any payment exists, so there is no date to print: it says
  *   "You get <promise> within N days of your payment. If we will miss that, we tell you before then and offer a
@@ -25,8 +25,7 @@
  */
 import { sql, type Db } from '../v5/db';
 import { mailto, missingTermsFields, readContact, type Period } from './offer';
-import { normalSlug, type Project } from './projects';
-import type { Stage } from './playbook';
+import { normalSlug, type Project, type Stage } from './projects';
 
 /** What the page reads of a project. Never the Stripe key names, the idea or the payment link. */
 export type TermsRow = {

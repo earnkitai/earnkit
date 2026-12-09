@@ -6,6 +6,7 @@
  * (`oauth_codes_spent`). A client_id that is an https URL is a client ID metadata document (CIMD, v6.1.15 Task 14):
  * fetched through the SSRF-safe JSON fetch and cached in process.
  */
+import type { McpScope } from './tool-input';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { CONFUSABLES } from './confusables-table';
 import { sql } from './db';
@@ -78,13 +79,20 @@ export type ClientPayload = { r: string[]; n?: string; cn?: string };
 /** `b`: the builder who signed in with GitHub at the install (v6.1.21, EARNKIT_FLAGS=install_signin, after the consent page); absent for an anonymous approval. */
 type CodePayload = { c: string; r: string; ch: string; e: number; n: string; a?: string; b?: number };
 
-/** The MCP resource URL for an origin (RFC 8707): what a token is issued for. Pure. */
-export const resourceOf = (origin: string) => `${origin}/mcp`;
+/**
+ * The MCP resource URL for an origin (RFC 8707): what a token is issued for. Each address is its own resource:
+ * `/mcp` (the grant tools) and `/mcp/brain` (Brain v2.0). Pure.
+ */
+export const resourceOf = (origin: string, scope: McpScope = 'grants') => `${origin}/mcp${scope === 'brain' ? '/brain' : ''}`;
+const SCOPES: readonly McpScope[] = ['grants', 'brain'];
 
-/** Whether a `resource` names this origin's MCP resource, one trailing slash folded (L19-5). Pure. */
-export function sameResource(given: string, origin: string): boolean {
-  return given.replace(/\/$/, '') === resourceOf(origin.replace(/\/$/, ''));
+/** The scope a `resource` names on this origin, one trailing slash folded (L19-5); null for any other address. Pure. */
+export function scopeOfResource(given: string, origin: string): McpScope | null {
+  const base = origin.replace(/\/$/, '');
+  return SCOPES.find((scope) => given.replace(/\/$/, '') === resourceOf(base, scope)) ?? null;
 }
+/** Whether a `resource` names one of this origin's MCP resources. Pure. */
+export const sameResource = (given: string, origin: string): boolean => scopeOfResource(given, origin) !== null;
 
 /** RFC 7636 4.1: 43 to 128 characters of the unreserved set. */
 const VERIFIER = /^[A-Za-z0-9\-._~]{43,128}$/;
@@ -524,12 +532,12 @@ export async function checkAuthorize(params: URLSearchParams, deps: ClientDeps =
     const back = new URL(redirectUri);
     if (state) back.searchParams.set('state', state);
     back.searchParams.set('error', 'invalid_target');
-    back.searchParams.set('error_description', `resource must be ${resourceOf(origin)}`);
+    back.searchParams.set('error_description', `resource must be ${resourceOf(origin)} or ${resourceOf(origin, 'brain')}`);
     return { error: back };
   }
   const { cls, host } = redirectClass(redirectUri);
   return {
-    req: { client_id: clientId, redirect_uri: redirectUri, state, code_challenge: challenge, resource: resourceOf(origin) },
+    req: { client_id: clientId, redirect_uri: redirectUri, state, code_challenge: challenge, resource: resourceOf(origin, (resource === null ? null : scopeOfResource(resource, origin)) ?? 'grants') },
     redirectClass: cls,
     host,
   };
@@ -581,7 +589,9 @@ export async function exchangeCode(
   if (!VERIFIER.test(verifier)) throw new OAuthError('invalid_grant', 'code_verifier must be 43 to 128 unreserved characters');
   if (b64(createHash('sha256').update(verifier).digest()) !== payload.ch) throw new OAuthError('invalid_grant', 'PKCE verification failed');
   const resource = form.get('resource');
-  if (resource !== null && !sameResource(resource, origin)) throw new OAuthError('invalid_target', `resource must be ${resourceOf(origin)}`);
+  // The token is for the resource the code was issued for, whatever the exchange names: a `resource` here must be that one.
+  const issuedFor = payload.a ?? resourceOf(origin);
+  if (resource !== null && resource.replace(/\/$/, '') !== issuedFor) throw new OAuthError('invalid_target', `resource must be ${issuedFor}`);
 
   // The code keeps the client_id; a document is re-read through its cache (a failed read refuses the exchange).
   const client = await clientOf(payload.c, deps);
@@ -593,7 +603,7 @@ export async function exchangeCode(
     hostedHost: hostedRedirectHost(client?.r ?? [payload.r]),
     clientName: clientNameOf(client?.cn),
     nonce: payload.n,
-    audience: payload.a ?? resourceOf(origin),
+    audience: issuedFor,
     builderId: Number.isSafeInteger(payload.b) ? (payload.b as number) : null,
   };
 }
@@ -613,8 +623,8 @@ export function authorizationServerMetadata(origin: string) {
   };
 }
 
-export function protectedResourceMetadata(origin: string) {
-  return { resource: resourceOf(origin), authorization_servers: [origin], bearer_methods_supported: ['header'], resource_name: 'EarnKit' };
+export function protectedResourceMetadata(origin: string, scope: McpScope = 'grants') {
+  return { resource: resourceOf(origin, scope), authorization_servers: [origin], bearer_methods_supported: ['header'], resource_name: 'EarnKit' };
 }
 
 /**
