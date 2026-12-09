@@ -36,6 +36,17 @@ done looks like and the facts the brain already holds.
 4. Selling and grants run side by side and share the same materials.
 5. Every number the founder sees is checked, not claimed.
 
+## The test of the whole thing (owner, 2026-12-09)
+
+The founder's day is the daily brief: he sends and posts what was prepared, answers the yes questions, and the
+company keeps moving inside the usage budget. Each version reports three counts for the owner's own use on EarnKit:
+
+- minutes the founder spent that day on the loop (target: 15 or under),
+- decisions asked of him that day (target: one batch),
+- setup steps to start a project (target: lower or equal each version).
+
+A version that raises any of the three without a reason tied to revenue has failed.
+
 ## Not goals in v2
 
 - Agents other than Grok Bot.
