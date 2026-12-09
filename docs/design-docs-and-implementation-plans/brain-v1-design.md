@@ -203,7 +203,7 @@ later. A role the usage rule stops has missed nothing.
 - The page is public and on EarnKit's domain, so what a seller may put on it is narrow: plain Latin text, no web
   address, no brand word, an email address as the only contact, ten currencies, a `buy.stripe.com` payment link,
   delivery in 1 to 30 days. It carries no site header, install button or site footer: one line says EarnKit hosts
-  the page and is not the seller.
+  the page and is not the seller. The site's own 404 and unavailable pages keep the header.
 
 ## Left to the builder
 
@@ -249,3 +249,6 @@ Each line is one change from the design as first written (2026-12-08).
 - New columns: `payment_tag`, `stage_entered_at`, `period`, `offer_set_at`, two Stripe key-name columns in place of
   `stripe_key_ref`, and `brain_runs.step_ids`.
 - The Stripe fixtures are hand-written, not recorded.
+- Second review pass: a role with no timed cadence that still has a once step gets a `next_due` (never null); the
+  tag is checked before anything is said about a session or intent; a failed brain lookup is a retryable 503; the
+  site header is a layout slot that is empty only where a terms page renders.

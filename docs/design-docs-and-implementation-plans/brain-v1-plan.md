@@ -192,4 +192,10 @@ above. Fix rounds came from a review after each task and one full review of the 
   a move out of `killed`; the web-address rule uses a fixed list of endings; the brain tools get their own scrub
   line; a rendered test and a real build probe of the terms page; the two-line delivery wording for a promise of
   several sentences.
-- **D3 living docs and PR text**: this commit. The final gate ran on a98c0dd6; its counts are in the ledger.
+  A second review pass, 34c6f1ed, fixed eight more: the usage percent read as a number; a `next_due` for a role
+  with no clock that still has a once step; the tag checked before a session's or intent's state is said; a failed
+  brain lookup answered with the retryable 503; "The rest was recorded." only on a report that recorded something;
+  the names ASP.NET, VB.NET, ADO.NET and ML.NET allowed where a web address is refused; blank `report_key`, `step_id` and `run_id` read as not sent; the
+  site header moved to a layout slot (`app/@header`) that is empty only where a terms page renders.
+- **D3 living docs and PR text**: 7c7c6661, and one docs commit after the second pass. The final gate ran on
+  34c6f1ed; its counts are in the ledger.

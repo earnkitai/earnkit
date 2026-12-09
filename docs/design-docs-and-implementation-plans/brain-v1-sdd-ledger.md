@@ -24,9 +24,9 @@ the step hold and the 75 percent usage rule.
 | C2 terms page | done | `brain` (page itself reads no flag) | 55e00775, fixes a760e1ac: `/t/<slug>`, path only |
 | Phase C gate | done | n/a | be899319; `pnpm test` and `test:flags-on` 2557 tests, 2554 pass (3 known); lint 2 errors 2 warnings; tsc clean; migrate twice clean |
 | D1 seeded script | done | n/a | f6b2b7c2; `pnpm brain:seed-check` |
-| D2 full code review | done | n/a | fixes a98c0dd6 (ten findings, rulings below) |
-| D3 living docs and PR text | done | n/a | this commit: architecture guide, code map, design corrected, plan "As built", this ledger |
-| Final gate | done | n/a | on a98c0dd6, 2026-12-09: `pnpm test` 2591 tests, 2588 pass, 3 fail (the 3 known); `pnpm test:flags-on` 2591 tests, 2588 pass, 3 fail (the same 3); lint 2 errors 2 warnings, all in files this branch does not touch; `tsc --noEmit` clean; `pnpm db:migrate` twice, "Schema is up to date" both times; `pnpm brain:seed-check` twice, ok both times; `next build` passes with `/t/[slug]` and `/terms-unavailable` as dynamic routes |
+| D2 full code review | done | n/a | fixes a98c0dd6 (ten findings, rulings below); second pass 34c6f1ed (eight findings) |
+| D3 living docs and PR text | done | n/a | 7c7c6661, and a docs commit after the second pass: architecture guide, code map, design corrected, plan "As built", this ledger |
+| Final gate | done | n/a | on 34c6f1ed, 2026-12-09 (a first run on a98c0dd6 gave 2591 tests, 2588 pass): `pnpm test` 2597 tests, 2594 pass, 3 fail (the 3 known); `pnpm test:flags-on` 2597 tests, 2594 pass, 3 fail (the same 3); lint 2 errors 2 warnings, all in files this branch does not touch; `tsc --noEmit` clean; `pnpm db:migrate` twice, "Schema is up to date" both times; `pnpm brain:seed-check` twice, ok both times; `next build` passes with `/t/[slug]` and `/terms-unavailable` as dynamic routes; a real `next start` probe: `/`, `/terms`, `/docs`, `/programs`, a 404, `/t/typo` (404) and `/terms-unavailable` show the site header, a complete `/t/<slug>` has no header and no install words anywhere in its HTML |
 
 ## Owner rulings (2026-12-08)
 
@@ -89,8 +89,18 @@ Coordinator rulings during the build (2026-12-08 and 2026-12-09), each for the o
   usage rule stops, a role with a run in flight and a role that checked in and was told "nothing due" are not
   listed.
 - The `money` tool counts `verified_payments`, not customers.
-- The brain tools answer a scrubbed call with "I removed something that looked like a secret key. The rest was
-  recorded."
+- The brain tools answer a scrubbed call with "I removed something that looked like a secret key." "The rest was
+  recorded." is added only to a report that stored an event or closed a run.
+- A role with no timed cadence that still has a once step to do is always given a `next_due`: the end of a blocked
+  step's 20 hour wait, or the next Monday 00:00 UTC under the usage stop. (Taken alone by the builder: 20 hours
+  after a step reported failed.)
+- The payment tag is checked before anything is said about a checkout session or payment intent.
+- A brain lookup that fails with the id list set answers the retryable 503, never a request with the tools missing.
+- A web ending counts as an address in any case ("EVIL.COM"). Only four technology names pass, as whole words:
+  ASP.NET, VB.NET, ADO.NET and ML.NET. A bare ".NET" has no name before its dot and was never refused.
+- A blank `report_key`, `step_id` or `run_id` reads as not sent.
+- The site header is hidden only where a terms page renders (a layout slot, `app/@header`); the 404 and the
+  unavailable page keep it.
 
 ## Deferred
 
@@ -118,9 +128,11 @@ Coordinator rulings during the build (2026-12-08 and 2026-12-09), each for the o
 
 ## Found in the full review, left as is
 
-- On `/t/<slug>` the site header is not in the page's DOM, but its markup is still inside the page's script data
-  (the layout passes it to the client slot as children). No visitor sees it. Removing it fully needs a route group
-  with its own layout.
+- (Fixed in the second pass, 34c6f1ed: the terms page's HTML and page data now hold no header and no install
+  words.) The layout's schema.org block for EarnKit, with its slogan, is still in the head of a terms page, as on
+  every page.
+- A usage percent sent as text is no longer read by the usage rule. `report` has refused one since the A4 fixes, so
+  only a row written by hand could hold it.
 - A missed run that was pushed out by a nothing-due checkin reports `since` as the new expected time; a marker row
   written before that keeps its older time. Cosmetic.
 
@@ -170,12 +182,12 @@ change.
 
 ## Tests and gates
 
-Run on a98c0dd6 with `DATABASE_URL` on a local test database.
+Run on 34c6f1ed with `DATABASE_URL` on a local test database.
 
 | Check | Result |
 |---|---|
-| `pnpm test` | 2591 tests, 2588 pass, 3 fail |
-| `pnpm test:flags-on` | 2591 tests, 2588 pass, 3 fail |
+| `pnpm test` | 2597 tests, 2594 pass, 3 fail |
+| `pnpm test:flags-on` | 2597 tests, 2594 pass, 3 fail |
 | `pnpm lint` | 2 errors, 2 warnings |
 | `tsc --noEmit` | clean |
 | `pnpm db:migrate` twice | up to date both times |
@@ -183,7 +195,7 @@ Run on a98c0dd6 with `DATABASE_URL` on a local test database.
 | `next build` | passes |
 
 The 3 failures are the same 3 that fail on main (L1g-4 in guide.test.ts, official-reader items 3 and 5). The lint
-problems are main's, in files this branch does not touch. 235 of the tests are new, in `lib/brain/`. No test calls
+problems are main's, in files this branch does not touch. 241 of the tests are new, in `lib/brain/`. No test calls
 the network.
 
 ## Rollout

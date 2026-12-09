@@ -2961,8 +2961,10 @@ is refused, so a report is never lost without a word). A brain reply keeps its o
 linked to a builder whose numeric GitHub account id is on `EARNKIT_BRAIN_GITHUB_IDS` (`lib/v6/flag-preview.ts`
 `brainForInstallation`, `withBrainFlag`; `lib/v5/flags.ts` `withBrainCaller`, an AsyncLocalStorage for the request).
 It is never on by the owner/test preview (`brain` is not in `PREVIEW_FLAGS`), by a client name, by a login (a login
-can be renamed and taken by someone else) or by a test reason. An unlinked caller never gets it from the list. A
-lookup that throws is logged and follows `EARNKIT_FLAGS`. With it off the tools do not exist: the tool list, the
+can be renamed and taken by someone else) or by a test reason. An unlinked caller never gets it from the list. With
+the list empty or unset no query runs. A lookup that throws is logged and the /mcp route answers its retryable 503
+("EarnKit is busy. Try again in a minute.", Retry-After 30): with brain off the bot would be told the tools do not
+exist, which reads as permanent. With it off the tools do not exist: the tool list, the
 instructions, llms.txt and the unknown-tool and old-tool answers are byte for byte what base 067a2cec served,
 pinned in `lib/brain/fixtures/tools-067a2cec.json` (captured by running that commit's code) and read by
 `lib/brain/mcp.test.ts` and `route.test.ts`. With it on the server instructions gain one sentence
@@ -3028,7 +3030,7 @@ One transaction that locks the founder's row, then the project's, so two checkin
 1. Step hold: a run of this role still `running` and opened less than 2 hours ago is returned again with
    `already_running: true`; no second run.
 2. Usage rule: a report's cost may carry `grok_pct_after`. When the latest value this week (from Monday 00:00 UTC)
-   is 75 or more, a non-essential caller gets nothing due. Essential: the Chief and Growth, the Researcher in
+   is 75 or more (read as a number, with any number of decimals), a non-essential caller gets nothing due. Essential: the Chief and Growth, the Researcher in
    `discover`, the CTO in `build`, the CFO on a day with a new money row. The brain cannot read usage itself.
 3. The first once step with no done run since the project entered its stage, alone.
 4. Blocked wait: a once step reported `blocked` waits 20 hours, is listed in `blocked`, never counts as done, and
@@ -3044,7 +3046,11 @@ sections; the steps of a routine share the room and a last line names what was l
 brain constants; the privacy minimum on a `sensitive_data` project), `run_id`, `step_id`, `playbook_version`,
 `project` with its `payment_tag`, `pending_gates` (each gate asked and not yet answered, the 10 asked longest ago)
 and `next_due`. `more_now: true` with `next_due` now means another once step or a due routine waits behind this
-one, so the bot checks in again as soon as it has reported. `reference_for` with a step id returns that step's text
+one, so the bot checks in again as soon as it has reported. Otherwise `next_due` follows the role's cadence. A role
+whose cadence has no clock (once, on a handoff, on a payment) gets null with a reason only when it has no once step
+left: while one is still to do, `next_due` is when it can next be served (`servableAt`: the end of a blocked step's
+20 hour wait, the next Monday 00:00 UTC under the usage stop, 20 hours after a failed step), and the Chief's
+missed-run check reads that time like any other. `reference_for` with a step id returns that step's text
 and full reference (30,000 cap) and opens nothing. A served step opens a run and writes a `checkin` event with the
 playbook version. The founder's idea and event payloads never reach `instruction`, `standing`, `reference` or
 `limits`.
@@ -3060,7 +3066,7 @@ Same locks as `checkin`. `outcome` (done, blocked, failed) is optional, and it i
   run already closed still records its events and answers `already_reported: true`; a late cost is kept if the run
   had none.
 - `report_key` names the report itself: a second report with the same key gets the first reply back and writes
-  nothing, events without a key included.
+  nothing, events without a key included. A blank `report_key`, `step_id` or `run_id` reads as not sent.
 - Idempotency states: a side effect (`send`, `post`, `refund_request`, `deploy`; `send_dm` reads as `send` on
   `x_dm`) carries `idempotency_key` and `state`. `intended` with a new key is stored; a repeated key answers
   `duplicate: true` and writes nothing, so the bot must not act again; `done` or `failed` moves the `intended` row
@@ -3107,7 +3113,8 @@ before the report's transaction, so no lock is held across the network (at most 
 - The payment tag: the first of the charge, its payment intent and the reported session that carries metadata
   `earnkit_project` must hold the project's `payment_tag`. Every project's key names may point at one Stripe
   account, so without the tag any project could claim any payment on it. A payment link's metadata reaches the
-  checkout session only, so the bot reports the session id.
+  checkout session only, so the bot reports the session id. The tag is checked before anything is said: a session
+  or intent that is not tagged for the caller's project gets the not-tagged words, never its state.
 - Captured money only: paid, succeeded, captured above zero, not refunded and not disputed. The amount is what was
   captured; it, the currency and the mode are Stripe's, whatever the bot sent.
 - `verified` (live; the only status that counts as proof), `verified_test` (test mode), or rejected with a reason
@@ -3143,7 +3150,8 @@ days). The result carries what the page still needs, its address once complete, 
 
 The page is public, on EarnKit's domain, with a third party's words, so the rules for text are narrow: plain text,
 one line except `promise`, no `< > [ ]`, no invisible character or emoji, Latin letters only, no web address
-(`://`, `//`, `@`, `www.`, or `name.` plus a common ending in the product, promise and country), no brand word
+(`://`, `//`, `@`, `www.`, or `name.` plus a common ending in the product, promise and country; the ending counts in
+any case, and only the names ASP.NET, VB.NET, ADO.NET and ML.NET are let through, as whole words), no brand word
 (earnkit, stripe, paypal) anywhere, and no trust word as a whole word in `product_name`. The seller's legal name is
 a fact, so only the brand words are refused in it. The contact is an email address only; the payment link is https
 on `buy.stripe.com` only; ten currencies; delivery 1 to 30 days; period `once` only.
@@ -3151,9 +3159,16 @@ on `buy.stripe.com` only; ten currencies; delivery 1 to 30 days; period `once` o
 `/t/<slug>` renders the seven legal items of offer.md from the row, with every placeholder filled (`termsPage` is
 pure and throws if a `[` or `]` is left), the label "Pre-sale: charge before building, deliver in N days", "Sold by
 <seller>, not by EarnKit." and the date the offer was last set. No pay button, one link (the contact, as a mailto
-built from encoded parts), never indexed, rendered per request. Seller chrome: the layout's `HeaderSlot` leaves the
-site header and install button off this path (`seller-page.ts`), and the footer is one line that says EarnKit hosts
-the page and is not the seller. The slug gate is in `proxy.ts` (`termsGate`): a slug with no page (no project,
+built from encoded parts), never indexed, rendered per request. Seller chrome: the site header reaches the layout
+through a parallel route slot, `app/@header`. `default.tsx` is the header, on every path; `@header/t/[slug]/page.tsx`
+reads the same project the page reads (`app/t/[slug]/load.ts`, one read per request through React `cache`) and
+renders nothing when the terms page renders, and the header when the slug has no page or the read failed. So the
+site's 404, `/terms-unavailable` and the unavailable panel keep EarnKit's navigation, and a seller's page has no
+header or install words in its HTML or its page data. Next renders the 404 for a path no route serves with no slots
+and sends that 404 along in every page's data, so the layout falls back to `NotFoundHeader` and the 404 page uses
+`NotFoundFooter`: client components, of which only a reference travels (the header's words moved to
+`lib/v5/footer-words.ts`, which has no imports, for that). The terms page's footer is one line that says EarnKit
+hosts the page and is not the seller. The slug gate is in `proxy.ts` (`termsGate`): a slug with no page (no project,
 killed, a field missing) is rewritten to the path no route serves, a true 404; the set of live slugs is kept 30
 seconds so guessing slugs costs one read per 30 seconds; a failed read goes to `/terms-unavailable`, never a 404.
 The page and the gate do not read the `brain` flag: a buyer is not a caller. Only the path is served; no host is
@@ -3169,9 +3184,10 @@ Then money, events, runs and projects are deleted, children first.
 ### The scrub line
 
 The /mcp route scrubs secret-shaped text from every tool call's arguments. For `checkin`, `report` and `money` the
-reply leads with "I removed something that looked like a secret key. The rest was recorded." (the first sentence
-alone on a refusal), not the record tool's "saved nothing", which is false for a report (`lib/v5/secrets.ts`
-`BRAIN_SCRUB_LINE`). The four tools' line is unchanged.
+reply leads with "I removed something that looked like a secret key." and never the record tool's "saved nothing".
+"The rest was recorded." is added only to a `report` reply that stored at least one event or closed a run
+(`lib/v5/secrets.ts` `brainRecorded`): not to money, checkin, `reference_for`, help, a `report_key` replay or a
+report whose events were all rejected. The four tools' line is unchanged.
 
 ### Env vars, tests, scripts
 
@@ -3179,7 +3195,7 @@ Env: `EARNKIT_FLAGS` (may name `brain`), `EARNKIT_BRAIN_GITHUB_IDS` (comma list 
 unset means nobody), `STRIPE_SECRET_KEY` and `STRIPE_LIVE_SECRET_KEY` (restricted, read-only; unset means a
 reported id is rejected with the variable's name). The three new names are on the pinned list in
 `lib/v5/no-v4.test.ts`.
-Tests: 11 files beside the code in `lib/brain/` (235 tests), run by `pnpm test` and `pnpm test:flags-on` (the
+Tests: 11 files beside the code in `lib/brain/` (241 tests), run by `pnpm test` and `pnpm test:flags-on` (the
 flags-on suite turns `brain` on too); they need `DATABASE_URL` on a test database and never call the network.
 `pnpm brain:seed-check` (`scripts/brain-seed-check.mts`) runs the real `checkin` and `report` against a database
 whose name ends in `_test`, checks the first intake Chief and discover Researcher steps against the loader, and
