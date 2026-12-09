@@ -173,7 +173,7 @@ export function readOffer(payload: Record<string, unknown>): { ok: true; fields:
 }
 
 /** The fields the terms page still needs, in TERMS_REQUIRED order. Pure. */
-export function missingTermsFields(project: Partial<Pick<Project, (typeof TERMS_REQUIRED)[number]>>): string[] {
+export function missingTermsFields(project: Partial<Record<(typeof TERMS_REQUIRED)[number], unknown>>): string[] {
   return TERMS_REQUIRED.filter((f) => project[f] === null || project[f] === undefined || project[f] === '');
 }
 

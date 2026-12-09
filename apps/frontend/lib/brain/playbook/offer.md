@@ -66,7 +66,7 @@ The seller is the merchant (money.md), never EarnKit.
 ## Terms page (minimal hosted page the payment link points to)
 
 - Selling happens in DMs, and a buyer who says yes gets the Stripe payment link (CTO or CFO creates it with the founder's Stripe key). This is a **pre-sale: charge before building, deliver in 7 days**.
-- The payment link points to a minimal hosted page at `<slug>.earnkit.com` that holds only the seven legal items above and says "pre-sale: charge before building, deliver in 7 days". No pay button, no sales copy.
+- The payment link points to a minimal hosted page at `earnkit.com/t/<slug>` that holds only the seven legal items above and says "pre-sale: charge before building, deliver in 7 days". No pay button, no sales copy.
 - Hale's six questions [S10] are answered in the DM thread: what is it, is it right for me, is it legit, who else uses it, how much and what's the catch, where can I get help.
 - A full product page is built only if buyers ask for one.
 - Short sentences, no jargon, no hype, no invented numbers or testimonials, no "launched" claims. Use "we".

@@ -17,6 +17,10 @@
  * L27-3 (v6.1.16): a guide path for an id no list shows is rewritten to a path no route serves, so the site's 404 page
  * renders in the server HTML (lang, main, the h1) with status 404. A notFound() thrown by the page itself reaches the
  * browser as Next's empty error shell (seen on a production build of Next 16.4.1), so it stays only as the fallback.
+ * Brain v1 C2: a project's terms path (/t/<slug>) gets the same true 404 when the slug has no page (no such project,
+ * a killed one, a needed field missing, or text that could be no slug). The project is read on every request, with
+ * no cache: a page shows the moment its last field is reported and is gone the moment its project is killed. A
+ * failed read goes to the unavailable page, never a 404. Only the path is served; no host is rewritten here.
  */
 import { NextResponse } from 'next/server';
 import { notAllowed } from './lib/v5/http';
@@ -24,6 +28,7 @@ import { meGet } from './lib/v6/me-routes';
 import { publicOrigin } from './lib/v5/oauth';
 import { definiteGuideIds } from './lib/v5/guide-page';
 import { allowOf, serves } from './lib/v5/route-methods';
+import { termsPageBySlug } from './lib/brain/terms';
 
 /** The methods a route handler can be asked for; any other never reaches one. */
 const ROUTE_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
@@ -89,6 +94,29 @@ export function okFor<T>(read: () => Promise<T>, ttl: number, clock: () => numbe
   };
 }
 
+/** The page a terms path is rewritten to when its project could not be read: per request, never cached, never a 404. */
+export const TERMS_DOWN = '/terms-unavailable';
+/** A project's terms path. */
+const TERMS = /^\/t\/([^/]+)$/;
+
+/**
+ * The rewrite for a terms path whose slug has no page (NOT_A_ROUTE on the request's origin), or TERMS_DOWN when the
+ * read failed; else null: any other path, or a slug with a page. `hasPage` makes no query for text that could be no slug.
+ */
+export async function termsGate(url: URL, hasPage: (slug: string) => Promise<boolean>): Promise<URL | null> {
+  const m = TERMS.exec(url.pathname);
+  if (!m) return null;
+  let found: boolean;
+  try {
+    found = await hasPage(m[1]);
+  } catch {
+    return new URL(TERMS_DOWN, url);
+  }
+  return found ? null : new URL(NOT_A_ROUTE, url);
+}
+/** Whether a slug has a terms page now: one read of its project, on every request. */
+const hasTermsPage = async (slug: string): Promise<boolean> => (await termsPageBySlug(slug)) !== null;
+
 /** The listed guide ids, read at most once a minute per process (a new program shows within a minute). */
 const guideIds = okFor(async (): Promise<ReadonlySet<string>> => new Set(await definiteGuideIds()), 60_000);
 
@@ -107,7 +135,7 @@ export async function proxy(request: Request) {
   if (pathname === '/me') return meGet(request);
   const lower = NOT_A_PAGE.test(pathname) ? null : lowerPath(url);
   if (lower) return new Response(null, { status: 308, headers: { Location: `${publicOrigin(request)}${lower.pathname}${lower.search}` } });
-  const gone = await guideGate(url, guideIds);
+  const gone = (await guideGate(url, guideIds)) ?? (await termsGate(url, hasTermsPage));
   if (gone) return NextResponse.rewrite(gone);
   return NextResponse.next();
 }
@@ -130,5 +158,7 @@ export const config = {
     // L43-20 (v6.1.19): the two files a crawler reads answer OPTIONS as the pages do (405, Allow: GET, HEAD).
     '/sitemap.xml',
     '/robots.txt',
+    // Brain v1 C2: a terms path whose last part has a dot is no slug; matched so it gets the same true 404.
+    '/t/:slug',
   ],
 };

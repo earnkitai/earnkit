@@ -31,6 +31,9 @@ export const METHODS_BY_ROUTE: ReadonlyArray<readonly [RegExp, string]> = [
   // v3.8 E4: the install consent page and its form.
   [/^\/install\/consent$/, 'GET, HEAD, POST'],
   [/^\/llms\.txt$/, 'GET, HEAD'],
+  // Brain v1 C2: a project's terms page, and the page shown when its project could not be read.
+  [/^\/t\/[^/]+$/, PAGE_METHODS],
+  [/^\/terms-unavailable$/, PAGE_METHODS],
 ];
 
 /** The Allow of a path. Pure. */

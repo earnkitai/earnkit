@@ -14,13 +14,13 @@ Applies mainly to the CTO. In `validate` the CTO builds only the minimal terms p
 - **Code:** GitHub, one repo per project. Transferable to the founder on request.
 - **Coding:** Claude Code on the **founder's own plan**, signed in once on the CTO's computer. Claude Pro is $20 a month and includes Claude Code. [M3] If limits stop a build, cut scope first and tell the Chief.
 - **Payments:** Stripe (money.md).
-- **Domain:** `<slug>.earnkit.com`, 3-20 lowercase characters. One switch takes any page down.
+- **Domain:** `earnkit.com/t/<slug>`, 3-20 lowercase characters. One switch takes any page down.
 - **Receipts:** Stripe sends the receipt email. EarnKit sends none.
 
 ## Steps
 
 ### validate · CTO
-1. Within 24 hours `[D]`: report the offer and seller fields for the terms page (event `offer_set`): product name, price, promise, delivery days and payment link, and the seller's legal name, country, contact and governing law. The minimal terms page at `<slug>.earnkit.com` renders from those fields once they are reported, with the legal minimum filled and no `[...]` left (offer.md). Do not publish a page by hand. Open the page at its URL and check it, and check the Stripe payment link points to it (money.md). No product page unless buyers ask for one. {#validate-cto-terms-page}
+1. Within 24 hours `[D]`: report the offer and seller fields for the terms page (event `offer_set`): product name, price, promise, delivery days and payment link, and the seller's legal name, country, contact and governing law. The minimal terms page at `earnkit.com/t/<slug>` renders from those fields once they are reported, with the legal minimum filled and no `[...]` left (offer.md). Do not publish a page by hand. Open the page at its URL and check it, and check the Stripe payment link points to it (money.md). No product page unless buyers ask for one. {#validate-cto-terms-page}
 2. Report: payment link, terms page URL, payment test result. {#validate-cto-report}
 
 ### build · CTO
