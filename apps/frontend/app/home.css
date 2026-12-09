@@ -63,7 +63,7 @@ body:has(.fd-site) {
 }
 .fd-hero > :not(.fd-art),
 .fd-step > :not(.fd-art),
-.fd-close > :not(.fd-art) {
+.fd-close > * {
   position: relative;
   z-index: 2;
 }
@@ -275,8 +275,12 @@ body:has(.fd-site) {
   gap: 32px;
   justify-items: center;
 }
+/* Small capitals by CSS: the words in the page stay "Backed by" for readers and agents. */
 .fd-label {
-  font-size: 14px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   color: var(--fd-muted);
 }
 .fd-marquee {
@@ -319,37 +323,45 @@ body:has(.fd-site) {
 }
 
 /* ---------- close ---------- */
+/*
+ * No painting: a dark tile with a warm glow rising from the bottom centre, a hairline inside its edge, and a grid of
+ * dots (::before) that fades out upward. Layers: the dots (1), the words and the button (2).
+ */
 .fd-close {
   margin-top: 80px;
   position: relative;
   isolation: isolate;
   border-radius: 48px;
   overflow: hidden;
-  min-height: 460px;
+  min-height: 440px;
   display: grid;
   place-content: center;
   justify-items: center;
   gap: 32px;
   text-align: center;
   padding: 64px 24px;
-  background: #000;
   color: #fff;
-}
-.fd-close > .fd-art {
-  object-position: center 30%;
+  background:
+    radial-gradient(ellipse 62% 78% at 50% 112%, rgba(236, 160, 96, 0.62) 0%, rgba(214, 120, 72, 0.26) 38%, rgba(60, 70, 130, 0.1) 62%, transparent 80%),
+    #0c0f1b;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07) inset;
 }
 .fd-close::before {
   content: '';
   position: absolute;
   inset: 0;
   z-index: 1;
-  background: radial-gradient(ellipse at center, rgba(4, 6, 14, 0.35) 0%, rgba(4, 6, 14, 0.72) 100%);
+  background: radial-gradient(circle, rgba(255, 236, 214, 0.7) 1.2px, transparent 1.8px) center bottom / 20px 20px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 105% at 50% 108%, #000 0%, rgba(0, 0, 0, 0.55) 40%, rgba(0, 0, 0, 0.18) 68%, transparent 88%);
+  mask-image: radial-gradient(ellipse 80% 105% at 50% 108%, #000 0%, rgba(0, 0, 0, 0.55) 40%, rgba(0, 0, 0, 0.18) 68%, transparent 88%);
 }
+/* Never one word alone on a line: the lines are balanced. */
 .fd-close h2 {
   font-family: var(--fd-display);
   font-weight: 400;
   font-size: 56px;
   line-height: 1.05;
+  text-wrap: balance;
 }
 
 /* ---------- footer ---------- */
@@ -387,16 +399,10 @@ body:has(.fd-site) {
   color: #fff;
 }
 
-/* The pinned button is a phone thing: on a wider screen it is not rendered at all. */
-.fd-pin {
-  display: none;
-}
-
 /* ---------- phone ---------- */
 @media (max-width: 860px) {
-  /* Room under the footer for the pinned button (56px tall, 16px off the edge), so it never covers the links. */
   .fd-site {
-    padding: 12px 12px calc(100px + env(safe-area-inset-bottom, 0px));
+    padding: 12px;
     --fd-gap: 12px;
     --fd-r: 32px;
   }
@@ -404,8 +410,9 @@ body:has(.fd-site) {
     min-height: 600px;
     border-radius: 36px;
   }
+  /* The logo and the button sit the same 24px from the block's edges, as the words below do. */
   .fd-nav {
-    padding: 20px 20px 0 24px;
+    padding: 20px 24px 0;
   }
   .fd-nav .fd-glass {
     display: none;
@@ -462,60 +469,31 @@ body:has(.fd-site) {
     min-height: 380px;
     border-radius: 36px;
   }
+  /* "Ready when / you are.": balance does it; the width does it where balance is not supported. */
   .fd-close h2 {
     font-size: 40px;
+    max-width: 7.5em;
   }
+  /* Centred: the links in one row, the company under it. */
   .fd-foot {
-    padding: 12px 12px 0;
-    gap: 0;
+    flex-direction: column;
+    justify-content: center;
+    text-align: center;
+    gap: 4px;
+    padding: 16px 12px 12px;
   }
   .fd-foot nav {
     order: -1;
-    width: calc(100% + 28px);
+    justify-content: center;
+    margin: 0;
+  }
+  .fd-foot a {
+    padding: 0 12px;
   }
   .fd-foot .fd-phone-only {
     display: inline-flex;
   }
-  /* Start earning stays in reach: one white pill, centred, fixed above the bottom edge and the home bar. */
-  .fd-pin {
-    display: inline-flex;
-    position: fixed;
-    z-index: 50;
-    left: 0;
-    right: 0;
-    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-    width: max-content;
-    margin: 0 auto;
-    box-shadow:
-      0 1px 0 rgba(255, 255, 255, 0.6) inset,
-      0 10px 32px rgba(0, 0, 0, 0.45),
-      0 2px 8px rgba(0, 0, 0, 0.3);
-  }
-  .fd-pin:hover {
-    transform: none;
-  }
-  /* The closing scene's own button would sit right under the pinned one, so only one is shown. */
-  .fd-close-btn {
-    display: none;
-  }
 }
-
-/*
- * A short screen (a phone on its side, a small window): the pinned button would cover too much of it, so it goes and
- * the closing scene's own button comes back. The action is never missing.
- */
-@media (max-width: 860px) and (max-height: 640px) {
-  .fd-site {
-    padding-bottom: 12px;
-  }
-  .fd-pin {
-    display: none;
-  }
-  .fd-close-btn {
-    display: inline-flex;
-  }
-}
-
 /* ---------- less motion: nothing moves; the logos sit still, wrapped and centred, with nothing cut off ---------- */
 @media (prefers-reduced-motion: reduce) {
   .fd-step,
@@ -552,7 +530,6 @@ body:has(.fd-site) {
 /* Print: the paintings and the moving copy are left out (globals.css sets the page white). */
 @media print {
   .fd-art,
-  .fd-pin,
   .fd-logos[aria-hidden='true'] {
     display: none !important;
   }

@@ -177,3 +177,67 @@ Title: Site v1: Earn your first dollar home page
 3. Check the share card, then deploy. No migration and no new environment variable.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+## v1.1: phone fixes and a pattern closing scene
+
+Branch `site-v1-1-phone-fixes`, from main at ea8d14fa (PR #233). The owner read the live page on his iPhone. The
+updated mock (`site-v1-mock/mock.html`) is the spec for items 2, 3 and 5.
+
+| # | Item | State |
+|---|---|---|
+| 1 | No pinned phone button: the element, its CSS, the short-screen block, the print rule and the extra bottom padding are gone. The closing scene's button shows at every width. | done |
+| 2 | Closing scene without a painting: dark tile `#0C0F1B`, warm glow from the bottom, inset hairline, dot grid on `::before` with a mask. 440px tall, 380px on a phone. Values as the mock. | done |
+| 3 | "Ready when you are." never leaves one word alone: `text-wrap: balance`, and on a phone `max-width: 7.5em` so it breaks "Ready when / you are." without balance. Seen at 390 and 360. | done |
+| 4 | "Backed by" in small capitals by CSS: 12px, weight 500, 0.14em, uppercase, the same muted colour. The copy constant is unchanged. | done |
+| 5 | Phone footer: one centred column, the links row first (Docs, Terms, X, LinkedIn), "Tokenfi Inc." under it. 44px tap targets kept. Desktop unchanged. | done |
+| 6 | Phone hero at 390: the logo and the nav button are centred on one line; both sit 36px from the screen edge; the hero button is 40px above the block's bottom edge. | done |
+
+### v1.1 rulings taken alone
+
+- The dot grid is layer 1 and the words layer 2, not the mock's `z-index: -1`: the page's rule is no negative layer
+  (WebKit drew a block's fill over one). The look is the same.
+- Phone nav padding is now `20px 24px 0` (was `20px 20px 0 24px`), so the logo and the button have equal margins.
+  The mock still has the old value.
+- Phone footer links are 12px apart on each side (the mock's value) inside 44px targets; the gap between the two
+  rows is 4px because the 44px row already carries its own space.
+- `CLOSE_SRCSET` and `CLOSE_SIZES` are removed. The Pantheon files stay in `public/art`: the site footer on the
+  other pages uses them, and a test checks that.
+
+### v1.1 gates
+
+| Gate | Result |
+|---|---|
+| `tsc --noEmit` | clean |
+| lint | 2 errors, 2 warnings, all on main before this work (cron.test.ts, owner-digest.test.ts, applicants.ts) |
+| `pnpm test` | 2620 tests, 2617 pass, 3 fail (the 3 known on main: L1g-4, official-reader items 3 and 5) |
+| `pnpm test:flags-on` | 2620 tests, 2617 pass, the same 3 fail |
+| `next build` | passes; `/` is static |
+| `home.test.ts` | 22 tests, all pass |
+| Screens | 390 top, 390 bottom, 360 bottom and 1440 closing scene looked at in WebKit at 2x |
+
+### v1.1 PR text
+
+**Title:** Site v1.1: phone fixes and a pattern closing scene
+
+#### Summary
+
+- The pinned phone button is gone. Start earning is on the page three times at every width: nav, hero, closing scene.
+- The closing scene has no painting. It is a dark tile with a warm glow from the bottom and a dot grid that fades upward.
+- "Ready when you are." breaks as "Ready when / you are." on a phone. No word sits alone.
+- The "Backed by" label is small capitals.
+- The phone footer is one centred column: the links, then Tokenfi Inc.
+- The phone nav has equal margins left and right.
+
+#### Tests and gates
+
+- `home.test.ts`: 22 tests. New: exactly three Start earning links, no `fd-pin` anywhere, no image in the closing
+  scene, the pattern's values, the label rule, the centred phone footer.
+- Full suite, flags off and on: 2620 tests, 2617 pass. The 3 failures are on main already.
+- `tsc` clean, `next build` passes, lint unchanged from main.
+
+#### Owner steps
+
+1. Deploy. No migration and no new environment variable.
+2. Open the page on the iPhone and check the closing scene and the footer.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)

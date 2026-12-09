@@ -62,17 +62,16 @@ svg { display: block; }
 .step h2 { margin: 0 0 8px; font-family: var(--display); font-weight: 400; font-size: 44px; line-height: 1.05; }
 .step p { font-size: 18px; color: rgba(255,255,255,0.88); white-space: nowrap; }
 .backed { padding: 48px 0 56px; display: grid; gap: 32px; justify-items: center; }
-.backed .lbl { font-size: 14px; color: var(--muted); }
+.backed .lbl { font-size: 12px; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
 .marquee { width: 100%; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
 .track { display: flex; width: max-content; align-items: center; color: rgba(255,255,255,0.5); animation: slide 36s linear infinite; }
 .track i { display: flex; align-items: center; }
 .track span { display: grid; place-items: center; padding: 0 44px; height: 48px; }
 .marquee:hover .track { animation-play-state: paused; }
 @keyframes slide { to { transform: translateX(-50%); } }
-.close { margin-top: 80px; position: relative; border-radius: 48px; overflow: hidden; min-height: 460px; display: grid; place-content: center; justify-items: center; gap: 32px; text-align: center; padding: 64px 24px; background: #000 url("foot.jpg") center 30% / cover no-repeat; color: #fff; }
-.close::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(4,6,14,0.35) 0%, rgba(4,6,14,0.72) 100%); }
-.close > * { position: relative; }
-.close h2 { margin: 0; font-family: var(--display); font-weight: 400; font-size: 56px; line-height: 1.05; }
+.close { margin-top: 80px; position: relative; isolation: isolate; border-radius: 48px; overflow: hidden; min-height: 440px; display: grid; place-content: center; justify-items: center; gap: 32px; text-align: center; padding: 64px 24px; color: #fff; background: radial-gradient(ellipse 62% 78% at 50% 112%, rgba(236,160,96,0.62) 0%, rgba(214,120,72,0.26) 38%, rgba(60,70,130,0.10) 62%, transparent 80%), #0C0F1B; box-shadow: 0 0 0 1px rgba(255,255,255,0.07) inset; }
+.close::before { content: ""; position: absolute; inset: 0; z-index: -1; background: radial-gradient(circle, rgba(255,236,214,0.7) 1.2px, transparent 1.8px) center bottom / 20px 20px; -webkit-mask-image: radial-gradient(ellipse 80% 105% at 50% 108%, #000 0%, rgba(0,0,0,0.55) 40%, rgba(0,0,0,0.18) 68%, transparent 88%); mask-image: radial-gradient(ellipse 80% 105% at 50% 108%, #000 0%, rgba(0,0,0,0.55) 40%, rgba(0,0,0,0.18) 68%, transparent 88%); }
+.close h2 { margin: 0; text-wrap: balance; font-family: var(--display); font-weight: 400; font-size: 56px; line-height: 1.05; }
 .foot { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; padding: 24px 32px 16px; font-size: 14px; color: var(--muted); }
 .foot a { margin-left: 28px; color: rgba(255,255,255,0.72); } .foot a:hover { color: #fff; }
 
@@ -98,7 +97,7 @@ td:first-child { color: #fff; white-space: nowrap; }
   .track span { padding: 0 28px; } .backed { padding: 40px 0 28px; }
   .step::after { background: rgba(6,8,16,0.2); }
   .close { margin-top: 40px; min-height: 380px; border-radius: 36px; } .close h2 { font-size: 40px; }
-  .foot { padding: 20px 12px 8px; } .foot a { margin: 0 20px 0 0; } .foot div { order: -1; width: 100%; }
+  .foot { flex-direction: column; justify-content: center; text-align: center; gap: 12px; padding: 24px 12px 12px; } .foot a { margin: 0 12px; } .foot div { order: -1; }
   .notes { padding: 64px 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .step, .step::after, .chip, .btn, .btn svg { transition: none; } .track { animation: none; } }
@@ -106,7 +105,7 @@ td:first-child { color: #fff; white-space: nowrap; }
 </head>
 <body>
 
-<div class="strip"><span>EarnKit site design. The page below is the home page at real size. Notes follow it.</span><b>Round 7, building now</b></div>
+<div class="strip"><span>EarnKit site design. The page below is the home page at real size. Notes follow it.</span><b>Round 8, live</b></div>
 
 <main class="site">
   <div class="hero">
@@ -340,7 +339,7 @@ td:first-child { color: #fff; white-space: nowrap; }
 
   <footer class="foot">
     <span>Tokenfi Inc.</span>
-    <div><a href="#notes">Terms</a><a href="#notes">Privacy</a><a href="https://x.com/EarnKitAI">X</a><a href="https://www.linkedin.com/company/tokenfi-inc/">LinkedIn</a></div>
+    <div><a href="#notes">Terms</a><a href="https://x.com/EarnKitAI">X</a><a href="https://www.linkedin.com/company/tokenfi-inc/">LinkedIn</a></div>
   </footer>
 </main>
 

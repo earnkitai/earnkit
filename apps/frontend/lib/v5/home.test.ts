@@ -17,7 +17,7 @@ import { LLMS_TEXT } from './llms';
 import * as copy from './home-copy';
 import Home, { metadata as homeMetadata } from '../../app/page';
 import HomeHeader from '../../app/@header/page';
-import FirstDollar, { CLOSE_SIZES, CLOSE_SRCSET, HERO_SIZES, HERO_SRCSET } from '../../app/components/home/FirstDollar';
+import FirstDollar, { HERO_SIZES, HERO_SRCSET } from '../../app/components/home/FirstDollar';
 import HomeView from '../../app/HomeView';
 import Header from '../../app/components/common/Header';
 import SchemaOrg from '../../app/components/ui/SchemaOrg';
@@ -57,8 +57,6 @@ test('the home page says every word of the copy sheet, and nothing else', () => 
       'Ready when you are.', 'Start earning',
       // Docs is the footer's phone-only link (display: none on a wide screen, where the nav has the Docs pill).
       'Tokenfi Inc.', 'Docs', 'Terms', 'X', 'LinkedIn',
-      // The phone's pinned button, last in the page; on a wide screen it is not rendered (display: none).
-      'Start earning',
     ].join(' '),
   );
   // The nav's logo is the EarnKit wordmark, named for a screen reader.
@@ -90,32 +88,62 @@ test('one h1; h2 for the three step names and the closing line; nav, footer and 
 test('every Start earning button goes to START_URL with rel="noopener"; Docs goes to /docs', () => {
   assert.equal(copy.START_URL, 'https://x.com/jenilt');
   const starts = [...HOME.matchAll(/<a href="([^"]*)" rel="([^"]*)" class="fd-btn[^"]*">Start earning<svg/g)];
-  // The nav, the hero, the closing scene, and the phone's pinned copy.
-  assert.deepEqual(starts.map((m) => [m[1], m[2]]), Array(4).fill([copy.START_URL, 'noopener']));
-  assert.equal(HOME.split(copy.START_URL).length - 1, 4, 'the constant feeds the buttons and nothing else');
-  assert.equal(HOME.split('Start earning').length - 1, 4);
+  // Exactly three: the nav, the hero and the closing scene.
+  assert.deepEqual(starts.map((m) => [m[1], m[2]]), Array(3).fill([copy.START_URL, 'noopener']));
+  assert.equal(HOME.split(copy.START_URL).length - 1, 3, 'the constant feeds the buttons and nothing else');
+  assert.equal(HOME.split('Start earning').length - 1, 3);
+  assert.deepEqual(starts.map((m) => /class="(fd-btn[^"]*)"/.exec(m[0])![1]), ['fd-btn', 'fd-btn fd-btn-big', 'fd-btn fd-btn-big']);
+  const at = (c: string) => HOME.indexOf(c);
+  assert.ok(at('class="fd-nav"') < starts[0].index! && starts[0].index! < at('class="fd-hero-in"') && at('class="fd-hero-in"') < starts[1].index! && starts[1].index! < at('class="fd-backed"') && at('class="fd-close"') < starts[2].index! && starts[2].index! < at('class="fd-foot"'));
   assert.match(HOME, /<a class="fd-glass" href="\/docs">Docs<\/a>/);
   // The arrow: the owner's values (14px in the small button, 16px in the big one, set in home.css).
-  assert.equal((HOME.match(/<path d="M6 3\.5 10\.5 8 6 12\.5" stroke="currentColor" stroke-width="1\.8" stroke-linecap="round" stroke-linejoin="round"/g) ?? []).length, 4);
+  assert.equal((HOME.match(/<path d="M6 3\.5 10\.5 8 6 12\.5" stroke="currentColor" stroke-width="1\.8" stroke-linecap="round" stroke-linejoin="round"/g) ?? []).length, 3);
 });
 
-test('on a phone Start earning is pinned to the bottom of the screen, once: the closing scene\'s own button gives way', () => {
-  // A real link, last in the page, so it is the last tab stop; CSS alone shows it.
-  assert.match(HOME, /<\/footer><a href="https:\/\/x\.com\/jenilt" rel="noopener" class="fd-btn fd-btn-big fd-pin">Start earning<svg[^>]*>.*?<\/svg><\/a><\/div>$/);
-  assert.match(HOME, /<h2 id="fd-close-title">Ready when you are\.<\/h2><a href="[^"]*" rel="noopener" class="fd-btn fd-btn-big fd-close-btn">/);
+test('v1.1: no pinned button anywhere; the closing scene keeps its own button at every width', () => {
   const css = read('app/home.css');
-  const [wide, phone] = [css.slice(0, css.indexOf('@media (max-width: 860px)')), css.slice(css.indexOf('@media (max-width: 860px)'), css.indexOf('@media (prefers-reduced-motion: reduce)'))];
-  // Off on a wide screen: display none takes it out of the page, the tab order and a screen reader.
-  assert.match(wide, /\.fd-pin \{\s*display: none;/);
-  assert.ok(!wide.includes('.fd-close-btn'), 'the closing button shows on a wide screen');
-  assert.match(phone, /\.fd-pin \{\s*display: inline-flex;\s*position: fixed;[^}]*bottom: calc\(16px \+ env\(safe-area-inset-bottom, 0px\)\);[^}]*margin: 0 auto;/);
-  assert.match(phone, /\.fd-close-btn \{\s*display: none;/);
-  // The footer links are never under it: the page ends 100px (plus the home bar) below the footer, the pill needs 72px.
-  assert.match(phone, /\.fd-site \{\s*padding: 12px 12px calc\(100px \+ env\(safe-area-inset-bottom, 0px\)\);/);
-  // A short screen (640px and under): the pinned button goes and the closing scene's own comes back.
-  const short = css.slice(css.indexOf('@media (max-width: 860px) and (max-height: 640px)'), css.indexOf('@media (prefers-reduced-motion: reduce)'));
-  assert.match(short, /\.fd-pin \{\s*display: none;\s*\}\s*\.fd-close-btn \{\s*display: inline-flex;/);
-  assert.match(short, /\.fd-site \{\s*padding-bottom: 12px;/);
+  for (const [name, text] of [['page', HOME], ['home.css', css], ['FirstDollar.tsx', read('app/components/home/FirstDollar.tsx')]] as const)
+    assert.ok(!/fd-pin|fd-close-btn/.test(text), name);
+  assert.ok(!/position: fixed|max-height|safe-area-inset/.test(css), 'nothing is fixed to the screen, and no room is left for it');
+  assert.match(HOME, /<h2 id="fd-close-title">Ready when you are\.<\/h2><a href="https:\/\/x\.com\/jenilt" rel="noopener" class="fd-btn fd-btn-big">Start earning<svg/);
+  // The page ends with the footer.
+  assert.match(HOME, /<\/footer><\/div>$/);
+  const phone = css.slice(css.indexOf('@media (max-width: 860px)'), css.indexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(phone, /\.fd-site \{\s*padding: 12px;/);
+  assert.ok(!/\.fd-close [^{]*\{[^}]*display: none/.test(css));
+});
+
+test('v1.1: the closing scene is a pattern, not a painting: a warm glow, a hairline and a masked dot grid under the words', () => {
+  const close = /<section class="fd-close"[^>]*>([\s\S]*?)<\/section>/.exec(HOME)![1];
+  assert.ok(!close.includes('<img'), 'no painting');
+  assert.ok(!HOME.includes('foot-panini'));
+  // The site footer on the other pages still uses the Pantheon files.
+  assert.ok(read('app/components/common/Footer.tsx').includes('/art/foot-panini-1400.jpg'));
+  for (const f of ['700', '1400', '2800']) assert.ok(existsSync(join(FRONTEND, `public/art/foot-panini-${f}.jpg`)), f);
+  const css = read('app/home.css').replace(/\s+/g, ' ');
+  const rule = (sel: string) => new RegExp(`(?:^|\\} |\\*/ )${sel.replace(/[.:>*]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+  const block = rule('.fd-close');
+  assert.ok(block.includes('radial-gradient(ellipse 62% 78% at 50% 112%, rgba(236, 160, 96, 0.62) 0%, rgba(214, 120, 72, 0.26) 38%, rgba(60, 70, 130, 0.1) 62%, transparent 80%), #0c0f1b;'), block);
+  assert.ok(block.includes('box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.07) inset;') && block.includes('min-height: 440px;') && block.includes('margin-top: 80px;'));
+  const dots = rule('.fd-close::before');
+  assert.ok(dots.includes('background: radial-gradient(circle, rgba(255, 236, 214, 0.7) 1.2px, transparent 1.8px) center bottom / 20px 20px;'), dots);
+  const mask = 'mask-image: radial-gradient(ellipse 80% 105% at 50% 108%, #000 0%, rgba(0, 0, 0, 0.55) 40%, rgba(0, 0, 0, 0.18) 68%, transparent 88%);';
+  assert.ok(dots.includes(`-webkit-${mask}`) && dots.includes(` ${mask}`));
+  // The dots are layer 1; the words and the button are layer 2. No dark overlay is left.
+  assert.ok(dots.includes('z-index: 1;'));
+  assert.match(css, /\.fd-close > \* \{ position: relative; z-index: 2; \}/);
+  assert.ok(!css.includes('rgba(4, 6, 14, 0.72)'));
+  // Never one word alone: balanced lines, and on a phone a width that breaks it "Ready when / you are." without balance.
+  assert.ok(rule('.fd-close h2').includes('text-wrap: balance;'));
+  const phone = css.slice(css.indexOf('@media (max-width: 860px)'), css.indexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(phone, /\.fd-close \{ margin-top: 40px; min-height: 380px; border-radius: 36px; \}/);
+  assert.match(phone, /\.fd-close h2 \{ font-size: 40px; max-width: 7\.5em; \}/);
+});
+
+test('v1.1: the Backed by label is small capitals by CSS; the words in the page stay "Backed by"', () => {
+  assert.equal(copy.HOME_BACKED, 'Backed by');
+  assert.match(HOME, /<p id="fd-backed" class="fd-label">Backed by<\/p>/);
+  assert.match(read('app/home.css'), /\.fd-label \{\s*font-size: 12px;\s*font-weight: 500;\s*letter-spacing: 0\.14em;\s*text-transform: uppercase;\s*color: var\(--fd-muted\);\s*\}/);
 });
 
 test('the footer: Tokenfi Inc., then Terms, X and LinkedIn with their exact addresses; Docs first on a phone only; no Privacy', () => {
@@ -134,11 +162,18 @@ test('the footer: Tokenfi Inc., then Terms, X and LinkedIn with their exact addr
   assert.ok(!HOME.includes('/privacy') && !/Privacy/.test(HOME));
   // The Docs link shows at 860px and under only; each link is a 44px tap target; the nav steps out by the padding.
   const css = read('app/home.css');
-  const [wide, phone] = [css.slice(0, css.indexOf('@media (max-width: 860px)')), css.slice(css.indexOf('@media (max-width: 860px)'), css.indexOf('@media (max-width: 860px) and (max-height: 640px)'))];
+  const [wide, phone] = [css.slice(0, css.indexOf('@media (max-width: 860px)')), css.slice(css.indexOf('@media (max-width: 860px)'), css.indexOf('@media (prefers-reduced-motion: reduce)'))];
   assert.match(wide, /\.fd-foot \.fd-phone-only \{\s*display: none;/);
   assert.match(phone, /\.fd-foot \.fd-phone-only \{\s*display: inline-flex;/);
   assert.match(wide, /\.fd-foot a \{\s*display: inline-flex;\s*align-items: center;\s*justify-content: center;\s*min-height: 44px;\s*min-width: 44px;\s*padding: 0 14px;/);
   assert.match(wide, /\.fd-foot nav \{\s*display: flex;\s*flex-wrap: wrap;\s*margin: 0 -14px;/);
+  // v1.1: on a phone the footer is one centred column: the links row first, the company under it, no left offset.
+  assert.match(phone, /\.fd-foot \{\s*flex-direction: column;\s*justify-content: center;\s*text-align: center;/);
+  assert.match(phone, /\.fd-foot nav \{\s*order: -1;\s*justify-content: center;\s*margin: 0;\s*\}/);
+  assert.match(phone, /\.fd-foot a \{\s*padding: 0 12px;\s*\}/);
+  assert.ok(!/\.fd-foot a \{[^}]*min-(height|width): (?!44px)/.test(css), 'the 44px tap targets stay');
+  // The phone nav: the logo and the button sit the same 24px from the edges.
+  assert.match(phone, /\.fd-nav \{\s*padding: 20px 24px 0;/);
   // Every link off the site carries rel="noopener"; none on the page lacks an address.
   for (const [tag, href] of [...HOME.matchAll(/<a ([^>]*)>/g)].map((m) => [m[1], /href="([^"]*)"/.exec(m[1])?.[1]] as const)) {
     assert.ok(href, tag);
@@ -234,12 +269,12 @@ test('the paintings: the hero is high priority and eager with its three sizes, t
   assert.ok(!read('app/components/home/FirstDollar.tsx').includes('rel="preload"'));
   assert.ok(HERO_SIZES.includes('1328px'));
   const art = [...page.matchAll(/<img class="fd-art"([^>]*)>/g)].map((m) => m[1]);
-  assert.equal(art.length, 5);
+  // The hero and the three steps. The closing scene has no painting (v1.1).
+  assert.equal(art.length, 4);
   assert.ok(/fetchpriority="high"/i.test(art[0]) && !art[0].includes('loading="lazy"') && art[0].toLowerCase().includes(`srcset="${HERO_SRCSET}"`), art[0]);
   for (const a of art) assert.ok(a.includes('alt=""'), a);
   for (const a of art.slice(1)) assert.ok(a.includes('loading="lazy"'), a);
   assert.deepEqual(art.slice(1, 4).map((a) => /src="([^"]*)"/.exec(a)![1]), ['/art/step-find-1200.jpg', '/art/step-build-1200.jpg', '/art/step-sell-1200.jpg']);
-  assert.match(art[4], /foot-panini-700\.jpg 700w, \/art\/foot-panini-1400\.jpg 1400w, \/art\/foot-panini-2800\.jpg 2800w/);
   // The file a screen takes: the smallest candidate at least as wide as the asked width times the pixel ratio.
   const pick = (srcset: string, sizes: string, width: number, dpr: number) => {
     const asked = sizes.split(', ').map((x) => /^\(max-width: (\d+)px\) (.+)$/.exec(x) ?? [x, '99999', x]).find(([, max]) => width <= Number(max))![2];
@@ -249,9 +284,6 @@ test('the paintings: the hero is high priority and eager with its three sizes, t
   };
   // A phone never takes the 3200 hero (1.6 MB): 1600 at 2x and 3x. A wide 2x screen may.
   assert.deepEqual([[390, 1], [390, 2], [390, 3], [430, 3], [860, 2], [1440, 1], [1440, 2]].map(([w, d]) => pick(HERO_SRCSET, HERO_SIZES, w, d)), [800, 1600, 1600, 1600, 1600, 1600, 3200]);
-  // The Pantheon: 1400 on a phone at 2x and 3x, 2800 only on a wide 2x screen.
-  assert.deepEqual([[390, 1], [390, 2], [390, 3], [430, 3], [1440, 1], [1440, 2]].map(([w, d]) => pick(CLOSE_SRCSET, CLOSE_SIZES, w, d)), [700, 1400, 1400, 1400, 1400, 2800]);
-  assert.ok(art[4].includes(`sizes="${CLOSE_SIZES}"`));
   // The step tiles have one 1200px file each, under 150 KB, lazy: a 366px tile at 3x needs 1098.
   for (const k of ['find', 'build', 'sell']) assert.ok(readFileSync(join(FRONTEND, `public/art/step-${k}-1200.jpg`)).length < 150_000, k);
   for (const f of [...page.matchAll(/\/art\/[a-z0-9-]+\.jpg/g)].map((m) => m[0])) assert.ok(existsSync(join(FRONTEND, 'public', f)), f);
