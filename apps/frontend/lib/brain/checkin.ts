@@ -804,10 +804,10 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
       SELECT 1 FROM brain_events
       WHERE project_id = ${project.id} AND type = 'checkin' AND payload->>'role' = ${role} AND payload->'nothing_due' = 'true'::jsonb
         AND created_at > ${since} AND created_at <= ${now} LIMIT 1`;
-    // No class yet: one report fixes it, so the role is told what to send and to come straight back.
+    // No class yet: one report fixes it. The role is told what to send; an hour, so a bot that does not send it does not spin.
     const due: NextDue =
       choice.reason === NO_KIND_REASON
-        ? { next_due: now.toISOString(), agent_note: NO_KIND_NOTE }
+        ? { next_due: new Date(now.getTime() + HOUR).toISOString(), agent_note: NO_KIND_NOTE }
         : nextDue(project.stage, role, now, false, servableAt(steps, runs, project.stage_entered_at, now, stopped), // The usage stop keeps its own answer (the cadence, or the next Monday for a role with no clock).
           stopped ? null : dueAt(steps, runs, project.stage_entered_at, now, stopped, kind === null));
     if (recent.length === 0)

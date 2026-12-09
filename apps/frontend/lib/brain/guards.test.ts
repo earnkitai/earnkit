@@ -375,7 +375,8 @@ test('a valid stage change updates stage and stage_entered_at, and the next chec
   assert.deepEqual(wrong.events.map((e) => e.result), ['rejected', 'stored']);
   assert.equal(wrong.show_to_builder, undefined);
   await stored(p, { type: 'stage_change', payload: { to: 'deliver' } }, at(300_000));
-  // A killed project is still reached by name, and can come back.
+  // A killed project is still reached by name, and can come back (it had passed intake).
+  await passedIntake(p);
   await rep(p, [yes('deliver>killed'), { type: 'stage_change', payload: { to: 'killed' } }], at(360_000));
   assert.equal((await projectRow(p)).stage, 'killed');
   await rep(p, [yes('killed>validate'), { type: 'stage_change', payload: { to: 'validate' } }], at(420_000));
@@ -563,10 +564,15 @@ test('D2 review: intro_for null on a send reads as absent, and so does every oth
   assert.equal(sendProblem((prepared as { payload: Record<string, unknown> }).payload, { legalReviewed: true, mark: { mark: 'go', mutual: null }, introMark: null, templateApproved: true, firstToday: 0, sentBefore: false }), null);
 });
 
+/** v1.1 review: a stored move to validate from before the project was stopped, so it may come back. */
+const passedIntake = (p: { id: string }) =>
+  sql()`INSERT INTO brain_events (project_id, type, state, source, payload, created_at) VALUES (${p.id}, 'stage_change', 'done', 'trusted', ${sql().json({ to: 'validate' } as never)}, ${at(-20 * DAY)})`;
+
 test('D2 review: a stage change out of killed is refused while the founder has 3 live projects', { skip }, async () => {
   assert.equal(LIVE_MAX, 3);
   assert.equal(TOO_MANY_LIVE, 'the founder already has 3 projects running, the most one account can run: stop one before this one starts again');
   const p = await seed('killed');
+  await passedIntake(p);
   const other = (stage: Stage) => sql()`
     INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at) VALUES (${p.builderId}, ${`guards-live-${++n}`}, ${newPaymentTag()}, ${stage}, ${at(-DAY)}) RETURNING id`;
   const [a] = await other('validate');
@@ -578,9 +584,10 @@ test('D2 review: a stage change out of killed is refused while the founder has 3
   // Three live projects (and one killed): refused, with the yes in place, and nothing moves.
   await rejected(p, move, TOO_MANY_LIVE);
   assert.equal((await projectRow(p)).stage, 'killed');
-  assert.equal((await eventsOf(p, 'stage_change')).length, 0);
+  assert.equal((await eventsOf(p, 'stage_change')).length, 1);
   // Another founder's live projects do not count, and a move that is not out of killed is not capped.
   const q = await seed('killed');
+  await passedIntake(q);
   await stored(q, yes('killed>validate'), at(-HOUR));
   await stored(q, move);
   // One of the three is stopped: the move is recorded.
@@ -589,6 +596,7 @@ test('D2 review: a stage change out of killed is refused while the founder has 3
   assert.equal((await projectRow(p)).stage, 'validate');
   // Without the yes the reason is the gate, not the cap.
   const r = await seed('killed');
+  await passedIntake(r);
   for (let i = 0; i < 3; i++) await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at) VALUES (${r.builderId}, ${`guards-live-${++n}`}, ${newPaymentTag()}, 'validate', ${at(-DAY)})`;
   await rejected(r, move, /no founder_yes for the gate "killed>validate"/);
 });

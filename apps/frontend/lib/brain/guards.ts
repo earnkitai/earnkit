@@ -56,8 +56,8 @@ import { GATE_NAME } from './checkin';
 import { FIRST_MESSAGES_RANGE } from './limits';
 import { UNTRUSTED_PAYMENT, readPayment } from './money';
 import { KILLED_OFFER, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, PAGE_FIELDS, SENSITIVE_STAYS, changedPageFields, readOffer, type OfferFields } from './offer';
-import { KINDS, ROLES, STAGES, appliesTo, isKind, isStage, stepsFor, type Stage } from './playbook';
-import { IDEA_MAX, LIVE_MAX, intakeKind, type Project } from './projects';
+import { KINDS, ROLES, STAGES, appliesTo, isKind, isStage, stepsFor, type Role, type Stage } from './playbook';
+import { IDEA_MAX, LIVE_MAX, ideaText, intakeKind, type Project } from './projects';
 
 export const EVENT_STATES = ['intended', 'done', 'failed'] as const;
 export type EventState = (typeof EVENT_STATES)[number];
@@ -76,6 +76,10 @@ export const APPROVAL_TYPES: readonly string[] = [
 export const INTAKE_CLASSIFIED = 'intake_classified';
 export const KIND_NEEDED = `intake_classified needs payload.kind: one of ${KINDS.join(', ')}`;
 export const KIND_ONLY_IN_INTAKE = 'intake_classified is recorded only while the project is in intake';
+/** v1.1 review: the class is the Chief's call. */
+export const KIND_CHIEF_ONLY = 'intake_classified comes from the Chief only';
+/** v1.1 review: a project stopped in discover or intake has no checked offer to come back to. */
+export const NEVER_VALIDATED = 'this project was stopped before it passed intake: start a new project with the idea';
 /** Types later tasks build: refused until then, so nothing stores an unchecked one. None are left after C1. */
 export const NOT_YET_TYPES: readonly string[] = [];
 export const CHANNELS = ['x_dm', 'x_reply', 'email', 'whatsapp', 'linkedin', 'other'] as const;
@@ -134,7 +138,7 @@ export const TOO_MANY_LIVE = `the founder already has ${LIVE_MAX} projects runni
 export type GuardEvent = { type: string; state: EventState; source: Source; channel?: string; basis?: string; payload: Record<string, unknown> };
 type Payload = Record<string, unknown>;
 /** Who reports the event. `owner`: an EarnKit owner account, which may name EarnKit in its offer (v1.1). */
-export type By = { owner?: boolean };
+export type By = { owner?: boolean; /** v1.1 review: the role that reports. */ role?: Role };
 export type Prepared = { ok: true; payload: Payload } | { ok: false; reason: string };
 const no = (reason: string): Prepared => ({ ok: false, reason });
 
@@ -289,14 +293,15 @@ export function basisProblem(type: string, basis: string | undefined, row: Basis
  * Why a stage change is not recorded, or null. `yes`: a trusted `founder_yes` for the move's gate exists from the
  * time the project entered its stage. `privacyReviewed`: a `privacy_review_logged` event exists. Pure.
  */
-export function stageProblem(project: { stage: Stage; sensitive_data: boolean }, to: Stage, facts: { yes: boolean; privacyReviewed: boolean; /** v1.1 I: intake helper steps with no done run, as `id (Role)`. */ helpersMissing?: string[]; /** v1.1 F: discover to intake names the picked idea. */ idea?: unknown }): string | null {
+export function stageProblem(project: { stage: Stage; sensitive_data: boolean }, to: Stage, facts: { yes: boolean; privacyReviewed: boolean; /** v1.1 I: intake helper steps with no done run, as `id (Role)`. */ helpersMissing?: string[]; /** v1.1 F: discover to intake names the picked idea. */ idea?: unknown; /** v1.1 review: false when a killed project never entered validate. */ everValidated?: boolean }): string | null {
   const from = project.stage;
   if (!MOVES[from].includes(to)) return `a project in ${from} can move to ${MOVES[from].join(' or ')} only`;
+  if (from === 'killed' && facts.everValidated === false) return NEVER_VALIDATED;
   const gate = gateFor(from, to);
   if (!facts.yes)
     return `no founder_yes for the gate "${gate}" since the project entered ${from}: ask the founder, report founder_yes with gate "${gate}" and their words, then report stage_change again`;
   if (to === 'build' && project.sensitive_data === true && !facts.privacyReviewed) return NO_PRIVACY_REVIEW;
-  if (from === 'discover' && to === 'intake' && !(typeof facts.idea === 'string' && facts.idea.trim() !== '' && facts.idea.trim().length <= IDEA_MAX)) return NO_PICKED_IDEA;
+  if (from === 'discover' && to === 'intake' && !ideaText.safeParse(facts.idea).success) return NO_PICKED_IDEA;
   if (from === 'intake' && to === 'validate' && facts.helpersMissing && facts.helpersMissing.length > 0) return helpersMissingReason(facts.helpersMissing);
   return null;
 }
@@ -419,14 +424,15 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
         WHERE project_id = ${project.id} AND status = 'done' AND outcome IS DISTINCT FROM 'blocked' AND created_at >= ${project.stage_entered_at} AND step_id IN ${tx(need.length > 0 ? need.map((n) => n.id) : [''])}`;
       helpersMissing = need.filter((n) => !done.some((d) => d.role === n.role && d.step_id === n.id)).map((n) => `${n.id} (${n.role})`);
     }
-    problem = stageProblem(project, to, { yes: yes.length > 0, privacyReviewed: await exists(tx, project.id, 'privacy_review_logged'), helpersMissing, idea: prepared.payload.idea });
+    problem = stageProblem(project, to, { yes: yes.length > 0, privacyReviewed: await exists(tx, project.id, 'privacy_review_logged'), helpersMissing, idea: prepared.payload.idea, everValidated: project.stage !== 'killed' || (await tx`SELECT 1 FROM brain_events WHERE project_id = ${project.id} AND type = 'stage_change' AND payload->>'to' = 'validate' LIMIT 1`).length > 0 });
     // A project that leaves `killed` is live again: the cap a new project meets (the founder's row is locked).
     if (problem === null && project.stage === 'killed') {
       const [live] = await tx<{ c: number }[]>`SELECT count(*)::int AS c FROM brain_projects WHERE builder_id = ${project.builder_id} AND stage <> 'killed'`;
       if (live.c >= LIVE_MAX) problem = TOO_MANY_LIVE;
     }
   } else if (e.type === INTAKE_CLASSIFIED) {
-    if (project.stage !== 'intake') problem = KIND_ONLY_IN_INTAKE;
+    if (by.role !== 'chief') problem = KIND_CHIEF_ONLY;
+    else if (project.stage !== 'intake') problem = KIND_ONLY_IN_INTAKE;
   } else if (e.type === 'offer_set') {
     const yes = await tx`
       SELECT 1 FROM brain_events

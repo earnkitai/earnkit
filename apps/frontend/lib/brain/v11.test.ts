@@ -162,7 +162,7 @@ test('v1.1: a project whose classify step was done before v1.1 is asked for its 
   for (const id of chiefIds(() => true).slice(0, chiefIds(() => true).indexOf('intake-chief-master-plan') + 1))
     await sql()`INSERT INTO brain_runs (project_id, role, step_id, status, outcome, started_at, finished_at, created_at) VALUES (${p.id}, 'chief', ${id}, 'done', 'done', ${NOW}, ${NOW}, ${NOW})`;
   const c = await check(p, 'chief', at(1000));
-  assert.deepEqual([c.nothing_due, c.reason, c.agent_note, c.next_due, c.run_id], [true, NO_KIND_REASON, NO_KIND_NOTE, at(1000).toISOString(), null]);
+  assert.deepEqual([c.nothing_due, c.reason, c.agent_note, c.next_due, c.run_id], [true, NO_KIND_REASON, NO_KIND_NOTE, at(1000 + 3_600_000).toISOString(), null]);
   const r = (await send(p, { events: [classified('master_plan')] }, at(2000))) as ReportReply;
   assert.equal(r.events[0].result, 'stored');
   assert.equal((await check(p, 'chief', at(3000))).step_id, 'intake-chief-checks');

@@ -227,10 +227,12 @@ const plainText = z
   .string()
   .transform((s) => s.replace(/\r\n?/g, '\n'))
   .refine((s) => !CONTROL.test(s), 'control characters');
+/** An idea as the brain stores it: plain text, trimmed, 1 to IDEA_MAX characters. A new project and a picked idea read alike. */
+export const ideaText = plainText.pipe(z.string().trim().min(1).max(IDEA_MAX));
 /** `idea` is the founder's own words, or the literal "none"; `name` is an optional short name for the slug. */
 export const CreateInput = z
   .object({
-    idea: plainText.pipe(z.string().trim().min(1).max(IDEA_MAX)),
+    idea: ideaText,
     name: plainText.pipe(z.string().trim().min(1).max(80)).optional(),
   })
   .strict();
