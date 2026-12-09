@@ -15,7 +15,7 @@ the rules, the copy and the decisions. The owner approved round 7.
 
 | Block | What it is |
 |---|---|
-| Hero | Eckersberg's Colosseum arches, dimmed on the left. Floating nav: logo, glass Docs pill, white Start earning button. One `h1`, one sentence, one button. |
+| Hero | Eckersberg's Colosseum arches, dimmed on the left. Floating nav: logo, glass Docs pill, white Start earning button. One `h1`, one sentence, one button. It opens edge to edge and one screen tall, and settles into its rounded card over the first 420px of scroll (v1.3). |
 | Backed by | The label in small capitals (v1.1). One moving line of nine logos. It pauses on hover. Soft faded edges. |
 | Steps | Three painted tiles: Find, Build, Sell. Each has a glass icon circle, a name and one sentence. A tile rests slightly dimmed. The pointed tile widens, comes to full colour and its circle glows. |
 | Close | 80px of space, then a dark tile with a warm glow from the bottom and a fading dot grid (v1.1: no painting). "Ready when you are." and the button. The line never leaves one word alone. |
@@ -34,8 +34,9 @@ the rules, the copy and the decisions. The owner approved round 7.
 - Text: white for headings, 88% white for sentences on art, 50% white for labels and logos.
 - Kaftan for the hero line, the step names and the closing line. Funnel Sans for the rest.
 - Type sizes 14, 15, 18, 21, 44, 56, 76. Corners 40 for tiles, 48 for the two scenes.
-- Four things move: the pointed step widens, its icon glows, the button arrow slides, the logo line drifts. All
-  stop under `prefers-reduced-motion`.
+- Five things move: the pointed step widens, its icon glows, the button arrow slides, the logo line drifts, and
+  the hero settles into its card as the page scrolls (v1.3). All stop under `prefers-reduced-motion`. The hero's
+  move also needs a browser that can tie an animation to scroll; elsewhere the hero is the card from the start.
 - Phone (860px and under): steps stack, the hero line is 46px, the words sit at the bottom of the painting, the
   nav shows the logo and the button only, each 24px from the block's edge.
 - No button is pinned to the screen (v1.1 removed it). Start earning is in the nav, the hero and the closing scene.

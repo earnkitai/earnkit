@@ -311,7 +311,7 @@ The record behind a founder's bot team: three tools (`checkin`, `report`, `money
 - `apps/frontend/app/@header/page.tsx`: Site v1: the `header` slot at /: nothing (the home page has its own nav)
 - `apps/frontend/app/components/home/FirstDollar.tsx`: Site v1: the home page view (hero, investor line, steps, the pattern closing scene, footer); server only; `HERO_SRCSET`, `HERO_SIZES`
 - `apps/frontend/app/components/home/icons.tsx`: Site v1: `StepIcon` (Phosphor light: magnifying glass, hammer, hand with coins) and `Arrow`
-- `apps/frontend/app/home.css`: Site v1: the home page's styles, all under `.fd-`; CSS-only motion; phone and reduced-motion rules; imported by the root layout
+- `apps/frontend/app/home.css`: Site v1: the home page's styles, all under `.fd-`; CSS-only motion; phone and reduced-motion rules; v1.3: the guarded block that opens the hero full screen and settles it by scroll; imported by the root layout
 - `apps/frontend/app/docs/start/page.tsx`: Site v1: /docs/start, the three setup steps (`START_DOC`)
 - `apps/frontend/lib/v5/home-copy.ts`: Site v1: the home page's words and links (`START_URL`, `CONTACT_EMAIL`, `HOME_*`, `HOME_INVESTORS`, `HOME_ABOUT`, `START_DOC`); no imports
 - `apps/frontend/lib/v5/home.test.ts`: Site v1: the home page, /grants, /docs/start, the metadata, JSON-LD, sitemap and agent files

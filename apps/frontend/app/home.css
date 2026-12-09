@@ -545,3 +545,79 @@ body:has(.fd-site) {
     opacity: 1;
   }
 }
+
+/*
+ * v1.3: the hero opens edge to edge and one screen tall, and settles into its card over the first 420px of scroll.
+ * Only where the browser can tie an animation to scroll, on a screen, and when motion is welcome. Anywhere else
+ * (and in print) none of this applies and the hero is the card above from the start.
+ *
+ * How: the page wrapper goes full width and the blocks under the hero take the side margin instead, so nothing is
+ * measured in 100vw and a scrollbar cannot push the page sideways. The hero's side padding is that same margin, so
+ * the nav and the words sit in the card's final box the whole time and never move (its top padding is the card's
+ * top inset, for the same reason). A clip-path draws the card: it
+ * starts open and ends inset by the margin with the card's corners. The painting drifts and its shade deepens.
+ */
+@supports (animation-timeline: scroll()) {
+  @media screen and (prefers-reduced-motion: no-preference) {
+    .fd-site {
+      --fd-side: max(16px, calc((100% - 1328px) / 2));
+      --fd-hero-top: 16px;
+      --fd-hero-r: 48px;
+      max-width: none;
+      padding: 0 0 16px;
+    }
+    .fd-site > :not(.fd-hero) {
+      margin-inline: var(--fd-side);
+    }
+    .fd-hero {
+      padding: var(--fd-hero-top) var(--fd-side) 0;
+      min-height: 100svh;
+      border-radius: 0;
+      /* No fill of its own here: with an opaque fill, Chromium left a see-through wedge outside the clip's bottom corners once settled. */
+      background: none;
+      clip-path: inset(0 round 0);
+      animation: fd-settle linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0 420px;
+    }
+    .fd-hero > .fd-art {
+      animation: fd-drift linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0 420px;
+    }
+    .fd-hero::before {
+      animation: fd-shade linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0 420px;
+    }
+    @keyframes fd-settle {
+      to {
+        clip-path: inset(var(--fd-hero-top) var(--fd-side) 0 var(--fd-side) round var(--fd-hero-r));
+      }
+    }
+    @keyframes fd-drift {
+      from {
+        object-position: center 30%;
+      }
+      to {
+        object-position: center 38%;
+      }
+    }
+    @keyframes fd-shade {
+      from {
+        opacity: 0.86;
+      }
+      to {
+        opacity: 1;
+      }
+    }
+    @media (max-width: 860px) {
+      .fd-site {
+        --fd-side: 12px;
+        --fd-hero-top: 12px;
+        --fd-hero-r: 36px;
+        padding: 0 0 12px;
+      }
+    }
+  }
+}

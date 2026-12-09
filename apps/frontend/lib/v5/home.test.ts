@@ -259,6 +259,45 @@ test('the page reads complete with scripts off: no client code, CSS-only motion 
   assert.match(css, /\.fd-site a:focus-visible \{\s*outline: 2px solid #fff;/);
 });
 
+test('v1.3: the hero opens full screen and settles into its card by scroll, in CSS only, inside both guards', () => {
+  const css = read('app/home.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const at = css.indexOf('@supports (animation-timeline: scroll())');
+  assert.ok(at > css.indexOf('@media print'), 'the scroll block is last, after the phone, reduced-motion and print rules');
+  assert.equal(css.split('@supports').length - 1, 1);
+  const [before, block] = [css.slice(0, at), css.slice(at)];
+  // Outside the guards nothing of it exists: the hero there is the card, as before.
+  assert.ok(!/animation-timeline|animation-range|clip-path|100svh|fd-settle|fd-drift|fd-shade|--fd-side|--fd-hero/.test(before));
+  assert.match(before, /\.fd-hero \{\s*position: relative;\s*isolation: isolate;\s*border-radius: 48px;\s*overflow: hidden;\s*min-height: 720px;\s*display: flex;\s*flex-direction: column;\s*background: #000;\s*\}/);
+  assert.match(before, /\.fd-site \{[^}]*max-width: 1360px;\s*margin: 0 auto;\s*padding: 16px 16px 16px;/);
+  assert.match(before, /@media \(max-width: 860px\) \{\s*\.fd-site \{\s*padding: 12px;[^}]*\}\s*\.fd-hero \{\s*min-height: 600px;\s*border-radius: 36px;\s*\}/);
+  // Both guards wrap the whole block: scroll support, and a screen (not print) where motion is welcome.
+  assert.match(block, /^@supports \(animation-timeline: scroll\(\)\) \{\s*@media screen and \(prefers-reduced-motion: no-preference\) \{/);
+  let depth = 0;
+  let end = -1;
+  for (let i = 0; i < block.length && end < 0; i++) {
+    if (block[i] === '{') depth++;
+    if (block[i] === '}' && --depth === 0) end = i;
+  }
+  assert.equal(block.slice(end + 1).trim(), '', 'nothing follows the guarded block');
+  assert.equal(block.slice(0, end).trimEnd().slice(-1), '}', 'the media guard closes with it');
+  // The hero: one screen tall, edge to edge, the card drawn by a clip that follows the first 420px of scroll.
+  assert.match(block, /\.fd-hero \{\s*padding: var\(--fd-hero-top\) var\(--fd-side\) 0;\s*min-height: 100svh;\s*border-radius: 0;\s*background: none;\s*clip-path: inset\(0 round 0\);\s*animation: fd-settle linear both;\s*animation-timeline: scroll\(root\);\s*animation-range: 0 420px;\s*\}/);
+  assert.match(block, /@keyframes fd-settle \{\s*to \{\s*clip-path: inset\(var\(--fd-hero-top\) var\(--fd-side\) 0 var\(--fd-side\) round var\(--fd-hero-r\)\);/);
+  assert.match(block, /\.fd-site \{\s*--fd-side: max\(16px, calc\(\(100% - 1328px\) \/ 2\)\);\s*--fd-hero-top: 16px;\s*--fd-hero-r: 48px;\s*max-width: none;\s*padding: 0 0 16px;\s*\}/);
+  assert.match(block, /@media \(max-width: 860px\) \{\s*\.fd-site \{\s*--fd-side: 12px;\s*--fd-hero-top: 12px;\s*--fd-hero-r: 36px;\s*padding: 0 0 12px;\s*\}/);
+  // The words never move: the hero's padding is the card's final inset, and its sides are the margin every block under it takes.
+  assert.match(block, /\.fd-site > :not\(\.fd-hero\) \{\s*margin-inline: var\(--fd-side\);\s*\}/);
+  // The painting drifts and its shade deepens on the same timeline.
+  assert.match(block, /\.fd-hero > \.fd-art \{\s*animation: fd-drift linear both;\s*animation-timeline: scroll\(root\);\s*animation-range: 0 420px;\s*\}/);
+  assert.match(block, /@keyframes fd-drift \{\s*from \{\s*object-position: center 30%;\s*\}\s*to \{\s*object-position: center 38%;/);
+  assert.match(block, /\.fd-hero::before \{\s*animation: fd-shade linear both;\s*animation-timeline: scroll\(root\);\s*animation-range: 0 420px;\s*\}/);
+  assert.match(block, /@keyframes fd-shade \{\s*from \{\s*opacity: 0\.86;\s*\}\s*to \{\s*opacity: 1;/);
+  // Nothing is measured in the screen's width, so a scrollbar cannot push the page sideways. No script, no client code.
+  assert.ok(!/\d(vw|dvw)\b/.test(css));
+  assert.deepEqual([...HOME.matchAll(/<script([^>]*)>/g)].map((m) => m[1]), [' type="application/ld+json"']);
+  for (const f of ['app/page.tsx', 'app/components/home/FirstDollar.tsx']) assert.ok(!/'use client'|useEffect|onScroll|addEventListener/.test(read(f)), f);
+});
+
 test('the paintings: the hero is high priority and eager with its three sizes, the rest are lazy; all are decorative', () => {
   assert.equal(HERO_SRCSET, '/art/hero-eckersberg-800.jpg 800w, /art/hero-eckersberg-1600.jpg 1600w, /art/hero-eckersberg-3200.jpg 3200w');
   const page = html(React.createElement(FirstDollar));
@@ -267,7 +306,7 @@ test('the paintings: the hero is high priority and eager with its three sizes, t
   assert.equal(preloads.length, 1);
   assert.ok(preloads[0].includes('as="image"') && preloads[0].toLowerCase().includes(`imagesrcset="${HERO_SRCSET}"`), preloads[0]);
   assert.ok(!read('app/components/home/FirstDollar.tsx').includes('rel="preload"'));
-  assert.ok(HERO_SIZES.includes('1328px'));
+  assert.equal(HERO_SIZES, '(max-width: 860px) 533px, 100vw');
   const art = [...page.matchAll(/<img class="fd-art"([^>]*)>/g)].map((m) => m[1]);
   // The hero and the three steps. The closing scene has no painting (v1.1).
   assert.equal(art.length, 4);
@@ -278,12 +317,12 @@ test('the paintings: the hero is high priority and eager with its three sizes, t
   // The file a screen takes: the smallest candidate at least as wide as the asked width times the pixel ratio.
   const pick = (srcset: string, sizes: string, width: number, dpr: number) => {
     const asked = sizes.split(', ').map((x) => /^\(max-width: (\d+)px\) (.+)$/.exec(x) ?? [x, '99999', x]).find(([, max]) => width <= Number(max))![2];
-    const px = /calc\(100vw - (\d+)px\)/.test(asked) ? width - Number(/- (\d+)px/.exec(asked)![1]) : parseFloat(asked);
+    const px = /calc\(100vw - (\d+)px\)/.test(asked) ? width - Number(/- (\d+)px/.exec(asked)![1]) : asked.endsWith('vw') ? (width * parseFloat(asked)) / 100 : parseFloat(asked);
     const files = srcset.split(', ').map((c) => Number(/ (\d+)w$/.exec(c)![1]));
     return files.find((w) => w >= px * dpr) ?? files[files.length - 1];
   };
   // A phone never takes the 3200 hero (1.6 MB): 1600 at 2x and 3x. A wide 2x screen may.
-  assert.deepEqual([[390, 1], [390, 2], [390, 3], [430, 3], [860, 2], [1440, 1], [1440, 2]].map(([w, d]) => pick(HERO_SRCSET, HERO_SIZES, w, d)), [800, 1600, 1600, 1600, 1600, 1600, 3200]);
+  assert.deepEqual([[390, 1], [390, 2], [390, 3], [430, 3], [860, 2], [861, 1], [1440, 1], [1600, 1], [1920, 1], [1440, 2]].map(([w, d]) => pick(HERO_SRCSET, HERO_SIZES, w, d)), [800, 1600, 1600, 1600, 1600, 1600, 1600, 1600, 3200, 3200]);
   // The step tiles have one 1200px file each, under 150 KB, lazy: a 366px tile at 3x needs 1098.
   for (const k of ['find', 'build', 'sell']) assert.ok(readFileSync(join(FRONTEND, `public/art/step-${k}-1200.jpg`)).length < 150_000, k);
   for (const f of [...page.matchAll(/\/art\/[a-z0-9-]+\.jpg/g)].map((m) => m[0])) assert.ok(existsSync(join(FRONTEND, 'public', f)), f);

@@ -3253,8 +3253,19 @@ a server component with no client code and reads nothing, so `/` is static. Ever
   times at every width, in the nav, the hero and the closing scene.
 - The footer links are Terms, X and LinkedIn, each a 44px tap target. No Privacy link: `/privacy` is a 404 while
   the `form` flag is off. A test checks every internal link on the page is a route served with every flag off.
+- The hero opens full screen (v1.3). Where the browser supports `animation-timeline: scroll()`, on a screen, with
+  motion welcome, the hero is edge to edge and `100svh` tall, and a `clip-path` tied to the first 420px of scroll
+  draws it into the card (16px inset and 48px corners; 12px and 36px on a phone). The painting's `object-position`
+  drifts from 30% to 38% and the shade goes from 0.86 to 1 on the same timeline. It is one guarded block at the end
+  of `home.css`; outside it (no support, reduced motion, print) the hero is the card from the start. No script.
+  - Nothing is sized in `100vw`. In that block `.fd-site` goes full width and every block under the hero takes the
+    side margin `--fd-side` (`max(16px, (100% - 1328px) / 2)`); the hero's padding is the card's final inset, so the
+    nav and the words keep the card's positions for the whole scroll.
+  - The hero has no fill of its own in that block: with an opaque fill Chromium left a see-through wedge outside the
+    clip's bottom corners once settled.
 - Image weight: `HERO_SIZES` asks for 533px at 860px and under, so a phone takes the 1600 hero file at most (2x and
-  3x); the 3200 file is for wide 2x screens. Each step tile has one 1200px file. The Pantheon files stay in
+  3x). Wider it asks for `100vw`, so the 3200 file goes to screens that need more than 1600 pixels across (1440 at
+  2x, or wider than 1600 at 1x). Each step tile has one 1200px file. The Pantheon files stay in
   `public/art` for the site footer on the other pages.
 - No site header: `app/@header/page.tsx` renders nothing in the layout's header slot at `/`. The site footer is
   rendered by each page, so the home page does not render it. The home page's internal links are plain `<a>`: a
@@ -3287,7 +3298,7 @@ name Tokenfi Inc., the X and LinkedIn accounts, the contact email. One WebSite b
 company and the contact email), then a divider, then the grant tools as before. `lib/brain/mcp.test.ts` pins the
 grant part of llms.txt to the hash it had at 067a2cec. `earnkit.txt` keeps the owner's `profile:` proof line first.
 
-Tests: `lib/v5/home.test.ts` (22 tests): the copy sheet word for word, the block order, headings and landmarks, the
-buttons and `START_URL` (exactly three), no pinned button, the pattern closing scene, the label rule, the footer links, the nine logos, no site header or footer, the
+Tests: `lib/v5/home.test.ts` (23 tests): the copy sheet word for word, the block order, headings and landmarks, the
+buttons and `START_URL` (exactly three), no pinned button, the hero's scroll block inside both guards, the pattern closing scene, the label rule, the footer links, the nine logos, no site header or footer, the
 CSS-only motion and reduced motion, the paintings, the metadata, the share card, the JSON-LD, the contact email, the
 agent files, the sitemap, robots.txt, `/grants` and `/docs/start`.

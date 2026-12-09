@@ -101,11 +101,23 @@ td:first-child { color: #fff; white-space: nowrap; }
   .notes { padding: 64px 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .step, .step::after, .chip, .btn, .btn svg { transition: none; } .track { animation: none; } }
+
+/* Round 9: the hero opens edge to edge and settles into its card as the page scrolls. Where the browser cannot tie an animation to scroll, it is the card from the start. */
+html { overflow-x: clip; }
+@supports (animation-timeline: scroll()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .site { padding-top: 0; }
+    .hero { --side: max(16px, calc((100vw - 1328px) / 2)); width: 100vw; margin-left: calc(50% - 50vw); padding-inline: var(--side); min-height: 100svh; border-radius: 0; overflow: visible; clip-path: inset(0 round 0); animation: hero-settle linear both; animation-timeline: scroll(root); animation-range: 0 420px; }
+    .hero::before { animation: hero-shade linear both; animation-timeline: scroll(root); animation-range: 0 420px; }
+    @keyframes hero-settle { to { clip-path: inset(16px var(--side) 0 var(--side) round 48px); background-position: center 38%; } }
+    @keyframes hero-shade { from { opacity: 0.86; } to { opacity: 1; } }
+  }
+}
+@media (max-width: 860px) { @supports (animation-timeline: scroll()) { @media (prefers-reduced-motion: no-preference) { .hero { --side: 12px; } @keyframes hero-settle { to { clip-path: inset(12px var(--side) 0 var(--side) round 36px); background-position: center 38%; } } } } }
 </style>
 </head>
 <body>
 
-<div class="strip"><span>EarnKit site design. The page below is the home page at real size. Notes follow it.</span><b>Round 8, live</b></div>
 
 <main class="site">
   <div class="hero">
@@ -343,6 +355,7 @@ td:first-child { color: #fff; white-space: nowrap; }
   </footer>
 </main>
 
+<div class="strip"><span>EarnKit site design. The page above is the home page at real size. Notes follow.</span><b>Round 9: full screen hero that settles into a card as you scroll</b></div>
 <section class="notes" id="notes">
   <h2>Changed in this round</h2>
   <div class="tablewrap"><table>
