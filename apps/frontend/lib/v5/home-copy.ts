@@ -57,7 +57,7 @@ export const HOME_INVESTORS = [
   { name: 'a_capital', file: 'a-capital', width: 89.4, height: 17 },
   { name: 'Scalar Capital', file: 'scalar-capital', width: 146.4, height: 11 },
   { name: 'GCR', file: 'gcr', width: 48.2, height: 17 },
-  { name: 'DeFi Alliance', file: 'defi-alliance', width: 73.5, height: 34 },
+  { name: 'Alliance', file: 'alliance', width: 119.4, height: 14 },
   { name: 'Block0', file: 'block0', width: 64, height: 15 },
 ] as const;
 

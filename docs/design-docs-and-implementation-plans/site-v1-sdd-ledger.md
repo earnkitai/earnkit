@@ -241,3 +241,30 @@ updated mock (`site-v1-mock/mock.html`) is the spec for items 2, 3 and 5.
 2. Open the page on the iPhone and check the closing scene and the footer.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+## v1.2: Alliance logo
+
+Branch `site-v1-2-alliance-logo`, from main at 8f8f399a (PR #234). The investor DeFi Alliance is now called
+Alliance.
+
+| # | Item | State |
+|---|---|---|
+| 1 | New file `public/investors/alliance.svg`: their current wordmark, white fill, viewBox `0 0 145 17`, no script and no outside link. `defi-alliance.svg` is deleted. | done |
+| 2 | `HOME_INVESTORS` entry: name `Alliance`, file `alliance`, 119.4 by 14. Still 8th of 9. | done |
+| 3 | `home.test.ts` reads the new name and height. | done |
+
+### v1.2 rulings taken alone
+
+- Height 14px. Its letters are then about 10.5px tall, close to Scalar Capital's. At 16px the mark was the widest
+  on the line after Scalar Capital and looked heavier than Block0 next to it.
+- The mock (`site-v1-mock/mock.html`) still draws the old mark inline. Its notes do not name the investor, so the
+  mock is left as it is. The page is the truth for this logo.
+
+### v1.2 gates
+
+| Gate | Result |
+|---|---|
+| `tsc --noEmit` | clean |
+| `pnpm test` | 2620 tests, 2617 pass, 3 fail (the 3 known on main: L1g-4, official-reader items 3 and 5) |
+| `next build` | passes; `/` is static |
+| Served page | `/investors/alliance.svg` is 200, `/investors/defi-alliance.svg` is 404, the page names only the new file |
