@@ -16,15 +16,17 @@ the rules, the copy and the decisions. The owner approved round 7.
 | Block | What it is |
 |---|---|
 | Hero | Eckersberg's Colosseum arches, dimmed on the left. Floating nav: logo, glass Docs pill, white Start earning button. One `h1`, one sentence, one button. |
-| Steps | Three painted tiles: Find, Build, Sell. Each has a glass icon circle, a name and one sentence. The pointed tile widens and its circle glows. |
 | Backed by | One moving line of nine logos. It pauses on hover. Soft faded edges. |
-| Close | Panini's Pantheon. "Ready when you are." and the button. |
+| Steps | Three painted tiles: Find, Build, Sell. Each has a glass icon circle, a name and one sentence. A tile rests slightly dimmed. The pointed tile widens, comes to full colour and its circle glows. |
+| Close | 80px of space, then Panini's Pantheon. "Ready when you are." and the button. |
 | Footer | "Tokenfi Inc." left. Terms, Privacy, X, LinkedIn right. |
 
 ## Decisions from the mock's notes
 
-- The button opens the owner's X DMs. Until he gives the DM link it opens https://x.com/EarnKitAI. One constant,
-  `START_URL`, feeds all three buttons.
+- The button opens the owner's X account, https://x.com/jenilt (owner ruling). A direct-message link needs his
+  numeric account id. One constant, `START_URL`, feeds all three buttons. The footer's X link is EarnKit's account.
+- The contact email, j@earnkit.com, is in `/llms.txt`, `/earnkit.txt` and the Organization data only. It is not in
+  the page's visible words.
 - No price on the page.
 - Today's home page moves to `/grants`. The home page does not link to it.
 - No founder section. No product cards. No live panel until its numbers are above zero.
@@ -57,7 +59,7 @@ the rules, the copy and the decisions. The owner approved round 7.
 
 - Home metadata: title "EarnKit: Earn your first dollar", description "An AI team that finds the idea, builds it and
   sells it with you.", canonical `https://earnkit.com/`, Open Graph and X card, robots index.
-- A new share image, `public/og-home.png` (1200x630): the hero painting, the left gradient, the logo and the hero
+- A new share image, `public/og-home.jpg` (1200x630): the hero painting, the left gradient, the logo and the hero
   line in Kaftan. `/grants` and the other pages keep `og.png`.
 - JSON-LD: one Organization block in the layout (EarnKit, legal name Tokenfi Inc., X and LinkedIn) and a WebSite
   block on the home page.

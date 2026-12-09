@@ -36,11 +36,12 @@ svg { display: block; }
 .nav { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 28px 40px 0 64px; color: #fff; }
 .nav .right { display: flex; align-items: center; gap: 8px; }
 .glass { display: inline-grid; place-items: center; height: 48px; padding: 0 24px; border-radius: 999px; font-size: 15px; color: #fff; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.22); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
-.btn { display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 20px 0 24px; border-radius: 999px; background: #fff; color: #0B0C14; font-weight: 600; font-size: 15px; box-shadow: 0 1px 0 rgba(255,255,255,0.6) inset, 0 8px 24px rgba(0,0,0,0.25); transition: transform .2s ease, box-shadow .2s ease; }
-.btn svg { transition: transform .2s ease; }
+.btn { display: inline-flex; align-items: center; gap: 3px; line-height: 1; height: 48px; padding: 0 18px 0 24px; border-radius: 999px; background: #fff; color: #0B0C14; font-weight: 600; font-size: 15px; box-shadow: 0 1px 0 rgba(255,255,255,0.6) inset, 0 8px 24px rgba(0,0,0,0.25); transition: transform .2s ease, box-shadow .2s ease; }
+.btn svg { flex: none; width: 14px; height: 14px; position: relative; top: 0.5px; transition: transform .2s ease; }
 .btn:hover { transform: translateY(-1px); box-shadow: 0 1px 0 rgba(255,255,255,0.6) inset, 0 12px 32px rgba(0,0,0,0.35); }
 .btn:hover svg { transform: translateX(3px); }
-.btn.big { height: 56px; padding: 0 24px 0 28px; font-size: 17px; }
+.btn.big { height: 56px; padding: 0 22px 0 28px; font-size: 17px; gap: 4px; }
+.btn.big svg { width: 16px; height: 16px; }
 .btn.dark { background: #0B0C14; color: #fff; box-shadow: none; }
 .hero-in { position: relative; margin: auto 0; padding: 40px 64px 96px; max-width: 720px; }
 .hero h1 { margin: 0; font-family: var(--display); font-weight: 400; color: #fff; font-size: 76px; line-height: 1.02; text-wrap: balance; max-width: 9em; }
@@ -48,7 +49,9 @@ svg { display: block; }
 .steps { display: flex; gap: var(--gap); height: 520px; }
 .step { position: relative; flex: 1 1 0; min-width: 0; border-radius: var(--r); overflow: hidden; padding: 32px; display: flex; flex-direction: column; color: #fff; background-size: cover; background-position: center; transition: flex-grow .5s cubic-bezier(.2,.7,.2,1); }
 .step::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(4,6,14,0.30) 0%, rgba(4,6,14,0.05) 40%, rgba(4,6,14,0.82) 100%); }
-.step > * { position: relative; }
+.step::after { content: ""; position: absolute; inset: 0; background: rgba(6,8,16,0.42); transition: opacity .5s ease; }
+.step:hover::after { opacity: 0; }
+.step > * { position: relative; z-index: 1; }
 .s-find { background-image: url("find.jpg"); background-position: center 22%; }
 .s-build { background-image: url("build.jpg"); }
 .s-sell { background-image: url("sell.jpg"); }
@@ -58,7 +61,7 @@ svg { display: block; }
 .step:hover .chip { background: rgba(255,255,255,0.24); transform: scale(1.06); box-shadow: 0 0 0 1px rgba(255,255,255,0.5), 0 0 28px rgba(255,236,200,0.65), 0 0 72px rgba(255,210,140,0.45); }
 .step h2 { margin: 0 0 8px; font-family: var(--display); font-weight: 400; font-size: 44px; line-height: 1.05; }
 .step p { font-size: 18px; color: rgba(255,255,255,0.88); white-space: nowrap; }
-.backed { padding: 56px 0 40px; display: grid; gap: 32px; justify-items: center; }
+.backed { padding: 48px 0 56px; display: grid; gap: 32px; justify-items: center; }
 .backed .lbl { font-size: 14px; color: var(--muted); }
 .marquee { width: 100%; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
 .track { display: flex; width: max-content; align-items: center; color: rgba(255,255,255,0.5); animation: slide 36s linear infinite; }
@@ -66,7 +69,7 @@ svg { display: block; }
 .track span { display: grid; place-items: center; padding: 0 44px; height: 48px; }
 .marquee:hover .track { animation-play-state: paused; }
 @keyframes slide { to { transform: translateX(-50%); } }
-.close { position: relative; border-radius: 48px; overflow: hidden; min-height: 460px; display: grid; place-content: center; justify-items: center; gap: 32px; text-align: center; padding: 64px 24px; background: #000 url("foot.jpg") center 30% / cover no-repeat; color: #fff; }
+.close { margin-top: 80px; position: relative; border-radius: 48px; overflow: hidden; min-height: 460px; display: grid; place-content: center; justify-items: center; gap: 32px; text-align: center; padding: 64px 24px; background: #000 url("foot.jpg") center 30% / cover no-repeat; color: #fff; }
 .close::before { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(4,6,14,0.35) 0%, rgba(4,6,14,0.72) 100%); }
 .close > * { position: relative; }
 .close h2 { margin: 0; font-family: var(--display); font-weight: 400; font-size: 56px; line-height: 1.05; }
@@ -93,11 +96,12 @@ td:first-child { color: #fff; white-space: nowrap; }
   .steps { flex-direction: column; height: auto; } .step { min-height: 300px; padding: 24px; } .steps:hover .step, .steps .step:hover { flex-grow: 1; }
   .chip { width: 64px; height: 64px; } .chip svg { width: 32px; height: 32px; } .step h2 { font-size: 36px; }
   .track span { padding: 0 28px; } .backed { padding: 40px 0 28px; }
-  .close { min-height: 380px; border-radius: 36px; } .close h2 { font-size: 40px; }
+  .step::after { background: rgba(6,8,16,0.2); }
+  .close { margin-top: 40px; min-height: 380px; border-radius: 36px; } .close h2 { font-size: 40px; }
   .foot { padding: 20px 12px 8px; } .foot a { margin: 0 20px 0 0; } .foot div { order: -1; width: 100%; }
   .notes { padding: 64px 16px; }
 }
-@media (prefers-reduced-motion: reduce) { .step, .chip, .btn, .btn svg { transition: none; } .track { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .step, .step::after, .chip, .btn, .btn svg { transition: none; } .track { animation: none; } }
 </style>
 </head>
 <body>
@@ -106,18 +110,12 @@ td:first-child { color: #fff; white-space: nowrap; }
 
 <main class="site">
   <div class="hero">
-    <div class="nav"><svg class="wm" width="116" height="22" viewBox="0 0 124 23" fill="none" role="img" aria-label="EarnKit"><path fill-rule="evenodd" clip-rule="evenodd" d="M5.37168 11.7803C5.37168 8.82407 7.76817 6.42758 10.7244 6.42758C13.6806 6.42758 16.0771 8.82407 16.0771 11.7803H21.4095C21.4095 5.87909 16.6256 1.09521 10.7244 1.09521C4.82319 1.09521 0.039314 5.87909 0.039314 11.7803H5.37168ZM0 17.1676C2.97529 17.1676 5.38723 14.7557 5.38723 11.7804H10.7196C10.7196 17.7007 5.92027 22.5 0 22.5V17.1676ZM16.0613 11.7803C16.0613 14.7304 18.4529 17.122 21.403 17.122V22.4543C15.5079 22.4543 10.729 17.6754 10.729 11.7803H16.0613ZM111.439 5.60699C112.656 5.60699 113.642 4.62083 113.642 3.40434C113.642 2.18785 112.656 1.2017 111.439 1.2017C110.223 1.2017 109.237 2.18785 109.237 3.40434C109.237 4.62083 110.223 5.60699 111.439 5.60699ZM119.721 11.6079V14.5958C119.731 16.5085 121.209 17.9798 123.763 17.9884L123.748 22.3936C119.42 22.3791 115.337 19.5449 115.316 14.6099L115.316 14.6008L115.316 3.1863H119.721V7.20256H123.755V11.6079H119.721ZM109.237 22.2053V6.90054H113.642V22.2053H109.237ZM60.9593 21.4843V22.2053H65.3646V6.9005H60.9593V7.70528C59.9918 7.25771 58.914 7.00798 57.7778 7.00798C53.5877 7.00798 50.191 10.4047 50.191 14.5948C50.191 18.7849 53.5877 22.1816 57.7778 22.1816C58.914 22.1816 59.9918 21.9319 60.9593 21.4843ZM54.5963 14.5948C54.5963 12.8377 56.0207 11.4133 57.7778 11.4133C59.5349 11.4133 60.9593 12.8377 60.9593 14.5948C60.9593 16.3519 59.5349 17.7763 57.7778 17.7763C56.0207 17.7763 54.5963 16.3519 54.5963 14.5948ZM83.6103 11.4133C81.8532 11.4133 80.4288 12.8377 80.4288 14.5948V22.1744H76.0235V14.5948C76.0235 10.4047 79.4202 7.00801 83.6103 7.00801C87.8004 7.00801 91.1971 10.4047 91.1971 14.5948V22.1744H86.7918V14.5948C86.7918 12.8377 85.3674 11.4133 83.6103 11.4133ZM75.2094 11.4131L75.1573 7.00816L74.2627 7.01873C70.0962 7.02631 66.6683 10.3923 66.6683 14.5948V22.1698H71.0736V14.5948C71.0736 12.8549 72.5024 11.424 74.2768 11.424H74.2898L75.2094 11.4131ZM44.8872 1.6867L44.8457 1.68679L44.7502 1.68679V1.6876C39.1316 1.76092 34.5994 6.33843 34.5994 11.9745C34.5994 17.6105 39.1316 22.188 44.7502 22.2614V22.2623L49.172 22.2622L49.172 17.857L44.8787 17.857C42.4124 17.8534 40.3019 16.3322 39.431 14.1772L47.0371 14.1772V9.77191L39.431 9.7719C40.2991 7.62347 42.3993 6.10492 44.8558 6.09208L49.172 6.09208L49.172 1.68678L44.8872 1.6867ZM92.5515 22.1214V2.87718H96.9568V22.1214H92.5515ZM102.798 2.9487C102.778 5.79026 101.503 9.17073 98.6714 11.2355L97.0126 12.4452L103.112 22.1774H108.311L102.844 13.4538C105.88 10.4527 107.18 6.39581 107.203 2.97904L102.798 2.9487Z" fill="currentColor"/></svg><div class="right"><a class="glass" href="#notes">Docs</a><a class="btn" href="#notes">Start earning <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a></div></div>
+    <div class="nav"><svg class="wm" width="116" height="22" viewBox="0 0 124 23" fill="none" role="img" aria-label="EarnKit"><path fill-rule="evenodd" clip-rule="evenodd" d="M5.37168 11.7803C5.37168 8.82407 7.76817 6.42758 10.7244 6.42758C13.6806 6.42758 16.0771 8.82407 16.0771 11.7803H21.4095C21.4095 5.87909 16.6256 1.09521 10.7244 1.09521C4.82319 1.09521 0.039314 5.87909 0.039314 11.7803H5.37168ZM0 17.1676C2.97529 17.1676 5.38723 14.7557 5.38723 11.7804H10.7196C10.7196 17.7007 5.92027 22.5 0 22.5V17.1676ZM16.0613 11.7803C16.0613 14.7304 18.4529 17.122 21.403 17.122V22.4543C15.5079 22.4543 10.729 17.6754 10.729 11.7803H16.0613ZM111.439 5.60699C112.656 5.60699 113.642 4.62083 113.642 3.40434C113.642 2.18785 112.656 1.2017 111.439 1.2017C110.223 1.2017 109.237 2.18785 109.237 3.40434C109.237 4.62083 110.223 5.60699 111.439 5.60699ZM119.721 11.6079V14.5958C119.731 16.5085 121.209 17.9798 123.763 17.9884L123.748 22.3936C119.42 22.3791 115.337 19.5449 115.316 14.6099L115.316 14.6008L115.316 3.1863H119.721V7.20256H123.755V11.6079H119.721ZM109.237 22.2053V6.90054H113.642V22.2053H109.237ZM60.9593 21.4843V22.2053H65.3646V6.9005H60.9593V7.70528C59.9918 7.25771 58.914 7.00798 57.7778 7.00798C53.5877 7.00798 50.191 10.4047 50.191 14.5948C50.191 18.7849 53.5877 22.1816 57.7778 22.1816C58.914 22.1816 59.9918 21.9319 60.9593 21.4843ZM54.5963 14.5948C54.5963 12.8377 56.0207 11.4133 57.7778 11.4133C59.5349 11.4133 60.9593 12.8377 60.9593 14.5948C60.9593 16.3519 59.5349 17.7763 57.7778 17.7763C56.0207 17.7763 54.5963 16.3519 54.5963 14.5948ZM83.6103 11.4133C81.8532 11.4133 80.4288 12.8377 80.4288 14.5948V22.1744H76.0235V14.5948C76.0235 10.4047 79.4202 7.00801 83.6103 7.00801C87.8004 7.00801 91.1971 10.4047 91.1971 14.5948V22.1744H86.7918V14.5948C86.7918 12.8377 85.3674 11.4133 83.6103 11.4133ZM75.2094 11.4131L75.1573 7.00816L74.2627 7.01873C70.0962 7.02631 66.6683 10.3923 66.6683 14.5948V22.1698H71.0736V14.5948C71.0736 12.8549 72.5024 11.424 74.2768 11.424H74.2898L75.2094 11.4131ZM44.8872 1.6867L44.8457 1.68679L44.7502 1.68679V1.6876C39.1316 1.76092 34.5994 6.33843 34.5994 11.9745C34.5994 17.6105 39.1316 22.188 44.7502 22.2614V22.2623L49.172 22.2622L49.172 17.857L44.8787 17.857C42.4124 17.8534 40.3019 16.3322 39.431 14.1772L47.0371 14.1772V9.77191L39.431 9.7719C40.2991 7.62347 42.3993 6.10492 44.8558 6.09208L49.172 6.09208L49.172 1.68678L44.8872 1.6867ZM92.5515 22.1214V2.87718H96.9568V22.1214H92.5515ZM102.798 2.9487C102.778 5.79026 101.503 9.17073 98.6714 11.2355L97.0126 12.4452L103.112 22.1774H108.311L102.844 13.4538C105.88 10.4527 107.18 6.39581 107.203 2.97904L102.798 2.9487Z" fill="currentColor"/></svg><div class="right"><a class="glass" href="#notes">Docs</a><a class="btn" href="#notes">Start earning <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></a></div></div>
     <div class="hero-in">
       <h1>Earn your first dollar.</h1>
       <p>An AI team that finds the idea, builds it and sells it with you.</p>
-      <a class="btn big" href="#notes">Start earning <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+      <a class="btn big" href="#notes">Start earning <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
     </div>
-  </div>
-
-  <div class="steps">
-    <div class="step s-find"><span class="chip"><svg width="36" height="36" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M228.24,219.76l-51.38-51.38a86.15,86.15,0,1,0-8.48,8.48l51.38,51.38a6,6,0,0,0,8.48-8.48ZM38,112a74,74,0,1,1,74,74A74.09,74.09,0,0,1,38,112Z"/></svg></span><h2>Find</h2><p>What people will pay for.</p></div>
-    <div class="step s-build"><span class="chip"><svg width="36" height="36" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M249.92,113.4,182.47,45.49a94.12,94.12,0,0,0-133,.06L35.68,59.78a6,6,0,0,0,8.63,8.35L58,54A82,82,0,0,1,78.55,39l49,49L30.09,185.4a14,14,0,0,0,0,19.81L50.78,225.9a14,14,0,0,0,19.8,0L168,128.46l33.42,33.42a14,14,0,0,0,19.8,0l28.68-28.69A14,14,0,0,0,249.92,113.4ZM62.1,217.41a2,2,0,0,1-2.83,0L38.58,196.72a2,2,0,0,1,0-2.83L108,124.46,131.51,148ZM163.76,115.73,140,139.49,116.48,116l23.76-23.76a6,6,0,0,0,0-8.49L90.54,34A82.07,82.07,0,0,1,174,54l45.62,45.93L188,131.49l-15.76-15.76A6,6,0,0,0,163.76,115.73Zm77.66,9-28.69,28.7a2,2,0,0,1-2.83,0L196.49,140l31.56-31.57,13.37,13.46A2,2,0,0,1,241.42,124.7Z"/></svg></span><h2>Build</h2><p>The smallest version of it.</p></div>
-    <div class="step s-sell"><span class="chip"><svg width="36" height="36" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M229.12,142.65a22.43,22.43,0,0,0-19.55-3.88l-45.24,10.4A26,26,0,0,0,140,114H89.94a29.78,29.78,0,0,0-21.21,8.79L45.52,146H16A14,14,0,0,0,2,160v40a14,14,0,0,0,14,14H120a6,6,0,0,0,1.46-.18l64-16a7.16,7.16,0,0,0,.89-.3L225.17,181l.33-.15a22.6,22.6,0,0,0,3.62-38.18ZM14,200V160a2,2,0,0,1,2-2H42v44H16A2,2,0,0,1,14,200Zm206.28-30-38.2,16.27L119.26,202H54V154.49l23.21-23.22A17.88,17.88,0,0,1,89.94,126H140a14,14,0,0,1,0,28H112a6,6,0,0,0,0,12h32a6,6,0,0,0,1.34-.15l67-15.41.24-.06A10.6,10.6,0,0,1,220.28,170ZM164,94a34.54,34.54,0,0,0,7.28-.78,34,34,0,1,0,25.46-42.43A34,34,0,1,0,164,94Zm62-10a22,22,0,1,1-22-22A22,22,0,0,1,226,84ZM164,38a21.94,21.94,0,0,1,21.51,17.49,34,34,0,0,0-15.38,25.65A22,22,0,1,1,164,38Z"/></svg></span><h2>Sell</h2><p>To the first people who need it.</p></div>
   </div>
 
   <div class="backed">
@@ -329,9 +327,15 @@ td:first-child { color: #fff; white-space: nowrap; }
 </svg></span></i></div></div>
   </div>
 
+  <div class="steps">
+    <div class="step s-find"><span class="chip"><svg width="36" height="36" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M228.24,219.76l-51.38-51.38a86.15,86.15,0,1,0-8.48,8.48l51.38,51.38a6,6,0,0,0,8.48-8.48ZM38,112a74,74,0,1,1,74,74A74.09,74.09,0,0,1,38,112Z"/></svg></span><h2>Find</h2><p>What people will pay for.</p></div>
+    <div class="step s-build"><span class="chip"><svg width="36" height="36" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M249.92,113.4,182.47,45.49a94.12,94.12,0,0,0-133,.06L35.68,59.78a6,6,0,0,0,8.63,8.35L58,54A82,82,0,0,1,78.55,39l49,49L30.09,185.4a14,14,0,0,0,0,19.81L50.78,225.9a14,14,0,0,0,19.8,0L168,128.46l33.42,33.42a14,14,0,0,0,19.8,0l28.68-28.69A14,14,0,0,0,249.92,113.4ZM62.1,217.41a2,2,0,0,1-2.83,0L38.58,196.72a2,2,0,0,1,0-2.83L108,124.46,131.51,148ZM163.76,115.73,140,139.49,116.48,116l23.76-23.76a6,6,0,0,0,0-8.49L90.54,34A82.07,82.07,0,0,1,174,54l45.62,45.93L188,131.49l-15.76-15.76A6,6,0,0,0,163.76,115.73Zm77.66,9-28.69,28.7a2,2,0,0,1-2.83,0L196.49,140l31.56-31.57,13.37,13.46A2,2,0,0,1,241.42,124.7Z"/></svg></span><h2>Build</h2><p>The smallest version of it.</p></div>
+    <div class="step s-sell"><span class="chip"><svg width="36" height="36" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true"><path d="M229.12,142.65a22.43,22.43,0,0,0-19.55-3.88l-45.24,10.4A26,26,0,0,0,140,114H89.94a29.78,29.78,0,0,0-21.21,8.79L45.52,146H16A14,14,0,0,0,2,160v40a14,14,0,0,0,14,14H120a6,6,0,0,0,1.46-.18l64-16a7.16,7.16,0,0,0,.89-.3L225.17,181l.33-.15a22.6,22.6,0,0,0,3.62-38.18ZM14,200V160a2,2,0,0,1,2-2H42v44H16A2,2,0,0,1,14,200Zm206.28-30-38.2,16.27L119.26,202H54V154.49l23.21-23.22A17.88,17.88,0,0,1,89.94,126H140a14,14,0,0,1,0,28H112a6,6,0,0,0,0,12h32a6,6,0,0,0,1.34-.15l67-15.41.24-.06A10.6,10.6,0,0,1,220.28,170ZM164,94a34.54,34.54,0,0,0,7.28-.78,34,34,0,1,0,25.46-42.43A34,34,0,1,0,164,94Zm62-10a22,22,0,1,1-22-22A22,22,0,0,1,226,84ZM164,38a21.94,21.94,0,0,1,21.51,17.49,34,34,0,0,0-15.38,25.65A22,22,0,1,1,164,38Z"/></svg></span><h2>Sell</h2><p>To the first people who need it.</p></div>
+  </div>
+
   <div class="close">
     <h2>Ready when you are.</h2>
-    <a class="btn big" href="#notes">Start earning <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+    <a class="btn big" href="#notes">Start earning <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
   </div>
 
   <footer class="foot">

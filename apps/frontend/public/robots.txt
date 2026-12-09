@@ -2,4 +2,4 @@ User-agent: *
 Allow: /
 
 # Sitemaps
-Sitemap: https://earnkit.com/sitemap.xml 
+Sitemap: https://earnkit.com/sitemap.xml

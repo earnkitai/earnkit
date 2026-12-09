@@ -22,5 +22,6 @@ Branch `site-v1-first-dollar`, from `origin/main` 12172d58. Plan: `site-v1-plan.
 
 ## Owner steps
 
-1. Confirm the final Start earning target (your own X DM link). It is `START_URL` in
-   `apps/frontend/lib/v5/home-copy.ts`. Today it is https://x.com/EarnKitAI.
+1. Start earning opens https://x.com/jenilt (your ruling). It is `START_URL` in
+   `apps/frontend/lib/v5/home-copy.ts`. To open a direct message instead, give your numeric X account id. The link
+   becomes `https://x.com/messages/compose?recipient_id=<id>`. Your DMs must be open to everyone for either to work.
