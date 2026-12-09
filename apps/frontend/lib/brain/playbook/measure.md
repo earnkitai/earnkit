@@ -75,7 +75,7 @@ Only `verified` counts, net of refunds: a live payment EarnKit looked up in Stri
 2. Record the one decision within 1 day: continue (`sell`), repeat (new offer), or stop. Ask the founder for a yes. Move the stage only after the yes; no answer means remind in the daily brief and wait. {#deliver-chief-exit daily}
 
 ### killed · Chief
-1. Show the founder the next offer from the roadmap once, by the pick rule (intake.md). It waits for the founder's yes. Ask the founder for a yes. Move the stage only after the yes; no answer means remind in the daily brief and wait. {#killed-chief-next-offer daily}
+1. Closing step, done once. Tell the founder in one line what was tried and why it stopped. If the roadmap has a next offer, show it once, by the pick rule (intake.md), and ask for a yes; the stage moves only after the yes. With no next offer, say so. After this step the project rests: no daily run. {#killed-chief-next-offer}
 
 ## Daily brief (Chief, 120 words max)
 

@@ -77,13 +77,13 @@ import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
 import { tooDeep } from '../v5/secrets';
 import { inputDetail, refuse, type Refused } from '../v5/tool-input';
-import { SUPERSEDED, badInput, lockedProject, moreWaits, nextDue, optionalText, servableFor, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
-import { EVENT_STATES, REVIEW_AFTER_MS, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, storedSource, type EventState, type GuardEvent, type Source } from './guards';
+import { SUPERSEDED, badInput, kindMissing, lockedProject, moreWaits, nextDue, optionalText, signInRefusal, whenNext, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
+import { CUSTOMERS_FOR_DELIVER, EVENT_STATES, INTAKE_CLASSIFIED, NO_PAYMENT_WARNING, REVIEW_AFTER_MS, fewPaymentsWarning, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, storedSource, type EventState, type GuardEvent, type Source } from './guards';
 import { ALREADY_RECORDED_PAYMENT, STRIPE_UNREACHABLE, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
 import { changedPageFields, offerLine, offerStatus, type OfferFields, type OfferStatus } from './offer';
-import { ROLES, type Role, type Stage } from './playbook';
+import { ROLES, appliesTo, stepsFor, type Kind, type Role, type Stage } from './playbook';
 import type { ReadOptions } from './stripe-read';
-import { resolveProject, type Project } from './projects';
+import { INTAKE_KIND_FLAG, ideaText, isOwnerGithubId, resolveProject, type Project } from './projects';
 
 export const OUTCOMES = ['done', 'blocked', 'failed'] as const;
 export type Outcome = (typeof OUTCOMES)[number];
@@ -206,9 +206,21 @@ export type ReportReply = {
 export type ReportReason = CheckinReason | 'no_run';
 export type ReportRefusal = Refused & { reason: ReportReason; show_to_builder: string; agent_note: string; sign_in?: string; slugs?: string[] };
 
+/** v1.1: a step was reported done and the next step depends on the intake class, which nobody reported. */
+export const KIND_MISSING_LINE = 'The step is not closed: the idea has no class yet.';
+const KIND_MISSING_NOTE = 'Nothing was written. Send the report again with an event of type intake_classified, payload kind set to master_plan, vague or narrow.';
+/** Thrown inside the report's transaction to undo all of it and answer a refusal. */
+class Undo extends Error {
+  constructor(readonly refusal: ReportRefusal | CheckinRefusal) {
+    super('report undone');
+  }
+}
+/** v1.1: what a report outside a step is told when the role has a run open: it closed nothing. */
+export const openRunNote = (runId: string): string => `Run ${runId} is still open: this report named no run. Report again with run_id ${runId} to close it.`;
+
 const noRun = (): ReportRefusal => refuse({ reason: 'no_run' as const, show_to_builder: NO_RUN_LINE, agent_note: NO_RUN_NOTE });
 
-type RunRow = { id: string; role: string; step_id: string | null; status: string; outcome: string | null; next_due: Date | null; finished_at: Date | null; cost: unknown };
+type RunRow = { id: string; role: string; step_id: string | null; status: string; outcome: string | null; next_due: Date | null; finished_at: Date | null; cost: unknown; created_at: Date };
 /** Whether a stored run carries no cost: none at all, or an empty object. Pure. */
 const noCost = (cost: unknown): boolean => cost === null || cost === undefined || (typeof cost === 'object' && !Array.isArray(cost) && Object.keys(cost as object).length === 0);
 type EventRow = { id: string; type: string; state: EventState };
@@ -220,10 +232,16 @@ export type Scope = {
   tx: postgres.TransactionSql;
   project: Project;
   runId: string | null;
+  /** The role that reports. */
+  role: Role;
   now: Date;
   lines: string[];
+  /** v1.1 J: warning lines for the reply, after the others. */
+  warnings: string[];
   /** Where the terms page stands after the report's last stored `offer_set`. */
   offerLine?: string;
+  /** v1.1 A: whether the founder is an EarnKit owner account; read once, when an `offer_set` needs it. */
+  owner?: boolean;
   /** What Stripe said for each `payment_reported` with an id, by the event's index; looked up before the transaction. */
   payments: ReadonlyMap<number, Verification>;
 };
@@ -258,7 +276,12 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
   const forced = source !== e.source ? { source: 'untrusted' as const } : {};
   const guarded: GuardEvent = { type: e.type, state, source, channel: e.channel, basis: e.basis, payload: e.payload };
   // The checks that need no stored fact come first, so an untrusted side effect is refused whatever its key says.
-  const shape = prepare(guarded);
+  if (e.type === 'offer_set' && s.owner === undefined) {
+    const [b] = await s.tx<{ github_id: string | null }[]>`SELECT github_id::text AS github_id FROM builders WHERE id = ${s.project.builder_id}`;
+    s.owner = isOwnerGithubId(b?.github_id);
+  }
+  const by = { owner: s.owner === true, role: s.role };
+  const shape = prepare(guarded, by);
   if (!shape.ok) return rejected(shape.reason);
 
   let prior: EventRow | undefined;
@@ -284,7 +307,7 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
   }
   if (prior) return { index, type, result: 'duplicate', duplicate: true, event_id: String(prior.id), reason: ALREADY_RECORDED };
 
-  const allowed = await guard(s.tx, s.project, guarded, s.now);
+  const allowed = await guard(s.tx, s.project, guarded, s.now, by);
   if (!allowed.ok) return rejected(allowed.reason);
   let stored: { payload: Record<string, unknown>; money?: MoneyFacts } = { payload: allowed.payload };
   if (e.type === 'payment_reported') {
@@ -298,9 +321,30 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     INSERT INTO brain_events (project_id, run_id, type, idempotency_key, state, source, channel, payload, created_at)
     VALUES (${s.project.id}, ${s.runId}, ${e.type}, ${e.idempotency_key ?? null}, ${state}, ${source}, ${e.channel ?? null}, ${s.tx.json(stored.payload as never)}, ${s.now})
     RETURNING id`;
+  if (e.type === INTAKE_CLASSIFIED) {
+    const flags = { ...s.project.flags, [INTAKE_KIND_FLAG]: allowed.payload.kind };
+    await s.tx`UPDATE brain_projects SET flags = flags || ${s.tx.json({ [INTAKE_KIND_FLAG]: allowed.payload.kind } as never)} WHERE id = ${s.project.id}`;
+    s.project = { ...s.project, flags };
+    // A new class: an open run of a step that no longer applies is closed, as neither done nor blocked.
+    const gone = ROLES.flatMap((r) => stepsFor('intake', r)).filter((st) => st.only && !appliesTo(st, allowed.payload.kind as Kind)).map((st) => st.id);
+    if (gone.length > 0)
+      await s.tx`
+        UPDATE brain_runs SET status = 'failed', outcome = ${SUPERSEDED}, finished_at = ${s.now}
+        WHERE project_id = ${s.project.id} AND step_id IN ${s.tx(gone)} AND status IN ('running', 'overdue') AND finished_at IS NULL`;
+  }
   if (e.type === 'stage_change') {
     const stage = allowed.payload.to as Stage;
-    await s.tx`UPDATE brain_projects SET stage = ${stage}, stage_entered_at = ${s.now} WHERE id = ${s.project.id}`;
+    const from = s.project.stage;
+    // v1.1 F: the idea the founder picked in discover is the project's idea from here on.
+    const idea_raw = from === 'discover' && stage === 'intake' ? ideaText.parse(allowed.payload.idea) : s.project.idea_raw;
+    await s.tx`UPDATE brain_projects SET stage = ${stage}, stage_entered_at = ${s.now}, idea_raw = ${idea_raw} WHERE id = ${s.project.id}`;
+    // v1.1 J: the exits are the founder's yes alone; a move the playbook's numbers do not back says so in one line.
+    if ((from === 'validate' && stage === 'build') || (from === 'sell' && stage === 'deliver')) {
+      const [paid] = await s.tx<{ c: number }[]>`SELECT count(*)::int AS c FROM brain_money WHERE project_id = ${s.project.id} AND kind = 'payment' AND counts_as_proof`;
+      if (stage === 'build' && paid.c === 0) s.warnings.push(NO_PAYMENT_WARNING);
+      if (stage === 'deliver' && paid.c < CUSTOMERS_FOR_DELIVER) s.warnings.push(fewPaymentsWarning(paid.c));
+    }
+    s.project = { ...s.project, idea_raw };
     // The steps of the stage it left are no longer anyone's to finish.
     await s.tx`UPDATE brain_runs SET status = 'failed', outcome = ${SUPERSEDED}, finished_at = ${s.now} WHERE project_id = ${s.project.id} AND status = 'running'`;
     s.project = { ...s.project, stage, stage_entered_at: s.now };
@@ -372,7 +416,7 @@ async function findRun(
   role: Role,
   input: Pick<ReportInput, 'run_id' | 'step_id'>,
 ): Promise<{ kind: 'open' | 'closed'; run: RunRow } | { kind: 'none' } | ReportRefusal> {
-  const columns = tx`id, role, step_id, status, outcome, next_due, finished_at, cost`;
+  const columns = tx`id, role, step_id, status, outcome, next_due, finished_at, cost, created_at`;
   if (input.run_id !== undefined) {
     const [run] = await tx<RunRow[]>`SELECT ${columns} FROM brain_runs WHERE id = ${input.run_id} AND project_id = ${project.id} AND role = ${role}`;
     if (!run || (input.step_id !== undefined && run.step_id !== input.step_id)) return noRun();
@@ -430,7 +474,9 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     const found = await findRun(tx, project, role, input);
     if ('refused' in found) return found;
     const run = found.kind === 'none' ? null : found.run;
-    const open = found.kind === 'open';
+    // v1.1 C: a run reported blocked is not over: a later done or failed report takes its place and clears the wait.
+    const unblocks = found.kind === 'closed' && found.run.outcome === 'blocked' && found.run.created_at.getTime() >= project.stage_entered_at.getTime() && (outcome === 'done' || outcome === 'failed');
+    const open = found.kind === 'open' || unblocks;
     // A progress report (no outcome) closes nothing: the run stays as it is and only the events are stored.
     const progress = outcome === undefined;
     if (run && !open && !progress && input.cost !== undefined && Object.keys(input.cost).length > 0 && noCost(run.cost))
@@ -461,18 +507,30 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     }
     // Lookups made for another project than the one now locked (a project made or killed in between) are not used.
     const payments = looked.projectId !== null && String(looked.projectId) === String(project.id) ? looked.byIndex : new Map<number, Verification>();
-    const scope: Scope = { tx, project, runId: run ? String(run.id) : null, now: ctx.now, lines: [], payments };
+    const scope: Scope = { tx, project, runId: run ? String(run.id) : null, role, now: ctx.now, lines: [], warnings: [], payments };
     const events: EventResult[] = [];
     for (const [index, raw] of (input.events ?? []).entries()) events.push(await storeEvent(scope, index, raw));
+    // v1.1: a step closed as done whose next step waits on the intake class: all of this report is undone.
+    if (run && open && outcome === 'done' && (await kindMissing(tx, scope.project, role, ctx.now)))
+      throw new Undo(refuse({ reason: 'bad_input' as const, show_to_builder: KIND_MISSING_LINE, agent_note: KIND_MISSING_NOTE }));
     let due: NextDue;
     if (run && !open) due = { next_due: run.next_due ? run.next_due.toISOString() : null };
     else if (progress) due = { next_due: null, next_due_reason: PROGRESS_REASON };
     else {
       const more = await moreWaits(tx, scope.project, role, ctx.now, run && outcome === 'failed' ? run.step_id : null);
-      due = nextDue(scope.project.stage, role, ctx.now, more, more ? null : await servableFor(tx, scope.project, role, ctx.now));
+      // v1.1 D and G: after a failed or blocked report the real time the step is served again, not the cadence.
+      const next = more ? { servable: null, real: null } : await whenNext(tx, scope.project, role, ctx.now);
+      due = nextDue(scope.project.stage, role, ctx.now, more, next.servable, outcome === 'done' ? null : next.real);
       if (run) await tx`UPDATE brain_runs SET next_due = ${due.next_due} WHERE id = ${run.id}`;
     }
-    const lines = scope.offerLine === undefined ? scope.lines : [...scope.lines, scope.offerLine];
+    // v1.1: an outcome that named no run closed none. Say which run of this role is still open.
+    if (!run && !progress) {
+      const [left] = await tx<{ id: string }[]>`
+        SELECT id FROM brain_runs WHERE project_id = ${scope.project.id} AND role = ${role} AND status = 'running' AND outcome IS NULL AND created_at >= ${scope.project.stage_entered_at}
+        ORDER BY created_at DESC, id DESC LIMIT 1`;
+      if (left) due = { ...due, agent_note: [due.agent_note, openRunNote(String(left.id))].filter(Boolean).join(' ') };
+    }
+    const lines = [...scope.lines, ...(scope.offerLine === undefined ? [] : [scope.offerLine]), ...scope.warnings];
     const reply: ReportReply = {
       project: { slug: scope.project.slug, stage: scope.project.stage },
       role,
@@ -487,6 +545,9 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     };
     if (input.report_key !== undefined && ownId !== null) await tx`UPDATE brain_events SET payload = payload || ${tx.json({ reply } as never)} WHERE id = ${ownId}`;
     return reply;
+  }).catch((err: unknown) => {
+    if (err instanceof Undo) return err.refusal;
+    throw err;
   });
   return result === 'sign_in' ? signInRefusal(ctx, 'report') : result;
 }

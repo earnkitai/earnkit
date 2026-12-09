@@ -107,7 +107,8 @@ test('checkin serves the step for stage and role', { skip }, async () => {
   const cases: [Stage, Role, string, string[] | null][] = [
     ['intake', 'chief', 'intake-chief-setup-tell', null],
     ['validate', 'chief', 'validate-chief-handoff', null],
-    ['killed', 'chief', ROUTINE, ['killed-chief-next-offer']],
+    // v1.1 E: the closing step in killed is done once.
+    ['killed', 'chief', 'killed-chief-next-offer', null],
     ['discover', 'researcher', 'discover-researcher-collect', null],
     ['intake', 'researcher', 'intake-researcher-demand', null],
     ['intake', 'cto', 'intake-cto-delivery-paragraph', null],
@@ -300,10 +301,13 @@ test('at a reported 75 percent, a CTO checkin outside build gets nothing due and
   await usage(build, 80, at(-HOUR));
   assert.equal((await ok(build, 'cto')).step_id, 'build-cto-read');
   assert.equal((await ok(build, 'cfo')).reason, USAGE_REASON);
+  // v1.1 I: in intake the Researcher's one step is essential, since the move to validate waits for it.
   const intake = await seed('intake');
   await usage(intake, 75.5, at(-HOUR));
-  assert.equal((await ok(intake, 'researcher')).reason, USAGE_REASON);
-  assert.equal((await ok(intake, 'cto')).reason, USAGE_REASON);
+  assert.equal((await ok(intake, 'researcher')).step_id, 'intake-researcher-demand');
+  const validate = await seed('validate');
+  await usage(validate, 75.5, at(-HOUR));
+  assert.equal((await ok(validate, 'cto')).reason, USAGE_REASON);
 
   // 74 does not trigger.
   const under = await seed('validate');
@@ -341,8 +345,8 @@ test('the essential rule: Chief and Growth always, Researcher in discover, CTO i
     for (const moneyToday of [false, true]) {
       assert.equal(isEssential({ role: 'chief', stage, moneyToday }), true, stage);
       assert.equal(isEssential({ role: 'growth', stage, moneyToday }), true, stage);
-      assert.equal(isEssential({ role: 'researcher', stage, moneyToday }), stage === 'discover', stage);
-      assert.equal(isEssential({ role: 'cto', stage, moneyToday }), stage === 'build', stage);
+      assert.equal(isEssential({ role: 'researcher', stage, moneyToday }), stage === 'discover' || stage === 'intake', stage);
+      assert.equal(isEssential({ role: 'cto', stage, moneyToday }), stage === 'build' || stage === 'intake', stage);
       assert.equal(isEssential({ role: 'cfo', stage, moneyToday }), moneyToday, stage);
     }
   // The week starts Monday 00:00 UTC.
@@ -434,7 +438,8 @@ test('the routine is not served again inside 20 hours of its done run; weekly st
   for (const later of [HOUR, 2 * HOUR, 20 * HOUR - 1]) {
     const r = await ok(p, 'cfo', at(later));
     assert.deepEqual([r.nothing_due, r.reason, r.step_id, r.run_id], [true, 'nothing is due now', null, null], String(later));
-    assert.equal(r.next_due, at(later + DAY).toISOString());
+    // v1.1 D: the real time the routine is next served: 20 hours after the done run started.
+    assert.equal(r.next_due, at(20 * HOUR).toISOString());
     assert.equal('more_now' in r, false);
   }
   assert.equal((await runsOf(p)).length, 1);
@@ -709,7 +714,7 @@ test('several projects: which_project names the live ones, a killed project is o
   assert.equal(((await call(ada, { role: 'growth' })) as CheckinReply).project.slug, one.slug);
   // The killed project still answers by name.
   const killed = await ok(dead, 'chief');
-  assert.deepEqual([killed.project.stage, killed.step_ids], ['killed', ['killed-chief-next-offer']]);
+  assert.deepEqual([killed.project.stage, killed.step_id], ['killed', 'killed-chief-next-offer']);
   // A second live project, asked for: made, and now a call must say which.
   const two = (await call(ada, { role: 'chief', idea: 'A second idea', name: 'Second Idea', new_project: true })) as CheckinReply;
   assert.deepEqual([two.created, two.project.slug], [true, 'second-idea']);
@@ -733,10 +738,12 @@ test('several projects: which_project names the live ones, a killed project is o
   // With every project killed (A4 fix round N7), no name asks which, listing the killed ones, so one can be named
   // and its next offer (killed-chief-next-offer) reached.
   const allDead = await refused(ada, { role: 'chief' });
-  assert.equal(allDead.reason, 'which_project');
+  // v1.1 E: it is the no-project answer, with the stopped ones named.
+  assert.equal(allDead.reason, 'no_project');
+  assert.match(allDead.show_to_builder, /^No project is running\. Tell me your idea to start one, or name a stopped one: /);
   assert.equal(allDead.slugs!.length, 10);
   assert.ok(allDead.slugs!.includes(dead.slug));
-  assert.deepEqual((await ok(dead, 'chief')).step_ids, ['killed-chief-next-offer']);
+  assert.equal((await ok(dead, 'chief')).step_id, 'killed-chief-next-offer');
   // Two Chief checkins at once with one idea make one project.
   const bob = await founder();
   const both = (await Promise.all([call(bob, { role: 'chief', idea: 'Raced idea' }), call(bob, { role: 'chief', idea: 'Raced idea' })])) as CheckinReply[];
@@ -1449,7 +1456,8 @@ test('second review: a role with no clock that still has a once step is told whe
   const run = await ok(f, 'researcher');
   assert.equal(run.step_id, 'intake-researcher-demand');
   const failed = (await report({ builderId: f.builderId, installationId: 1, now: at(MIN) }, { role: 'researcher', project: f.slug, outcome: 'failed', run_id: run.run_id })) as ReportReply;
-  assert.deepEqual([failed.next_due, 'more_now' in failed], [at(MIN + 20 * HOUR).toISOString(), false]);
+  // v1.1 G: a failed step waits 1 hour, and the reply says so.
+  assert.deepEqual([failed.next_due, 'more_now' in failed], [at(MIN + HOUR).toISOString(), false]);
   // Done: nothing is left for a role that runs once, so null with the reason, as before.
   const d = await seed('intake');
   const done = await tell(d, 'researcher', at(MIN), { run_id: (await ok(d, 'researcher')).run_id });

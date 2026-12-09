@@ -192,7 +192,8 @@ test('with no name the resolver counts only live projects; a killed project is s
   assert.deepEqual(await resolveProject(ada, null), { ok: false, reason: 'which_project', slugs: ['live-alive', 'live-third'] });
   // None live (A4 fix round N7): the killed ones are listed, so one can be named and its next offer reached.
   await sql()`UPDATE brain_projects SET stage = 'killed' WHERE builder_id = ${ada}`;
-  assert.deepEqual(await resolveProject(ada, ''), { ok: false, reason: 'which_project', slugs: ['live-dead', 'live-alive', 'live-third'] });
+  // v1.1 E: with none live it is no_project, the stopped ones named, so a new one can start or one can be named.
+  assert.deepEqual(await resolveProject(ada, ''), { ok: false, reason: 'no_project', killed: ['live-dead', 'live-alive', 'live-third'] });
   assert.equal(((await listProjects(ada)) as { projects: Project[] }).projects.length, 3);
   // A founder with no project at all has none.
   assert.deepEqual(await resolveProject(await founder(), ''), { ok: false, reason: 'no_project' });
@@ -410,7 +411,8 @@ test('create refuses bad input and offers no way to set a Stripe key name, a sta
     { idea: 'x', stripe_test_key_name: 'STRIPE_OTHER' }, { idea: 'x', stripe_live_key_name: 'STRIPE_OTHER' }, { idea: 'x', stage: 'sell' },
     { idea: 'x', builder_id: 1 }, { idea: 'x', slug: 'www' }, { idea: 'x', currency: 'USD' },
   ];
-  for (const input of bad) assert.deepEqual(await createProject(ada, input), { ok: false, reason: 'bad_input' }, JSON.stringify(input));
+  for (const input of bad)
+    assert.deepEqual(await createProject(ada, input), input && typeof input === 'object' && String((input as { idea?: unknown }).idea).length > IDEA_MAX ? { ok: false, reason: 'bad_input', problem: 'idea_too_long' } : { ok: false, reason: 'bad_input' }, JSON.stringify(input).slice(0, 80));
   assert.deepEqual(await listProjects(ada), { ok: true, projects: [] });
   // A project as callers read it never carries the key names; the row keeps its defaults.
   const p = await created(ada, { idea: 'x'.repeat(IDEA_MAX) });

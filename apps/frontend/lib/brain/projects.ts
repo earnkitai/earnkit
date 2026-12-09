@@ -13,7 +13,7 @@ import type postgres from 'postgres';
 import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
 import { REMEMBER_YOU, rememberYouAt, signInLink } from '../v6/record-tool';
-import type { Stage } from './playbook';
+import { isKind, type Kind, type Stage } from './playbook';
 
 /** What a caller may read of a project. The Stripe key-name columns are never selected here. */
 export type Project = {
@@ -84,6 +84,29 @@ export const TRUST_WORDS: readonly string[] = [
   'login', 'signin', 'checkout', 'support', 'secure', 'official', 'verify', 'verified', 'billing', 'payment', 'account', 'admin', 'security',
 ];
 const REFUSED_WORDS = [...BRAND_WORDS, ...TRUST_WORDS];
+/**
+ * Brain v1.1: EarnKit's own names. Everyone else is refused a slug that holds one; an EarnKit owner account
+ * (`isOwnerGithubId`) may use them, so the owner can run EarnKit itself as a project. Payment brands, trust words and
+ * infrastructure labels stay refused for the owner too.
+ */
+export const OWN_BRAND_WORDS: readonly string[] = ['earnkit', 'tokenfi'];
+const OWN = new Set(OWN_BRAND_WORDS);
+const OWNER_REFUSED_WORDS = REFUSED_WORDS.filter((w) => !OWN.has(w));
+type Env = Record<string, string | undefined>;
+/** A GitHub account id: digits, no leading zero. */
+const GITHUB_ID = /^[1-9][0-9]{0,18}$/;
+/**
+ * Brain v1.1: the EarnKit owner accounts, as numeric GitHub account ids in EARNKIT_OWNER_GITHUB_IDS (a comma list).
+ * An id, never a login: a login can be renamed and taken by someone else. Unset or empty names nobody. Pure.
+ */
+export const ownerGithubIds = (env: Env = process.env): string[] =>
+  (env.EARNKIT_OWNER_GITHUB_IDS ?? '').split(',').map((x) => x.trim()).filter((x) => GITHUB_ID.test(x));
+/** Whether a builder's stored GitHub account id is an EarnKit owner's. Pure. */
+export function isOwnerGithubId(githubId: string | number | bigint | null | undefined, env: Env = process.env): boolean {
+  if (githubId === null || githubId === undefined) return false;
+  const id = String(githubId);
+  return GITHUB_ID.test(id) && ownerGithubIds(env).includes(id);
+}
 /** First parts of a slug that read as infrastructure, with any digits in them dropped (www2, ns1-x, api-docs). */
 export const INFRA_LABELS: readonly string[] = ['www', 'mail', 'ns', 'mx', 'api', 'mcp', 'docs', 'app', 'brain', 'cdn', 'static', 'status', 'email', 'smtp', 'auth', 'oauth', 'dashboard', 'help', 'pay'];
 const INFRA = new Set(INFRA_LABELS);
@@ -91,6 +114,7 @@ const LOOKALIKE: Readonly<Record<string, string>> = { '0': 'o', '1': 'i', '3': '
 /** The letters i and l and the digit 1 pass for each other in a host name: read as one letter. Pure. */
 const sameStroke = (s: string): string => s.replace(/[l1]/g, 'i');
 const REFUSED_STROKES = REFUSED_WORDS.map(sameStroke);
+const OWNER_REFUSED_STROKES = OWNER_REFUSED_WORDS.map(sameStroke);
 /**
  * Whether a slug reads as an official or payment address. For the comparison only, hyphens are dropped and the
  * slug is read three ways: with look-alike digits as letters (0 o, 1 i, 3 e, 4 a, 5 s, 7 t), that with the digits
@@ -100,13 +124,14 @@ const REFUSED_STROKES = REFUSED_WORDS.map(sameStroke);
  * and `earnklt` are refused. Look-alikes made of other letters (`eamkit` for earnkit, `stnpe` for stripe) are out
  * of reach of a word list and are accepted. Pure.
  */
-function readsAsTrusted(slug: string): boolean {
+function readsAsTrusted(slug: string, owner: boolean = false): boolean {
+  const words = owner ? OWNER_REFUSED_WORDS : REFUSED_WORDS;
   const joined = slug.replace(/-/g, '');
   const mapped = joined.replace(/[013457]/g, (d) => LOOKALIKE[d]);
   const readings = [mapped, mapped.replace(/[0-9]/g, ''), joined.replace(/[0-9]/g, '')];
-  if (REFUSED_WORDS.some((w) => readings.some((r) => r.includes(w)))) return true;
+  if (words.some((w) => readings.some((r) => r.includes(w)))) return true;
   const strokes = sameStroke(mapped);
-  if (REFUSED_STROKES.some((w) => strokes.includes(w))) return true;
+  if ((owner ? OWNER_REFUSED_STROKES : REFUSED_STROKES).some((w) => strokes.includes(w))) return true;
   return INFRA.has(slug.split('-')[0].replace(/[0-9]/g, ''));
 }
 /** A slug made from a name is cut here, so a clash suffix always fits in the label. */
@@ -115,11 +140,13 @@ const BASE_MAX = 48;
 /**
  * Why a new slug cannot be used, or null. Malformed: not a DNS label, shorter than 3, or with "--" in places 3 and 4
  * (xn--, an encoded host name). Reserved: one of EarnKit's own names, or a slug that reads as an official or payment
- * address (`readsAsTrusted`). Pure.
+ * address (`readsAsTrusted`). With `owner` (an EarnKit owner account) EarnKit's own names are not a problem: the
+ * exact slug `earnkit` and any slug that holds an own name pass, and every other rule stays. Pure.
  */
-export function slugProblem(slug: string): 'malformed' | 'reserved' | null {
+export function slugProblem(slug: string, o: { owner?: boolean } = {}): 'malformed' | 'reserved' | null {
+  const owner = o.owner === true;
   if (!SLUG.test(slug) || slug.slice(2, 4) === '--') return 'malformed';
-  if (RESERVED.has(slug) || readsAsTrusted(slug)) return 'reserved';
+  if ((RESERVED.has(slug) && !(owner && OWN.has(slug))) || readsAsTrusted(slug, owner)) return 'reserved';
   return slug.length < SLUG_MIN ? 'malformed' : null;
 }
 
@@ -182,11 +209,17 @@ export const TOTAL_MAX = 10;
 export const TOO_MANY_LIVE_LINE = `You have ${LIVE_MAX} projects running. Stop one before you start another.`;
 export const TOO_MANY_TOTAL_LINE = `You have started ${TOTAL_MAX} projects, the most one account can have.`;
 export const BAD_NAME_LINE = 'That name cannot be used for a project. Pick another.';
-export const OFFICIAL_NAME_LINE = 'That name looks like an official or payment address. Pick another.';
+export const OFFICIAL_NAME_LINE = 'That name reads as official, or holds an EarnKit name. Pick another name.';
+export const IDEA_MAX = 4000;
+/** v1.1 B: an idea over the limit says the limit. */
+export const IDEA_TOO_LONG_LINE = `That idea is too long: at most ${IDEA_MAX} characters. Shorten it or send a summary.`;
+/** v1.1 E: a founder whose projects are all stopped. */
+export const noLiveLine = (slugs: string[]): string => `No project is running. Tell me your idea to start one, or name a stopped one: ${slugs.join(', ')}.`;
+/** v1.1 F: a checkin that carried an idea while a project was running. */
+export const IDEA_NOT_STORED = 'The idea was not stored: a project is already running. Send new_project true with the idea to start another.';
 export const NO_PROJECT_LINE = 'You have no project yet. Tell me your idea, or say none.';
 export const whichProjectLine = (slugs: string[]): string => `Which project? You have ${slugs.join(', ')}.`;
 
-export const IDEA_MAX = 4000;
 /** A C0 control character other than tab and newline (NUL among them: Postgres text cannot hold it), or DEL. */
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 /** Text with CR LF and a lone CR read as a newline, then refused when a control character is left. */
@@ -194,10 +227,12 @@ const plainText = z
   .string()
   .transform((s) => s.replace(/\r\n?/g, '\n'))
   .refine((s) => !CONTROL.test(s), 'control characters');
+/** An idea as the brain stores it: plain text, trimmed, 1 to IDEA_MAX characters. A new project and a picked idea read alike. */
+export const ideaText = plainText.pipe(z.string().trim().min(1).max(IDEA_MAX));
 /** `idea` is the founder's own words, or the literal "none"; `name` is an optional short name for the slug. */
 export const CreateInput = z
   .object({
-    idea: plainText.pipe(z.string().trim().min(1).max(IDEA_MAX)),
+    idea: ideaText,
     name: plainText.pipe(z.string().trim().min(1).max(80)).optional(),
   })
   .strict();
@@ -206,8 +241,14 @@ export type CreateInput = z.infer<typeof CreateInput>;
 export type CreateResult =
   | { ok: true; project: Project }
   | SignInFirst
-  | { ok: false; reason: 'bad_input' }
+  | { ok: false; reason: 'bad_input'; problem?: 'idea_too_long' }
   | { ok: false; reason: 'bad_name'; problem: 'malformed' | 'reserved' };
+/** Whether the input's idea is text over the limit: the one bad input that gets its own line. Pure. */
+const ideaTooLong = (input: unknown): boolean => {
+  const idea = input && typeof input === 'object' ? (input as { idea?: unknown }).idea : undefined;
+  return typeof idea === 'string' && idea.trim().length > IDEA_MAX;
+};
+const badInputOf = (input: unknown): { ok: false; reason: 'bad_input'; problem?: 'idea_too_long' } => (ideaTooLong(input) ? { ok: false, reason: 'bad_input', problem: 'idea_too_long' } : { ok: false, reason: 'bad_input' });
 
 /** A generated slug: "p-" and 10 hex digits, drawn again until it passes the slug rule. */
 export function generatedSlug(): string {
@@ -236,18 +277,25 @@ function candidates(base: string): string[] {
  * The slug comes from `name` when given (refused when malformed or reserved), else it is generated; a slug that is
  * taken, by anyone, gets a suffix. Only the builder, slug, a new payment tag, stage, the time it entered that stage
  * (`now`) and the idea are written: every other column keeps its schema default. No cap is checked here; `openProject` checks them.
+ * Brain v1.1: the founder's GitHub account id is read once; an EarnKit owner account may use EarnKit's own names.
  */
 export async function createProject(builderId: number | null, input: unknown, db: Db = sql(), now: Date = new Date()): Promise<CreateResult> {
   if (builderId === null) return SIGN_IN;
   const parsed = CreateInput.safeParse(input);
-  if (!parsed.success) return { ok: false, reason: 'bad_input' };
+  if (!parsed.success) return badInputOf(input);
   const { idea, name } = parsed.data;
   const none = idea.toLowerCase() === 'none';
   const base = name === undefined ? generatedSlug() : slugFromName(name);
-  const problem = slugProblem(base);
+  // Only a slug that fails the public rule costs the lookup of who is asking.
+  let owner = false;
+  if (slugProblem(base) === 'reserved') {
+    const [b] = await db<{ github_id: string | null }[]>`SELECT github_id::text AS github_id FROM builders WHERE id = ${builderId}`;
+    owner = isOwnerGithubId(b?.github_id);
+  }
+  const problem = slugProblem(base, { owner });
   if (problem) return { ok: false, reason: 'bad_name', problem };
   for (const slug of candidates(base)) {
-    if (slugProblem(slug)) continue;
+    if (slugProblem(slug, { owner })) continue;
     const rows = await db<Project[]>`
       INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at, idea_raw)
       VALUES (${builderId}, ${slug}, ${newPaymentTag()}, ${none ? 'discover' : 'intake'}, ${now}, ${none ? null : idea})
@@ -272,11 +320,19 @@ export async function getProject(builderId: number | null, slug: string, db: Db 
 
 const isLive = (p: Project): boolean => p.stage !== 'killed';
 
+/** The key in `brain_projects.flags` that holds the intake class. */
+export const INTAKE_KIND_FLAG = 'intake_kind';
+/** Brain v1.1: the class the Chief gave the founder's idea at intake (an `intake_classified` event wrote it), or null. Pure. */
+export function intakeKind(project: Pick<Project, 'flags'>): Kind | null {
+  const v = project.flags && typeof project.flags === 'object' ? (project.flags as Record<string, unknown>)[INTAKE_KIND_FLAG] : undefined;
+  return isKind(v) ? v : null;
+}
+
 export const OpenInput = CreateInput.extend({ new_project: z.boolean().optional() });
 export type OpenResult =
-  | { ok: true; project: Project; /** The marker: true when this call made the project, false when it already was. */ created: boolean }
+  | { ok: true; project: Project; /** The marker: true when this call made the project, false when it already was. */ created: boolean; /** v1.1 F: the call carried another idea than the project's, and it was not stored. */ idea_ignored?: true }
   | SignInFirst
-  | { ok: false; reason: 'bad_input' }
+  | { ok: false; reason: 'bad_input'; problem?: 'idea_too_long' }
   | { ok: false; reason: 'bad_name'; problem: 'malformed' | 'reserved' }
   | { ok: false; reason: 'which_project'; slugs: string[] }
   | { ok: false; reason: 'too_many'; limit: 'live' | 'total' };
@@ -293,7 +349,7 @@ export type OpenResult =
 export async function openProject(builderId: number | null, input: unknown, now: Date, db: Db = sql()): Promise<OpenResult> {
   if (builderId === null) return SIGN_IN;
   const parsed = OpenInput.safeParse(input);
-  if (!parsed.success) return { ok: false, reason: 'bad_input' };
+  if (!parsed.success) return badInputOf(input);
   const { idea, name, new_project } = parsed.data;
   const none = idea.toLowerCase() === 'none';
   return inTx(db, async (tx): Promise<OpenResult> => {
@@ -304,7 +360,7 @@ export async function openProject(builderId: number | null, input: unknown, now:
     const same = live.find((p) => (none ? p.idea_raw === null && p.stage === 'discover' : p.idea_raw === idea));
     if (same) return { ok: true, project: same, created: false };
     if (live.length > 0 && new_project !== true)
-      return live.length === 1 ? { ok: true, project: live[0], created: false } : { ok: false, reason: 'which_project', slugs: live.map((p) => p.slug) };
+      return live.length === 1 ? { ok: true, project: live[0], created: false, idea_ignored: true } : { ok: false, reason: 'which_project', slugs: live.map((p) => p.slug) };
     if (live.length >= LIVE_MAX) return { ok: false, reason: 'too_many', limit: 'live' };
     if (all.length >= TOTAL_MAX) return { ok: false, reason: 'too_many', limit: 'total' };
     const made = await createProject(builderId, name === undefined ? { idea } : { idea, name }, tx, now);
@@ -323,7 +379,7 @@ export type ResolveResult =
   | { ok: true; project: Project }
   | SignInFirst
   | NotFound
-  | { ok: false; reason: 'no_project' }
+  | { ok: false; reason: 'no_project'; /** v1.1 E: the founder's stopped projects, when they have some and none is running. */ killed?: string[] }
   | { ok: false; reason: 'which_project'; slugs: string[] };
 
 /**
@@ -338,7 +394,7 @@ export async function resolveProject(builderId: number | null, slug: string | nu
   const list = await listProjects(builderId, db);
   if (!list.ok) return list;
   const live = list.projects.filter(isLive);
-  if (live.length === 0) return list.projects.length === 0 ? { ok: false, reason: 'no_project' } : { ok: false, reason: 'which_project', slugs: list.projects.map((p) => p.slug) };
+  if (live.length === 0) return list.projects.length === 0 ? { ok: false, reason: 'no_project' } : { ok: false, reason: 'no_project', killed: list.projects.map((p) => p.slug) };
   if (live.length === 1) return { ok: true, project: live[0] };
   return { ok: false, reason: 'which_project', slugs: live.map((p) => p.slug) };
 }

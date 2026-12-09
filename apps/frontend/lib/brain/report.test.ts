@@ -114,7 +114,8 @@ test('a report closes the run it was served: outcome, cost, next_due and a repor
   const cto = await check(s, 'cto');
   const weekly = await ok(s, { role: 'cto', run_id: cto.run_id, outcome: 'failed' });
   assert.equal(weekly.run_id, cto.run_id);
-  assert.equal(weekly.next_due, at(DAY).toISOString());
+  // v1.1 G: a failed routine waits 1 hour.
+  assert.equal(weekly.next_due, at(HOUR).toISOString());
   assert.equal('more_now' in weekly, false);
   // A weekly-only role (the CTO in deliver) is due in 7 days.
   const dl = await seed('deliver');
@@ -586,15 +587,15 @@ test('a routine report marks the routine done, and a once step reported done mak
   assert.equal(second.step_id, once[1]);
   assert.equal(second.already_running, false);
 
-  // Failed: served again at once. Blocked: it waits and is listed.
+  // Failed: it waits 1 hour (v1.1 G), then is served again. Blocked: it waits and is listed.
   const f = await seed('validate');
   const a = await check(f, 'chief');
   await ok(f, { run_id: a.run_id, outcome: 'failed' }, at(60_000));
-  const b = await check(f, 'chief', at(120_000));
+  const b = await check(f, 'chief', at(60_000 + HOUR));
   assert.equal(b.step_id, once[0]);
   assert.notEqual(b.run_id, a.run_id);
-  await ok(f, { run_id: b.run_id, outcome: 'blocked' }, at(180_000));
-  const c = await check(f, 'chief', at(240_000));
+  await ok(f, { run_id: b.run_id, outcome: 'blocked' }, at(180_000 + HOUR));
+  const c = await check(f, 'chief', at(240_000 + HOUR));
   assert.deepEqual(c.blocked, [once[0]]);
   assert.notEqual(c.step_id, once[0]);
 });
@@ -620,8 +621,9 @@ test('two concurrent intended reports with the same key give exactly one stored 
 test('A4 fix round S1: the intake Chief walks all its once-steps in one sitting by checkin, report, checkin; the validate CTO is served all four once-steps in turn', { skip }, async () => {
   for (const [stage, role] of [['intake', 'chief'], ['validate', 'cto']] as [Stage, Role][]) {
     const p = await seed(stage);
-    const once = stepsFor(stage, role).filter((x) => x.cadence === 'once').map((x) => x.id);
-    assert.equal(stepsFor(stage, role).length, once.length, `${stage} ${role} has once steps only`);
+    // v1.1: the Chief reports the idea as narrow at the classify step, so the two branch steps are never served.
+    const once = stepsFor(stage, role).filter((x) => x.cadence === 'once' && !x.only).map((x) => x.id);
+    assert.equal(stepsFor(stage, role).filter((x) => !x.only).length, once.length, `${stage} ${role} has once steps only`);
     if (role === 'cto') assert.deepEqual(once, ['validate-cto-payment-link', 'validate-cto-test-payment', 'validate-cto-terms-page', 'validate-cto-report']);
     else assert.ok(once.length >= 5);
     const served: string[] = [];
@@ -635,7 +637,7 @@ test('A4 fix round S1: the intake Chief walks all its once-steps in one sitting 
       const last = served.length === once.length;
       // The checkin itself says whether more waits behind this step, so the bot is never sent away early.
       assert.deepEqual([c.more_now === true, c.next_due === now.toISOString()], [!last, !last], c.step_id!);
-      const r = await ok(p, { role, run_id: c.run_id }, now);
+      const r = await ok(p, { role, run_id: c.run_id, ...(c.step_id === 'intake-chief-classify' ? { events: [{ type: 'intake_classified', payload: { kind: 'narrow' } }] } : {}) }, now);
       assert.equal(r.more_now === true, !last, c.step_id!);
       if (!last) assert.deepEqual([r.next_due, r.agent_note], [now.toISOString(), 'More is waiting. Check in again now.']);
       more = r.more_now === true;
@@ -669,6 +671,9 @@ test('A4 fix round S1: the intake Chief walks all its once-steps in one sitting 
   assert.equal((await check(v, 'growth')).step_id, ROUTINE);
   // A stage change in the report: what waits is the role's first step in the new stage.
   const i = await seed('intake');
+  // v1.1 I: the move waits for the CTO, Researcher and Growth intake steps.
+  for (const [role, id] of [['cto', 'intake-cto-delivery-paragraph'], ['researcher', 'intake-researcher-demand'], ['growth', 'intake-growth-count']])
+    await sql()`INSERT INTO brain_runs (project_id, role, step_id, status, outcome, started_at, finished_at, created_at) VALUES (${i.id}, ${role}, ${id}, 'done', 'done', ${NOW}, ${NOW}, ${NOW})`;
   const moved = await ok(i, { events: [{ type: 'founder_yes', payload: { gate: 'intake>validate', quote: 'yes, go' } }, { type: 'stage_change', payload: { to: 'validate' } }] });
   assert.deepEqual([moved.project.stage, moved.more_now, moved.next_due], ['validate', true, NOW.toISOString()]);
   assert.equal((await check(i, 'chief')).step_id, 'validate-chief-handoff');
@@ -708,7 +713,8 @@ test('A4 fix round S3: a late report closes the sibling run of the same step, an
   await ok(f, { run_id: a.run_id, outcome: 'failed' }, t(11, 10));
   assert.deepEqual((await runsOf(f)).map((x) => x.outcome), ['failed', 'superseded']);
   assert.notEqual(b.run_id, a.run_id);
-  const again = await check(f, 'chief', t(11, 15));
+  // v1.1 G: after its 1 hour wait.
+  const again = await check(f, 'chief', t(12, 15));
   assert.deepEqual([again.step_id, again.already_running, again.blocked], [once[0], false, []]);
   // A blocked report with a sibling: the step waits, though the newest run of it is the superseded one.
   const k = await seed('validate');
@@ -735,7 +741,8 @@ test('A4 fix round S4: a routine reported blocked is not done, and its weekly st
   // A7 fixes: this pinned `more_now: true` and the same routine served again an hour later, which looped a bot
   // until the hourly limit. A blocked routine waits 20 hours from its report, like a blocked once step.
   assert.equal('more_now' in r, false);
-  assert.equal(r.next_due, at(HOUR + DAY).toISOString());
+  // v1.1 D: the real time, 20 hours from the report.
+  assert.equal(r.next_due, at(HOUR + 20 * HOUR).toISOString());
   const soon = await check(p, 'cfo', at(2 * HOUR));
   assert.deepEqual([soon.nothing_due, soon.run_id, soon.blocked, 'more_now' in soon], [true, null, [ROUTINE], false]);
   const again = await check(p, 'cfo', at(21 * HOUR));

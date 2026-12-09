@@ -71,6 +71,12 @@
  * A refusal (`sign_in`, `no_project`, `which_project`, `too_many`, `not_found`, `no_step`, `bad_input`) is marked `refused`
  * (lib/v5/tool-input.ts) and carries `reason`, `show_to_builder` and `agent_note`.
  *
+ * v1.1 (loop fixes): the steps are the ones for the project's intake class (`stepsOf`; with no class the choice stops
+ * at the first step that applies to some classes only, reason NO_KIND_REASON). A report closes a run in one update, so a run that is held is always open. A
+ * step reported `failed` waits 1 hour, doubled per failure in a row, up to the 20 hours of a blocked one (`waitAfter`),
+ * so rule 3's "blocked" wait covers both; only blocked steps are listed in `blocked`. A nothing-due reply's `next_due`
+ * is the real time the next step is served (`dueAt`), but for the usage stop. The reply may also carry `not_done` (Chief only: roles with a once step not done) and `project.kind`.
+ *
  * `instruction`, `standing`, `reference` and `limits` are built from the playbook files and brain constants only.
  * The founder's idea and event payloads never reach them.
  */
@@ -79,14 +85,18 @@ import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
 import { inputDetail, inputErrorNote, refuse, type Refused } from '../v5/tool-input';
 import { USAGE_STOP_PERCENT, limitsFor, type Limits } from './limits';
-import { ROLES, playbookVersion, referencesForStep, runCadence, standingText, stepsFor, type PlaybookStep, type ReferenceSection, type Role, type RunCadence, type Stage } from './playbook';
+import { ROLES, appliesTo, playbookVersion, referencesForStep, runCadence, standingText, stepsFor, type PlaybookStep, type ReferenceSection, type Role, type RunCadence, type Stage } from './playbook';
 import {
   BAD_NAME_LINE,
+  IDEA_NOT_STORED,
+  IDEA_TOO_LONG_LINE,
+  noLiveLine,
   NOT_FOUND_LINE,
   OFFICIAL_NAME_LINE,
   NO_PROJECT_LINE,
   TOO_MANY_LIVE_LINE,
   TOO_MANY_TOTAL_LINE,
+  intakeKind,
   lockProject,
   openProject,
   resolveProject,
@@ -128,6 +138,11 @@ export const ROUTINE_LEAD = `Do these steps in order in this one run, then repor
 export const USAGE_REASON = `usage is at ${USAGE_STOP_PERCENT} percent of the weekly pool`;
 export const NOTHING_NOW_REASON = 'nothing is due now';
 export const NO_STEPS_REASON = 'this role has no steps in this stage';
+/** v1.1: the next once step applies to some intake classes only, and the project has no class yet. */
+export const NO_KIND_REASON = 'the idea has no class yet';
+export const NO_KIND_NOTE = 'Report an event of type intake_classified with payload kind set to master_plan, vague or narrow. Then check in again.';
+/** v1.1: on a reply that returns a run already open. */
+export const HELD_NOTE = 'This run is still open. If you just reported it, wait for report to return, then check in again.';
 export const GATE_REMINDER = 'remind the founder in the daily brief: ';
 /** A gate's name as `checkin` repeats it: one short lower-case token, so a payload can never put a sentence in a reply. */
 export const GATE_NAME = /^[a-z0-9][a-z0-9_.:>-]{0,63}$/;
@@ -159,7 +174,8 @@ export type CheckinInput = z.infer<typeof CheckinInput>;
 export type CheckinContext = { builderId: number | null; installationId: number; now: Date };
 
 export type CheckinReply = {
-  project: { slug: string; stage: Stage; payment_tag: string };
+  /** `kind`: the intake class, once the Chief has reported it (v1.1). */
+  project: { slug: string; stage: Stage; payment_tag: string; kind?: string };
   role: Role;
   created?: true;
   nothing_due: boolean;
@@ -180,6 +196,8 @@ export type CheckinReply = {
   agent_note?: string;
   pending_gates: string[];
   blocked: string[];
+  /** v1.1 H, Chief only: one line naming the roles with a once step not done, so a lost handoff shows. */
+  not_done?: string;
   /** Chief only: the roles that missed a run. `since`: when the run was due, or was opened and left. */
   overdue?: Overdue[];
   /** Chief only: what the week's reports said they cost, since Monday 00:00 UTC. */
@@ -222,7 +240,8 @@ export function projectRefusal(found: NotFound, tool: BrainTool): CheckinRefusal
     case 'not_found':
       return refusal('not_found', NOT_FOUND_LINE, notFoundNote(tool));
     case 'no_project':
-      return refusal('no_project', NO_PROJECT_LINE, NO_PROJECT_NOTE);
+      // v1.1 E: every project is stopped: the same answer as no project, with the stopped ones named.
+      return found.killed ? refusal('no_project', noLiveLine(found.killed), NO_PROJECT_NOTE, { slugs: found.killed }) : refusal('no_project', NO_PROJECT_LINE, NO_PROJECT_NOTE);
     case 'which_project':
       return refusal('which_project', whichProjectLine(found.slugs), nameProjectNote(tool), { slugs: found.slugs });
     case 'too_many':
@@ -230,6 +249,7 @@ export function projectRefusal(found: NotFound, tool: BrainTool): CheckinRefusal
     case 'bad_name':
       return found.problem === 'reserved' ? badInput('name: reads as an official or payment address', OFFICIAL_NAME_LINE) : badInput('name: not usable as a project name', BAD_NAME_LINE);
     default:
+      if (found.reason === 'bad_input' && found.problem === 'idea_too_long') return badInput('idea: over the limit; shorten it or send a summary', IDEA_TOO_LONG_LINE);
       return badInput('idea or name: empty, too long, or holding control characters');
   }
 }
@@ -243,24 +263,25 @@ export async function lockedProject(
   builderId: number,
   tool: BrainTool,
   find: (tx: postgres.TransactionSql) => Promise<Found>,
-): Promise<{ project: Project; created: boolean } | CheckinRefusal | 'sign_in'> {
+): Promise<{ project: Project; created: boolean; ideaIgnored: boolean } | CheckinRefusal | 'sign_in'> {
   const owner = await tx`SELECT id FROM builders WHERE id = ${builderId} FOR UPDATE`;
   if (owner.length === 0) return 'sign_in';
   const found = await find(tx);
   if (!found.ok) return projectRefusal(found, tool);
   const project = await lockProject(tx, builderId, found.project.slug);
   if (!project) return refusal('not_found', NOT_FOUND_LINE, notFoundNote(tool));
-  return { project, created: 'created' in found && found.created === true };
+  return { project, created: 'created' in found && found.created === true, ideaIgnored: 'idea_ignored' in found && found.idea_ignored === true };
 }
 
 /**
  * Whether a role's run goes on when usage is at the stop: the Chief and Growth always, the Researcher in `discover`,
- * the CTO in `build`, the CFO on a day (UTC) with a new money row for the project. Pure.
+ * the CTO in `build`, the CFO on a day (UTC) with a new money row for the project. v1.1 I: in `intake` the
+ * Researcher and the CTO too, since the move to `validate` waits for their one step each. Pure.
  */
 export function isEssential(c: { role: Role; stage: Stage; moneyToday: boolean }): boolean {
   if (c.role === 'chief' || c.role === 'growth') return true;
-  if (c.role === 'researcher') return c.stage === 'discover';
-  if (c.role === 'cto') return c.stage === 'build';
+  if (c.role === 'researcher') return c.stage === 'discover' || c.stage === 'intake';
+  if (c.role === 'cto') return c.stage === 'build' || c.stage === 'intake';
   return c.moneyToday;
 }
 
@@ -290,8 +311,10 @@ export type NextDue = { next_due: string | null; next_due_reason?: string; more_
  * the role still has a once step to do (`servable`, from `servableAt`): then it is that time, never null, so a role
  * whose step is blocked or stopped is always told when to come back. Pure but for the playbook read.
  */
-export function nextDue(stage: Stage, role: Role, now: Date, more: boolean = false, servable: Date | null = null): NextDue {
+export function nextDue(stage: Stage, role: Role, now: Date, more: boolean = false, servable: Date | null = null, real: Date | null = null): NextDue {
   if (more) return { next_due: now.toISOString(), more_now: true, agent_note: MORE_NOW_LINE };
+  // v1.1 D: `real` is when the brain will next serve this role a step (`dueAt`): told as it is, never the cadence in its place.
+  if (real !== null) return { next_due: real.toISOString() };
   const cadence = roleCadence(stage, role);
   const ms = NEXT_DUE_MS[cadence];
   if (ms !== undefined) return { next_due: new Date(now.getTime() + ms).toISOString() };
@@ -392,6 +415,22 @@ const startedAt = (r: Run): number => (r.started_at ?? r.created_at).getTime();
 export const SUPERSEDED = 'superseded';
 /** A run reported `blocked` did not do its step, whatever its status. */
 const isDone = (r: Run): boolean => r.status === 'done' && r.outcome !== 'blocked';
+/** v1.1 G: a step reported `failed` waits this long, doubled for each failure in a row, up to the blocked wait. */
+export const FAILED_WAIT_MS = HOUR;
+/** How long a step waits after its latest report, from its runs newest first: 20 hours after `blocked`; after `failed`, 1 hour doubled per failure in a row, at most 20 hours; else 0. Pure. */
+export function waitAfter(ofStep: readonly Run[]): { until: number; blocked: boolean } {
+  const reported = ofStep.filter((r) => r.outcome !== SUPERSEDED && r.status !== 'running' && r.status !== 'overdue');
+  const last = reported[0];
+  if (!last) return { until: 0, blocked: false };
+  if (last.outcome === 'blocked') return { until: finishedAt(last) + DAILY_MS, blocked: true };
+  if (last.outcome !== 'failed') return { until: 0, blocked: false };
+  let streak = 0;
+  for (const r of reported) {
+    if (r.outcome !== 'failed') break;
+    streak++;
+  }
+  return { until: finishedAt(last) + Math.min(FAILED_WAIT_MS * 2 ** (streak - 1), DAILY_MS), blocked: false };
+}
 
 export type Choice =
   | { kind: 'held'; run: Run; steps: PlaybookStep[]; routine: boolean; blocked: string[] }
@@ -399,10 +438,21 @@ export type Choice =
   | { kind: 'nothing'; reason: string; blocked: string[] };
 
 /**
- * What to serve, from the role's steps in this stage and its runs (newest first). `stopped`: the usage rule applies
- * to this caller. Pure.
+ * The role's steps for this project in its stage (v1.1): with the intake class known, the steps that apply to it;
+ * with none yet, every step, and `choose` stops at the first one that applies to some classes only.
  */
-export function choose(steps: readonly PlaybookStep[], runs: readonly Run[], enteredAt: Date, now: Date, stopped: boolean): Choice {
+export function stepsOf(project: Pick<Project, 'stage' | 'flags'>, role: Role): PlaybookStep[] {
+  const kind = intakeKind(project);
+  const all = stepsFor(project.stage, role);
+  return kind === null ? [...all] : all.filter((s) => appliesTo(s, kind));
+}
+
+/**
+ * What to serve, from the role's steps in this stage and its runs (newest first). `stopped`: the usage rule applies
+ * to this caller. `noKind` (v1.1): the project has no intake class, so a step with `only` cannot be picked or
+ * skipped: nothing is served, with NO_KIND_REASON. Pure.
+ */
+export function choose(steps: readonly PlaybookStep[], runs: readonly Run[], enteredAt: Date, now: Date, stopped: boolean, noKind: boolean = false): Choice {
   const t = now.getTime();
   const entered = enteredAt.getTime();
   const sinceEntry = runs.filter((r) => r.created_at.getTime() >= entered);
@@ -411,12 +461,13 @@ export function choose(steps: readonly PlaybookStep[], runs: readonly Run[], ent
   const once = steps.filter((s) => s.cadence === 'once');
   const onceDone = (id: string | null): boolean => sinceEntry.some((r) => r.step_id === id && isDone(r));
   const next = once.find((s) => !onceDone(s.id));
-  const last = next ? sinceEntry.find((r) => r.step_id === next.id && r.outcome !== SUPERSEDED) : undefined;
-  const waits = !!next && !!last && last.outcome === 'blocked' && t - finishedAt(last) < DAILY_MS;
-  // A routine reported blocked waits the same 20 hours from its report, so a bot is never sent round in a loop.
-  const lastRoutine = sinceEntry.find((r) => r.step_id === ROUTINE && r.status !== 'running' && r.status !== 'overdue' && r.outcome !== SUPERSEDED);
-  const routineWaits = !!lastRoutine && lastRoutine.outcome === 'blocked' && t - finishedAt(lastRoutine) < DAILY_MS;
-  const blocked = [...(next && waits ? [next.id] : []), ...(routineWaits ? [ROUTINE] : [])];
+  // A step reported blocked waits 20 hours; one reported failed waits 1 hour, longer each time it fails again (v1.1 G).
+  const stepWait = next ? waitAfter(sinceEntry.filter((r) => r.step_id === next.id)) : { until: 0, blocked: false };
+  const waits = !!next && t < stepWait.until;
+  // A routine reported blocked or failed waits the same way, so a bot is never sent round in a loop.
+  const routineWait = waitAfter(sinceEntry.filter((r) => r.step_id === ROUTINE));
+  const routineWaits = t < routineWait.until;
+  const blocked = [...(next && waits && stepWait.blocked ? [next.id] : []), ...(routineWaits && routineWait.blocked ? [ROUTINE] : [])];
 
   // 1. The step hold. A once step that a sibling run already did holds nothing.
   const running = sinceEntry.find(
@@ -432,6 +483,7 @@ export function choose(steps: readonly PlaybookStep[], runs: readonly Run[], ent
   if (stopped) return { kind: 'nothing', reason: USAGE_REASON, blocked };
   if (steps.length === 0) return { kind: 'nothing', reason: NO_STEPS_REASON, blocked };
   // 3. The next once step, alone.
+  if (next && !waits && next.only && noKind) return { kind: 'nothing', reason: NO_KIND_REASON, blocked };
   if (next && !waits) return { kind: 'serve', steps: [next], routine: false, blocked };
   // 4. The routine.
   if (routineWaits) return { kind: 'nothing', reason: NOTHING_NOW_REASON, blocked };
@@ -460,6 +512,30 @@ export function servableAt(steps: readonly PlaybookStep[], runs: readonly Run[],
   const last = sinceEntry.find((r) => r.step_id === next.id && r.outcome !== SUPERSEDED);
   const end = last && last.outcome === 'blocked' ? finishedAt(last) + DAILY_MS : 0;
   return new Date(end > now.getTime() ? end : now.getTime() + DAILY_MS);
+}
+
+/**
+ * v1.1 D: when the brain will next serve this role a step, or null when nothing it knows of will come due. It tries
+ * each time a wait ends (a blocked or failed step, the routine's 20 hours and its 4 hour rest, a weekly step's 6.5
+ * days, the 2 hour hold of a run left open, the Monday the usage stop lifts) and returns the first at which `choose`
+ * serves. Pure.
+ */
+export function dueAt(steps: readonly PlaybookStep[], runs: readonly Run[], enteredAt: Date, now: Date, stopped: boolean, noKind: boolean = false): Date | null {
+  const t = now.getTime();
+  const monday = weekStart(now).getTime() + 7 * 24 * HOUR;
+  const times = new Set<number>(stopped ? [monday] : []);
+  for (const r of runs) {
+    if (r.status === 'running' && r.started_at) times.add(r.started_at.getTime() + HOLD_MS);
+    if (r.outcome === 'blocked') times.add(finishedAt(r) + DAILY_MS);
+    if (r.outcome === 'failed') for (let w = FAILED_WAIT_MS; w <= DAILY_MS; w = Math.min(w * 2, DAILY_MS)) {
+      times.add(finishedAt(r) + w);
+      if (w === DAILY_MS) break;
+    }
+    if (r.step_id === ROUTINE && isDone(r)) for (const at of [startedAt(r) + DAILY_MS, finishedAt(r) + ROUTINE_REST_MS, startedAt(r) + WEEKLY_MS]) times.add(at);
+  }
+  for (const at of [...times].filter((x) => x > t).sort((a, b) => a - b))
+    if (choose(steps, runs, enteredAt, new Date(at), stopped && at < monday, noKind).kind === 'serve') return new Date(at);
+  return null;
 }
 
 /** The gates asked and not yet answered: a trusted `gate_asked` with no trusted `founder_yes` for the same gate after it. At most 10, the one asked longest ago first. */
@@ -516,15 +592,38 @@ async function runsFor(tx: postgres.TransactionSql, project: Project, role: Role
  * step alone is not "more", so a failing step is not asked for again at once. Run it under the project's row lock.
  */
 export async function moreWaits(tx: postgres.TransactionSql, project: Project, role: Role, now: Date, notAgain: string | null = null): Promise<boolean> {
-  const choice = choose([...stepsFor(project.stage, role)], await runsFor(tx, project, role, now), project.stage_entered_at, now, await usageStops(tx, project, role, now));
+  const choice = choose(stepsOf(project, role), await runsFor(tx, project, role, now), project.stage_entered_at, now, await usageStops(tx, project, role, now), intakeKind(project) === null);
   if (choice.kind !== 'serve') return false;
   return (choice.routine ? ROUTINE : choice.steps[0].id) !== notAgain;
 }
 
-/** `servableAt` for a role now, read under the project's row lock. */
-export async function servableFor(tx: postgres.TransactionSql, project: Project, role: Role, now: Date): Promise<Date | null> {
-  return servableAt(stepsFor(project.stage, role), await runsFor(tx, project, role, now), project.stage_entered_at, now, await usageStops(tx, project, role, now));
+/**
+ * v1.1: whether the role's next step cannot be picked because the project has no intake class. `report` asks this
+ * after it closed a step as done: a classify step reported done without its `intake_classified` event is refused.
+ */
+export async function kindMissing(tx: postgres.TransactionSql, project: Project, role: Role, now: Date): Promise<boolean> {
+  if (intakeKind(project) !== null || !stepsFor(project.stage, role).some((s) => s.only)) return false;
+  const choice = choose(stepsOf(project, role), await runsFor(tx, project, role, now), project.stage_entered_at, now, false, true);
+  return choice.kind === 'nothing' && choice.reason === NO_KIND_REASON;
 }
+
+/** When the role is next served, read once under the project's row lock: `servable` (`servableAt`) and `real` (`dueAt`). */
+export async function whenNext(tx: postgres.TransactionSql, project: Project, role: Role, now: Date): Promise<{ servable: Date | null; real: Date | null }> {
+  const [steps, runs, stopped] = [stepsOf(project, role), await runsFor(tx, project, role, now), await usageStops(tx, project, role, now)];
+  return { servable: servableAt(steps, runs, project.stage_entered_at, now, stopped), real: dueAt(steps, runs, project.stage_entered_at, now, stopped, intakeKind(project) === null) };
+}
+
+/** v1.1 H: the one line a Chief reply carries when other roles have once steps not done. Pure. */
+export const notDoneLine = (roles: readonly Role[]): string => `Once steps not done: ${roles.map((r) => ROLE_NAMES[r]).join(', ')}. Check each was handed its work.`;
+/** v1.1 H and I: the once steps of this stage entry that roles other than the Chief have not done, for the project's class. */
+export async function onceNotDone(tx: postgres.TransactionSql, project: Pick<Project, 'id' | 'stage' | 'stage_entered_at' | 'flags'>): Promise<{ role: Role; id: string }[]> {
+  const done = await tx<{ role: string; step_id: string }[]>`
+    SELECT DISTINCT role, step_id FROM brain_runs
+    WHERE project_id = ${project.id} AND role <> 'chief' AND status = 'done' AND outcome IS DISTINCT FROM 'blocked' AND created_at >= ${project.stage_entered_at}`;
+  return ROLES.filter((role) => role !== 'chief').flatMap((role) =>
+    stepsOf(project, role).filter((st) => st.cadence === 'once' && !(st.only && intakeKind(project) === null) && !done.some((d) => d.role === role && d.step_id === st.id)).map((st) => ({ role, id: st.id })));
+}
+const rolesNotDone = async (tx: postgres.TransactionSql, project: Project): Promise<Role[]> => [...new Set((await onceNotDone(tx, project)).map((n) => n.role))];
 
 type RoleRun = { id: string; step_id: string | null; status: string; outcome: string | null; started_at: Date | null; finished_at: Date | null; next_due: Date | null; created_at: Date };
 export type Missed = { since: Date; mark: string[]; marker: boolean };
@@ -611,7 +710,7 @@ async function overdueRoles(tx: postgres.TransactionSql, project: Project, now: 
   const came = await lastCheckins(tx, project, now);
   const out: Overdue[] = [];
   for (const role of ROLES) {
-    if (role === 'chief' || stepsFor(project.stage, role).length === 0) continue;
+    if (role === 'chief' || stepsOf(project, role).length === 0) continue;
     // A role the usage rule stops has missed nothing.
     if (await usageStops(tx, project, role, now)) continue;
     const cadence = roleCadence(project.stage, role);
@@ -666,14 +765,15 @@ async function costThisWeek(tx: postgres.TransactionSql, project: Project, now: 
 }
 
 /** The reply for a project, decided and written under its row lock. */
-async function serve(tx: postgres.TransactionSql, project: Project, role: Role, now: Date, created: boolean): Promise<CheckinReply> {
-  const steps = [...stepsFor(project.stage, role)];
+async function serve(tx: postgres.TransactionSql, project: Project, role: Role, now: Date, created: boolean, ideaIgnored: boolean = false): Promise<CheckinReply> {
+  const steps = stepsOf(project, role);
   const runs = await runsFor(tx, project, role, now);
   const stopped = await usageStops(tx, project, role, now);
-  const choice = choose(steps, runs, project.stage_entered_at, now, stopped);
+  const kind = intakeKind(project);
+  const choice = choose(steps, runs, project.stage_entered_at, now, stopped, kind === null);
   const version = playbookVersion();
   const base = {
-    project: { slug: project.slug, stage: project.stage, payment_tag: project.payment_tag },
+    project: { slug: project.slug, stage: project.stage, payment_tag: project.payment_tag, ...(kind === null ? {} : { kind }) },
     role,
     ...(created ? { created: true as const } : {}),
   };
@@ -681,6 +781,12 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
     pending_gates: await pendingGates(tx, project.id),
     blocked: choice.blocked,
     ...(role === 'chief' ? { overdue: await overdueRoles(tx, project, now), cost_this_week: await costThisWeek(tx, project, now) } : {}),
+  };
+  const lagging = role === 'chief' ? await rolesNotDone(tx, project) : [];
+  // The lines a reply may add to `agent_note`, each one short: more is waiting, a held run, an idea not stored.
+  const noted = (due: NextDue, ...lines: (string | false)[]): NextDue & { not_done?: string } => {
+    const all = [due.agent_note, ...lines, ideaIgnored && IDEA_NOT_STORED].filter((l): l is string => typeof l === 'string' && l !== '');
+    return { ...due, ...(all.length > 0 ? { agent_note: all.join(' ') } : {}), ...(lagging.length > 0 ? { not_done: notDoneLine(lagging) } : {}) };
   };
   const standing = [...standingText()];
   if (choice.kind === 'nothing') {
@@ -690,7 +796,12 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
       SELECT 1 FROM brain_events
       WHERE project_id = ${project.id} AND type = 'checkin' AND payload->>'role' = ${role} AND payload->'nothing_due' = 'true'::jsonb
         AND created_at > ${since} AND created_at <= ${now} LIMIT 1`;
-    const due = nextDue(project.stage, role, now, false, servableAt(steps, runs, project.stage_entered_at, now, stopped));
+    // No class yet: one report fixes it. The role is told what to send; an hour, so a bot that does not send it does not spin.
+    const due: NextDue =
+      choice.reason === NO_KIND_REASON
+        ? { next_due: new Date(now.getTime() + HOUR).toISOString(), agent_note: NO_KIND_NOTE }
+        : nextDue(project.stage, role, now, false, servableAt(steps, runs, project.stage_entered_at, now, stopped), // The usage stop keeps its own answer (the cadence, or the next Monday for a role with no clock).
+          stopped ? null : dueAt(steps, runs, project.stage_entered_at, now, stopped, kind === null));
     if (recent.length === 0)
       await tx`
         INSERT INTO brain_events (project_id, run_id, type, state, source, payload, created_at)
@@ -709,7 +820,7 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
       already_running: false,
       playbook_version: version,
       limits: limitsFor(project),
-      ...due,
+      ...noted(due),
       ...rest,
     };
   }
@@ -730,7 +841,9 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
   const opened = choice.kind === 'held' ? choice.run : null;
   const asDone: Run = { id: run_id, step_id, step_ids, status: 'done', outcome: 'done', started_at: opened?.started_at ?? now, finished_at: now, created_at: opened?.created_at ?? now };
   const after = [asDone, ...runs.filter((r) => String(r.id) !== run_id)];
+  // With no class yet the step served is the classify step: its report brings the class, so the branch step behind it counts as waiting.
   const behind = choose(steps, after, project.stage_entered_at, now, stopped);
+  const due = nextDue(project.stage, role, now, behind.kind === 'serve', servableAt(steps, after, project.stage_entered_at, now, stopped));
   return {
     ...base,
     nothing_due: false,
@@ -743,7 +856,8 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
     already_running: choice.kind === 'held',
     playbook_version: version,
     limits: limitsFor(project),
-    ...nextDue(project.stage, role, now, behind.kind === 'serve', servableAt(steps, after, project.stage_entered_at, now, stopped)),
+    // A held run may be one whose report is still on its way: say so, in place of "check in again now".
+    ...noted(choice.kind === 'held' ? { ...due, agent_note: undefined } : due, choice.kind === 'held' && HELD_NOTE),
     ...rest,
   };
 }
@@ -767,9 +881,9 @@ export async function checkin(ctx: CheckinContext, args: unknown, db: Db = sql()
         : resolveProject(builderId, named, t),
     );
     if (locked === 'sign_in' || 'refused' in locked) return locked;
-    if (reference_for === undefined) return serve(tx, locked.project, role, ctx.now, locked.created);
+    if (reference_for === undefined) return serve(tx, locked.project, role, ctx.now, locked.created, locked.ideaIgnored);
     const { slug, stage } = locked.project;
-    const step = stepsFor(stage, role).find((s) => s.id === reference_for.trim().toLowerCase());
+    const step = stepsOf(locked.project, role).find((s) => s.id === reference_for.trim().toLowerCase());
     if (!step) return refusal('no_step', NO_STEP_LINE, NO_STEP_NOTE);
     return { project: { slug, stage }, step_id: step.id, instruction: step.text, reference: referenceText(referencesForStep(step), REFERENCE_FOR_MAX) };
   });

@@ -210,7 +210,8 @@ test('with the flag on, checkin, report and money are listed, described in the h
 
   // The words: short, plain, no emojis, no em dashes, and nothing that says the brain stops an action.
   for (const [name, d] of [['checkin', CHECKIN_DESCRIPTION], ['report', REPORT_DESCRIPTION], ['money', MONEY_DESCRIPTION]] as const) {
-    assert.ok(d.length > 400 && d.length <= 2500, `${name}: ${d.length}`);
+    // v1.1: 2,600, for the event name and the four moves to killed the report description gained.
+    assert.ok(d.length > 400 && d.length <= 2600, `${name}: ${d.length}`);
     assert.equal(/[—–\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(d), false, name);
     assert.equal(/\b(prevents?|blocks?|guarantees?|locks?)\b/i.test(d), false, name);
     assert.equal(/\n/.test(d), false, name);
@@ -228,7 +229,7 @@ test('with the flag on, checkin, report and money are listed, described in the h
   ])
     assert.ok(REPORT_DESCRIPTION.includes(words), words);
   // The moves are the ones the guard allows, each named as its gate.
-  assert.deepEqual([...MOVE_NAMES], ['discover>intake', 'intake>validate', 'validate>build', 'validate>killed', 'build>sell', 'sell>deliver', 'deliver>sell', 'deliver>validate', 'deliver>killed', 'killed>validate']);
+  assert.deepEqual([...MOVE_NAMES], ['discover>intake', 'discover>killed', 'intake>validate', 'intake>killed', 'validate>build', 'validate>killed', 'build>sell', 'build>killed', 'sell>deliver', 'sell>killed', 'deliver>sell', 'deliver>validate', 'deliver>killed', 'killed>validate']);
   assert.ok(REPORT_DESCRIPTION.includes(`Moves: ${MOVE_NAMES.join(', ')}.`));
 
   // The full event table (report with help true): a row for every type the guards know.
@@ -354,7 +355,7 @@ test('a refusal from checkin or report is isError true, with its own JSON', { sk
     const none = await mcpCall(c, 'checkin', { role: 'growth' });
     assert.deepEqual([none.isError, none.reply!.reason, none.reply!.show_to_builder], [true, 'no_project', 'You have no project yet. Tell me your idea, or say none.']);
     assert.deepEqual([(await mcpCall(c, 'checkin', { role: 'chief', project: 'not-mine' })).isError, (await mcpCall(c, 'checkin', { role: 'chief', project: 'not-mine' })).reply!.reason], [true, 'not_found']);
-    assert.equal((await mcpCall(c, 'checkin', { role: 'chief', idea: 'x', name: 'Stripe Billing' })).reply!.show_to_builder, 'That name looks like an official or payment address. Pick another.');
+    assert.equal((await mcpCall(c, 'checkin', { role: 'chief', idea: 'x', name: 'Stripe Billing' })).reply!.show_to_builder, 'That name reads as official, or holds an EarnKit name. Pick another name.');
     await mcpCall(c, 'checkin', { role: 'chief', idea: 'none' });
     const noRun = await mcpCall(c, 'report', { role: 'chief', outcome: 'done', run_id: '999999999' });
     assert.deepEqual([noRun.isError, noRun.reply!.reason], [true, 'no_run']);

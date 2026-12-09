@@ -1,6 +1,8 @@
-# EarnKit playbook (v0.6, Dec 8, 2026)
+# EarnKit playbook (v0.7, Dec 9, 2026)
 
 Changelog:
+- v0.7 (second part): any stage can move to `killed` on the founder's yes; the `killed` step is done once and the project then rests; the move from `discover` to `intake` carries the picked idea; the move from `intake` to `validate` waits for the CTO, Researcher and Growth intake steps.
+- v0.7: intake steps branch on the idea's class (`only=`); each intake check names the role that does it, in its text, and X search belongs to the Researcher and Growth; the setup facts step and the Researcher and Growth intake steps name the exact facts to find.
 - v0.6: every step has a fixed id and a cadence tag; the founder sends by hand on any channel and the bots draft; missed runs are found at the Chief's `checkin`, no cron; one or more bots run the five roles; the brain stores no client content beyond a short excerpt; the brain verifies a payment only from a Stripe id a bot reports; refund and dispute procedures are one step each and reachable in every stage from `validate`; each stage has a Chief exit step. v0.5 is the owner's original in `docs/earnkit-v1/playbook/`.
 - v0.3: three bots, X and Stripe only, intake stage, one four-check audit, new send math and targets, legal minimum, merchant rules, cost per run.
 - v0.5: silence is never a go (every gate needs the founder's yes); DM template approved once, one tap per Send card; buyer-list approval (go / skip / warm intro); pre-sale in DMs with a Stripe payment link replaces the offer-page step, legal minimum on a minimal terms page. v0.4 saved in `/workspace/cto/playbook-v0.4/`.
@@ -33,6 +35,7 @@ Every bot runs one loop: `checkin(role)` -> do the one step returned -> `report(
 - Every numbered step under a `### <stage> · <Role>` heading ends its first line with a tag: `{#id}` for a step done once, `{#id daily}` or `{#id weekly}` for a step that repeats. Sub-points under a step belong to it and carry no tag.
 - An id is fixed for good and unique across all files. Adding, moving or renumbering steps never changes an id, so a finished step never looks unfinished. A new step gets a new id. A step with no tag fails the loader's test.
 - A step that waits for an event or a date ("on each payment", "a buyer asks for a refund", "day 30") is tagged `daily`: the bot checks for the event on each run and reports "nothing yet" when there is none. This also keeps a waiting step from holding up the once steps behind it.
+- v0.7: after the id and cadence a tag may carry `only=`, a comma list. `only=master_plan,vague` means the step is served only to a project whose idea the Chief classed that way (`master_plan`, `vague` or `narrow`, reported in an `intake_classified` event); it goes on once steps only.
 - `### all roles · every run` (defaults.md) is standing text, returned with every step. It is not a list of steps and carries no tags.
 - Text outside the step sections (the `##` sections: math, formats, rules, legal text) is reference text. `checkin` may return the reference sections of the step's own file and of any file the step names, so a step that says "format below" or "(sell.md)" can be followed.
 - When several files have the same heading, the steps merge in the file order of the table below. A cell with "–" means no steps for that role in that stage. The judgment calls behind the tags are listed in `TAGS.md`.
@@ -47,7 +50,7 @@ Every bot runs one loop: `checkin(role)` -> do the one step returned -> `report(
 | `build` | The CTO builds what the first buyers paid for, at most 7 days `[D]`. Selling continues. | Delivered to the first buyers -> `sell`. |
 | `sell` | The product is live. Sittings continue. | 10 verified customers, or a Chief review at day 70 from the first send `[D]` -> `deliver`. |
 | `deliver` | Wrap-up: refund window, retention, referrals. | The Chief records one decision within 1 day: continue (`sell`), repeat (new offer), or stop. |
-| `killed` | Applies to an **offer**, not the idea. The idea stays in the parked roadmap. | The next offer from the roadmap starts at `validate` by the pick rule (intake.md). |
+| `killed` | Applies to an **offer**, not the idea. The idea stays in the parked roadmap. A founder may stop a project from any stage with a yes. | The next offer from the roadmap starts at `validate` by the pick rule (intake.md). |
 
 Delivery and support are the Chief's duty from the first payment in any stage.
 

@@ -252,3 +252,40 @@ Each line is one change from the design as first written (2026-12-08).
 - Second review pass: a role with no timed cadence that still has a once step gets a `next_due` (never null); the
   tag is checked before anything is said about a session or intent; a failed brain lookup is a retryable 503; the
   site header is a layout slot that is empty only where a terms page renders.
+
+## v1.1: loop fixes (2026-12-09)
+
+The owner ran the first real test with EarnKit itself as the project. Five things broke the loop. An audit that drove the loop end to end then found eleven more (A to K). All are fixed in one branch. No table changes. No new tool. Playbook version 0.7.
+
+### The five from the owner's test
+
+1. Own brand name. `earnkit` and `earnkit-dogfood` were refused for the owner. Now an EarnKit owner account may use EarnKit's own names (`OWN_BRAND_WORDS`: earnkit, tokenfi) in a project name. An owner account is a builder whose numeric GitHub account id is on `EARNKIT_OWNER_GITHUB_IDS`. Payment brands, trust words and infrastructure labels stay refused for the owner too. Everyone else gets one line that says to pick another name.
+2. Steps branch. The Chief reports the idea's class in an event `intake_classified` (payload `kind`: `master_plan`, `vague` or `narrow`). It is kept on the project in `flags.intake_kind`. A step's tag may say `only=<classes>`. `checkin` serves a step only to a project of a listed class. With no class yet, `checkin` stops at the first such step and asks for the class. A report that ends the classify step done without a class is refused and nothing in it is written.
+3. Check-in beside report. The close of a run was already one statement in one transaction under the founder and project row locks, so there was no race in the database. The bot called the two tools at once and `checkin` won the lock. Now: the tool text says to wait for `report`; a run with an outcome is never held, whatever its status; a held reply says the run is still open and to wait for `report`; a report with an outcome that names no run says which run is still open.
+4. Who does a check. In the playbook each intake check names its role, in the step text. No tag and no reply field carry it (the review removed the unenforced `who=` tag). Check 1 (proven pain) is the Researcher's and check 3 (100 buyers on X) is Growth's. The Chief hands them over and waits. "Unknown" is allowed only after the role tried, with its searches listed.
+5. Vague steps. "Find public facts yourself" now names four facts, where to look and what done means. The vague step, the Researcher step and the Growth step were rewritten the same way.
+
+### The eleven from the audit
+
+- A. An owner account may name EarnKit in `offer_set` texts. Stripe and PayPal stay refused for everyone.
+- B. An idea over 4,000 characters is refused with a line that says the limit.
+- C. A `done` or `failed` report on a run reported `blocked` is accepted. It replaces the outcome and the wait ends.
+- D. A nothing-due reply gives the real time the next step is served (`dueAt`), not the cadence. The usage stop keeps its old answer.
+- E. Any stage may move to `killed` on a founder yes for `<stage>>killed`. The `killed` step is done once and the project then rests. A founder whose projects are all stopped gets the no-project answer with the stopped ones named.
+- F. A checkin that carries an idea while a project runs says the idea was not stored and how to start another. The move from `discover` to `intake` carries `payload.idea`, stored as `idea_raw`.
+- G. A step reported `failed` waits 1 hour, doubled for each failure in a row, at most 20 hours. The reply says the real time.
+- H. The Chief reply has `not_done`: one line naming the roles with a once step not done.
+- I. The move from `intake` to `validate` is refused until every once step the CTO, Researcher and Growth have in intake has a done run. The reason names the missing ones. In `intake` the Researcher and the CTO are essential, so the usage stop does not hold the move up.
+- J. The exits stay the founder's yes alone. `validate` to `build` with no verified payment, and `sell` to `deliver` with fewer than 10 verified payments, add one warning line.
+- K. A send of kind `reply` may go to a person the founder marked `warm_intro` once an inbound event from an earlier report names them in `from`, `sender` or `author`. A person with no mark is still refused, and so is skip: a bot reports the inbound event, so it alone opens nothing. The 25 a day rule is unchanged.
+
+### From the code review
+
+- A stopped project comes back at `validate` only if it had reached `validate` before. One stopped in `discover` or `intake` starts again as a new project.
+- With no class on the project, a nothing-due reply says come back in one hour.
+- Only the Chief reports `intake_classified`. A new class closes the open runs of steps that no longer apply.
+- A done or failed report reopens a blocked run only within the same stage entry.
+- The idea picked in `discover` gets the same text check as a new project's idea.
+- Deleted: the `who=` tag and its reply line. The step text names each role.
+
+Rulings taken alone, owner steps and what is deferred to v1.2 are in the ledger.

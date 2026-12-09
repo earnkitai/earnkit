@@ -180,6 +180,10 @@ change.
 | C | `offer_set`, and a public terms page at `/t/<slug>` built from the project's fields. |
 | D | `pnpm brain:seed-check`, the full review fixes, docs. |
 
+## Review fixes
+
+A stopped project that never reached validate cannot come back at validate. With no class, checkin says come back in an hour. Only the Chief classes an idea, and a new class closes open runs of steps that no longer apply. A blocked run of an earlier stage entry stays closed. The picked idea gets the same text check as a new idea. The unenforced who= tag is deleted; each check still names its role in the step text.
+
 ## What is not in it
 
 - No webhook, no cron, no heartbeat.
@@ -225,6 +229,152 @@ the network.
 4. Review `apps/frontend/lib/brain/playbook/TAGS.md`.
 5. One-time legal review of the terms page text before the first send.
 6. Run `pnpm db:migrate` on deploy as usual.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+```
+
+## v1.1: loop fixes (2026-12-09, branch `brain-v1-1-loop-fixes`)
+
+Design: `brain-v1-design.md`, section "v1.1: loop fixes". Tests first for each task. Two commits.
+
+### Tasks
+
+| # | Task | Status | Tests |
+|---|---|---|---|
+| 1 | Owner may use EarnKit's own names in a project name | done | `v11.test.ts` (3) |
+| 2 | Intake steps branch on the idea's class (`only=`, `intake_classified`) | done | `v11.test.ts` (3), `playbook.test.ts` (2) |
+| 3 | Checkin never returns a reported run; tool text; interleaved test | done | `v11.test.ts` (3) |
+| 4 | Each check names its role in the step text; X search to Researcher and Growth (the `who=` tag was removed in the review) | done | `v11.test.ts` (1), `playbook.test.ts` |
+| 5 | Steps name the exact facts to find | done | `playbook.test.ts` |
+| A | Owner may name EarnKit in an offer | done | `v11b.test.ts` |
+| B | Too-long idea says the limit | done | `v11b.test.ts` |
+| C | done or failed after blocked clears the block | done | `v11b.test.ts` |
+| D | Nothing-due gives the real time | done | `v11b.test.ts` |
+| E | Any stage to killed; killed step once; all stopped reads as no project | done | `v11b.test.ts` |
+| F | Idea not stored line; discover to intake stores the idea | done | `v11b.test.ts` (2) |
+| G | A failed step waits 1 hour, doubled, up to 20 | done | `v11b.test.ts` (2) |
+| H | Chief sees roles with a once step not done | done | `v11b.test.ts` |
+| I | intake to validate waits for the three helper steps | done | `v11b.test.ts` |
+| J | One warning line on a thin exit | done | `v11b.test.ts` |
+| K | A reply to a warm_intro person who wrote in (earlier report) is allowed | done | `v11b.test.ts` |
+
+### Rulings taken alone in v1.1 (for the owner to overturn)
+
+1. Owner identity is a new env list, `EARNKIT_OWNER_GITHUB_IDS`, of numeric GitHub account ids. `EARNKIT_BRAIN_GITHUB_IDS` will hold user 2, who is not an owner. The existing owner lists (`OWNER_LOGINS`, `EARNKIT_OWNER_LOGINS`) are logins, and a login can be renamed and taken by someone else. A slug is a public path, so the id is the safer key. Unset means nobody is an owner.
+2. EarnKit's own names are `earnkit` and `tokenfi`. For an owner the exact slug `earnkit` passes too. Stripe, PayPal, trust words (login, support) and infrastructure labels (www, api) stay refused for the owner.
+3. The class is kept in `brain_projects.flags.intake_kind`. No column was added and there is no migration. The latest `intake_classified` counts. It is recorded only in `intake` and never from an untrusted source.
+4. With no class, `checkin` serves nothing past the classify step and says what to report. A report that ends the classify step done with no class is refused whole. `blocked` and `failed` are not refused.
+5. A project whose classify step was done under v1 (the owner's own) is asked for its class at the next Chief checkin. One report outside a step fixes it.
+6. Check 1 goes to the Researcher and check 3 to Growth. If the usage rule has stopped the Researcher, the Chief hands check 1 to Growth. After task I the Researcher is essential in intake, so this is rare.
+7. The step text names the role of each check. It is not enforced per step: the brain does not hold the Chief's step until the others report. Task I enforces it at the stage move instead. (The `who=` tag and reply line were removed in the review.)
+8. The Growth intake step no longer names sell.md. Its reply fell from 7,990 to 2,269 characters.
+9. Playbook version is 0.7. Seven owner lines were reworded on purpose; they are listed in `playbook.test.ts` (`NOT_THE_OWNERS_WORDS`).
+10. The report description cap in `mcp.test.ts` went from 2,500 to 2,600 characters for one event name and four moves to `killed`.
+11. A report with an outcome that names no run still closes none (the v1 ruling stands). It now says which run is open.
+12. C: only `done` or `failed` replace a `blocked` outcome. `blocked` after `done` changes nothing.
+13. D: the real time is used on nothing-due replies and after a `failed` or `blocked` report. A served step and a `done` report keep the cadence time. The usage stop keeps its old answer, so the missed-run rule for a stopped role is unchanged.
+14. D, not done: "next calendar day in UTC or 20 hours, whichever is sooner" for the daily routine. It changes a pinned v1 rule and several pinned tests, so it is listed for v1.2 design.
+15. E: the `killed` step is now a once step with new words (it was daily). The open gate still shows in `pending_gates`. A founder with only stopped projects gets `no_project` with the stopped ones in `slugs`.
+16. F: the line goes in `agent_note`. `payload.idea` on discover to intake is required, 1 to 4,000 characters.
+17. G: 1 hour, doubled per failure in a row (1, 2, 4, 8, 16, 20). A done run resets the count. A failed routine waits the same way. A failed step is not listed in `blocked`.
+18. H: the field is `not_done`, Chief only, one line, absent when no role lags. It counts once steps only.
+19. I: the rule reads the playbook: every once step of a non-Chief role in intake that applies to the project's class. Blocked is not done. Researcher and CTO are essential in intake.
+20. J: "customers" is counted as verified payments that count as proof (the brain does not know distinct buyers).
+21. K (tightened after the security review): only a person whose latest mark is `warm_intro` may get a `reply` without a go mark, and only when an inbound event recorded by an earlier report (an earlier time than the report that carries the send) names them in `from`, `sender` or `author`. An inbound event is bot-reported, so with no mark the send is refused as before. Legal review and an approved template are still needed. The newest 2,000 untrusted events are read.
+22. A: "Pay once by Stripe" stays refused. The rule's reason (a public page must not read as Stripe's own) may not apply to a plain statement, but that is the owner's call.
+
+### Open owner items
+
+1. Set `EARNKIT_OWNER_GITHUB_IDS` on Railway to your numeric GitHub account id. Until then `earnkit` is still refused for you.
+2. Your live project has no class. At the next Chief checkin, report `intake_classified` with kind `master_plan`.
+3. Exits are founder-yes only. The brain warns but does not stop a move to `build` with no payment.
+4. The 25 a day rule counts a first message when it is reported `intended`, so an unsent draft counts toward the limit.
+5. Should "Pay once by Stripe" be allowed in an offer text?
+6. The 20-hour routine rule against a fixed-time daily scheduler (ruling 14).
+7. Unclear branch cases, left as they are: the pick rule and the Researcher step for a narrow idea (one candidate, so the rule does nothing); `killed-chief-next-offer` when the project has no roadmap (now says "with no next offer, say so"); `intake-chief-setup-ask` item 1 asks for the idea the project already has.
+8. Steps still vague, not rewritten: `validate-chief-handoff` ("check the card": check what), `build-cto-read` (where the paid list is), `sell-growth-loop` ("same daily loop").
+9. A reply to a person who wrote in but is not on the list needs a list mark first. A channel-verified inbound record would be the real fix (v2).
+
+### Deferred to v1.2 design
+
+Tool list size. Reference text resent with each routine (a Chief routine reply is about 16,200 characters, 11,700 of them reference). Batching once steps. Per-project Stripe key names. A read tool (one role cannot read another role's report through the brain, so "wait for their answers" happens outside it). Materials. Content. Grants hand-off. Scheduling. A step that waits for another role's step (ordering across roles).
+
+### Found and not fixed
+
+- The first three setup replies carry 3,000 to 6,900 characters of reference each.
+
+### Review fixes (2026-12-09, after the code review; no blocker)
+
+| # | Fix | Test |
+|---|---|---|
+| 1 | `killed>validate` is refused (`NEVER_VALIDATED`) unless the project has a stored `stage_change` to `validate` | `v11c.test.ts` review 1; `guards.test.ts` seeds that event where a seeded project comes back |
+| 2 | A nothing-due reply for a project with no class gives `next_due` one hour on, not now | `v11c.test.ts` review 2 and 4; `v11.test.ts` |
+| 3 | `offer.test.ts` seeds `stage_entered_at` a day before its fixed clock. No other brain test runs a fixed clock against a database default time that matters: every other seed sets `stage_entered_at`, and the suite already runs after its fixed clock | `offer.test.ts` |
+| 4 | `intake_classified` is refused unless the Chief reports it (`KIND_CHIEF_ONLY`) | `v11c.test.ts` review 2 and 4 |
+| 5 | A new class closes, as superseded, the open runs of intake steps that no longer apply, in the same transaction | `v11c.test.ts` review 5 |
+| 6 | A done or failed report reopens a blocked run only when the run is of this stage entry | `v11c.test.ts` review 6 |
+| 7 | The picked idea is read by `ideaText`, the reader a new project's idea uses (plain text, trimmed, 1 to 4,000 characters) | `v11c.test.ts` review 7 |
+| 8 | Deleted: the `who=` tag (tag word, parser branch, `whoLine`, the `who` reply field); `dueFor` and `servableFor` became one read, `whenNext`; `guards.ts` uses `onceNotDone`, the read behind `not_done`; the hold no longer checks outcome and finish time, behind a test that a report closes a run in one update. 59 lines added, 86 removed | `v11.test.ts`, `playbook.test.ts` |
+
+Not merged in 8: the pure functions `dueAt` and `servableAt` stay two. A step just served and a report of done answer with the cadence, and `dueAt` would answer with the 2 hour hold there. One function would need a mode flag, which is not a deletion.
+
+Rulings in the review: the never-validated check comes before the founder yes check, so the founder is not asked for a yes that cannot work. `intake_classified` with no role given is refused. A new class closes stale runs of every role, not only the reporter's.
+
+### Reply sizes (characters of JSON)
+
+| Reply | main | v1.1 |
+|---|---|---|
+| Chief, intake, classify step | 2,156 | 2,486 |
+| Chief, intake, checks step | 8,836 | 9,416 |
+| Growth, intake step | 7,990 | 2,269 |
+| Chief walk through intake, master plan | 49,075 (11 steps) | 49,215 (10 steps; each carries the 91 character `not_done` line while helpers lag) |
+| All four roles through intake | 61,272 | 56,241 |
+| Chief nothing due (validate) | 1,272 | 1,351 |
+| Chief routine (validate) | 16,084 | 16,219 |
+
+After the review fixes the last two rows are unchanged (1,351 and 16,219, measured again). The intake checks step lost its `who` line, about 110 characters; the intake rows above were not measured again.
+
+### PR description
+
+```
+Brain v1.1: loop fixes
+
+## Summary
+
+The owner's first real run and an audit of the loop found sixteen things that stopped a bot team from getting through a project. This fixes them. No table changes, no new tool, no new cost. Playbook 0.7.
+
+## What is in it
+
+From the owner's run:
+- An EarnKit owner account may use EarnKit's own names in a project name. Everyone else is told to pick another name.
+- Intake steps branch on the idea's class. The Chief reports it once (intake_classified) and checkin serves only the steps for it.
+- checkin never returns a run that has been reported. The tool text says to wait for report.
+- Each intake check names the role that does it. X search goes to the Researcher and Growth. checkin adds one line, who.
+- The vague steps name the exact facts to find, where to look and what done means.
+
+From the audit:
+- An owner account may name EarnKit in its offer.
+- A too-long idea is refused with the limit in the line.
+- A done or failed report on a blocked run clears the block.
+- A nothing-due reply gives the real time the next step is served. A failed step waits 1 hour, longer each time.
+- Any stage may move to killed on the founder's yes. A stopped project runs its closing step once, then rests.
+- An idea sent beside a running project says it was not stored. The idea picked in discover is stored.
+- The Chief sees which roles have a step not done. Intake cannot end before the CTO, Researcher and Growth steps are done.
+- A thin exit (no payment before build, under 10 before deliver) carries one warning line.
+- A reply may go to a person marked warm_intro who wrote in, by an earlier report. No mark and skip refuse as before.
+
+## What is not in it
+
+Tool list size, reference text resent each routine, batching once steps, per-project Stripe key names, a read tool, materials, content, grants hand-off, scheduling. These wait for the v1.2 design.
+
+## Tests and gates
+
+tsc clean. Lint: 2 errors and 2 warnings, all on main already. test and test:flags-on: 2648 tests, 2645 pass, 3 fail, the 3 that fail on main. next build passes. New tests: v11.test.ts, v11b.test.ts, v11c.test.ts and two in playbook.test.ts. The offer.test.ts clock failure that main has is fixed here.
+
+## Owner steps
+
+1. Set EARNKIT_OWNER_GITHUB_IDS on Railway to your numeric GitHub account id.
+2. At your next Chief checkin, report intake_classified with kind master_plan for your live project.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 ```

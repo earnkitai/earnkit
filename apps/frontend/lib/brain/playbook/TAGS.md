@@ -1,4 +1,4 @@
-# Tag decisions for the owner to review (playbook v0.6)
+# Tag decisions for the owner to review (playbook v0.7)
 
 Not part of the playbook; the loader skips this file. The owner's original (v0.5) is unchanged in `docs/earnkit-v1/playbook/`.
 
@@ -32,12 +32,14 @@ Clear cases are not listed: a one-time setup step is tagged once (`{#id}`), "Eac
 | money.md | sell · Chief 1, flag every payment; cash summary at day 30, then every 4 weeks | `sell-chief-cash-summary daily` | Two parts. The payment flag is event-driven; the summary is written on the days it is due. There is no 4-week cadence. |
 | money.md | Chief refund procedure, one step with the six points as sub-points | `*-chief-refund daily` | One procedure for one event. It waits for a refund request, so it is daily. |
 | money.md | Chief dispute procedure, one step with the four points as sub-points | `*-chief-dispute daily` | Same as the refund procedure. |
-| measure.md | Chief stage exit in `build`, `sell`, `deliver` and the next offer in `killed` | `*-chief-exit daily`, `killed-chief-next-offer daily` | Event-driven, like `validate-chief-exit`. |
+| measure.md | Chief stage exit in `build`, `sell`, `deliver` | `*-chief-exit daily` | Event-driven, like `validate-chief-exit`. |
+| measure.md | The closing step in `killed` | `killed-chief-next-offer` (once, v0.7; it was daily) | A stopped project must not run a daily routine for good. The step is done once; the open gate still shows in `pending_gates` when the Chief checks in. |
 | money.md | CFO payment reporting | `*-cfo-payments daily` | "On days with a payment". |
 | money.md | CFO credits, once per project in `build`, then monthly | `build-cfo-credits` (once) | There is no monthly cadence. The monthly repeat is not served. |
 | intake.md | discover · Researcher 1 to 3 | once | The cadence table says "daily in discover", but the three steps are one pass done in order. |
 | intake.md | discover · Researcher 4, show the 3 cards and wait for the pick | `discover-researcher-show daily` | It waits on the founder's pick. Daily, the Researcher checks each day whether the founder has picked and reports "nothing yet" until then (changed after the A4 review). |
-| intake.md | intake · Chief 2 and 3, "Master plan" and "Vague" | once | Each applies to one kind of idea only. The Chief reports "does not apply" for the other. |
+| intake.md | intake · Chief 2 and 3, "Master plan" and "Vague" | once, `only=master_plan` and `only=vague` (v0.7) | Each applies to one class of idea only. The brain serves the one that matches the class the Chief reported and skips the other. A narrow idea gets neither. |
+| intake.md | intake · Chief 3 and 4, "Vague" and the five checks | Each check names its role in the step text (v0.7) | The Chief may run where there is no X search. The checks that need X go to the Researcher (check 1) and Growth (check 3), and the Chief waits. |
 
 ## Structure decisions
 

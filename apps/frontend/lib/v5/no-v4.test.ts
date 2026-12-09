@@ -36,6 +36,9 @@ const ENV_ALLOWED = new Set([
   // Brain v1: the GitHub account ids the `brain` flag is on for (lib/v6/flag-preview.ts), a comma list of numbers;
   // unset means nobody.
   'EARNKIT_BRAIN_GITHUB_IDS',
+  // Brain v1.1: the EarnKit owner accounts' GitHub account ids (lib/brain/projects.ts), a comma list of numbers;
+  // unset means nobody. An owner may use EarnKit's own names in a project name and an offer.
+  'EARNKIT_OWNER_GITHUB_IDS',
   // Brain v1 B1: the default names of a project's Stripe keys (brain_projects.stripe_test_key_name and
   // stripe_live_key_name). lib/brain/stripe-read.ts reads the key by the name on the project row, which must match
   // ^STRIPE_[A-Z0-9_]+$, so another project may name another STRIPE_ variable. Read-only use; unset means no_key.

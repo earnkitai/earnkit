@@ -28,7 +28,7 @@ async function seed(stage: Stage = 'validate'): Promise<Seeded> {
   n++;
   const [b] = await sql()`INSERT INTO builders (github_id, login) VALUES (${930000 + n}, ${'brain-offer-' + n}) RETURNING id`;
   const slug = `offer-${stage}-${n}`;
-  const [p] = await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${b.id}, ${slug}, ${newPaymentTag()}, ${stage}) RETURNING id, payment_tag`;
+  const [p] = await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at) VALUES (${b.id}, ${slug}, ${newPaymentTag()}, ${stage}, ${new Date(NOW.getTime() - 86_400_000)}) RETURNING id, payment_tag`;
   return { builderId: b.id as number, id: p.id as string, slug, tag: p.payment_tag as string };
 }
 type Event = { type: string; source?: string; idempotency_key?: string; payload?: Record<string, unknown> };

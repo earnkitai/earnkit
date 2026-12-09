@@ -14,7 +14,12 @@ Applies to every role and stage. If a question is not answered in the playbook, 
    5. a Stripe account and its secret key, on a secret card (money.md; Jenil's keys are already on file);
    6. one standing OK: "act inside the playbook's limits" (drafting, deploys, logging; not sending DMs or posts);
    7. a 10-minute intake: skills, past work, people they know (warm contacts first [S9]).
-3. Do not ask for GitHub, hosting, a domain, a logo or a name. Find public facts yourself. {#intake-chief-setup-find}
+3. Do not ask the founder for GitHub, hosting, a domain, a logo or a name. Find these public facts on the web yourself, for the idea as the founder gave it, each with a link: {#intake-chief-setup-find}
+   1. The three closest things people already pay for, and their prices.
+   2. Who the buyer is, by job title.
+   3. One place those buyers gather.
+   4. The founder's public work: their GitHub and their site, one line each.
+   Done means every line has an answer with a link, or "not found" with where you looked. Leave X search to the Researcher and Growth. Write the answers in your report note.
 4. Set up the five roles (Chief, Researcher, CTO, Growth, CFO) from the role specs. One bot may run all five, or several bots may share them. Move to the intake steps (intake.md). {#intake-chief-roles}
 
 ### all roles · every run
