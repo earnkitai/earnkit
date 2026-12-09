@@ -21,7 +21,8 @@
  *    not served again at once; plus every weekly step not done in a routine started in the last 6.5 days, in
  *    playbook order. A routine reported `blocked` did none of its steps, and waits 20 hours from that report like a
  *    blocked once step: `routine` is listed in `blocked` and nothing is served in its place.
- * 5. Nothing due.
+ * 5. Nothing due. The reply opens no run, but it writes a `checkin` event `{ role, nothing_due: true, reason,
+ *    playbook_version }` (at most one for a role in an hour), so the record shows the role came (B3, below).
  *
  * With `reference_for` (a step id of this role in the project's stage) nothing is served, opened or written: the
  * reply is `{ project, step_id, instruction, reference }`, the reference being all of that step's sections (at most
@@ -54,7 +55,16 @@
  * stage began. A run of case 2 is marked `overdue`; for cases 1 and 3 one marker row is written (status `overdue`,
  * no step), so a second Chief checkin writes nothing more for the same gap. The role stays listed until it checks
  * in again: a `running` run it opened after the missed time takes it off the list (the marked run and the marker
- * row stay in the table), and it is listed again only if that run in turn is left unreported for 2 hours. A role the usage rule stops is not overdue, and the Chief is never listed. An `overdue` row is not
+ * row stay in the table), and it is listed again only if that run in turn is left unreported for 2 hours.
+ * A checkin that was answered "nothing due" (for any reason: nothing due, the usage rule, the 20 hour rule) is the
+ * role showing up too (D2 review). When the role's latest `checkin` event of this stage entry came after the point
+ * the miss is counted from (its last report, the run it left, or the start of the stage), the role is expected again
+ * one cadence after that checkin (24 hours for a daily role, 7 days for a weekly one), and has missed a run only
+ * when that time, or its `next_due` if later, is more than 2 hours past. A role with no timed cadence that came
+ * after it was due has missed nothing. So a role stopped by the usage rule from Thursday that kept checking in is
+ * not listed on Monday, and a routine that started late is not a miss when the next morning's checkin falls inside
+ * the 20 hours.
+ * A role the usage rule stops is not overdue, and the Chief is never listed. An `overdue` row is not
  * done, blocked or held: the role's next checkin is served as if it were not there, and a late report on a marked
  * run still closes it (report.ts). The Chief's reply also carries `cost_this_week` (`costSummary`): the cost the
  * week's reports gave, since Monday 00:00 UTC.
@@ -98,6 +108,8 @@ export const WEEKLY_MS = 6.5 * 24 * HOUR;
 export const ROUTINE_REST_MS = 4 * HOUR;
 /** B3: how long past `next_due`, or after a run was opened, before a role has missed its run. */
 export const OVERDUE_MS = 2 * HOUR;
+/** A nothing-due checkin writes its event at most once for a role in this long. */
+export const NOTHING_DUE_EVENT_MS = HOUR;
 /** B3: how long after the stage began a daily role may have no run at all. */
 export const NO_RUN_MS = 26 * HOUR;
 export const ROLE_NAMES: Record<Role, string> = { chief: 'Chief', researcher: 'Researcher', cto: 'CTO', growth: 'Growth', cfo: 'CFO' };
@@ -492,10 +504,31 @@ export async function moreWaits(tx: postgres.TransactionSql, project: Project, r
 type RoleRun = { id: string; step_id: string | null; status: string; outcome: string | null; started_at: Date | null; finished_at: Date | null; next_due: Date | null; created_at: Date };
 export type Missed = { since: Date; mark: string[]; marker: boolean };
 /**
- * Whether a role has missed a run, from its runs of this stage entry (any order). `mark`: ids of runs to mark
- * `overdue`; `marker`: write one marker row. Null when it has missed nothing. Pure.
+ * When the role last checked in during this stage entry (the newest `checkin` event, served or nothing due), and
+ * how long after a checkin it is expected again: its cadence, or null when the cadence has no clock.
  */
-export function missed(runs: readonly RoleRun[], enteredAt: Date, now: Date, daily: boolean): Missed | null {
+export type Shown = { last: Date | null; everyMs: number | null };
+/**
+ * Whether a role has missed a run, from its runs of this stage entry (any order) and when it last checked in.
+ * `mark`: ids of runs to mark `overdue`; `marker`: write one marker row. Null when it has missed nothing. Pure.
+ */
+export function missed(runs: readonly RoleRun[], enteredAt: Date, now: Date, daily: boolean, shown: Shown = { last: null, everyMs: null }): Missed | null {
+  const t = now.getTime();
+  const base = missedRun(runs, enteredAt, now, daily);
+  const came = shown.last === null ? null : shown.last.getTime();
+  // No checkin after the point the miss is counted from: the runs alone decide.
+  if (base === null || came === null || came > t || came <= base.from) return base && { since: base.since, mark: base.mark, marker: base.marker };
+  // The role came after that point, so it showed up. It is expected again one cadence later.
+  if (shown.everyMs === null) return base.since.getTime() > came ? { since: base.since, mark: base.mark, marker: base.marker } : null;
+  const expected = came + shown.everyMs;
+  if (expected <= base.since.getTime()) return { since: base.since, mark: base.mark, marker: base.marker };
+  if (t - expected <= OVERDUE_MS) return null;
+  // One marker row for this gap: a second Chief checkin finds it and writes nothing more.
+  return { since: new Date(expected), mark: base.mark, marker: !base.markers.some((m) => m >= expected) };
+}
+
+/** `missed` from the runs alone. `from`: a checkin after this time is the role showing up; `markers`: when each marked row says its run was due. Pure. */
+function missedRun(runs: readonly RoleRun[], enteredAt: Date, now: Date, daily: boolean): (Missed & { from: number; markers: number[] }) | null {
   const t = now.getTime();
   const rows = runs.filter((r) => r.created_at.getTime() >= enteredAt.getTime() && r.created_at.getTime() <= t);
   const reported = rows.filter((r) => r.finished_at !== null && r.status !== 'overdue' && r.outcome !== SUPERSEDED).sort((a, b) => b.finished_at!.getTime() - a.finished_at!.getTime());
@@ -505,18 +538,28 @@ export function missed(runs: readonly RoleRun[], enteredAt: Date, now: Date, dai
   const marked = after.filter((r) => r.status === 'overdue');
   // Case 2: opened more than 2 hours ago and never reported.
   const left = after.filter((r) => r.status === 'running' && r.started_at !== null && t - r.started_at.getTime() > OVERDUE_MS);
-  const since = [...marked, ...left].map((r) => (r.started_at ?? r.created_at).getTime());
+  const markers = marked.map((r) => (r.started_at ?? r.created_at).getTime());
+  const since = [...markers, ...left.map((r) => (r.started_at ?? r.created_at).getTime())];
   if (since.length > 0) {
     const from = Math.min(...since);
     // The role has checked in since: a run it opened after the missed time is still inside its 2 hours.
     const back = after.some((r) => r.status === 'running' && r.started_at !== null && r.started_at.getTime() > from && t - r.started_at.getTime() <= OVERDUE_MS);
-    return back ? null : { since: new Date(from), mark: left.map((r) => String(r.id)), marker: false };
+    return back ? null : { since: new Date(from), mark: left.map((r) => String(r.id)), marker: false, from: Math.max(...since), markers };
   }
   if (after.length > 0) return null;
   // Case 1: the last reported run's next_due is more than 2 hours past, and nothing came after it.
-  if (last) return last.next_due !== null && t - last.next_due.getTime() > OVERDUE_MS ? { since: last.next_due, mark: [], marker: true } : null;
+  if (last) return last.next_due !== null && t - last.next_due.getTime() > OVERDUE_MS ? { since: last.next_due, mark: [], marker: true, from: last.finished_at!.getTime(), markers } : null;
   // Case 3: a daily role with no run at all, 26 hours into the stage.
-  return daily && rows.length === 0 && t - enteredAt.getTime() > NO_RUN_MS ? { since: enteredAt, mark: [], marker: true } : null;
+  return daily && rows.length === 0 && t - enteredAt.getTime() > NO_RUN_MS ? { since: enteredAt, mark: [], marker: true, from: enteredAt.getTime() - 1, markers } : null;
+}
+
+/** When each role last checked in during this stage entry: its newest `checkin` event, served or nothing due. */
+async function lastCheckins(tx: postgres.TransactionSql, project: Project, now: Date): Promise<Map<string, Date>> {
+  const rows = await tx<{ role: string | null; at: Date }[]>`
+    SELECT payload->>'role' AS role, max(created_at) AS at FROM brain_events
+    WHERE project_id = ${project.id} AND type = 'checkin' AND created_at >= ${project.stage_entered_at} AND created_at <= ${now}
+    GROUP BY 1`;
+  return new Map(rows.flatMap((r) => (r.role === null ? [] : [[r.role, r.at] as [string, Date]])));
 }
 
 /** The roles that missed a run, marked as found. Run on a Chief checkin, under the project's row lock. */
@@ -524,12 +567,14 @@ async function overdueRoles(tx: postgres.TransactionSql, project: Project, now: 
   const all = await tx<(RoleRun & { role: Role })[]>`
     SELECT id, role, step_id, status, outcome, started_at, finished_at, next_due, created_at FROM brain_runs
     WHERE project_id = ${project.id} AND role <> 'chief' AND created_at >= ${project.stage_entered_at}`;
+  const came = await lastCheckins(tx, project, now);
   const out: Overdue[] = [];
   for (const role of ROLES) {
     if (role === 'chief' || stepsFor(project.stage, role).length === 0) continue;
     // A role the usage rule stops has missed nothing.
     if (await usageStops(tx, project, role, now)) continue;
-    const m = missed(all.filter((r) => r.role === role), project.stage_entered_at, now, roleCadence(project.stage, role) === 'daily');
+    const cadence = roleCadence(project.stage, role);
+    const m = missed(all.filter((r) => r.role === role), project.stage_entered_at, now, cadence === 'daily', { last: came.get(role) ?? null, everyMs: NEXT_DUE_MS[cadence] ?? null });
     if (!m) continue;
     if (m.mark.length > 0) await tx`UPDATE brain_runs SET status = 'overdue' WHERE project_id = ${project.id} AND id IN ${tx(m.mark)} AND status = 'running'`;
     if (m.marker)
@@ -597,7 +642,17 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
     ...(role === 'chief' ? { overdue: await overdueRoles(tx, project, now), cost_this_week: await costThisWeek(tx, project, now) } : {}),
   };
   const standing = [...standingText()];
-  if (choice.kind === 'nothing')
+  if (choice.kind === 'nothing') {
+    // The role came and there was nothing for it: recorded, so a Chief checkin does not read it as a missed run.
+    const since = new Date(now.getTime() - NOTHING_DUE_EVENT_MS);
+    const recent = await tx`
+      SELECT 1 FROM brain_events
+      WHERE project_id = ${project.id} AND type = 'checkin' AND payload->>'role' = ${role} AND payload->'nothing_due' = 'true'::jsonb
+        AND created_at > ${since} AND created_at <= ${now} LIMIT 1`;
+    if (recent.length === 0)
+      await tx`
+        INSERT INTO brain_events (project_id, run_id, type, state, source, payload, created_at)
+        VALUES (${project.id}, NULL, 'checkin', 'done', 'trusted', ${tx.json({ role, nothing_due: true, reason: choice.reason, playbook_version: version })}, ${now})`;
     return {
       ...base,
       nothing_due: true,
@@ -615,6 +670,7 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
       ...nextDue(project.stage, role, now),
       ...rest,
     };
+  }
   const step_id = choice.routine ? ROUTINE : choice.steps[0].id;
   const step_ids = choice.routine ? choice.steps.map((s) => s.id) : null;
   let run_id: string;

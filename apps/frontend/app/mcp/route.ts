@@ -7,7 +7,8 @@ import { answerOldTools } from '../../lib/v5/old-tools';
 import { publicOrigin, resourceOf } from '../../lib/v5/oauth';
 import { clientIp } from '../../lib/v5/rate-limit';
 import { BODY_TOO_LARGE, MAX_ARG_DEPTH, readCapped, scrubToolCalls, withScrubNotes } from '../../lib/v5/secrets';
-import { UNREADABLE_REQUEST, answerParams, answerUnreadable, distinctIds, plainErrors } from '../../lib/v5/tool-input';
+import { BRAIN_TOOL_NAMES, UNREADABLE_REQUEST, answerParams, answerUnreadable, distinctIds, plainErrors } from '../../lib/v5/tool-input';
+import { flagOn } from '../../lib/v5/flags';
 
 /** What /mcp answers to every method it does not serve (L19-1). */
 const ALLOW = 'POST, DELETE, OPTIONS';
@@ -49,7 +50,7 @@ function withHeader(request: Request, name: string, value: string): Request {
  * are scrubbed of secret keys before the transport sees them (only the count is logged), and
  * `scrubbed` holds those calls' ids so their replies lead with the scrub line.
  */
-async function scrubbed(request: Request): Promise<{ request: Request | null; ids: Set<string | number>; old: unknown[]; batch: boolean; back?: (answer: unknown) => unknown } | Response> {
+async function scrubbed(request: Request): Promise<{ request: Request | null; ids: Set<string | number>; brain?: Set<string | number>; old: unknown[]; batch: boolean; back?: (answer: unknown) => unknown } | Response> {
   const none = new Set<string | number>();
   const old: unknown[] = [];
   let batch = false;
@@ -111,7 +112,9 @@ async function scrubbed(request: Request): Promise<{ request: Request | null; id
   // The rewritten body has its own length.
   const headers = new Headers(request.headers);
   headers.delete('content-length');
-  return { request: again(JSON.stringify(scrub.body), headers), ids: scrub.ids, old, batch, ...(back && { back }) };
+  // Brain v1: a scrubbed call to a brain tool, for a caller who has them, gets the brain's own line (secrets.ts).
+  const brain = new Set(flagOn('brain') ? [...scrub.tools].filter(([, name]) => (BRAIN_TOOL_NAMES as readonly string[]).includes(name)).map(([id]) => id) : []);
+  return { request: again(JSON.stringify(scrub.body), headers), ids: scrub.ids, brain, old, batch, ...(back && { back }) };
 }
 
 /**
@@ -157,7 +160,7 @@ async function serve(incoming: Request, caller: Caller): Promise<Response> {
   let response: Response;
   try {
     // A refusal by the MCP library is one plain line; its detail goes to the log only (v6.1.7, C35).
-    response = await plainErrors(await withScrubNotes(await transport.handleRequest(s.request), s.ids));
+    response = await plainErrors(await withScrubNotes(await transport.handleRequest(s.request), s.ids, s.brain));
     // L45-8 (v6.1.19): each repeated id's answer carries its own id again.
     if (s.back) {
       const body = await response.clone().json().catch(() => undefined);

@@ -14,7 +14,8 @@
  *   Stripe account, so without the tag any project could claim any payment on it. No tag, or another project's tag,
  *   is rejected with the same words, which name only the caller's own tag. A payment link's metadata reaches the
  *   checkout session only, so the bot reports the session id. A subscription checkout has no payment intent of its
- *   own and is rejected with words that say what to report instead. Then the charge Stripe returns decides, and
+ *   own, and the tag does not reach its invoices: v1 verifies one-time payments only, and it is rejected with those
+ *   words (recurring prices are deferred item D5). Then the charge Stripe returns decides, and
  *   nothing the bot sent does: paid, status succeeded, captured with an amount above zero, not refunded (in whole or
  *   in part) and not disputed, in test mode, is a `brain_money` row `verified_test`; in live mode `verified`, which
  *   counts as proof. An authorisation that was never captured is rejected. Anything else is rejected with a short
@@ -29,7 +30,8 @@
  *
  * B2: `money` is the read-only tool: a project's money rows, newest first (at most 200), the totals by status and
  * currency (a total past the largest whole number a JSON number holds exactly is given as a string of digits), and
- * `verified_customers`, the number of rows that count as proof. A row shows the last 4 characters of
+ * `verified_payments`, the number of rows that count as proof. It counts payments, not buyers: one buyer who pays
+ * twice is two (a distinct buyer count is deferred item D6). A row shows the last 4 characters of
  * its Stripe id and never the id. Only the caller's own project is read: another founder's is not found.
  *
  * The Stripe reads never run under a lock: `report` calls `verifyPayment` before its transaction (`keyNames` reads the
@@ -61,7 +63,7 @@ export const DISPUTED = 'that payment is disputed';
 export const NO_PAYMENT_YET = 'that checkout has no payment yet';
 export const NOT_CAPTURED = 'that payment was authorised but not captured';
 export const NOTHING_CAPTURED = 'that payment captured no money';
-export const SUBSCRIPTION_CHECKOUT = 'That is a subscription checkout. Report the charge or payment intent id of its first invoice.';
+export const SUBSCRIPTION_CHECKOUT = 'That is a subscription checkout. v1 verifies one-time payments only.';
 export const BAD_STRIPE_ID = 'payload.stripe_id is not a Stripe charge, payment intent or checkout session id';
 /** The same words whether there is no tag or the tag is another project's: only the caller's own tag is shown. */
 export const notTagged = (tag: string): string =>
@@ -136,7 +138,7 @@ async function chargeWith(stripeId: string, keyName: string, o: ReadOptions): Pr
   if (kindOf(id) === 'checkout_session') {
     const s = await readCheckoutSession(id, keyName, o);
     if (!s.ok) return { ok: false, failure: s };
-    // A paid subscription checkout has no payment intent of its own: its money is on its first invoice.
+    // A paid subscription checkout has no payment intent of its own: its money is on its invoices, which v1 does not read.
     if (s.object.payment_intent === null) return { ok: false, reason: s.object.mode === 'subscription' && s.object.payment_status === 'paid' ? SUBSCRIPTION_CHECKOUT : NO_PAYMENT_YET };
     sessionTag = s.object.project_tag;
     id = s.object.payment_intent;
@@ -254,8 +256,8 @@ export type MoneyReply = {
   rows: MoneyListRow[];
   /** Every row of the project, by status and currency; amounts in the currency's smallest unit. */
   totals: MoneyTotal[];
-  /** Rows that count as proof: live payments the brain read in Stripe as succeeded, above zero. */
-  verified_customers: number;
+  /** Rows that count as proof: live payments the brain read in Stripe as succeeded, above zero. Payments, not buyers. */
+  verified_payments: number;
   /** Only when the project has more rows than `rows` shows. */
   more_rows?: number;
 };
@@ -297,7 +299,7 @@ export async function money(ctx: CheckinContext, args: unknown, db: Db = sql()):
       stripe_id_last4: r.last4,
     })),
     totals: totals.map((t) => ({ status: t.status, currency: t.currency, amount: safeTotal(t.amount), count: t.count })),
-    verified_customers: totals.reduce((n, t) => n + t.proof, 0),
+    verified_payments: totals.reduce((n, t) => n + t.proof, 0),
     ...(all > rows.length ? { more_rows: all - rows.length } : {}),
   };
 }

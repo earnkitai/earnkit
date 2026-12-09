@@ -14,7 +14,9 @@
  * - Delivery. The playbook says "You get [deliverable] by [date]. If we will miss that date, we tell you before it
  *   and offer a full refund." The page is read before any payment exists, so there is no date to print: it says
  *   "You get <promise> within N days of your payment. If we will miss that, we tell you before then and offer a
- *   full refund.", N being the project's delivery days; "of your first payment" when the price repeats.
+ *   full refund.", N being the project's delivery days; "of your first payment" when the price repeats. A promise
+ *   of more than one sentence does not fit inside that sentence, so it stands on its own: "You get: <promise>
+ *   Delivered within N days of your payment. If we will miss that, ...".
  * - Price. The playbook's "$[price]" is the amount in the project's own currency.
  * - Privacy. The playbook says each message "was written from a template you approved". On a page a buyer reads,
  *   "you" is the buyer, who approved nothing: the page says "a template we approved".
@@ -91,6 +93,18 @@ const inline = (s: string): string => oneLine(s).replace(/[.!?\s]+$/, '');
 /** Text that ends a sentence: on one line, keeping its own "!" or "?" and never getting a second full stop. Pure. */
 const closing = (s: string): string => sentence(oneLine(s).replace(/\.+$/, ''));
 const days = (n: number): string => (n === 1 ? '1 day' : `${n} days`);
+/** Whether a text is more than one sentence: a full stop, "!" or "?" with more text after it. Pure. */
+const manySentences = (s: string): boolean => /[.!?]\s/.test(inline(s));
+/**
+ * The delivery line. A one-sentence promise sits inside it ("You get <promise> within N days of your payment."); a
+ * promise of several sentences stands on its own first ("You get: <promise> Delivered within N days of your
+ * payment."). Pure.
+ */
+export function deliveryLine(promise: string, n: number, repeats: boolean): string {
+  const when = `within ${days(n)} of your ${repeats ? 'first payment' : 'payment'}.`;
+  const got = manySentences(promise) ? `You get: ${closing(promise)} Delivered ${when}` : `You get ${inline(promise)} ${when}`;
+  return `${got} If we will miss that, we tell you before then and offer a full refund.`;
+}
 
 /**
  * A price as a buyer reads it: the amount in the currency's own form, then how often it is charged ("$49.00, once",
@@ -150,7 +164,7 @@ export function termsPage(row: TermsRow): TermsPage | null {
       { title: ITEM_TITLES[1], lines: [sentence(product), ...promise.split('\n').map((l) => l.trim()).filter((l) => l !== '')] },
       { title: ITEM_TITLES[2], lines: [`${price}, charged through Stripe.`] },
       // Days from payment, not a date: the page is shown before a payment exists (see the note at the top).
-      { title: ITEM_TITLES[3], lines: [`You get ${inline(promise)} within ${days(n)} of your ${repeats ? 'first payment' : 'payment'}. If we will miss that, we tell you before then and offer a full refund.`] },
+      { title: ITEM_TITLES[3], lines: [deliveryLine(promise, n, repeats)] },
       {
         title: ITEM_TITLES[4],
         lines: [

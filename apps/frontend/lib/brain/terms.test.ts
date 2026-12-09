@@ -15,9 +15,12 @@ import { NOT_A_ROUTE, TERMS_DOWN, TERMS_SLUGS_TTL_MS, config, forgetTermsSlugs, 
 import ProjectTermsPage, { dynamic, generateMetadata } from '../../app/t/[slug]/page';
 import { TERMS_REQUIRED, mailto } from './offer';
 import { isSellerPage } from './seller-page';
+import { PathnameContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime';
+import HeaderSlot from '../../app/components/common/HeaderSlot';
+import Header from '../../app/components/common/Header';
 import type { Stage } from './playbook';
 import { newPaymentTag } from './projects';
-import { HOSTED_LINE, ITEM_TITLES, REFUND_TEXT, REFUND_TEXT_REPEATING, TERMS_UNAVAILABLE, liveSlugs, refundText, dateText, priceText, readTermsRow, termsPage, termsPageBySlug, termsPageOrNull, termsText, type TermsRow } from './terms';
+import { HOSTED_LINE, ITEM_TITLES, REFUND_TEXT, REFUND_TEXT_REPEATING, TERMS_UNAVAILABLE, deliveryLine, liveSlugs, refundText, dateText, priceText, readTermsRow, termsPage, termsPageBySlug, termsPageOrNull, termsText, type TermsRow } from './terms';
 
 // tsx compiles the components without the automatic JSX runtime, so they need React in scope.
 (globalThis as { React?: typeof React }).React = React;
@@ -94,7 +97,8 @@ test('terms page renders all seven items and no placeholder', { skip }, async ()
     '1. Seller Ada Lovelace LLC, United States. Contact: ada@example.com',
     '2. What is sold Ledger Lint. A weekly report of the mistakes in your books. Sent every Monday.',
     '3. Price $49.00, once, charged through Stripe.',
-    '4. Delivery You get A weekly report of the mistakes in your books. Sent every Monday within 7 days of your payment. If we will miss that, we tell you before then and offer a full refund.',
+    // A promise of two sentences stands on its own, then the delivery sentence (D2 review).
+    '4. Delivery You get: A weekly report of the mistakes in your books. Sent every Monday. Delivered within 7 days of your payment. If we will miss that, we tell you before then and offer a full refund.',
     '5. Terms Ledger Lint is sold by Ada Lovelace LLC, United States. Contact: ada@example.com. By paying you agree to these terms. You get: A weekly report of the mistakes in your books. Sent every Monday. Price: $49.00, once, charged through Stripe.',
     'It is for your own use; do not resell or misuse it. It is provided as is. As far as the law allows, our liability is limited to the amount you paid.',
     'The law of the State of Delaware, USA applies. Dated 9 December 2026.',
@@ -416,6 +420,41 @@ test('the page carries none of the site\'s chrome: no install button, no footer 
   assert.match(layout, /<HeaderSlot>\s*<Header \/>\s*<\/HeaderSlot>/);
   for (const path of ['/t/ledger-lint', '/t/ledger-lint/', '/t/x']) assert.equal(isSellerPage(path), true, path);
   for (const path of ['/', '/t', '/t/', '/terms', '/terms-unavailable', '/t/a/b', '/docs', '/programs/t/x', null, undefined]) assert.equal(isSellerPage(path), false, String(path));
+});
+
+test('D2 review, rendered: every page but a terms page gets the site header and its install button; /t/<slug> gets neither', () => {
+  // The layout's slot and the real header, rendered at a path (Next's own pathname context, as the app router sets it).
+  const h = React.createElement;
+  const under = (pathname: string | null, inside: React.ReactNode) => html(h(PathnameContext.Provider, { value: pathname }, h(HeaderSlot, null, inside)));
+  const at = (pathname: string | null) => under(pathname, h(Header));
+  // The header, its navigation and the install button. A null pathname is a prerender with none yet.
+  for (const path of ['/', '/terms', '/docs', '/programs', '/me', '/t', '/t/a/b', '/privacy', '/x/y', null]) {
+    const markup = at(path);
+    for (const words of ['<header', '<nav', 'data-install', 'Add EarnKit to your agent']) assert.equal(markup.includes(words), true, `${path}: ${words}`);
+  }
+  for (const path of ['/t/ledger-lint', '/t/ledger-lint/', '/t/p-0123456789']) assert.equal(at(path), '', path);
+  // The slot renders whatever the layout puts in it, and nothing of its own.
+  const slot = (pathname: string) => under(pathname, h('b', null, 'site header'));
+  assert.deepEqual([slot('/terms'), slot('/t/ledger-lint')], ['<b>site header</b>', '']);
+});
+
+test('D2 review: a promise of more than one sentence stands on its own in the delivery line', () => {
+  const tail = 'If we will miss that, we tell you before then and offer a full refund.';
+  // One sentence sits inside the line, as before.
+  assert.equal(deliveryLine('A weekly report of the mistakes in your books.', 7, false), `You get A weekly report of the mistakes in your books within 7 days of your payment. ${tail}`);
+  assert.equal(deliveryLine('A faster site in a week!', 1, false), `You get A faster site in a week within 1 day of your payment. ${tail}`);
+  // A version number or a decimal is no sentence break.
+  assert.equal(deliveryLine('Version 2.0 of the report', 7, false), `You get Version 2.0 of the report within 7 days of your payment. ${tail}`);
+  // Two sentences, on one line or two: the promise first, whole, then when.
+  const two = `You get: A weekly report. Sent every Monday. Delivered within 7 days of your payment. ${tail}`;
+  assert.equal(deliveryLine('A weekly report. Sent every Monday.', 7, false), two);
+  assert.equal(deliveryLine('A weekly report.\nSent every Monday', 7, false), two);
+  assert.equal(deliveryLine('Is your site slow? We fix it!', 5, false), `You get: Is your site slow? We fix it! Delivered within 5 days of your payment. ${tail}`);
+  assert.equal(deliveryLine('A report. And a call.', 3, true), `You get: A report. And a call. Delivered within 3 days of your first payment. ${tail}`);
+  // On the page.
+  const page = termsPage({ ...FULL, promise: 'A weekly report. Sent every Monday.' })!;
+  assert.deepEqual(page.items[3].lines, [two]);
+  assert.equal(/Monday within|\.\./.test(termsText(page)), false);
 });
 
 test('the page\'s sentences: no second full stop, one day, and a repeating price', () => {

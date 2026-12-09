@@ -8,6 +8,7 @@
 import { after, afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
+import { BRAIN_SCRUB_LINE, BRAIN_SCRUB_REMOVED, SCRUB_LINE, scrubToolCalls, withScrubNote } from '../v5/secrets';
 import { flagOn } from '../v5/flags';
 import { saveInstallation } from '../v5/installations';
 import { BRAIN_INSTRUCTIONS } from '../v5/tool-text';
@@ -162,6 +163,63 @@ test('route: an unlinked caller never gets the brain tools from the list; EARNKI
   const r = await post(unlinked.token, call('checkin', { role: 'chief' }));
   assert.equal(r.result.isError, true);
   assert.equal((JSON.parse(r.result.content![0].text) as { reason: string }).reason, 'sign_in');
+});
+
+test('D2 review: a scrubbed brain call gets the brain\'s own line, never "saved nothing"; the four tools keep theirs', async () => {
+  const on = await install('Grok Bot', uniq('Brain-Scrub'));
+  process.env.EARNKIT_BRAIN_GITHUB_IDS = String(on.githubId);
+  // A key shape made here, never a real key.
+  const key = 'sk_live_' + 'a1'.repeat(12);
+  const text = async (body: unknown) => {
+    const r = await post(on.token, body);
+    return { isError: r.result.isError === true, body: JSON.parse(r.result.content![0].text) as { scrub_note?: string; show_to_builder?: string; events?: { result: string }[]; rows?: unknown[] }, raw: JSON.stringify(r) };
+  };
+  await post(on.token, call('checkin', { role: 'chief', idea: 'A booking page for dog groomers' }));
+  // report: the key is taken out of the note and the event's payload, and the rest is recorded.
+  const reported = await text(call('report', { role: 'chief', note: `the key is ${key}`, events: [{ type: 'founder_yes', payload: { gate: 'first_offer', quote: 'yes' } }, { type: 'bot_note', payload: { text: `pasted ${key}` } }] }));
+  assert.equal(reported.isError, false, reported.raw);
+  assert.equal(reported.body.scrub_note, BRAIN_SCRUB_LINE);
+  assert.equal(BRAIN_SCRUB_LINE, 'I removed something that looked like a secret key. The rest was recorded.');
+  assert.deepEqual(reported.body.events!.map((e) => e.result), ['stored', 'stored']);
+  for (const reply of [reported]) for (const words of ['saved nothing', key]) assert.equal(reply.raw.includes(words), false, words);
+  const [{ c }] = await sql()`SELECT count(*)::int AS c FROM brain_events e JOIN brain_projects p ON p.id = e.project_id WHERE p.builder_id = ${on.builderId} AND e.type IN ('founder_yes', 'bot_note')`;
+  assert.equal(c, 2);
+  assert.equal((await sql()`SELECT 1 FROM brain_events e JOIN brain_projects p ON p.id = e.project_id WHERE p.builder_id = ${on.builderId} AND e.payload::text LIKE ${'%' + key + '%'}`).length, 0);
+  // A reply with its own line for the founder leads with the brain's line.
+  const offer = await text(call('report', { role: 'chief', note: key, events: [{ type: 'offer_set', payload: { product_name: 'Ledger Lint' } }] }));
+  assert.ok(offer.body.show_to_builder!.startsWith(`${BRAIN_SCRUB_LINE}\n\nThe terms page still needs:`), offer.raw);
+  // checkin and money: the same line.
+  const checked = await text(call('checkin', { role: 'growth', project: key }));
+  const money = await text(call('money', { project: key }));
+  for (const reply of [checked, money]) {
+    assert.equal(reply.raw.includes('saved nothing'), false, reply.raw);
+    assert.equal(reply.raw.includes(key), false);
+  }
+  // A refused call recorded nothing, so its line stops after the first sentence.
+  assert.equal(checked.isError, true);
+  assert.equal(checked.body.scrub_note, BRAIN_SCRUB_REMOVED);
+  assert.equal(BRAIN_SCRUB_REMOVED, 'I removed something that looked like a secret key.');
+  assert.ok(checked.body.show_to_builder!.startsWith(`${BRAIN_SCRUB_REMOVED}\n\n`));
+  assert.equal(money.body.scrub_note, BRAIN_SCRUB_REMOVED);
+  const read = await text(call('money', { project: undefined, note: key }));
+  assert.equal(read.raw.includes('saved nothing'), false);
+  // The four tools keep their line, byte for byte.
+  const record = await text(call('record', { action: 'set', facts: { bio: key } }));
+  assert.ok(record.raw.includes('saved nothing') || /Saved \d/.test(record.body.show_to_builder ?? ''), record.raw);
+  assert.equal(record.raw.includes('The rest was recorded'), false);
+  assert.equal(SCRUB_LINE, 'That looked like a secret key, so I removed it and saved nothing. If it was a live key, roll it now in that dashboard. Never paste keys in chat.');
+  // A caller without the brain tools who calls one by name gets the unknown-tool answer, with no word of the brain's.
+  const off = await install('Grok Bot', uniq('no-brain'));
+  const unknown = await post(off.token, call('report', { role: 'chief', note: key }));
+  assert.equal(unknown.result.isError, true);
+  assert.equal(JSON.stringify(unknown).includes('The rest was recorded'), false);
+  assert.equal(JSON.stringify(unknown).includes(BRAIN_SCRUB_REMOVED), false);
+  // Pure: the default is the old line.
+  const reply = { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify({ show_to_builder: 'Done.' }) }] } };
+  const show = (m: unknown) => (JSON.parse((m as typeof reply).result.content[0].text) as { scrub_note: string; show_to_builder: string });
+  assert.deepEqual(show(withScrubNote(reply)), { scrub_note: SCRUB_LINE, show_to_builder: `${SCRUB_LINE}\n\nDone.` });
+  assert.deepEqual(show(withScrubNote(reply, true)), { scrub_note: BRAIN_SCRUB_LINE, show_to_builder: `${BRAIN_SCRUB_LINE}\n\nDone.` });
+  assert.deepEqual([...scrubToolCalls([call('report', { note: key }), call('find', { q: key }), call('money', {})]).tools], [[1, 'find']]);
 });
 
 test('the list: numeric ids only, trimmed, unset means nobody; a failed lookup follows EARNKIT_FLAGS', async () => {

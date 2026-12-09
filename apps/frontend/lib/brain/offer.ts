@@ -13,11 +13,19 @@
  *   Cs, and the Hangul fillers), no emoji or other pictograph, at least one letter or digit, and Latin letters only
  *   for now (one script, so no look-alike letter of another script can spell a name).
  * - No web address: `://`, `//`, `@` and `www.` are refused in every text field, and in `product_name`, `promise`
- *   and `seller_country` so is any `word.tld` shape (letters, a full stop, two or more letters).
- * - No official-sounding words: the slug rule's lists (projects.ts) are run over the text folded to letters and
- *   digits (NFKC, lower-case). A brand word (earnkit, stripe, paypal, tokenfi) is refused anywhere in any text field;
- *   a trust word (official, verified, secure, login, payment and the rest) in `product_name` and
- *   `seller_legal_name`, where it would name the page.
+ *   and `seller_country` so is a `word.tld` shape whose last part is a common web ending (WEB_ENDINGS: com, io, app
+ *   and the like), so "Node.js", "Next.js" and "v2.0" pass.
+ * - No official-sounding words (D2 review). A brand word (TEXT_BRAND_WORDS: earnkit, stripe, paypal) is refused
+ *   anywhere in any text field, read over the text folded to letters and digits (NFKC, lower-case), however it is
+ *   spaced. `tokenfi` is refused in a slug only: the owner sells as Tokenfi Inc. A trust word (projects.ts
+ *   TRUST_WORDS: official, verified, secure, login, payment and the rest) is refused in `product_name` only, and only
+ *   as a whole word (look-alike digits read as letters, a final s allowed): "Secure Checkout" is refused, "Blog
+ *   Insights", "Accounting Helper" and "Badminton Club" are not. `seller_legal_name` is a fact the founder cannot
+ *   reword, so no trust word is refused in it: "Smith Accounting LLC" is a seller.
+ * - The signs ™, ® and © (trade mark, registered, copyright) are allowed in `product_name` and
+ *   `seller_legal_name`: they are kept as written and left out of every other check.
+ * - `period` is `once`: v1 verifies one-time payments only, so `month` and `year` are refused (deferred item D5).
+ *   The column and the terms page keep all three, so nothing needs a migration later.
  * - `seller_country` is letters, spaces, hyphens, apostrophes and full stops; `governing_law` the same and commas.
  * - `seller_contact` is an email address and nothing else, with no character that could add a header to a mailto
  *   link. The page shows it as text beside a mailto link built from its encoded parts.
@@ -28,10 +36,22 @@
  * once true, goes back to false only after a `privacy_review_logged` event; and once the project has its first send,
  * a change to a field the page shows needs a founder_yes for the gate `offer_change` from the last 7 days.
  */
-import { BRAND_WORDS, CURRENCIES, TRUST_WORDS, allowedCurrency, type Project } from './projects';
+import { CURRENCIES, TRUST_WORDS, allowedCurrency, type Project } from './projects';
 
+/** The periods the schema and the terms page know. Only `once` can be set through `offer_set` in v1 (ONE_TIME_ONLY). */
 export const PERIODS = ['once', 'month', 'year'] as const;
 export type Period = (typeof PERIODS)[number];
+/** What an `offer_set` with a repeating price is refused with: a repeating payment cannot be verified in v1. */
+export const ONE_TIME_ONLY = 'v1 verifies one-time payments only. Set a one-time price.';
+/**
+ * The brand words no text on the page may hold. Not the slug list (projects.ts BRAND_WORDS): `tokenfi` is refused as
+ * a slug but is a real seller's name.
+ */
+export const TEXT_BRAND_WORDS: readonly string[] = ['earnkit', 'stripe', 'paypal'];
+/** The last parts that make `word.tld` read as a web address. */
+export const WEB_ENDINGS: readonly string[] = [
+  'com', 'net', 'org', 'io', 'co', 'app', 'dev', 'ai', 'xyz', 'me', 'info', 'biz', 'link', 'shop', 'site', 'online', 'store', 'page', 'gg', 'so', 'to', 'ly', 'us', 'uk', 'in',
+];
 
 /** The fields an `offer_set` may carry, as they are stored on the project row. */
 export type OfferFields = {
@@ -113,12 +133,16 @@ const LATIN = /^\p{Script=Latin}$/u;
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 /** A web address, or the start of one, in any text field. */
 const LINK = /https?:\/\/|:\/\/|\/\/|@|www\./i;
-/** A `word.tld` shape: letters, a full stop, two or more letters. "Inc." and "U.S." are not one. */
-const DOMAIN = /\p{L}\.\p{L}{2,}/u;
+/** A `word.tld` shape: a letter or digit, a full stop, then a common web ending as a whole word. "Node.js", "v2.0", "Inc." and "U.S." are not one. */
+const DOMAIN = new RegExp(`[\\p{L}\\p{N}]\\.(?:${WEB_ENDINGS.join('|')})(?![\\p{L}\\p{N}])`, 'iu');
 /** The fields where a `word.tld` shape is refused too; a legal name and a governing law may hold "Inc." or "U.S.". */
 const NO_DOMAIN: readonly TextField[] = ['product_name', 'promise', 'seller_country'];
-/** The fields that name the page: a trust word is refused there. A promise may say "support by email". */
-const NAMES_THE_PAGE: readonly TextField[] = ['product_name', 'seller_legal_name'];
+/** The field where a trust word is refused, as a whole word. A promise may say "support by email"; a legal name is a fact. */
+const NO_TRUST_WORDS: readonly TextField[] = ['product_name'];
+/** The fields that may carry a trade mark, registered or copyright sign. */
+const SIGNS_ALLOWED: readonly TextField[] = ['product_name', 'seller_legal_name'];
+const SIGNS = /[\u2122\u00ae\u00a9]/g;
+const LOOKALIKE: Readonly<Record<string, string>> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't' };
 /** The whole of `seller_country`: Latin letters, spaces, hyphens, apostrophes and full stops; `governing_law` adds commas. */
 const PLACE: Partial<Record<TextField, RegExp>> = { seller_country: /^[\p{Script=Latin} .'-]+$/u, governing_law: /^[\p{Script=Latin} .,'-]+$/u };
 const PLACE_WORDS: Partial<Record<TextField, string>> = {
@@ -128,11 +152,17 @@ const PLACE_WORDS: Partial<Record<TextField, string>> = {
 
 /** Text as the word lists read it: NFKC, lower-case, everything that is not a letter or a digit dropped. Pure. */
 export const foldText = (s: string): string => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-/** Whether a text holds a brand word, or (for a field that names the page) a trust word, however it is spaced or cased. Pure. */
+/** The words of a text: split where it has anything but a letter or digit, lower-case, look-alike digits read as letters. Pure. */
+export const wordsOf = (s: string): string[] =>
+  s.normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w !== '').map((w) => w.replace(/[013457]/g, (d) => LOOKALIKE[d]));
+/**
+ * Whether a text holds a brand word anywhere, however it is spaced or cased, or (in `product_name`) a trust word as a
+ * whole word, with or without a final s. Pure.
+ */
 export function readsAsOfficial(field: TextField, text: string): boolean {
   const folded = foldText(text);
-  if (BRAND_WORDS.some((w) => folded.includes(w))) return true;
-  return NAMES_THE_PAGE.includes(field) && TRUST_WORDS.some((w) => folded.includes(w));
+  if (TEXT_BRAND_WORDS.some((w) => folded.includes(w))) return true;
+  return NO_TRUST_WORDS.includes(field) && wordsOf(text).some((word) => TRUST_WORDS.some((w) => word === w || word === `${w}s`));
 }
 
 type Read<T> = { ok: true; value: T } | { ok: false; reason: string };
@@ -148,13 +178,15 @@ function readText(field: TextField, v: unknown): Read<string> {
   if (s.length < 1 || s.length > max) return bad(shape);
   if (CONTROL.test(multi ? s.replace(/\n/g, '') : s)) return bad(`payload.${field} holds a control character${multi ? '' : ' or a line break'}: send plain text${multi ? '' : ' on one line'}`);
   if (BRACKET.test(s)) return bad(`payload.${field} holds < > [ or ]: send plain text without them`);
-  if (UNSEEN.test(s)) return bad(`payload.${field} holds an invisible character or an emoji: send plain text`);
-  if (!LETTER_OR_DIGIT.test(s)) return bad(`payload.${field} needs at least one letter or digit`);
-  if ((s.match(LETTER) ?? []).some((c) => !LATIN.test(c))) return bad(`payload.${field}: ${LATIN_ONLY}`);
-  if (LINK.test(s) || (NO_DOMAIN.includes(field) && DOMAIN.test(s))) return bad(`payload.${field} holds a web address: the terms page carries no link but the seller's contact`);
+  // The trade mark, registered and copyright signs stay in what is stored; every check below reads the text without them.
+  const read = SIGNS_ALLOWED.includes(field) ? s.replace(SIGNS, '') : s;
+  if (UNSEEN.test(read)) return bad(`payload.${field} holds an invisible character or an emoji: send plain text`);
+  if (!LETTER_OR_DIGIT.test(read)) return bad(`payload.${field} needs at least one letter or digit`);
+  if ((read.match(LETTER) ?? []).some((c) => !LATIN.test(c))) return bad(`payload.${field}: ${LATIN_ONLY}`);
+  if (LINK.test(read) || (NO_DOMAIN.includes(field) && DOMAIN.test(read))) return bad(`payload.${field} holds a web address: the terms page carries no link but the seller's contact`);
   const place = PLACE[field];
-  if (place && !place.test(s)) return bad(`payload.${field} is ${PLACE_WORDS[field]}`);
-  if (readsAsOfficial(field, s)) return bad(`payload.${field}: ${OFFICIAL_TEXT_LINE}`);
+  if (place && !place.test(read)) return bad(`payload.${field} is ${PLACE_WORDS[field]}`);
+  if (readsAsOfficial(field, read)) return bad(`payload.${field}: ${OFFICIAL_TEXT_LINE}`);
   return { ok: true, value: s };
 }
 
@@ -232,8 +264,11 @@ export function readOffer(payload: Record<string, unknown>): { ok: true; fields:
     fields.currency = currency;
   }
   if ('period' in p) {
-    if (!(PERIODS as readonly unknown[]).includes(p.period)) return bad(`payload.period is one of ${PERIODS.join(', ')}`);
-    fields.period = p.period as Period;
+    // A repeating price cannot be verified in v1: a payment link's tag reaches only the checkout session, and a
+    // subscription session has no one-off payment (money.ts).
+    if (p.period === 'month' || p.period === 'year') return bad(ONE_TIME_ONLY);
+    if (p.period !== 'once') return bad(`payload.period is once: ${ONE_TIME_ONLY}`);
+    fields.period = 'once';
   }
   if ('delivery_days' in p) {
     if (!whole(p.delivery_days, 1, DELIVERY_DAYS_MAX)) return bad(`payload.delivery_days is a whole number from 1 to ${DELIVERY_DAYS_MAX}`);

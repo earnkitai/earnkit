@@ -24,7 +24,8 @@
  *    build>sell, sell>deliver, deliver>sell, deliver>validate, deliver>killed, killed>validate. The gate of a move is
  *    named `<from>><to>`, for example `validate>build`. It is recorded only when a trusted `founder_yes` for that gate
  *    exists from the time the project entered its stage. A project with `sensitive_data` moving to `build` also
- *    needs a `privacy_review_logged` event.
+ *    needs a `privacy_review_logged` event. A move out of `killed` makes the project live again, so it is refused
+ *    while the founder already has 3 live projects (projects.ts LIVE_MAX), the same cap a new project meets.
  * 6. `send` in state `intended` needs: a `channel` (x_dm, x_reply, email, whatsapp, linkedin, other); a
  *    `legal_review_logged` event; `recipient` whose latest `list_mark` is `go`, or, for a warm-intro note,
  *    `intro_for` naming a person whose latest mark is `warm_intro` with `recipient` equal to that mark's `mutual`;
@@ -33,7 +34,8 @@
  *    and `reply`) are recorded per project per UTC day; a `follow_up` or `reply` to a person the project has no
  *    earlier send to (not failed) counts as a first message, and is stored with `counts_as_first: true`.
  *    People are compared trimmed, lower-case, without a leading x.com or twitter.com address, a trailing slash or a
- *    leading @, and stored that way. Template names are compared trimmed and lower-case.
+ *    leading @, and stored that way. Template names are compared trimmed and lower-case. An optional payload field
+ *    sent as null (`intro_for: null`, `kind: null`) reads as not sent, and is not stored.
  * 7. `legal_review_logged` and `privacy_review_logged` are plain trusted events with an optional short `note`.
  * 8. `payment_reported` (B1, money.ts) carries a Stripe id to look up, or a stated amount and currency; it is never
  *    accepted as untrusted. Any other type is a plain record.
@@ -55,7 +57,7 @@ import { FIRST_MESSAGES_RANGE } from './limits';
 import { UNTRUSTED_PAYMENT, readPayment } from './money';
 import { KILLED_OFFER, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, PAGE_FIELDS, SENSITIVE_STAYS, changedPageFields, readOffer, type OfferFields } from './offer';
 import { STAGES, isStage, type Stage } from './playbook';
-import type { Project } from './projects';
+import { LIVE_MAX, type Project } from './projects';
 
 export const EVENT_STATES = ['intended', 'done', 'failed'] as const;
 export type EventState = (typeof EVENT_STATES)[number];
@@ -110,6 +112,7 @@ export const NO_TEMPLATE = 'no template_approved event for this template and ver
 export const DAY_LIMIT = `the limit of ${FIRST_SENDS_PER_DAY} first messages a day for one project is reached`;
 export const NO_CHANNEL = `send needs channel: one of ${CHANNELS.join(', ')}`;
 export const NO_PRIVACY_REVIEW = 'this project holds sensitive data: report privacy_review_logged before the change to build';
+export const TOO_MANY_LIVE = `the founder already has ${LIVE_MAX} projects running, the most one account can run: stop one before this one starts again`;
 
 /** What the rules read of an event (report.ts has already checked its shape and size). */
 export type GuardEvent = { type: string; state: EventState; source: Source; channel?: string; basis?: string; payload: Record<string, unknown> };
@@ -213,17 +216,19 @@ export function prepare(e: GuardEvent): Prepared {
       return isStage(p.to) ? { ok: true, payload: p } : no(`stage_change needs payload.to: one of ${STAGES.join(', ')}`);
     case 'send': {
       if (e.state !== 'intended') return { ok: true, payload: p };
+      // An optional field sent as null reads as not sent: `intro_for: null` is a plain send, not a warm-intro note.
+      const sent = Object.fromEntries(Object.entries(p).filter(([, v]) => v !== null && v !== undefined));
       if (!(CHANNELS as readonly unknown[]).includes(e.channel)) return no(NO_CHANNEL);
       const recipient = person(p.recipient);
       if (recipient === '') return no('send needs payload.recipient');
       const template = templateName(p.template);
       const version = templateVersion(p.version);
       if (template === '' || version === null) return no('send needs payload.template and payload.version: the approved template it was drafted from');
-      const kind = p.kind ?? 'first';
+      const kind = sent.kind ?? 'first';
       if (!(SEND_KINDS as readonly unknown[]).includes(kind)) return no(`payload.kind is one of ${SEND_KINDS.join(', ')}`);
-      if (p.intro_for === undefined || p.intro_for === null) return { ok: true, payload: { ...p, recipient, template, version, kind } };
-      const intro_for = person(p.intro_for);
-      return intro_for === '' ? no('payload.intro_for names the person the intro is for') : { ok: true, payload: { ...p, recipient, template, version, kind, intro_for } };
+      if (sent.intro_for === undefined) return { ok: true, payload: { ...sent, recipient, template, version, kind } };
+      const intro_for = person(sent.intro_for);
+      return intro_for === '' ? no('payload.intro_for names the person the intro is for') : { ok: true, payload: { ...sent, recipient, template, version, kind, intro_for } };
     }
     case 'post':
     case 'refund_request':
@@ -344,7 +349,7 @@ async function sendFacts(tx: Tx, projectId: string, payload: Payload, now: Date)
 }
 
 /** What the rules read of the project: its stage and marks, and (for `offer_set`) its first send and the page's fields as stored. */
-export type GuardProject = { id: string; stage: Stage; stage_entered_at: Date; sensitive_data: boolean } & Pick<Project, 'first_send_at' | (typeof PAGE_FIELDS)[number]>;
+export type GuardProject = { id: string; builder_id: number; stage: Stage; stage_entered_at: Date; sensitive_data: boolean } & Pick<Project, 'first_send_at' | (typeof PAGE_FIELDS)[number]>;
 /**
  * Whether a new event may be recorded, and its payload as stored. Reads the facts the rules need on the report's
  * transaction; writes nothing. Call it for an event about to be inserted, not for a repeat of a recorded key.
@@ -370,6 +375,11 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
             AND payload->>'gate' = ${gateFor(project.stage, to)} AND created_at >= ${project.stage_entered_at} LIMIT 1`
       : [];
     problem = stageProblem(project, to, { yes: yes.length > 0, privacyReviewed: await exists(tx, project.id, 'privacy_review_logged') });
+    // A project that leaves `killed` is live again: the cap a new project meets (the founder's row is locked).
+    if (problem === null && project.stage === 'killed') {
+      const [live] = await tx<{ c: number }[]>`SELECT count(*)::int AS c FROM brain_projects WHERE builder_id = ${project.builder_id} AND stage <> 'killed'`;
+      if (live.c >= LIVE_MAX) problem = TOO_MANY_LIVE;
+    }
   } else if (e.type === 'offer_set') {
     const yes = await tx`
       SELECT 1 FROM brain_events

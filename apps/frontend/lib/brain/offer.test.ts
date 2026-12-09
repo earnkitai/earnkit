@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
 import { UNTRUSTED_APPROVAL } from './guards';
 import {
-  EMPTY_OFFER, KILLED_OFFER, LATIN_ONLY, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_FIELDS, OFFICIAL_TEXT_LINE, PAGE_FIELDS, SENSITIVE_STAYS, TERMS_REQUIRED,
-  changedPageFields, foldText, isEmail, mailto, missingTermsFields, readContact, readOffer, readPaymentLink, readsAsOfficial, termsUrl,
+  EMPTY_OFFER, KILLED_OFFER, LATIN_ONLY, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_FIELDS, OFFICIAL_TEXT_LINE, ONE_TIME_ONLY, PAGE_FIELDS, SENSITIVE_STAYS, TERMS_REQUIRED, TEXT_BRAND_WORDS, WEB_ENDINGS,
+  changedPageFields, foldText, isEmail, mailto, missingTermsFields, readContact, readOffer, readPaymentLink, readsAsOfficial, termsUrl, wordsOf,
 } from './offer';
 import type { Stage } from './playbook';
 import { BRAND_WORDS, CURRENCIES, TRUST_WORDS, allowedCurrency, newPaymentTag } from './projects';
@@ -53,7 +53,7 @@ const FULL = {
   promise: 'A weekly report of the mistakes in your books.',
   price_cents: 4900,
   currency: 'USD',
-  period: 'month',
+  period: 'once',
   delivery_days: 5,
   payment_link_url: 'https://buy.stripe.com/test_abc123',
   seller_legal_name: 'Ada Lovelace LLC',
@@ -103,10 +103,10 @@ test('partial sets accumulate, and the result lists the fields the terms page st
   assert.equal(r.offer_set_at.toISOString(), NOW.toISOString());
 
   const later = new Date(NOW.getTime() + 3_600_000);
-  const second = await one(p, set({ promise: 'A weekly report.\r\nSent every Monday.', seller_legal_name: 'Ada Lovelace LLC', seller_country: 'United States', period: 'month' }), later);
+  const second = await one(p, set({ promise: 'A weekly report.\r\nSent every Monday.', seller_legal_name: 'Ada Lovelace LLC', seller_country: 'United States', period: 'once' }), later);
   assert.deepEqual(second.offer, { missing: ['seller_contact', 'governing_law'], payment_tag: p.tag });
   r = await row(p);
-  assert.deepEqual([r.product_name, r.price_cents, r.promise, r.period, r.offer_set_at.toISOString()], ['Ledger Lint', 4900, 'A weekly report.\nSent every Monday.', 'month', later.toISOString()]);
+  assert.deepEqual([r.product_name, r.price_cents, r.promise, r.period, r.offer_set_at.toISOString()], ['Ledger Lint', 4900, 'A weekly report.\nSent every Monday.', 'once', later.toISOString()]);
 
   const third = await send(p, [set({ seller_contact: 'ada@example.com' }), set({ governing_law: 'England and Wales', payment_link_url: 'https://buy.stripe.com/test_abc123', delivery_days: 5, sensitive_data: true })]);
   assert.deepEqual(third.events[0].offer, { missing: ['governing_law'], payment_tag: p.tag });
@@ -161,7 +161,10 @@ test('each offer field is checked: a bad value is rejected with a reason that na
     [{ currency: 'dollars' }, /payload\.currency is one of usd, eur, gbp, cad, aud, nzd, sgd, chf, inr, jpy/],
     [{ currency: 'u$' }, /payload\.currency/],
     [{ currency: 840 }, /payload\.currency/],
-    [{ period: 'week' }, /payload\.period is one of once, month, year/],
+    [{ period: 'week' }, /payload\.period is once: v1 verifies one-time payments only/],
+    // D2 review: a repeating price cannot be verified in v1.
+    [{ period: 'month' }, /^v1 verifies one-time payments only\. Set a one-time price\.$/],
+    [{ period: 'year' }, /^v1 verifies one-time payments only\. Set a one-time price\.$/],
     [{ delivery_days: 0 }, /payload\.delivery_days is a whole number from 1 to 30/],
     [{ delivery_days: 31 }, /payload\.delivery_days/],
     [{ delivery_days: 60 }, /payload\.delivery_days/],
@@ -187,7 +190,7 @@ test('each offer field is checked: a bad value is rejected with a reason that na
   const r = await row(p);
   assert.deepEqual([r.product_name, r.promise, r.price_cents, r.currency, r.period, r.delivery_days, r.seller_contact, r.offer_set_at], [null, null, null, null, 'once', 7, null, null]);
   // The edges that pass.
-  const ok = await one(p, set({ product_name: 'x'.repeat(80), promise: 'y'.repeat(500), price_cents: 50, currency: 'eur', period: 'year', delivery_days: 30, seller_legal_name: 'z'.repeat(120), seller_contact: 'ada.l+terms@mail.example.co' }));
+  const ok = await one(p, set({ product_name: 'x'.repeat(80), promise: 'y'.repeat(500), price_cents: 50, currency: 'eur', period: 'once', delivery_days: 30, seller_legal_name: 'z'.repeat(120), seller_contact: 'ada.l+terms@mail.example.co' }));
   assert.equal(ok.result, 'stored', JSON.stringify(ok));
   assert.equal((await one(p, set({ price_cents: 10_000_000, delivery_days: 1 }))).result, 'stored');
 });
@@ -254,7 +257,9 @@ test('an unknown offer key is rejected by name, and no caller can write the Stri
 });
 
 test('readOffer, readPaymentLink and readContact are pure and return the stored form', () => {
-  assert.deepEqual(readOffer({ currency: ' EUR ', period: 'year', sensitive_data: true, product_name: undefined }), { ok: true, fields: { currency: 'eur', period: 'year', sensitive_data: true } });
+  assert.deepEqual(readOffer({ currency: ' EUR ', period: 'once', sensitive_data: true, product_name: undefined }), { ok: true, fields: { currency: 'eur', period: 'once', sensitive_data: true } });
+  for (const period of ['month', 'year']) assert.deepEqual(readOffer({ period }), { ok: false, reason: ONE_TIME_ONLY });
+  assert.equal(ONE_TIME_ONLY, 'v1 verifies one-time payments only. Set a one-time price.');
   assert.deepEqual(readPaymentLink(' https://buy.stripe.com/abc '), { ok: true, value: 'https://buy.stripe.com/abc' });
   assert.deepEqual(readContact(' ada@example.com '), { ok: true, value: 'ada@example.com' });
   assert.equal(readContact('https://example.com/contact').ok, false);
@@ -270,8 +275,8 @@ test('the report help table has a row for offer_set that names every field', () 
   for (const f of OFFER_FIELDS) assert.ok(help.fields.includes(f), f);
   assert.match(help.checked, /first_offer or intake>validate/);
   // Phase C fix round: the row states the page's rules.
-  for (const words of ['Latin letters only for now', 'gate is offer_change, at most 7 days old', 'earnkit, stripe, paypal or tokenfi', OFFICIAL_TEXT_LINE, 'no ://, //, @ or www.']) assert.ok(help.checked.includes(words), words);
-  for (const words of ['currency (usd, eur, gbp, cad, aud, nzd, sgd, chf, inr or jpy)', 'delivery_days (1 to 30', 'https on buy.stripe.com only', 'seller_contact (an email address)', 'like England and Wales', '"The law of England and Wales applies."']) assert.ok(help.fields.includes(words), words);
+  for (const words of ['Latin letters only for now', 'gate is offer_change, at most 7 days old', 'earnkit, stripe or paypal', 'as a whole word in product_name', OFFICIAL_TEXT_LINE, 'no ://, //, @ or www.']) assert.ok(help.checked.includes(words), words);
+  for (const words of ['month and year are refused: "v1 verifies one-time payments only. Set a one-time price."', 'currency (usd, eur, gbp, cad, aud, nzd, sgd, chf, inr or jpy)', 'delivery_days (1 to 30', 'https on buy.stripe.com only', 'seller_contact (an email address)', 'like England and Wales', '"The law of England and Wales applies."']) assert.ok(help.fields.includes(words), words);
   assert.match(help.checked, /Never accepted with source untrusted\./);
   assert.equal(/[—–]/.test(JSON.stringify(help)), false);
 });
@@ -335,28 +340,53 @@ test('the offer_set result carries the payment tag, which is not the slug and ne
 
 const TEXTS = ['product_name', 'promise', 'seller_legal_name', 'seller_country', 'governing_law'] as const;
 
-test('a brand word is refused in every text field, and an official-sounding word in the two names', { skip }, async () => {
+test('a brand word is refused in every text field, and an official-sounding word as a whole word in the product name', { skip }, async () => {
   const p = await seed();
   await one(p, yes());
   const official = new RegExp(`: ${OFFICIAL_TEXT_LINE.replace(/[.']/g, '\\$&')}$`);
   assert.equal(OFFICIAL_TEXT_LINE, "That text reads like an official or payment page. Use the product's and seller's own names.");
   // The reviewer's examples.
-  for (const name of ['EarnKit Official Refund Portal', 'EarnKit Payments (verified)']) for (const field of ['product_name', 'seller_legal_name']) await rejected(p, { [field]: name }, official);
+  for (const name of ['EarnKit Official Refund Portal', 'EarnKit Payments (verified)', 'EarnKit Payments', 'Stripe Inc']) for (const field of ['product_name', 'seller_legal_name']) await rejected(p, { [field]: name }, official);
   // A brand word, however it is cased, spaced or dressed, in any of the five.
-  for (const text of ['EarnKit', 'earn kit', 'E a r n - K i t', 'EARN.KIT team', 'Stripe', 'S.t.r.i.p.e', 'Pay Pal', 'tokenfi', 'Not earnkit at all', dot(0xff25) + 'arnKit', 'Earn' + dot(0x212a) + 'it'])
+  for (const text of ['EarnKit', 'earn kit', 'E a r n - K i t', 'EARN.KIT team', 'Stripe', 'S.t.r.i.p.e', 'Pay Pal', 'Not earnkit at all', dot(0xff25) + 'arnKit', 'Earn' + dot(0x212a) + 'it'])
     for (const field of TEXTS) {
       const r = await one(p, set({ [field]: text }));
       assert.equal(r.result, 'rejected', `${field}: ${text}`);
     }
   for (const field of TEXTS) await rejected(p, { [field]: 'Powered by Stripe' }, official);
-  // A trust word names the page: refused in the product and the seller's name only.
-  for (const word of ['Official', 'Verified', 'verify', 'Secure', 'Security', 'Login', 'Sign-in', 'Checkout', 'Billing', 'Payment', 'Payments', 'Account', 'Admin', 'Support', 'S e c u r e', 'OFFICIAL'])
-    for (const field of ['product_name', 'seller_legal_name']) await rejected(p, { [field]: `Ledger ${word} Desk` }, official);
+  // A trust word names the page: refused in the product name only, as a whole word (D2 review), look-alike digits
+  // read as letters and a final s allowed.
+  for (const word of ['Official', 'Verified', 'verify', 'Secure', 'Security', 'Login', 'Signin', 'Checkout', 'Billing', 'Payment', 'Payments', 'Account', 'Accounts', 'Admin', 'Support', 'OFFICIAL', 'S3cure', '0fficial', 'L0gin'])
+    await rejected(p, { product_name: `Ledger ${word} Desk` }, official);
+  for (const name of ['Official Refund Portal', 'Secure Checkout', 'Secure-Checkout', 'The Login.']) await rejected(p, { product_name: name }, official);
+  // A word that only holds one by chance is a product name like any other.
+  for (const name of ['Blog Insights', 'Accounting Helper', 'Badminton Club', 'Supporter Kit', 'Securely Sent', 'Paymentology']) {
+    const r = await one(p, set({ product_name: name }));
+    assert.equal(r.result, 'stored', `${name}: ${JSON.stringify(r)}`);
+  }
+  // A legal name is a fact the founder cannot reword: no trust word is refused in it, only the brand words.
+  for (const name of ['Tokenfi Inc', 'Smith Accounting LLC', 'Catalog Inc', 'Secure Payments Ltd', 'Official Support Co']) {
+    const r = await one(p, set({ seller_legal_name: name }));
+    assert.equal(r.result, 'stored', `${name}: ${JSON.stringify(r)}`);
+  }
+  for (const name of ['EarnKit Payments', 'Stripe Inc', 'PayPal Holdings', 'Earn Kit LLC']) await rejected(p, { seller_legal_name: name }, official);
+  // The owner sells as Tokenfi Inc: the word is refused in a slug only.
+  for (const field of TEXTS) assert.equal(readsAsOfficial(field, 'Tokenfi Inc'), false, field);
+  // The trade mark, registered and copyright signs are kept as written in the two names, and nowhere else.
+  const signed = await one(p, set({ product_name: `Ledger Lint${dot(0x2122)}`, seller_legal_name: `Ada Lovelace${dot(0xae)} LLC ${dot(0xa9)}` }));
+  assert.equal(signed.result, 'stored', JSON.stringify(signed));
+  const kept = await row(p);
+  assert.deepEqual([kept.product_name, kept.seller_legal_name], [`Ledger Lint${dot(0x2122)}`, `Ada Lovelace${dot(0xae)} LLC ${dot(0xa9)}`]);
+  await rejected(p, { product_name: dot(0x2122) }, /payload\.product_name needs at least one letter or digit/);
+  await rejected(p, { product_name: `Earn${dot(0x2122)}Kit` }, official);
+  await rejected(p, { promise: `A report${dot(0x2122)}` }, /payload\.promise holds an invisible character or an emoji/);
   assert.equal((await one(p, set({ promise: 'A weekly report, with support by email and a secure login to your account.' }))).result, 'stored');
   assert.equal((await one(p, set({ product_name: 'Ledger Lint', seller_legal_name: 'Ada Lovelace LLC' }))).result, 'stored');
   // Pure, on the folded text.
   assert.equal(foldText(' E-a.r n\tKit\u00ae 2 '), 'earnkit2');
-  assert.deepEqual([readsAsOfficial('promise', 'support by email'), readsAsOfficial('product_name', 'Support Desk'), readsAsOfficial('governing_law', 'the law of PayPal')], [false, true, true]);
+  assert.deepEqual([readsAsOfficial('promise', 'support by email'), readsAsOfficial('product_name', 'Support Desk'), readsAsOfficial('governing_law', 'the law of PayPal'), readsAsOfficial('seller_legal_name', 'Support Desk Ltd')], [false, true, true, false]);
+  assert.deepEqual(wordsOf('S3cure-Check0ut  v2'), ['secure', 'checkout', 'v2']);
+  assert.deepEqual([...TEXT_BRAND_WORDS], ['earnkit', 'stripe', 'paypal']);
   for (const w of ['earnkit', 'stripe', 'paypal', 'tokenfi']) assert.ok(BRAND_WORDS.includes(w), w);
   for (const w of ['official', 'verified', 'verify', 'secure', 'security', 'login', 'checkout', 'billing', 'payment', 'account', 'admin', 'support']) assert.ok(TRUST_WORDS.includes(w), w);
 });
@@ -394,7 +424,7 @@ test('a web address in any shape is refused; "Inc." and "U.S." stay allowed in t
   await one(p, yes());
   const web = (field: string) => new RegExp(`payload\\.${field} holds a web address`);
   await rejected(p, { promise: 'Pay now at stripe-secure.io/pay' }, web('promise'));
-  for (const text of ['Pay now at refunds.io/pay', 'see evil.example', 'Ledger.app', 'go to bit.ly/x', 'ftp://files here', '//evil here', 'mail ada@home', 'a.co']) {
+  for (const text of ['Pay now at refunds.io/pay', 'see evil.com', 'Ledger.app', 'go to bit.ly/x', 'Shop.Example.CO.UK', 'get it at ledger2.dev', 'ftp://files here', '//evil here', 'mail ada@home', 'a.co']) {
     const expectWeb = true;
     for (const field of ['product_name', 'promise', 'seller_country'] as const) {
       const r = await one(p, set({ [field]: text }));
@@ -407,6 +437,13 @@ test('a web address in any shape is refused; "Inc." and "U.S." stay allowed in t
   assert.equal((await one(p, set({ seller_legal_name: 'Ada Lovelace, Inc.', governing_law: 'the State of Delaware, U.S.' }))).result, 'stored');
   assert.equal((await one(p, set({ seller_legal_name: 'A.B. Lovelace Ltd.' }))).result, 'stored');
   assert.equal((await one(p, set({ promise: 'Version 2.0 of the report. Sent by 9 a.m. each Monday.', product_name: 'Ledger Lint v1.5' }))).result, 'stored');
+  // D2 review: only a common web ending makes word.tld an address, so a product can be named after its stack.
+  for (const name of ['Node.js Monitor', 'Next.js Starter', 'Ledger v2.0', 'Vue.js and Three.js Kit', 'Notes.md Sync']) {
+    const r = await one(p, set({ product_name: name, promise: `A setup of ${name} for your team.` }));
+    assert.equal(r.result, 'stored', `${name}: ${JSON.stringify(r)}`);
+  }
+  for (const ending of WEB_ENDINGS) await rejected(p, { promise: `Find us at ledgerlint.${ending} today` }, web('promise'));
+  assert.equal(WEB_ENDINGS.length, 25);
 });
 
 test('seller_country and governing_law take letters and a few marks only', { skip }, async () => {
@@ -465,7 +502,7 @@ test('after the first send, a change to what the page shows needs a founder_yes 
   await sql()`UPDATE brain_projects SET first_send_at = ${NOW} WHERE id = ${p.id}`;
   assert.deepEqual([OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS], ['offer_change', 7 * 86_400_000]);
   const changes: Record<string, unknown>[] = [
-    { product_name: 'Ledger Lint Three' }, { promise: 'Something else entirely.' }, { price_cents: 99900 }, { currency: 'eur' }, { period: 'year' }, { delivery_days: 30 },
+    { product_name: 'Ledger Lint Three' }, { promise: 'Something else entirely.' }, { price_cents: 99900 }, { currency: 'eur' }, { delivery_days: 30 },
     { seller_legal_name: 'Someone Else LLC' }, { seller_country: 'Canada' }, { seller_contact: 'other@example.com' }, { governing_law: 'Ontario, Canada' },
   ];
   for (const change of changes) await rejected(p, change, NO_OFFER_CHANGE_YES);
@@ -476,7 +513,7 @@ test('after the first send, a change to what the page shows needs a founder_yes 
   // The link and sensitive_data (false to true) never need it; nor does a report that repeats the stored values.
   assert.equal((await one(p, set({ payment_link_url: 'https://buy.stripe.com/other' }))).result, 'stored');
   assert.equal((await one(p, set({ sensitive_data: true }))).result, 'stored');
-  assert.equal((await one(p, set({ product_name: ' Ledger Lint Two ', price_cents: 5900, currency: 'USD', period: 'month', delivery_days: 5 }))).result, 'stored');
+  assert.equal((await one(p, set({ product_name: ' Ledger Lint Two ', price_cents: 5900, currency: 'USD', period: 'once', delivery_days: 5 }))).result, 'stored');
   // The first-offer yes does not open it, and neither does an offer_change yes that no founder gave (untrusted).
   await one(p, yes('intake>validate'));
   await rejected(p, { price_cents: 99900 }, NO_OFFER_CHANGE_YES);

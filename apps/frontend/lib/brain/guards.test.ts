@@ -28,6 +28,7 @@ import {
   NO_MARK,
   NO_PRIVACY_REVIEW,
   NO_TEMPLATE,
+  TOO_MANY_LIVE,
   SIDE_EFFECT_TYPES,
   UNTRUSTED_APPROVAL,
   basisProblem,
@@ -43,7 +44,7 @@ import {
   type SendFacts,
 } from './guards';
 import { ROLES, STAGES, stepsFor, type Role, type Stage } from './playbook';
-import { newPaymentTag } from './projects';
+import { LIVE_MAX, newPaymentTag } from './projects';
 import { report, type EventResult, type ReportReply } from './report';
 
 const skip = !process.env.DATABASE_URL;
@@ -53,6 +54,7 @@ after(() => sql().end());
 const NOW = new Date('2026-12-09T12:00:00Z');
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+const MIN = 60_000;
 const at = (ms: number): Date => new Date(NOW.getTime() + ms);
 
 let n = 0;
@@ -538,6 +540,55 @@ test('a warm-intro note to the named mutual is stored, and to anyone else is rej
   // The founder changes the mark: the intro is no longer open.
   await stored(p, mark('target', 'skip'), at(HOUR));
   await rejected(p, dm('mia', { payload: { intro_for: 'target' } }), NOT_WARM, at(2 * HOUR));
+});
+
+test('D2 review: intro_for null on a send reads as absent, and so does every other optional field sent as null', { skip }, async () => {
+  const p = await ready();
+  // A bot that fills every field of its schema sends null for the ones it does not use.
+  const id = await stored(p, dm('ada', { payload: { intro_for: null, kind: null, note: null } }));
+  const [sent] = (await eventsOf(p, 'send')).filter((e) => String(e.id) === id);
+  assert.deepEqual(sent.payload, { recipient: 'ada', template: 'dm', version: 1, kind: 'first' });
+  // The same send with the field left out is recorded the same way.
+  const plain = await stored(p, dm('ada', { payload: { kind: 'follow_up' } }));
+  assert.deepEqual((await eventsOf(p, 'send')).find((e) => String(e.id) === plain)!.payload, { recipient: 'ada', template: 'dm', version: 1, kind: 'follow_up' });
+  // Null does not open a warm intro, and a person marked warm_intro is still not sent to directly.
+  await stored(p, mark('target', 'warm_intro', { mutual: 'mia' }));
+  await rejected(p, dm('target', { payload: { intro_for: null } }), MARKED_WARM);
+  await rejected(p, dm('mia', { payload: { intro_for: null } }), NO_MARK);
+  // Pure.
+  const prepared = prepare({ type: 'send', state: 'intended', source: 'trusted', channel: 'x_dm', payload: { recipient: '@Ada', template: 'DM', version: '1', intro_for: null } });
+  assert.deepEqual(prepared, { ok: true, payload: { recipient: 'ada', template: 'dm', version: 1, kind: 'first' } });
+  assert.equal(sendProblem((prepared as { payload: Record<string, unknown> }).payload, { legalReviewed: true, mark: { mark: 'go', mutual: null }, introMark: null, templateApproved: true, firstToday: 0, sentBefore: false }), null);
+});
+
+test('D2 review: a stage change out of killed is refused while the founder has 3 live projects', { skip }, async () => {
+  assert.equal(LIVE_MAX, 3);
+  assert.equal(TOO_MANY_LIVE, 'the founder already has 3 projects running, the most one account can run: stop one before this one starts again');
+  const p = await seed('killed');
+  const other = (stage: Stage) => sql()`
+    INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at) VALUES (${p.builderId}, ${`guards-live-${++n}`}, ${newPaymentTag()}, ${stage}, ${at(-DAY)}) RETURNING id`;
+  const [a] = await other('validate');
+  await other('build');
+  await other('killed');
+  await stored(p, yes('killed>validate'), at(-HOUR));
+  const move = { type: 'stage_change', payload: { to: 'validate' } };
+  await other('sell');
+  // Three live projects (and one killed): refused, with the yes in place, and nothing moves.
+  await rejected(p, move, TOO_MANY_LIVE);
+  assert.equal((await projectRow(p)).stage, 'killed');
+  assert.equal((await eventsOf(p, 'stage_change')).length, 0);
+  // Another founder's live projects do not count, and a move that is not out of killed is not capped.
+  const q = await seed('killed');
+  await stored(q, yes('killed>validate'), at(-HOUR));
+  await stored(q, move);
+  // One of the three is stopped: the move is recorded.
+  await sql()`UPDATE brain_projects SET stage = 'killed' WHERE id = ${a.id}`;
+  await stored(p, move, at(MIN));
+  assert.equal((await projectRow(p)).stage, 'validate');
+  // Without the yes the reason is the gate, not the cap.
+  const r = await seed('killed');
+  for (let i = 0; i < 3; i++) await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at) VALUES (${r.builderId}, ${`guards-live-${++n}`}, ${newPaymentTag()}, 'validate', ${at(-DAY)})`;
+  await rejected(r, move, /no founder_yes for the gate "killed>validate"/);
 });
 
 test('send_dm with an unapproved template version is rejected', { skip }, async () => {

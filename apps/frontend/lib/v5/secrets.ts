@@ -39,6 +39,13 @@ export const PEM_MAX_BODY = 10_000;
 /** What to do about a key pasted in chat. */
 export const SCRUB_ROLL = 'If it was a live key, roll it now in that dashboard. Never paste keys in chat.';
 export const SCRUB_LINE = `That looked like a secret key, so I removed it and saved nothing. ${SCRUB_ROLL}`;
+/**
+ * Brain v1 (D2 review): the line on a scrubbed `checkin`, `report` or `money` call. "Saved nothing" is the record
+ * tool's line and is false for a report, whose other events were recorded. A refused call recorded nothing, so its
+ * line stops after the first sentence.
+ */
+export const BRAIN_SCRUB_REMOVED = 'I removed something that looked like a secret key.';
+export const BRAIN_SCRUB_LINE = `${BRAIN_SCRUB_REMOVED} The rest was recorded.`;
 
 type Scrubbed = { value: unknown; removed: number };
 
@@ -191,52 +198,58 @@ type Id = string | number;
 /**
  * A POSTed MCP body (one JSON-RPC message or a batch) with each `tools/call`'s `params.arguments` scrubbed.
  * Nothing else is touched (unchanged messages are the same objects). `ids` are the scrubbed calls' JSON-RPC
- * ids, so their replies get SCRUB_LINE. Pure.
+ * ids, so their replies get SCRUB_LINE; `tools` is the tool each of those calls named, by id. Pure.
  */
-export function scrubToolCalls(body: unknown): { body: unknown; removed: number; ids: Set<Id> } {
+export function scrubToolCalls(body: unknown): { body: unknown; removed: number; ids: Set<Id>; tools: Map<Id, string> } {
   const ids = new Set<Id>();
+  const tools = new Map<Id, string>();
   let removed = 0;
   const one = (m: unknown): unknown => {
-    const msg = m as { id?: unknown; method?: unknown; params?: { arguments?: unknown } };
+    const msg = m as { id?: unknown; method?: unknown; params?: { name?: unknown; arguments?: unknown } };
     if (!msg || typeof msg !== 'object' || msg.method !== 'tools/call' || !msg.params || typeof msg.params !== 'object') return m;
     const r = scrubSecrets(msg.params.arguments);
     if (!r.removed) return m;
     removed += r.removed;
-    if (typeof msg.id === 'string' || typeof msg.id === 'number') ids.add(msg.id);
+    if (typeof msg.id === 'string' || typeof msg.id === 'number') {
+      ids.add(msg.id);
+      if (typeof msg.params.name === 'string') tools.set(msg.id, msg.params.name);
+    }
     return { ...msg, params: { ...msg.params, arguments: r.value } };
   };
   const out = Array.isArray(body) ? body.map(one) : one(body);
-  return removed ? { body: out, removed, ids } : { body, removed: 0, ids };
+  return removed ? { body: out, removed, ids, tools } : { body, removed: 0, ids, tools };
 }
 
 /**
  * One JSON-RPC reply to a scrubbed call: the first text content carries SCRUB_LINE. A JSON object text
  * (every successful tool reply, mcp.ts run) gets it as a top-level `scrub_note`, and and at the start of `show_to_builder`, followed by
  * a blank line, wherever the reply has one; the easy reply stays last. Any other text (an error line) is prefixed with
- * SCRUB_LINE and a blank line. A JSON-RPC error (no result) is returned as is. Pure.
+ * SCRUB_LINE and a blank line. A JSON-RPC error (no result) is returned as is. `brain`: the call was to a brain
+ * tool, whose line is BRAIN_SCRUB_LINE (BRAIN_SCRUB_REMOVED alone on a refusal), with no "Saved" case. Pure.
  */
-const withShowLine = (r: Record<string, unknown>) => {
+const withShowLine = (r: Record<string, unknown>, line: string, brain: boolean) => {
   const show = r.show_to_builder;
-  const out: Record<string, unknown> = { scrub_note: SCRUB_LINE, ...r };
+  const out: Record<string, unknown> = { scrub_note: line, ...r };
   // A record set that saved the rest opens with its own "Saved n facts" line, which already names the key (v6.1.8 N1, v6.1.16 L26-7).
-  if (typeof show === 'string') out.show_to_builder = /^Saved \d/.test(show) ? `${show}\n\n${SCRUB_ROLL}` : show ? `${SCRUB_LINE}\n\n${show}` : SCRUB_LINE;
+  if (typeof show === 'string') out.show_to_builder = !brain && /^Saved \d/.test(show) ? `${show}\n\n${SCRUB_ROLL}` : show ? `${line}\n\n${show}` : line;
   return out;
 };
-export function withScrubNote(message: unknown): unknown {
-  const m = message as { result?: { content?: { type?: string; text?: unknown }[] } };
+export function withScrubNote(message: unknown, brain: boolean = false): unknown {
+  const m = message as { result?: { isError?: unknown; content?: { type?: string; text?: unknown }[] } };
   if (!m || typeof m !== 'object' || !m.result || !Array.isArray(m.result.content)) return message;
+  const line = brain ? (m.result.isError === true ? BRAIN_SCRUB_REMOVED : BRAIN_SCRUB_LINE) : SCRUB_LINE;
   const at = m.result.content.findIndex((c) => c?.type === 'text' && typeof c.text === 'string');
-  if (at < 0) return { ...m, result: { ...m.result, content: [{ type: 'text', text: SCRUB_LINE }, ...m.result.content] } };
+  if (at < 0) return { ...m, result: { ...m.result, content: [{ type: 'text', text: line }, ...m.result.content] } };
   const c = m.result.content[at] as { type: string; text: string };
   let text: string;
   try {
     const parsed = JSON.parse(c.text) as unknown;
     text =
       parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? JSON.stringify(withShowLine(parsed as Record<string, unknown>))
-        : `${SCRUB_LINE}\n\n${c.text}`;
+        ? JSON.stringify(withShowLine(parsed as Record<string, unknown>, line, brain))
+        : `${line}\n\n${c.text}`;
   } catch {
-    text = `${SCRUB_LINE}\n\n${c.text}`;
+    text = `${line}\n\n${c.text}`;
   }
   const content = m.result.content.map((x, i) => (i === at ? { ...c, text } : x));
   return { ...m, result: { ...m.result, content } };
@@ -245,14 +258,15 @@ export function withScrubNote(message: unknown): unknown {
 /**
  * The transport's response with SCRUB_LINE on each scrubbed call's reply (by id). The hosted transport
  * answers in plain JSON (enableJsonResponse), so the reply is rewritten. A
- * response that isn't a 200 JSON body passes through (the call itself was still scrubbed).
+ * response that isn't a 200 JSON body passes through (the call itself was still scrubbed). `brain`: the ids of the
+ * scrubbed calls that went to a brain tool, whose replies get the brain's line instead.
  */
-export async function withScrubNotes(response: Response, ids: Set<Id>): Promise<Response> {
+export async function withScrubNotes(response: Response, ids: Set<Id>, brain: ReadonlySet<Id> = new Set()): Promise<Response> {
   if (ids.size === 0 || response.status !== 200 || !/application\/json/i.test(response.headers.get('content-type') ?? '')) return response;
   const parsed = (await response.json()) as unknown;
   const one = (m: unknown) => {
     const id = (m as { id?: unknown })?.id;
-    return (typeof id === 'string' || typeof id === 'number') && ids.has(id) ? withScrubNote(m) : m;
+    return (typeof id === 'string' || typeof id === 'number') && ids.has(id) ? withScrubNote(m, brain.has(id)) : m;
   };
   const body = Array.isArray(parsed) ? parsed.map(one) : one(parsed);
   const headers = new Headers(response.headers);

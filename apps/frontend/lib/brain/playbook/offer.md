@@ -34,6 +34,8 @@ Applies in `validate`, then `build` and `sell`. No free trials. Every offer has 
 
 No discounts, no founder prices, no "free for the first N". [S8]
 
+In v1 set a one-time price: the brain verifies one-time payments only, so `offer_set` refuses a price charged each month or year.
+
 **Price test is deferred.** After 20 or more qualified conversations at one price (a listed buyer who replied and was told the price) `[D]`, raise 5% at a time until about 20% push back. [S10] Before that, hold the price. Do not cut; fix how value is shown first. A change applies to new buyers only.
 
 ## Format

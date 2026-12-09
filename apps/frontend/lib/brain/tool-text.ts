@@ -12,8 +12,8 @@ import { refuse, type Refused } from '../v5/tool-input';
 import { HOLD_MS, PENDING_GATES_MAX, REFERENCE_FOR_MAX, REFERENCE_MAX, ROUTINE } from './checkin';
 import { BASIS_GATE, BASIS_MAX_AGE_MS, CHANNELS, EXCERPT_MAX, FIRST_SENDS_PER_DAY, MARKS, MOVES, NOTE_MAX, NOT_YET, NOT_YET_TYPES, QUOTE_MAX, SEND_KINDS, STANDING_OK, TEMPLATE_NAME_MAX, gateFor } from './guards';
 import { MONEY_ROWS_MAX, NOT_CAPTURED, PAYMENT_NOTE_MAX, STRIPE_UNREACHABLE, SUBSCRIPTION_CHECKOUT } from './money';
-import { DELIVERY_DAYS_MAX, LATIN_ONLY, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, OFFICIAL_TEXT_LINE, PAYMENT_LINK_HOST, PERIODS, PRICE_MAX_CENTS, PRICE_MIN_CENTS, TEXT_MAX } from './offer';
-import { BRAND_WORDS, CURRENCIES, TRUST_WORDS } from './projects';
+import { DELIVERY_DAYS_MAX, LATIN_ONLY, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, OFFICIAL_TEXT_LINE, ONE_TIME_ONLY, PAYMENT_LINK_HOST, PRICE_MAX_CENTS, PRICE_MIN_CENTS, TEXT_BRAND_WORDS, TEXT_MAX } from './offer';
+import { CURRENCIES, LIVE_MAX, TRUST_WORDS } from './projects';
 import { ROLES, STAGES, type Stage } from './playbook';
 import { PROJECT_TAG } from './stripe-read';
 import { EVENTS_MAX, KEY_MAX, OUTCOMES, PAYLOAD_MAX_BYTES, PAYLOAD_MAX_DEPTH, PAYMENT_LOOKUPS_MAX, PERCENT_FIELDS } from './report';
@@ -39,7 +39,7 @@ export const CHECKIN_DESCRIPTION =
   'Do only that, then call report with the run_id and step_id you were given. ' +
   `project carries payment_tag: the value a Stripe payment link must hold as metadata ${PROJECT_TAG}. ` +
   'The Chief also gets overdue (each role that missed its run, with a line to put in the daily brief) and cost_this_week (what the reports since Monday said they cost). ' +
-  'more_now true means more is waiting: check in again as soon as you have reported. nothing_due true means stop until next_due. ' +
+  'more_now true means more is waiting: check in again as soon as you have reported. nothing_due true means stop until next_due; the brain notes that you came, so it is not read as a missed run. ' +
   `already_running true means a run opened in the last ${HOLD_HOURS} hours already holds this step: finish it and report it, never start it twice. ` +
   "To start a project, the Chief's first call carries idea: the founder's idea in their own words, or the single word none when they have no idea yet. " +
   'name is an optional short name for the project. new_project true starts another project beside one that is running. ' +
@@ -71,9 +71,9 @@ export const MONEY_DESCRIPTION =
   `What a project has earned, as the brain recorded it. It only reads. Call it with project (its name) when the founder has more than one. ` +
   `rows are the payments, newest first, at most ${MONEY_ROWS_MAX}: each has status, amount (in the currency's smallest unit, so 4900 usd is 49.00), currency, livemode, counts_as_proof, created_at and the last 4 characters of its Stripe id. ` +
   'verified is a live payment the brain read in Stripe itself as succeeded; verified_test is the same in test mode; stated is a payment a bot reported with no Stripe id, which the brain could not check. ' +
-  'totals adds the rows up by status and currency. verified_customers counts the rows that count as proof: only these are paying customers. ' +
+  'totals adds the rows up by status and currency. verified_payments counts the rows that count as proof. These are verified payments, not buyers: one buyer who pays twice is two payments. Count distinct buyers yourself, from your own funnel log. ' +
   'Say stated and test amounts apart from verified ones, and never add them together. ' +
-  'A payment gets here when a role reports it: report with an event of type payment_reported and its Stripe checkout session id. Only a payment tagged in Stripe with metadata earnkit_project set to the payment_tag checkin gives in project is verified. The brain only reads Stripe: it never charges or refunds.';
+  'A payment gets here when a role reports it: report with an event of type payment_reported and its Stripe checkout session id. Only a payment tagged in Stripe with metadata earnkit_project set to the payment_tag checkin gives in project is verified, and only a one-time payment: v1 does not verify a subscription. The brain only reads Stripe: it never charges or refunds.';
 
 const optionalText = (words: string) => z.string().optional().describe(words);
 /** What `money` advertises (money.ts `MoneyInput` does the reading). */
@@ -178,7 +178,7 @@ export function reportHelp(): { agent_note: string; help: { summary: string; loo
     {
       type: 'stage_change',
       fields: `payload.to (${list(STAGES)})`,
-      checked: `The move is one of the moves below; a trusted founder_yes whose gate is <from>><to> exists since the project entered its stage; a project with sensitive data moving to build also needs privacy_review_logged. Recorded, it moves the project and closes the runs still open in the stage it left. ${APPROVAL}`,
+      checked: `The move is one of the moves below; a trusted founder_yes whose gate is <from>><to> exists since the project entered its stage; a project with sensitive data moving to build also needs privacy_review_logged; a move out of killed is refused while the founder has ${LIVE_MAX} projects running. Recorded, it moves the project and closes the runs still open in the stage it left. ${APPROVAL}`,
     },
     {
       type: 'payment_reported',
@@ -187,13 +187,13 @@ export function reportHelp(): { agent_note: string; help: { summary: string; loo
     },
     {
       type: 'offer_set',
-      fields: `payload, any of: product_name (1 to ${TEXT_MAX.product_name} characters), promise (what the buyer gets, 1 to ${TEXT_MAX.promise}), price_cents (a whole number from ${PRICE_MIN_CENTS} to ${PRICE_MAX_CENTS}), currency (${list(CURRENCIES)}), period (${list(PERIODS)}; once when never sent), delivery_days (1 to ${DELIVERY_DAYS_MAX}; 7 when never sent), payment_link_url (https on ${PAYMENT_LINK_HOST} only), seller_legal_name (1 to ${TEXT_MAX.seller_legal_name}), seller_country (1 to ${TEXT_MAX.seller_country}; letters, spaces, hyphens, apostrophes and full stops), seller_contact (an email address), governing_law (1 to ${TEXT_MAX.governing_law}; letters, spaces, hyphens, apostrophes, full stops and commas, like England and Wales: the page says "The law of England and Wales applies."), sensitive_data (true or false)`,
+      fields: `payload, any of: product_name (1 to ${TEXT_MAX.product_name} characters), promise (what the buyer gets, 1 to ${TEXT_MAX.promise}), price_cents (a whole number from ${PRICE_MIN_CENTS} to ${PRICE_MAX_CENTS}), currency (${list(CURRENCIES)}), period (once, which it is when never sent; month and year are refused: "${ONE_TIME_ONLY}"), delivery_days (1 to ${DELIVERY_DAYS_MAX}; 7 when never sent), payment_link_url (https on ${PAYMENT_LINK_HOST} only), seller_legal_name (the seller's legal name as it is, 1 to ${TEXT_MAX.seller_legal_name}), seller_country (1 to ${TEXT_MAX.seller_country}; letters, spaces, hyphens, apostrophes and full stops), seller_contact (an email address), governing_law (1 to ${TEXT_MAX.governing_law}; letters, spaces, hyphens, apostrophes, full stops and commas, like England and Wales: the page says "The law of England and Wales applies."), sensitive_data (true or false)`,
       checked:
         `A trusted founder_yes whose gate is ${OFFER_GATES.join(' or ')} exists (the founder's yes on the first-offer card). ` +
         `After the project's first send, a change to anything the terms page shows (every field but payment_link_url and sensitive_data) also needs a founder_yes whose gate is ${OFFER_CHANGE_GATE}, at most ${OFFER_CHANGE_DAYS} days old. ` +
-        `The page is public, so each text is plain text: no line break (but in promise), no < > [ ], no invisible character or emoji, at least one letter or digit, and ${LATIN_ONLY}. ` +
-        'No web address in any text: no ://, //, @ or www., and in product_name, promise and seller_country no name.tld shape either. ' +
-        `No brand word (${list(BRAND_WORDS)}) in any text, and no official-sounding word (${list(TRUST_WORDS)}) in product_name or seller_legal_name: "${OFFICIAL_TEXT_LINE}" ` +
+        `The page is public, so each text is plain text: no line break (but in promise), no < > [ ], no invisible character or emoji, at least one letter or digit, and ${LATIN_ONLY}. product_name and seller_legal_name may carry the signs \u2122, \u00ae and \u00a9. ` +
+        'No web address in any text: no ://, //, @ or www., and in product_name, promise and seller_country no name.com, name.io or other common web ending either (Node.js and v2.0 are fine). ' +
+        `No brand word (${list(TEXT_BRAND_WORDS)}) in any text. No official-sounding word (${list(TRUST_WORDS)}) as a whole word in product_name: "${OFFICIAL_TEXT_LINE}" A seller's legal name is taken as it is, but for the brand words. ` +
         'Any other key is rejected by name. Recorded, the fields are written to the project and the rest keep their value, so the offer can be reported in parts; the date on the page moves only when something the page shows changed. ' +
         `A project in stage killed takes no offer. sensitive_data goes from false to true at any time, and from true back to false only after a privacy_review_logged event. The result carries offer: missing (the fields the terms page still needs), once none is missing terms_url, and payment_tag (the metadata ${PROJECT_TAG} value for the payment link). The page at earnkit.com/t/<slug> renders from these fields alone. ${APPROVAL}`,
     },

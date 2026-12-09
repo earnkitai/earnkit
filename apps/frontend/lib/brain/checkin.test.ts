@@ -202,11 +202,21 @@ test('global playbook version is logged on checkin', { skip }, async () => {
     ],
   );
   for (const run of await runsOf(p)) assert.equal(run.playbook_version, playbookVersion());
-  // Nothing due and a held step write no event.
-  await ok(p, 'researcher');
+  // A held step writes no event. Nothing due writes one that says so (D2 review), at most once for a role in an hour.
   await ok(p, 'growth', at(HOUR));
-  const [{ count }] = await sql()`SELECT count(*)::int AS count FROM brain_events WHERE project_id = ${p.id}`;
-  assert.equal(count, 2);
+  const count = async () => (await sql()`SELECT count(*)::int AS count FROM brain_events WHERE project_id = ${p.id}`)[0].count as number;
+  assert.equal(await count(), 2);
+  const none = await ok(p, 'researcher');
+  assert.equal(none.nothing_due, true);
+  await ok(p, 'researcher', at(HOUR / 2));
+  assert.equal(await count(), 3);
+  const [came] = await sql()<{ run_id: string | null; state: string; source: string; payload: Record<string, unknown> }[]>`
+    SELECT run_id, state, source, payload FROM brain_events WHERE project_id = ${p.id} ORDER BY id DESC LIMIT 1`;
+  assert.deepEqual(came, { run_id: null, state: 'done', source: 'trusted', payload: { role: 'researcher', nothing_due: true, reason: none.reason, playbook_version: playbookVersion() } });
+  await ok(p, 'researcher', at(HOUR + 60_000));
+  assert.equal(await count(), 4);
+  // No run is opened for it.
+  assert.equal((await runsOf(p)).filter((r) => r.role === 'researcher').length, 0);
 });
 
 test('a second checkin inside 2 hours returns the same step with already_running true and opens no second run; after 2 hours it opens a new one', { skip }, async () => {
@@ -1227,6 +1237,120 @@ test('overdue, pure: the three cases, and an overdue run is not done, blocked or
   const noOnce = steps.filter((s) => s.cadence !== 'once');
   const routine = choose(noOnce, [{ ...base, step_id: ROUTINE, step_ids: noOnce.map((s) => s.id), status: 'overdue', outcome: 'blocked', finished_at: at(-MIN) }], entered, NOW, false);
   assert.deepEqual([routine.kind, routine.blocked], ['serve', []]);
+});
+
+// ---- D2 review: a checkin answered "nothing due" is the role showing up ----
+
+/** A routine of every repeating step of the role, done: started at `started`, reported 10 minutes on, due again at `due`. */
+const doneRoutine = (p: Seeded, role: Role, stage: Stage, started: Date, due: Date) =>
+  sql()`
+    INSERT INTO brain_runs (project_id, role, step_id, step_ids, status, outcome, started_at, finished_at, next_due, playbook_version, created_at)
+    VALUES (${p.id}, ${role}, ${ROUTINE}, ${ids(stage, role).filter((id) => stepsFor(stage, role).find((x) => x.id === id)!.cadence !== 'once')}, 'done', 'done', ${started},
+      ${new Date(started.getTime() + 10 * MIN)}, ${due}, ${playbookVersion()}, ${started})`;
+
+test('a role the usage rule stops from Thursday that keeps checking in has missed no run when the week resets', { skip }, async () => {
+  // NOW is Wednesday 12:00 UTC. In `sell` the CTO and the CFO run daily and are not essential.
+  const stage: Stage = 'sell';
+  const p = await seed(stage, { entered: at(-2.5 * DAY) });
+  assert.deepEqual([roleCadence(stage, 'cto'), roleCadence(stage, 'cfo'), stepsFor(stage, 'researcher').length], ['daily', 'daily', 0]);
+  for (const role of ['cto', 'cfo'] as const) await doneRoutine(p, role, stage, NOW, at(DAY + 10 * MIN));
+  // Growth is not part of this: its next run is not due until next week.
+  await doneRoutine(p, 'growth', stage, NOW, at(7 * DAY));
+  // Thursday 10:00: a report says the pool is at 75 percent.
+  await usage(p, 75, at(22 * HOUR));
+  // Thursday to Sunday at 13:00, both check in and get nothing due.
+  const sunday = at(25 * HOUR + 3 * DAY);
+  for (let day = 0; day < 4; day++)
+    for (const role of ['cto', 'cfo'] as const) {
+      const r = await ok(p, role, at(25 * HOUR + day * DAY));
+      assert.deepEqual([r.nothing_due, r.reason, r.run_id], [true, USAGE_REASON, null], `${role} day ${day}`);
+    }
+  const came = await sql()<{ role: string; c: number }[]>`
+    SELECT payload->>'role' AS role, count(*)::int AS c FROM brain_events
+    WHERE project_id = ${p.id} AND type = 'checkin' AND payload->'nothing_due' = 'true'::jsonb GROUP BY 1 ORDER BY 1`;
+  assert.deepEqual([...came], [{ role: 'cfo', c: 4 }, { role: 'cto', c: 4 }]);
+  // Monday 00:30 UTC: the week has reset, so the usage rule stops nobody, and the Chief checks in first.
+  const monday = at(4 * DAY + 12.5 * HOUR);
+  assert.equal(weekStart(monday).toISOString(), '2026-12-14T00:00:00.000Z');
+  assert.deepEqual(await overdueOf(p, monday), []);
+  assert.deepEqual(await markersOf(p), []);
+  // They are expected again a day after they last came. Up to 2 hours late is no miss.
+  const expected = new Date(sunday.getTime() + DAY);
+  assert.deepEqual(await overdueOf(p, new Date(expected.getTime() + OVERDUE_MS)), []);
+  assert.deepEqual(await markersOf(p), []);
+  // Neither came on Monday: now each has missed a run, since the time it was expected, with one marker row each.
+  const late = new Date(expected.getTime() + OVERDUE_MS + MIN);
+  const listed = await overdueOf(p, late);
+  assert.deepEqual(listed, (['cto', 'cfo'] as const).map((role) => ({ role, since: expected.toISOString(), line: missedLine(role) })));
+  assert.deepEqual((await markersOf(p)).map((m) => [m.role, m.started_at.toISOString()]), [['cto', expected.toISOString()], ['cfo', expected.toISOString()]]);
+  assert.deepEqual((await overdueOf(p, new Date(late.getTime() + HOUR))).map((o) => o.role), ['cto', 'cfo']);
+  assert.equal((await markersOf(p)).length, 2);
+  // The CTO comes back and is served: off the list.
+  const back = await ok(p, 'cto', new Date(late.getTime() + 2 * HOUR));
+  assert.equal(back.nothing_due, false);
+  assert.deepEqual((await overdueOf(p, new Date(late.getTime() + 2 * HOUR + MIN))).map((o) => o.role), ['cfo']);
+});
+
+test('a routine that started late: the next morning\'s checkin falls inside the 20 hours, and the role has missed no run', { skip }, async () => {
+  const stage: Stage = 'sell';
+  const p = await seed(stage, { entered: at(-5 * DAY) });
+  await doneRoutine(p, 'growth', stage, NOW, at(30 * DAY));
+  await doneRoutine(p, 'cto', stage, NOW, at(30 * DAY));
+  // The CFO usually runs at 09:00. On day 1 its routine started late, at 22:00, so it is due again at 22:10 on day 2.
+  const day1 = at(10 * HOUR);
+  const due = new Date(day1.getTime() + DAY + 10 * MIN);
+  await doneRoutine(p, 'cfo', stage, day1, due);
+  // Day 2, 09:00: 11 hours after the routine started, so nothing is due.
+  const morning2 = at(21 * HOUR);
+  const r = await ok(p, 'cfo', morning2);
+  assert.deepEqual([r.nothing_due, r.reason], [true, 'nothing is due now']);
+  // Day 3, 08:00: next_due is 10 hours past, but the role came on day 2 and is expected again at 09:00 today.
+  assert.deepEqual(await overdueOf(p, at(DAY + 20 * HOUR)), []);
+  assert.deepEqual(await markersOf(p), []);
+  const morning3 = new Date(morning2.getTime() + DAY);
+  assert.deepEqual(await overdueOf(p, new Date(morning3.getTime() + OVERDUE_MS)), []);
+  // It does not come: a miss since 09:00 on day 3.
+  assert.deepEqual(await overdueOf(p, new Date(morning3.getTime() + OVERDUE_MS + MIN)), [{ role: 'cfo', since: morning3.toISOString(), line: missedLine('cfo') }]);
+  // It comes, late, and is served its routine: off the list.
+  const served = await ok(p, 'cfo', new Date(morning3.getTime() + 3 * HOUR));
+  assert.deepEqual([served.nothing_due, served.step_id], [false, ROUTINE]);
+  assert.deepEqual(await overdueOf(p, new Date(morning3.getTime() + 3 * HOUR + MIN)), []);
+});
+
+test('overdue, pure: a checkin after the point the miss is counted from moves when the role is expected', () => {
+  const entered = at(-9 * DAY);
+  const run = (o: Record<string, unknown>) => ({ id: '1', step_id: 'x', status: 'done', outcome: 'done', started_at: at(-3 * DAY), finished_at: at(-3 * DAY), next_due: at(-2 * DAY), created_at: at(-3 * DAY), ...o }) as Parameters<typeof missed>[0][number];
+  const base = { since: at(-2 * DAY), mark: [], marker: true };
+  const every = DAY;
+  // No checkin, or one from before the last report: the runs alone decide.
+  assert.deepEqual(missed([run({})], entered, NOW, true, { last: null, everyMs: every }), base);
+  assert.deepEqual(missed([run({})], entered, NOW, true, { last: at(-3 * DAY), everyMs: every }), base);
+  assert.deepEqual(missed([run({})], entered, NOW, true, { last: at(-4 * DAY), everyMs: every }), base);
+  // A checkin in the future (a clock that ran ahead) is not read.
+  assert.deepEqual(missed([run({})], entered, NOW, true, { last: at(HOUR), everyMs: every }), base);
+  // A checkin after the report: expected a day after it. Inside 2 hours of that, no miss; past it, a miss since then.
+  assert.equal(missed([run({})], entered, NOW, true, { last: at(-DAY - OVERDUE_MS), everyMs: every }), null);
+  assert.deepEqual(missed([run({})], entered, NOW, true, { last: at(-DAY - OVERDUE_MS - 1), everyMs: every }), { since: at(-OVERDUE_MS - 1), mark: [], marker: true });
+  // A checkin so soon after the report that a day on is still before next_due: next_due stands.
+  assert.deepEqual(missed([run({ next_due: at(-DAY) })], entered, NOW, true, { last: at(-3 * DAY + HOUR), everyMs: every }), { since: at(-DAY), mark: [], marker: true });
+  // A role with no clock that came after it was due has missed nothing.
+  assert.equal(missed([run({})], entered, NOW, false, { last: at(-DAY), everyMs: null }), null);
+  // No run at all (case 3): a nothing-due checkin since the stage began counts.
+  assert.deepEqual(missed([], at(-3 * DAY), NOW, true, { last: null, everyMs: every }), { since: at(-3 * DAY), mark: [], marker: true });
+  assert.equal(missed([], at(-3 * DAY), NOW, true, { last: at(-HOUR), everyMs: every }), null);
+  assert.deepEqual(missed([], at(-3 * DAY), NOW, true, { last: at(-2 * DAY), everyMs: every }), { since: at(-DAY), mark: [], marker: true });
+  // A run opened and left (case 2), then a nothing-due checkin after it: the role came.
+  const left = run({ id: '7', status: 'running', outcome: null, finished_at: null, next_due: null, started_at: at(-5 * HOUR), created_at: at(-5 * HOUR) });
+  assert.deepEqual(missed([left], entered, NOW, true), { since: at(-5 * HOUR), mark: ['7'], marker: false });
+  assert.equal(missed([left], entered, NOW, true, { last: at(-HOUR), everyMs: every }), null);
+  // The checkin that opened the run is not one after it.
+  assert.deepEqual(missed([left], entered, NOW, true, { last: at(-5 * HOUR), everyMs: every }), { since: at(-5 * HOUR), mark: ['7'], marker: false });
+  // One marker for one gap: with a marker row already at the expected time, no second one is written.
+  const marker = run({ id: '9', step_id: null, status: 'overdue', outcome: null, finished_at: null, next_due: null, started_at: at(-2 * DAY), created_at: at(-2 * DAY + 3 * HOUR) });
+  assert.deepEqual(missed([run({}), marker], entered, NOW, true, { last: at(-DAY - 3 * HOUR), everyMs: every }), { since: at(-3 * HOUR), mark: [], marker: true });
+  const second = run({ id: '10', step_id: null, status: 'overdue', outcome: null, finished_at: null, next_due: null, started_at: at(-3 * HOUR), created_at: at(-HOUR) });
+  const again = missed([run({}), marker, second], entered, NOW, true, { last: at(-DAY - 3 * HOUR), everyMs: every });
+  assert.deepEqual([again?.marker, again?.mark], [false, []]);
 });
 
 test('cost this week: the sums of usd and minutes, the latest percent, and the runs that gave no cost', { skip }, async () => {

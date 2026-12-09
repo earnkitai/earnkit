@@ -90,8 +90,9 @@ For two users, a key on the founder's own Stripe is simpler than Connect or a we
 
 - `verified`: a live payment EarnKit fetched from Stripe itself as succeeded, not refunded. In v1 a payment becomes `verified` only when a bot reports its Stripe charge or payment intent id through `report` (event `payment_reported`) and the brain looks it up in Stripe, read-only. The brain does not scan the payment link.
 - Tag: the brain verifies only a payment tagged for the project. The payment link must carry metadata `earnkit_project=<payment_tag>`: the project's own payment tag, which checkin returns in `project` and an `offer_set` result returns in `offer`. It is made once with the project and is never the project's name. Stripe copies it to the checkout session, so the bot reports the checkout session id. A payment with no tag, or with another project's tag, is rejected and nothing is stored.
-- Captured money only: an authorisation that was never captured is rejected, and a partly captured payment is recorded at the captured amount. A subscription checkout is rejected with a line that says to report the charge or payment intent id of its first invoice.
+- Captured money only: an authorisation that was never captured is rejected, and a partly captured payment is recorded at the captured amount. v1 verifies one-time payments only: a subscription checkout is rejected.
 - Refunds and disputes: the brain does not re-check them in v1. The founder sees a refund or dispute in Stripe and tells the Chief, who logs it.
+- The `money` tool's `verified_payments` counts verified payments, not buyers: one buyer who pays twice is two payments. Count distinct buyers yourself, from the funnel log.
 - `verified_test`: a test-mode payment. Never counts.
 - `stated`: anything else. Shown apart; never in customer targets.
 - Not counted: the founder paying themselves, a relative buying to be nice, refunded payments, discounted payments as proof.
