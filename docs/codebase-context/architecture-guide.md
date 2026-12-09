@@ -2962,7 +2962,7 @@ linked to a builder whose numeric GitHub account id is on `EARNKIT_BRAIN_GITHUB_
 `brainForInstallation`, `withBrainFlag`; `lib/v5/flags.ts` `withBrainCaller`, an AsyncLocalStorage for the request).
 It is never on by the owner/test preview (`brain` is not in `PREVIEW_FLAGS`), by a client name, by a login (a login
 can be renamed and taken by someone else) or by a test reason. An unlinked caller never gets it from the list. With
-the list empty or unset no query runs. A lookup that throws is logged and the /mcp route answers its retryable 503
+the list empty or unset, or for an installation with no linked builder, no query runs. A lookup that throws is logged and the /mcp route answers its retryable 503
 ("EarnKit is busy. Try again in a minute.", Retry-After 30): with brain off the bot would be told the tools do not
 exist, which reads as permanent. With it off the tools do not exist: the tool list, the
 instructions, llms.txt and the unknown-tool and old-tool answers are byte for byte what base 067a2cec served,
@@ -3062,7 +3062,8 @@ Same locks as `checkin`. `outcome` (done, blocked, failed) is optional, and it i
   no cost (a cost without an outcome is refused, never dropped).
 - A closing report has an outcome and names the run (`run_id`, or `step_id` for the role's newest run of that
   step): it stores outcome, note and cost, sets `next_due`, and closes any second run of the same step as
-  superseded. With neither `run_id` nor `step_id` the report is outside a step and closes nothing. A report for a
+  superseded. With neither `run_id` nor `step_id` the report is outside a step and closes nothing; an outcome with
+  a `run_id` sent blank and no `step_id` is refused. A report for a
   run already closed still records its events and answers `already_reported: true`; a late cost is kept if the run
   had none.
 - `report_key` names the report itself: a second report with the same key gets the first reply back and writes
@@ -3137,7 +3138,8 @@ One marker row is written per gap, so a second Chief checkin writes nothing more
 `overdue` with a line for the daily brief. A role is present, and not listed, when it checked in after the point
 the miss is counted from, served or nothing due: it is then expected one cadence after that checkin. So a role the
 usage rule stops, or one whose late routine put the next morning's checkin inside the 20 hours, is not a false
-miss. An `overdue` row is not done, blocked or held, and a late report still closes it. The Chief's reply also
+miss. A nothing-due checkin keeps the `next_due` it told; when that is later than the run's own (the usage stop
+says the next Monday), the role is expected then, with the same 2 hours, whatever its cadence. An `overdue` row is not done, blocked or held, and a late report still closes it. The Chief's reply also
 carries `cost_this_week`: the sum of `usd` and `minutes` and the latest `grok_pct_after` the week's reports gave.
 If the Chief itself stops, nothing says so but the missing brief.
 
@@ -3149,7 +3151,8 @@ none; after the first send a change to anything the page shows needs a fresh `fo
 days). The result carries what the page still needs, its address once complete, and the payment tag.
 
 The page is public, on EarnKit's domain, with a third party's words, so the rules for text are narrow: plain text,
-one line except `promise`, no `< > [ ]`, no invisible character or emoji, Latin letters only, no web address
+one line except `promise`, no `< > [ ]`, no invisible character or emoji, no space but the plain space, no
+character that reads as a full stop and is not one, Latin letters only, no web address
 (`://`, `//`, `@`, `www.`, or `name.` plus a common ending in the product, promise and country; the ending counts in
 any case, and only the names ASP.NET, VB.NET, ADO.NET and ML.NET are let through, as whole words), no brand word
 (earnkit, stripe, paypal) anywhere, and no trust word as a whole word in `product_name`. The seller's legal name is
@@ -3195,7 +3198,7 @@ Env: `EARNKIT_FLAGS` (may name `brain`), `EARNKIT_BRAIN_GITHUB_IDS` (comma list 
 unset means nobody), `STRIPE_SECRET_KEY` and `STRIPE_LIVE_SECRET_KEY` (restricted, read-only; unset means a
 reported id is rejected with the variable's name). The three new names are on the pinned list in
 `lib/v5/no-v4.test.ts`.
-Tests: 11 files beside the code in `lib/brain/` (241 tests), run by `pnpm test` and `pnpm test:flags-on` (the
+Tests: 11 files beside the code in `lib/brain/` (242 tests), run by `pnpm test` and `pnpm test:flags-on` (the
 flags-on suite turns `brain` on too); they need `DATABASE_URL` on a test database and never call the network.
 `pnpm brain:seed-check` (`scripts/brain-seed-check.mts`) runs the real `checkin` and `report` against a database
 whose name ends in `_test`, checks the first intake Chief and discover Researcher steps against the loader, and

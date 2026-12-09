@@ -24,9 +24,9 @@ the step hold and the 75 percent usage rule.
 | C2 terms page | done | `brain` (page itself reads no flag) | 55e00775, fixes a760e1ac: `/t/<slug>`, path only |
 | Phase C gate | done | n/a | be899319; `pnpm test` and `test:flags-on` 2557 tests, 2554 pass (3 known); lint 2 errors 2 warnings; tsc clean; migrate twice clean |
 | D1 seeded script | done | n/a | f6b2b7c2; `pnpm brain:seed-check` |
-| D2 full code review | done | n/a | fixes a98c0dd6 (ten findings, rulings below); second pass 34c6f1ed (eight findings) |
+| D2 full code review | done | n/a | fixes a98c0dd6 (ten findings, rulings below); second pass 34c6f1ed (eight findings); targeted review 0cae2b53 (six small findings) |
 | D3 living docs and PR text | done | n/a | 7c7c6661, and a docs commit after the second pass: architecture guide, code map, design corrected, plan "As built", this ledger |
-| Final gate | done | n/a | on 34c6f1ed, 2026-12-09 (a first run on a98c0dd6 gave 2591 tests, 2588 pass): `pnpm test` 2597 tests, 2594 pass, 3 fail (the 3 known); `pnpm test:flags-on` 2597 tests, 2594 pass, 3 fail (the same 3); lint 2 errors 2 warnings, all in files this branch does not touch; `tsc --noEmit` clean; `pnpm db:migrate` twice, "Schema is up to date" both times; `pnpm brain:seed-check` twice, ok both times; `next build` passes with `/t/[slug]` and `/terms-unavailable` as dynamic routes; a real `next start` probe: `/`, `/terms`, `/docs`, `/programs`, a 404, `/t/typo` (404) and `/terms-unavailable` show the site header, a complete `/t/<slug>` has no header and no install words anywhere in its HTML |
+| Final gate | done | n/a | on 0cae2b53, 2026-12-09 (earlier runs: a98c0dd6 2591 tests, 2588 pass; 34c6f1ed 2597 tests, 2594 pass): `pnpm test` 2598 tests, 2595 pass, 3 fail (the 3 known); `pnpm test:flags-on` 2598 tests, 2595 pass, 3 fail (the same 3); lint 2 errors 2 warnings, all in files this branch does not touch; `tsc --noEmit` clean; `pnpm db:migrate` twice, "Schema is up to date" both times; `pnpm brain:seed-check` twice, ok both times; `next build` passes with `/t/[slug]` and `/terms-unavailable` as dynamic routes; a real `next start` probe (run on the second pass): `/`, `/terms`, `/docs`, `/programs`, a 404, `/t/typo` (404) and `/terms-unavailable` show the site header, a complete `/t/<slug>` has no header and no install words anywhere in its HTML |
 
 ## Owner rulings (2026-12-08)
 
@@ -98,7 +98,12 @@ Coordinator rulings during the build (2026-12-08 and 2026-12-09), each for the o
 - A brain lookup that fails with the id list set answers the retryable 503, never a request with the tools missing.
 - A web ending counts as an address in any case ("EVIL.COM"). Only four technology names pass, as whole words:
   ASP.NET, VB.NET, ADO.NET and ML.NET. A bare ".NET" has no name before its dot and was never refused.
-- A blank `report_key`, `step_id` or `run_id` reads as not sent.
+- A blank `report_key`, `step_id` or `run_id` reads as not sent. An outcome with a `run_id` sent blank and no
+  `step_id` is refused: a closing report names its run. (A report that sends no `run_id` at all is still outside
+  a step.)
+- In offer text a space that is not the plain space and five look-alike full stops are refused; 55 web endings
+  are read as an address.
+- A role told a later time by a nothing-due checkin is expected at that time, with the usual 2 hours.
 - The site header is hidden only where a terms page renders (a layout slot, `app/@header`); the 404 and the
   unavailable page keep it.
 
@@ -131,6 +136,9 @@ Coordinator rulings during the build (2026-12-08 and 2026-12-09), each for the o
 - (Fixed in the second pass, 34c6f1ed: the terms page's HTML and page data now hold no header and no install
   words.) The layout's schema.org block for EarnKit, with its slogan, is still in the head of a terms page, as on
   every page.
+- There is no catch-all file in `app/@header`, so a soft client navigation from a rendered terms page to a site
+  page would keep the empty header. Nothing links to or from `/t/` today. Add a catch-all slot page if a link is
+  ever added.
 - A usage percent sent as text is no longer read by the usage rule. `report` has refused one since the A4 fixes, so
   only a row written by hand could hold it.
 - A missed run that was pushed out by a nothing-due checkin reports `since` as the new expected time; a marker row
@@ -182,12 +190,12 @@ change.
 
 ## Tests and gates
 
-Run on 34c6f1ed with `DATABASE_URL` on a local test database.
+Run on 0cae2b53 with `DATABASE_URL` on a local test database.
 
 | Check | Result |
 |---|---|
-| `pnpm test` | 2597 tests, 2594 pass, 3 fail |
-| `pnpm test:flags-on` | 2597 tests, 2594 pass, 3 fail |
+| `pnpm test` | 2598 tests, 2595 pass, 3 fail |
+| `pnpm test:flags-on` | 2598 tests, 2595 pass, 3 fail |
 | `pnpm lint` | 2 errors, 2 warnings |
 | `tsc --noEmit` | clean |
 | `pnpm db:migrate` twice | up to date both times |
@@ -195,7 +203,7 @@ Run on 34c6f1ed with `DATABASE_URL` on a local test database.
 | `next build` | passes |
 
 The 3 failures are the same 3 that fail on main (L1g-4 in guide.test.ts, official-reader items 3 and 5). The lint
-problems are main's, in files this branch does not touch. 241 of the tests are new, in `lib/brain/`. No test calls
+problems are main's, in files this branch does not touch. 242 of the tests are new, in `lib/brain/`. No test calls
 the network.
 
 ## Rollout

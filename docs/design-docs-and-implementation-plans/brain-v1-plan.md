@@ -197,5 +197,8 @@ above. Fix rounds came from a review after each task and one full review of the 
   brain lookup answered with the retryable 503; "The rest was recorded." only on a report that recorded something;
   the names ASP.NET, VB.NET, ADO.NET and ML.NET allowed where a web address is refused; blank `report_key`, `step_id` and `run_id` read as not sent; the
   site header moved to a layout slot (`app/@header`) that is empty only where a terms page renders.
-- **D3 living docs and PR text**: 7c7c6661, and one docs commit after the second pass. The final gate ran on
-  34c6f1ed; its counts are in the ledger.
+  A targeted review of that commit, 0cae2b53, fixed six small things: odd spaces and look-alike full stops refused
+  in offer text; thirty more web endings; no brain lookup for an unlinked installation; a role told a later time by
+  a nothing-due checkin is expected then; an outcome with a blank `run_id` and no `step_id` is refused again.
+- **D3 living docs and PR text**: 7c7c6661, and a docs commit after each later pass. The final gate ran on
+  0cae2b53; its counts are in the ledger.
