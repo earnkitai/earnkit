@@ -40,14 +40,16 @@
  * 9. A stored `stage_change` also closes the project's `running` runs of the stage it leaves (report.ts).
  * 10. C1: `offer_set` carries the offer and seller fields (offer.ts), any of them, each checked; a key outside the
  *    list is refused by name. It is recorded only when a trusted `founder_yes` exists for the gate `first_offer` or
- *    `intake>validate` (the founder's yes on the first-offer card), at any time in the project's life.
+ *    `intake>validate` (the founder's yes on the first-offer card), at any time in the project's life. A project in
+ *    stage `killed` takes no offer. `sensitive_data` may go from false to true at any time; from true back to false
+ *    only after a `privacy_review_logged` event exists for the project.
  */
 import type postgres from 'postgres';
 import { scrubSecrets } from '../v5/secrets';
 import { GATE_NAME } from './checkin';
 import { FIRST_MESSAGES_RANGE } from './limits';
 import { UNTRUSTED_PAYMENT, readPayment } from './money';
-import { NO_OFFER_YES, OFFER_GATES, readOffer } from './offer';
+import { KILLED_OFFER, NO_OFFER_YES, OFFER_GATES, SENSITIVE_STAYS, readOffer } from './offer';
 import { STAGES, isStage, type Stage } from './playbook';
 
 export const EVENT_STATES = ['intended', 'done', 'failed'] as const;
@@ -366,7 +368,10 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
     const yes = await tx`
       SELECT 1 FROM brain_events
       WHERE project_id = ${project.id} AND type = 'founder_yes' AND source = 'trusted' AND payload->>'gate' IN ${tx([...OFFER_GATES])} LIMIT 1`;
-    if (yes.length === 0) problem = NO_OFFER_YES;
+    if (project.stage === 'killed') problem = KILLED_OFFER;
+    else if (yes.length === 0) problem = NO_OFFER_YES;
+    // Once a project holds sensitive data, the mark comes off only after the privacy review is logged.
+    else if (project.sensitive_data === true && prepared.payload.sensitive_data === false && !(await exists(tx, project.id, 'privacy_review_logged'))) problem = SENSITIVE_STAYS;
   } else if (e.type === 'send' && e.state === 'intended') {
     const facts = await sendFacts(tx, project.id, prepared.payload, now);
     problem = sendProblem(prepared.payload, facts);

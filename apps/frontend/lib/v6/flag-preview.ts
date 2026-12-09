@@ -69,26 +69,32 @@ export async function withCallerFlags<T>(resolve: () => Promise<boolean>, fn: ()
   return withFlagPreview(on, fn);
 }
 
+/** A GitHub account id as the list may name it: digits, no leading zero. */
+const GITHUB_ID = /^[1-9][0-9]{0,18}$/;
 /**
- * Brain v1: the GitHub logins EARNKIT_BRAIN_LOGINS names (a comma list, trimmed, any letter case, a leading @
- * dropped). Unset or empty names nobody. Pure.
+ * Brain v1: the GitHub account ids EARNKIT_BRAIN_GITHUB_IDS names (a comma list of numbers, trimmed). Anything that
+ * is not a number is ignored, a login among them: a login can be renamed and then registered by someone else, an
+ * account id cannot. Unset or empty names nobody. Pure.
  */
-export const brainLogins = (env: Env = process.env): string[] =>
-  (env.EARNKIT_BRAIN_LOGINS ?? '').split(',').map((s) => s.trim().replace(/^@/, '').toLowerCase()).filter(Boolean);
-/** Whether a proven GitHub login is on the list. Pure. */
-export const isBrainLogin = (login: string | null | undefined, env: Env = process.env): boolean =>
-  typeof login === 'string' && login !== '' && brainLogins(env).includes(login.toLowerCase());
+export const brainGithubIds = (env: Env = process.env): string[] =>
+  (env.EARNKIT_BRAIN_GITHUB_IDS ?? '').split(',').map((s) => s.trim()).filter((s) => GITHUB_ID.test(s));
+/** Whether a builder's stored GitHub account id (`builders.github_id`) is on the list. Pure. */
+export function isBrainGithubId(githubId: string | number | bigint | null | undefined, env: Env = process.env): boolean {
+  if (githubId === null || githubId === undefined) return false;
+  const id = String(githubId);
+  return GITHUB_ID.test(id) && brainGithubIds(env).includes(id);
+}
 
 /**
- * Whether an installation's caller gets the brain tools: it is linked to a builder whose GitHub login is on
- * EARNKIT_BRAIN_LOGINS. An unlinked caller never does, and a client name, a person's test reason and the owner/test
- * preview play no part. With the list empty there is no query.
+ * Whether an installation's caller gets the brain tools: it is linked to a builder whose GitHub account id is on
+ * EARNKIT_BRAIN_GITHUB_IDS. An unlinked caller and a builder with no GitHub account never do, and a login, a client
+ * name, a person's test reason and the owner/test preview play no part. With the list empty there is no query.
  */
 export async function brainForInstallation(installationId: number, env: Env = process.env): Promise<boolean> {
-  if (brainLogins(env).length === 0) return false;
-  const [r] = await sql()<{ login: string | null }[]>`
-    SELECT b.login FROM installations i JOIN builders b ON b.id = i.builder_id WHERE i.id = ${installationId}`;
-  return r ? isBrainLogin(r.login, env) : false;
+  if (brainGithubIds(env).length === 0) return false;
+  const [r] = await sql()<{ github_id: string | null }[]>`
+    SELECT b.github_id::text AS github_id FROM installations i JOIN builders b ON b.id = i.builder_id WHERE i.id = ${installationId}`;
+  return r ? isBrainGithubId(r.github_id, env) : false;
 }
 
 /**

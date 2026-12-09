@@ -1,0 +1,22 @@
+{
+  "id": "ch_FAKE_live_partcapture_0001",
+  "object": "charge",
+  "amount": 10000,
+  "amount_captured": 6000,
+  "amount_refunded": 0,
+  "captured": true,
+  "created": 1796731200,
+  "currency": "usd",
+  "customer": null,
+  "description": "Fixture charge, not a real payment: 60.00 captured of 100.00 authorised",
+  "dispute": null,
+  "disputed": false,
+  "livemode": true,
+  "paid": true,
+  "payment_intent": null,
+  "refunded": false,
+  "status": "succeeded",
+  "metadata": {
+    "earnkit_project": "fixture-project"
+  }
+}

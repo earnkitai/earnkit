@@ -43,6 +43,7 @@ import {
   type SendFacts,
 } from './guards';
 import { ROLES, STAGES, stepsFor, type Role, type Stage } from './playbook';
+import { newPaymentTag } from './projects';
 import { report, type EventResult, type ReportReply } from './report';
 
 const skip = !process.env.DATABASE_URL;
@@ -62,8 +63,8 @@ async function seed(stage: Stage, over: { entered?: Date; sensitive?: boolean } 
   const [b] = await sql()`INSERT INTO builders (github_id, login) VALUES (${890000 + n}, ${'brain-guards-' + n}) RETURNING id`;
   const slug = `guards-${stage}-${n}`;
   const [p] = await sql()`
-    INSERT INTO brain_projects (builder_id, slug, stage, stage_entered_at, sensitive_data)
-    VALUES (${b.id}, ${slug}, ${stage}, ${over.entered ?? at(-10 * DAY)}, ${over.sensitive ?? false}) RETURNING id`;
+    INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at, sensitive_data)
+    VALUES (${b.id}, ${slug}, ${newPaymentTag()}, ${stage}, ${over.entered ?? at(-10 * DAY)}, ${over.sensitive ?? false}) RETURNING id`;
   return { builderId: b.id as number, id: p.id as string, slug };
 }
 type Event = Record<string, unknown>;
@@ -357,7 +358,7 @@ test('a valid stage change updates stage and stage_entered_at, and the next chec
   assert.equal(row.stage_entered_at.toISOString(), NOW.toISOString());
   assert.deepEqual((await eventsOf(p, 'stage_change'))[0].payload, { to: 'build' });
   const next = await check(p, 'cto', at(60_000));
-  assert.deepEqual(next.project, { slug: p.slug, stage: 'build' });
+  assert.deepEqual([next.project.slug, next.project.stage], [p.slug, 'build']);
   assert.equal(next.step_id, stepsFor('build', 'cto')[0].id);
   // The same yes does not open the same gate after the project comes round again, and build has its own moves.
   await rejected(p, { type: 'stage_change', payload: { to: 'validate' } }, 'a project in build can move to sell only', at(120_000));

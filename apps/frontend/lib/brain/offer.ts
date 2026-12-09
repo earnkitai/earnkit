@@ -8,6 +8,10 @@
  * web address in any text field, because the terms page (/t/<slug>) shows these words to a buyer and must carry no
  * founder-supplied link but the checked contact. The payment link is a Stripe address or nothing. The two Stripe
  * key-name columns are not fields here: no tool caller can write them.
+ *
+ * Two rules need the project and are checked in guards.ts: a project in stage `killed` takes no offer, and
+ * `sensitive_data`, once true, goes back to false only after a `privacy_review_logged` event, so the privacy review
+ * before `build` cannot be stepped round by clearing the mark.
  */
 import { normalizeCurrency, type Project } from './projects';
 
@@ -51,6 +55,8 @@ const TEXT_FIELDS = Object.keys(TEXT_MAX) as TextField[];
 /** The gates whose trusted `founder_yes` allows an offer: the first-offer card, by its own name or as the move it opens. */
 export const OFFER_GATES: readonly string[] = ['first_offer', 'intake>validate'];
 export const NO_OFFER_YES = `no founder_yes for the first-offer card: report founder_yes with gate "${OFFER_GATES[0]}" and the founder's words, then report offer_set again`;
+export const KILLED_OFFER = 'this project is stopped and takes no offer: move it to validate first (founder_yes with gate "killed>validate", then stage_change)';
+export const SENSITIVE_STAYS = 'sensitive_data can be set back to false only after a privacy_review_logged event: report the privacy review first';
 export const EMPTY_OFFER = `offer_set needs at least one field in payload: ${OFFER_FIELDS.join(', ')}`;
 
 /** Where a project's terms page is. v1 serves the path only; a host per project is deferred. */
@@ -177,11 +183,14 @@ export function missingTermsFields(project: Partial<Record<(typeof TERMS_REQUIRE
   return TERMS_REQUIRED.filter((f) => project[f] === null || project[f] === undefined || project[f] === '');
 }
 
-/** What an `offer_set` result says of the terms page: what it still needs, and its address once it needs nothing. */
-export type OfferStatus = { missing: string[]; terms_url?: string };
-export function offerStatus(project: Pick<Project, 'slug' | (typeof TERMS_REQUIRED)[number]>): OfferStatus {
+/**
+ * What an `offer_set` result says: what the terms page still needs, its address once it needs nothing, and the
+ * project's payment tag, which the payment link must carry as metadata `earnkit_project` (money.ts).
+ */
+export type OfferStatus = { missing: string[]; terms_url?: string; payment_tag: string };
+export function offerStatus(project: Pick<Project, 'slug' | 'payment_tag' | (typeof TERMS_REQUIRED)[number]>): OfferStatus {
   const missing = missingTermsFields(project);
-  return missing.length === 0 ? { missing, terms_url: termsUrl(project.slug) } : { missing };
+  return { missing, ...(missing.length === 0 ? { terms_url: termsUrl(project.slug) } : {}), payment_tag: project.payment_tag };
 }
 /** The one line for the founder after an `offer_set`. Pure. */
 export const offerLine = (s: OfferStatus): string =>

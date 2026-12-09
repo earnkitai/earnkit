@@ -1,6 +1,17 @@
 /**
- * Brain v1 A5 and A6: `report`. A role says how its run went and what happened in it. The brain closes the run and records
- * each event, and answers one result per event, in order: `stored`, `duplicate` or `rejected` with a reason.
+ * Brain v1 A5 and A6: `report`. A role says what happened in its run and, when the run is over, how it went. The brain
+ * records each event, and answers one result per event, in order: `stored`, `duplicate` or `rejected` with a reason.
+ *
+ * `outcome` is optional (Phase B fix round), and it is what closes a run:
+ * - Without `outcome` the report is a progress report. Its events are stored (on the run it names with `run_id` or
+ *   `step_id`, when it names one), and nothing else changes: no run is closed, no step counts as done, and no cost
+ *   is written. `cost` without `outcome` is refused as bad input, so a cost is never dropped without a word, and so
+ *   is a report with neither an outcome nor an event. The
+ *   reply has `outcome: null`, `run_open: true` when the run it names is still open, and no `next_due`.
+ * - With `outcome` and a `run_id` or `step_id` the report closes that run and stores outcome, note and cost.
+ * The loop a bot follows: checkin; report the events `intended` with `run_id` and no outcome; act; report the events
+ * `done` with `run_id`, `outcome` and `cost`. A bot that dies after `intended` leaves the run running: after the 2
+ * hour hold the step is served again in a new run, and the same key answers `duplicate`.
  *
  * Everything is decided in one transaction under the same locks `checkin` takes (the founder's row, then the
  * project's), so two reports for one project run one after the other and a key is never written twice.
@@ -16,9 +27,12 @@
  *   `outcome`, `finished_at`, `cost` and `next_due` are stored. A `report` event keeps the role, the outcome and the
  *   note. Any other `running` run of the same project, role and step is closed with it (status `failed`, outcome
  *   `superseded`), so a late report never leaves a second run holding a finished step.
- * - a run already closed stays as it is: the events are read as always (a keyed event is recorded once, so a
+ * - a run already closed keeps its outcome: the events are read as always (a keyed event is recorded once, so a
  *   repeat is a duplicate and `done` after `intended` still lands), and the reply carries `already_reported: true`,
- *   the stored outcome and `next_due`, and the true result of each event.
+ *   the stored outcome and `next_due`, and the true result of each event. One thing is added to it: when the stored
+ *   run has no cost and the report carries an outcome and a cost, the cost is stored, so a cost that arrives late is
+ *   kept and the usage rule reads its `grok_pct_after`. A plain event with no key of its own is stored again by each
+ *   such report that carries no `report_key`: send `report_key`.
  * - `report_key` (optional, 1 to 200 characters) names the report itself. It is kept as the idempotency key of the
  *   `report` event with the reply. A second report with the same key for the project gets that stored reply with
  *   `already_reported: true` and nothing at all is written, events without a key of their own included.
@@ -40,18 +54,21 @@
  * - B1: `payment_reported` with a `stripe_id` is looked up in Stripe before the transaction starts (money.ts), so no
  *   lock is held across the network; the money row and the event are written under the lock, and the result carries
  *   `money` (status, amount, currency, livemode, counts_as_proof). Only a payment tagged for the project in Stripe
- *   (metadata `earnkit_project` = its slug) is verified. At most 10 such lookups in one report.
+ *   (metadata `earnkit_project` = its payment tag) is verified. At most 5 such lookups in one report, and when
+ *   Stripe does not answer one, the rest of that report's payments are rejected with "Stripe could not be reached;
+ *   report it again later" and no further request is made: an outage costs a report one timeout, not one per id.
  * - A6: before a new event is stored it must pass the rules in guards.ts (approvals never untrusted, the excerpt
  *   cap, the basis rule, gates, the send guard). A stored `stage_change` moves the project to its new stage at the
  *   report's time and closes every `running` run of the stage it left (status `failed`, outcome `superseded`); the
  *   first `send` that reaches `done` sets `first_send_at` and `review_at` (30 days on).
  * - C1: a stored `offer_set` writes its fields to the project row and sets `offer_set_at`; fields it does not name
  *   keep their value, so an offer is reported in parts. Its result carries `offer`: the fields the terms page still
- *   needs (`missing`) and, once it needs none, `terms_url`. The stored payload is the fields that were set.
+ *   needs (`missing`), once it needs none `terms_url`, and the project's `payment_tag` for the payment link. The
+ *   stored payload is the fields that were set.
  * One rejected event undoes nothing else.
  *
  * The reply: `{ project: { slug, stage }, role, run_id, outcome, next_due, events }`, plus `next_due_reason` when
- * there is no next run, `more_now` and `agent_note` when more waits, `already_reported: true` on a repeat and
+ * there is no next run, `run_open: true` on a progress report whose run is still open, `more_now` and `agent_note` when more waits, `already_reported: true` on a repeat and
  * `show_to_builder` after a stage change or an `offer_set`. A refusal is shaped like checkin's, with one more reason, `no_run`.
  */
 import type postgres from 'postgres';
@@ -61,7 +78,7 @@ import { tooDeep } from '../v5/secrets';
 import { inputDetail, refuse, type Refused } from '../v5/tool-input';
 import { SUPERSEDED, badInput, lockedProject, moreWaits, nextDue, optionalText, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
 import { EVENT_STATES, REVIEW_AFTER_MS, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, storedSource, type EventState, type GuardEvent, type Source } from './guards';
-import { ALREADY_RECORDED_PAYMENT, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
+import { ALREADY_RECORDED_PAYMENT, STRIPE_UNREACHABLE, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
 import { offerLine, offerStatus, type OfferFields, type OfferStatus } from './offer';
 import { ROLES, type Role, type Stage } from './playbook';
 import type { ReadOptions } from './stripe-read';
@@ -81,7 +98,7 @@ export const COST_STRING_MAX = 200;
 export const NOTE_MAX = 1_000;
 export const KEY_MAX = 200;
 /** Payments with a Stripe id looked up for one report, at most: each is up to six reads. */
-export const PAYMENT_LOOKUPS_MAX = 10;
+export const PAYMENT_LOOKUPS_MAX = 5;
 export const TOO_MANY_PAYMENTS = `at most ${PAYMENT_LOOKUPS_MAX} payments with a stripe_id in one report: report the rest in another`;
 
 export const ALREADY_RECORDED = 'already recorded; do not act again';
@@ -91,6 +108,10 @@ export const PERCENT_LINE = 'Send the usage percent as a number from 0 to 100.';
 /** The cost fields that hold a percent of the weekly pool. */
 export const PERCENT_FIELDS = ['grok_pct_before', 'grok_pct_after'] as const;
 const NO_RUN_NOTE = 'Nothing was written. Call checkin for this role and report with the run_id it returns. A report with no run_id and no step_id is outside a step: it closes no run.';
+export const NOTHING_TO_REPORT_LINE = 'That report says nothing: send an outcome, events, or both.';
+export const COST_NEEDS_OUTCOME_LINE = 'Send the cost with the outcome, in the report that ends the run.';
+/** Why a progress report has no `next_due`. */
+export const PROGRESS_REASON = 'this report closed no run: report the outcome with run_id when the step is over';
 /** A step id as checkin gives it: a playbook step id, or the literal `routine`. NUL and every other odd character are outside it. */
 export const STEP_ID = /^[a-z0-9][a-z0-9_.:-]{0,79}$/;
 
@@ -122,7 +143,7 @@ export const ReportInput = z
     project: text,
     run_id: optional(rowId),
     step_id: optional(z.string().regex(STEP_ID, 'a step id as checkin returned it')),
-    outcome: z.enum(OUTCOMES),
+    outcome: optional(z.enum(OUTCOMES)),
     note: optional(z.string().max(NOTE_MAX).refine((s) => !UNSTORABLE.test(s), 'holds text that cannot be stored')),
     events: optional(z.array(z.unknown()).max(EVENTS_MAX)),
     cost: optional(CostInput),
@@ -167,7 +188,10 @@ export type ReportReply = {
   role: Role;
   /** Null for a report outside a step. */
   run_id: string | null;
-  outcome: string;
+  /** Null on a progress report (one sent without an outcome) whose run is not closed. */
+  outcome: string | null;
+  /** Only on a progress report that names a run still open: the run is not closed and its step is not done. */
+  run_open?: true;
   next_due: string | null;
   next_due_reason?: string;
   more_now?: true;
@@ -181,7 +205,9 @@ export type ReportRefusal = Refused & { reason: ReportReason; show_to_builder: s
 
 const noRun = (): ReportRefusal => refuse({ reason: 'no_run' as const, show_to_builder: NO_RUN_LINE, agent_note: NO_RUN_NOTE });
 
-type RunRow = { id: string; role: string; step_id: string | null; status: string; outcome: string | null; next_due: Date | null; finished_at: Date | null };
+type RunRow = { id: string; role: string; step_id: string | null; status: string; outcome: string | null; next_due: Date | null; finished_at: Date | null; cost: unknown };
+/** Whether a stored run carries no cost: none at all, or an empty object. Pure. */
+const noCost = (cost: unknown): boolean => cost === null || cost === undefined || (typeof cost === 'object' && !Array.isArray(cost) && Object.keys(cost as object).length === 0);
 type EventRow = { id: string; type: string; state: EventState };
 /**
  * What an event is stored under: the project (its row is locked; a stored stage change or first send replaces it),
@@ -293,8 +319,9 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
 /**
  * B1: looks up in Stripe every `payment_reported` of a report that carries a `stripe_id` and would otherwise be read
  * (trusted, well formed), before any lock is taken. The project is resolved without a lock, only for its id and its
- * two key names. A report already taken under its `report_key` looks nothing up. Returns the project the lookups
- * were for and each verdict by event index.
+ * two key names and its payment tag. A report already taken under its `report_key` looks nothing up. At most
+ * PAYMENT_LOOKUPS_MAX ids are looked up, and none after the first answer that says Stripe could not be reached.
+ * Returns the project the lookups were for and each verdict by event index.
  */
 async function lookUpPayments(builderId: number, input: ReportInput, o: ReadOptions | undefined, db: Db): Promise<{ projectId: string | null; byIndex: Map<number, Verification> }> {
   const byIndex = new Map<number, Verification>();
@@ -317,8 +344,14 @@ async function lookUpPayments(builderId: number, input: ReportInput, o: ReadOpti
   const keys = await keyNames(projectId, db);
   if (!keys) return { projectId: null, byIndex };
   const seen = new Map<string, Verification>();
+  // Once Stripe has not answered, nothing more is asked of it for this report: one timeout, not one per id.
+  let down = false;
   for (const [index, id] of ids) {
-    if (!seen.has(id)) seen.set(id, seen.size < PAYMENT_LOOKUPS_MAX ? await verifyPayment(id, keys, found.project.slug, o) : { ok: false, reason: TOO_MANY_PAYMENTS });
+    if (!seen.has(id)) {
+      const verdict: Verification = down ? { ok: false, reason: STRIPE_UNREACHABLE, unavailable: true } : seen.size < PAYMENT_LOOKUPS_MAX ? await verifyPayment(id, keys, found.project.payment_tag, o) : { ok: false, reason: TOO_MANY_PAYMENTS };
+      if (!verdict.ok && verdict.unavailable) down = true;
+      seen.set(id, verdict);
+    }
     byIndex.set(index, seen.get(id)!);
   }
   return { projectId, byIndex };
@@ -334,7 +367,7 @@ async function findRun(
   role: Role,
   input: Pick<ReportInput, 'run_id' | 'step_id'>,
 ): Promise<{ kind: 'open' | 'closed'; run: RunRow } | { kind: 'none' } | ReportRefusal> {
-  const columns = tx`id, role, step_id, status, outcome, next_due, finished_at`;
+  const columns = tx`id, role, step_id, status, outcome, next_due, finished_at, cost`;
   if (input.run_id !== undefined) {
     const [run] = await tx<RunRow[]>`SELECT ${columns} FROM brain_runs WHERE id = ${input.run_id} AND project_id = ${project.id} AND role = ${role}`;
     if (!run || (input.step_id !== undefined && run.step_id !== input.step_id)) return noRun();
@@ -369,6 +402,9 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     if (pct !== undefined && !(typeof pct === 'number' && pct >= 0 && pct <= 100)) return badInput(`cost.${field}: a number from 0 to 100, like 80`, PERCENT_LINE);
   }
   const { role, outcome } = input;
+  if (outcome === undefined && (input.events ?? []).length === 0) return badInput('outcome or events: a report carries an outcome, events, or both', NOTHING_TO_REPORT_LINE);
+  // A progress report closes no run, so it has nowhere to keep a cost: refused, never dropped without a word.
+  if (outcome === undefined && input.cost !== undefined) return badInput('cost: send it with outcome, in the report that ends the run', COST_NEEDS_OUTCOME_LINE);
   // The Stripe reads, before the transaction: a slow answer never holds a row lock.
   const looked = await lookUpPayments(builderId, input, ctx.stripe, db);
   const result = await inTx(db, async (tx): Promise<ReportReply | ReportRefusal | CheckinRefusal | 'sign_in'> => {
@@ -385,7 +421,12 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     if ('refused' in found) return found;
     const run = found.kind === 'none' ? null : found.run;
     const open = found.kind === 'open';
-    if (run && open) {
+    // A progress report (no outcome) closes nothing: the run stays as it is and only the events are stored.
+    const progress = outcome === undefined;
+    if (run && !open && !progress && input.cost !== undefined && Object.keys(input.cost).length > 0 && noCost(run.cost))
+      // A cost that arrives after the run was closed is kept; the run's outcome is not changed.
+      await tx`UPDATE brain_runs SET cost = ${tx.json(input.cost as never)} WHERE id = ${run.id}`;
+    if (run && open && !progress) {
       await tx`
         UPDATE brain_runs SET status = ${outcome === 'done' ? 'done' : 'failed'}, outcome = ${outcome}, finished_at = ${ctx.now},
           cost = ${input.cost === undefined ? null : tx.json(input.cost as never)}
@@ -398,9 +439,10 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     }
     // The report's own event: for a run it closes, for a report outside a step, and whenever it carries a key. A
     // keyless repeat against a closed run adds none, so it changes nothing about the run.
-    const own = { role, step_id: run?.step_id ?? null, outcome, ...(input.note === undefined ? {} : { note: input.note }), ...(run && !open ? { run_already_closed: true } : {}), ...(!run && input.cost !== undefined ? { cost: input.cost } : {}) };
+    const own = { role, step_id: run?.step_id ?? null, ...(progress ? { progress: true } : { outcome }), ...(input.note === undefined ? {} : { note: input.note }), ...(run && !open ? { run_already_closed: true } : {}), ...(!run && input.cost !== undefined ? { cost: input.cost } : {}) };
     let ownId: string | null = null;
-    if (!run || open || input.report_key !== undefined) {
+    // A progress report writes its own event only to keep a key or a note.
+    if (progress ? input.report_key !== undefined || input.note !== undefined : !run || open || input.report_key !== undefined) {
       const [row] = await tx<{ id: string }[]>`
         INSERT INTO brain_events (project_id, run_id, type, idempotency_key, state, source, payload, created_at)
         VALUES (${project.id}, ${run?.id ?? null}, 'report', ${input.report_key ?? null}, 'done', 'trusted', ${tx.json(own as never)}, ${ctx.now})
@@ -414,6 +456,7 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     for (const [index, raw] of (input.events ?? []).entries()) events.push(await storeEvent(scope, index, raw));
     let due: NextDue;
     if (run && !open) due = { next_due: run.next_due ? run.next_due.toISOString() : null };
+    else if (progress) due = { next_due: null, next_due_reason: PROGRESS_REASON };
     else {
       const more = await moreWaits(tx, scope.project, role, ctx.now, run && outcome === 'failed' ? run.step_id : null);
       due = nextDue(scope.project.stage, role, ctx.now, more);
@@ -424,7 +467,9 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
       project: { slug: scope.project.slug, stage: scope.project.stage },
       role,
       run_id: run ? String(run.id) : null,
-      outcome: run && !open ? (run.outcome ?? '') : outcome,
+      outcome: run && !open ? (run.outcome ?? '') : (outcome ?? null),
+      // A stage change in the same report closed every open run of the stage it left, this one with them.
+      ...(progress && run && open && scope.project.stage === project.stage ? { run_open: true as const } : {}),
       ...due,
       ...(run && !open ? { already_reported: true as const } : {}),
       events,

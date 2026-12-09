@@ -20,6 +20,10 @@ import {
   NOT_FOUND,
   NOT_SUCCEEDED,
   NO_PAYMENT_YET,
+  NOT_CAPTURED,
+  NOTHING_CAPTURED,
+  SUBSCRIPTION_CHECKOUT,
+  safeTotal,
   REFUNDED,
   STATED_NEEDS,
   STRIPE_UNREACHABLE,
@@ -35,6 +39,7 @@ import {
   type MoneyReply,
 } from './money';
 import type { Stage } from './playbook';
+import { PAYMENT_TAG, newPaymentTag } from './projects';
 import { PAYMENT_LOOKUPS_MAX, TOO_MANY_PAYMENTS, report, type EventResult, type ReportReply } from './report';
 import * as stripeRead from './stripe-read';
 import { KEY_NAME, STRIPE_ID, kindOf, readCharge, readCheckoutSession, readPaymentIntent } from './stripe-read';
@@ -70,17 +75,19 @@ const CS_TEST = 'cs_test_FAKE_paid_0001';
 const CH_LIVE = 'ch_FAKE_live_paid_0001';
 const PI_LIVE = 'pi_FAKE_live_paid_0001';
 const CS_LIVE = 'cs_live_FAKE_paid_0001';
+/** The tag charge-live-other-project.json carries: another project's. */
+const OTHER_TAG = 'ek_00000000000000ff';
 
 /**
  * B1 fix: every fixture but the untagged and other-project ones carries metadata earnkit_project "fixture-project".
- * The stand-in serves that tag as `tagged`: the slug of the project the last report was for (see `rep`), so each
- * test's own project is the one the fixtures are tagged for. `pinTag` holds it on one slug instead.
+ * The stand-in serves that tag as `tagged`: the payment tag of the project the last report was for (see `rep`), so
+ * each test's own project is the one the fixtures are tagged for. `pinTag` holds it on one tag instead.
  */
 const FIXTURE_TAG = 'fixture-project';
 let tagged = FIXTURE_TAG;
 let pinned = false;
-const pinTag = (slug: string) => {
-  tagged = slug;
+const pinTag = (tag: string) => {
+  tagged = tag;
   pinned = true;
 };
 type Call = { url: string; method: string; auth: string | null };
@@ -106,17 +113,17 @@ function fakeStripe(over: { respond?: (url: string) => Response | Promise<Respon
 }
 
 let n = 0;
-type Seeded = { builderId: number; id: string; slug: string };
+type Seeded = { builderId: number; id: string; slug: string; tag: string };
 async function seed(stage: Stage = 'sell', builderId?: number): Promise<Seeded> {
   n++;
   const [b] = builderId === undefined ? await sql()`INSERT INTO builders (github_id, login) VALUES (${940000 + n}, ${'brain-money-' + n}) RETURNING id` : [{ id: builderId }];
   const slug = `money-${stage}-${n}`;
-  const [p] = await sql()`INSERT INTO brain_projects (builder_id, slug, stage, stage_entered_at) VALUES (${b.id}, ${slug}, ${stage}, ${new Date(NOW.getTime() - 86_400_000)}) RETURNING id`;
-  return { builderId: b.id as number, id: p.id as string, slug };
+  const [p] = await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at) VALUES (${b.id}, ${slug}, ${newPaymentTag()}, ${stage}, ${new Date(NOW.getTime() - 86_400_000)}) RETURNING id, payment_tag`;
+  return { builderId: b.id as number, id: p.id as string, slug, tag: p.payment_tag as string };
 }
 type Stripe = { calls: Call[]; options: stripeRead.ReadOptions };
 async function rep(p: Seeded, events: Record<string, unknown>[], stripe: Stripe, more: Record<string, unknown> = {}): Promise<ReportReply> {
-  if (!pinned) tagged = p.slug;
+  if (!pinned) tagged = p.tag;
   const r = await report({ builderId: p.builderId, installationId: 1, now: NOW, stripe: stripe.options }, { role: 'cfo', project: p.slug, outcome: 'done', events, ...more });
   assert.equal(isRefused(r), false, JSON.stringify(r));
   return r as ReportReply;
@@ -178,9 +185,10 @@ test('live-mode charge fixture creates a verified row', { skip }, async () => {
     [`https://api.stripe.com/v1/charges/${CH_LIVE}`, `Bearer ${TEST_KEY}`],
     [`https://api.stripe.com/v1/charges/${CH_LIVE}`, `Bearer ${LIVE_KEY}`],
   ]);
-  // A live charge of zero is verified and is no proof.
+  // Phase B fix round: a live charge that captured nothing is no payment.
   const zero = await one(p, { stripe_id: 'ch_FAKE_live_zero_0001' }, stripe);
-  assert.deepEqual(zero.money, { status: 'verified', amount: 0, currency: 'usd', livemode: true, counts_as_proof: false });
+  assert.deepEqual(zero, { index: 0, type: 'payment_reported', result: 'rejected', reason: NOTHING_CAPTURED });
+  assert.equal((await moneyOf(p)).length, 1);
 });
 
 test('unknown or unpaid stripe id is rejected', { skip }, async () => {
@@ -210,10 +218,10 @@ test('a refunded and a disputed fixture are rejected', { skip }, async () => {
   assert.deepEqual(await one(p, { stripe_id: 'ch_FAKE_live_disputed_0001' }, stripe), { index: 0, type: 'payment_reported', result: 'rejected', reason: DISPUTED });
   assert.equal(await rowCount(p), 0);
   // Pure: each way a charge is not a payment that counts.
-  const ok = { id: 'ch_FAKE_x_000001', paid: true, status: 'succeeded', refunded: false, amount: 100, amount_refunded: 0, currency: 'usd', livemode: true, disputed: false, payment_intent: null, project_tag: null };
+  const ok = { id: 'ch_FAKE_x_000001', paid: true, status: 'succeeded', refunded: false, amount: 100, captured: true, amount_captured: 100, amount_refunded: 0, currency: 'usd', livemode: true, disputed: false, payment_intent: null, project_tag: null };
   assert.deepEqual(judgeCharge(ok), { ok: true, charge_id: ok.id, status: 'verified', amount: 100, currency: 'usd', livemode: true, counts_as_proof: true });
   assert.deepEqual(judgeCharge({ ...ok, livemode: false }), { ok: true, charge_id: ok.id, status: 'verified_test', amount: 100, currency: 'usd', livemode: false, counts_as_proof: false });
-  for (const [over, reason] of [[{ paid: false }, NOT_SUCCEEDED], [{ status: 'pending' }, NOT_SUCCEEDED], [{ refunded: true }, REFUNDED], [{ amount_refunded: 1 }, REFUNDED], [{ disputed: true }, DISPUTED], [{ currency: 'dollars' }, STRIPE_UNREACHABLE]] as const)
+  for (const [over, reason] of [[{ paid: false }, NOT_SUCCEEDED], [{ status: 'pending' }, NOT_SUCCEEDED], [{ refunded: true }, REFUNDED], [{ amount_refunded: 1 }, REFUNDED], [{ disputed: true }, DISPUTED], [{ currency: 'dollars' }, STRIPE_UNREACHABLE], [{ captured: false }, NOT_CAPTURED], [{ captured: false, amount_captured: 0 }, NOT_CAPTURED], [{ amount_captured: 0 }, NOTHING_CAPTURED]] as const)
     assert.deepEqual(judgeCharge({ ...ok, ...over }), { ok: false, reason }, JSON.stringify(over));
 });
 
@@ -387,7 +395,7 @@ test('the key value appears in no reply, no thrown error and no captured console
         try {
           said.push(JSON.stringify(await rep(p, [paid({ stripe_id })], withEnv)));
           said.push(JSON.stringify(await readCharge(CH_TEST, 'STRIPE_SECRET_KEY', withEnv.options)));
-          said.push(JSON.stringify(await verifyPayment(stripe_id, KEYS, p.slug, withEnv.options)));
+          said.push(JSON.stringify(await verifyPayment(stripe_id, KEYS, p.tag, withEnv.options)));
         } catch (err) {
           said.push(err instanceof Error ? `${err.name} ${err.message} ${err.stack}` : String(err));
         }
@@ -417,13 +425,13 @@ test('a payment already recorded under another project is rejected without namin
   const mine = await seed('sell', first.builderId);
   assert.equal((await one(first, { stripe_id: CH_LIVE }, stripe)).result, 'stored');
   // The payment is tagged for the first project: any other project, the founder's own second one too, is told it is
-  // not tagged for it, in words that name only its own slug.
-  pinTag(first.slug);
+  // not tagged for it, in words that name only its own tag.
+  pinTag(first.tag);
   for (const p of [other, mine]) {
     for (const stripe_id of [CH_LIVE, PI_LIVE, CS_LIVE]) {
       const r = await one(p, { stripe_id }, stripe);
-      assert.deepEqual(r, { index: 0, type: 'payment_reported', result: 'rejected', reason: notTagged(p.slug) }, stripe_id);
-      assert.equal(JSON.stringify(r).includes(first.slug), false);
+      assert.deepEqual(r, { index: 0, type: 'payment_reported', result: 'rejected', reason: notTagged(p.tag) }, stripe_id);
+      assert.equal(JSON.stringify(r).includes(first.slug) || JSON.stringify(r).includes(first.tag), false);
     }
     assert.equal(await rowCount(p), 0);
   }
@@ -455,8 +463,9 @@ const CH_OTHER = 'ch_FAKE_live_other_0001';
 test('an untagged succeeded charge is rejected, by its charge id and by its payment intent id', { skip }, async () => {
   const p = await seed();
   const stripe = fakeStripe();
-  const reason = `That payment is not tagged for this project. Add metadata earnkit_project=${p.slug} to the payment link in Stripe, then report the checkout session id.`;
-  assert.equal(notTagged(p.slug), reason);
+  const reason = `That payment is not tagged for this project. Add metadata earnkit_project=${p.tag} to the payment link in Stripe, then report the checkout session id.`;
+  assert.equal(notTagged(p.tag), reason);
+  assert.match(p.tag, PAYMENT_TAG);
   for (const stripe_id of [CH_UNTAGGED, PI_UNTAGGED]) assert.deepEqual(await one(p, { stripe_id }, stripe), { index: 0, type: 'payment_reported', result: 'rejected', reason }, stripe_id);
   assert.equal(await rowCount(p), 0);
   // The charge had no tag, so its payment intent was read for one: one extra read, and no list call.
@@ -464,32 +473,37 @@ test('an untagged succeeded charge is rejected, by its charge id and by its paym
   assert.deepEqual(paths, [`charges/${CH_UNTAGGED}`, `payment_intents/${PI_UNTAGGED}`, `payment_intents/${PI_UNTAGGED}`, `charges/${CH_UNTAGGED}`]);
   assert.ok(stripe.calls.every((c) => /\/v1\/(charges|payment_intents|checkout\/sessions)\/[A-Za-z0-9_]+$/.test(c.url)));
   // A refunded payment that is not tagged says only that it is not tagged.
-  pinTag('some-other-slug');
+  pinTag('ek_1111111111111111');
   assert.equal((await one(p, { stripe_id: 'ch_FAKE_live_refunded_0001' }, stripe)).reason, reason);
 });
 
-test('a charge tagged for another slug is rejected and the reply does not contain that slug', { skip }, async () => {
+test('a charge tagged for another project is rejected and the reply does not contain that tag or slug', { skip }, async () => {
   const p = await seed();
   const stripe = fakeStripe();
   const r = await rep(p, [paid({ stripe_id: CH_OTHER })], stripe);
-  assert.deepEqual(r.events, [{ index: 0, type: 'payment_reported', result: 'rejected', reason: notTagged(p.slug) }]);
-  assert.equal(JSON.stringify(r).includes('someone-elses-project'), false);
+  assert.deepEqual(r.events, [{ index: 0, type: 'payment_reported', result: 'rejected', reason: notTagged(p.tag) }]);
+  assert.equal(JSON.stringify(r).includes(OTHER_TAG), false);
   assert.equal(await rowCount(p), 0);
-  assert.equal(JSON.stringify(await sql()`SELECT payload FROM brain_events WHERE project_id = ${p.id}`).includes('someone-elses-project'), false);
+  assert.equal(JSON.stringify(await sql()`SELECT payload FROM brain_events WHERE project_id = ${p.id}`).includes(OTHER_TAG), false);
   // The same words as for no tag at all.
   assert.equal((await one(p, { stripe_id: CH_UNTAGGED }, stripe)).reason, r.events[0].reason);
-  // The project that slug names does get it.
+  // The project that tag belongs to does get it.
   const [b] = await sql()`INSERT INTO builders (github_id, login) VALUES (${948000 + ++n}, ${'brain-money-tag-' + n}) RETURNING id`;
-  const [row] = await sql()`INSERT INTO brain_projects (builder_id, slug, stage, stage_entered_at) VALUES (${b.id}, 'someone-elses-project', 'sell', ${NOW}) ON CONFLICT (slug) DO UPDATE SET builder_id = EXCLUDED.builder_id RETURNING id`;
-  const owner = { builderId: b.id as number, id: row.id as string, slug: 'someone-elses-project' };
+  const [row] = await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at) VALUES (${b.id}, 'someone-elses-project', ${OTHER_TAG}, 'sell', ${NOW}) RETURNING id`;
+  const owner = { builderId: b.id as number, id: row.id as string, slug: 'someone-elses-project', tag: OTHER_TAG };
+  pinTag(OTHER_TAG);
   assert.equal((await one(owner, { stripe_id: CH_OTHER }, stripe)).result, 'stored');
   // A charge's own tag wins over its payment intent's and its session's: a matching tag further out does not rescue it.
-  assert.equal(taggedFor(['someone-elses-project', p.slug, p.slug], p.slug), false);
-  assert.equal(taggedFor([null, 'someone-elses-project', p.slug], p.slug), false);
-  assert.equal(taggedFor([null, null, null], p.slug), false);
-  assert.equal(taggedFor([], p.slug), false);
-  assert.equal(taggedFor([null, null, p.slug], p.slug), true);
-  assert.equal(taggedFor([p.slug, null, null], ` ${p.slug.toUpperCase()} `), true);
+  assert.equal(taggedFor([OTHER_TAG, p.tag, p.tag], p.tag), false);
+  assert.equal(taggedFor([null, OTHER_TAG, p.tag], p.tag), false);
+  assert.equal(taggedFor([null, null, null], p.tag), false);
+  assert.equal(taggedFor([], p.tag), false);
+  assert.equal(taggedFor([null, null, p.tag], p.tag), true);
+  assert.equal(taggedFor([p.tag, null, null], ` ${p.tag.toUpperCase()} `), true);
+  // Phase B fix round: the tag is not the slug. A payment tagged with a project's slug is not that project's.
+  assert.equal(taggedFor([p.slug, null, null], p.tag), false);
+  pinTag(p.slug);
+  assert.equal((await one(p, { stripe_id: CH_TEST }, stripe)).reason, notTagged(p.tag));
 });
 
 test('the tag on the checkout session alone is enough when the session id is reported', { skip }, async () => {
@@ -499,14 +513,14 @@ test('the tag on the checkout session alone is enough when the session id is rep
   assert.deepEqual([r.result, r.money], ['stored', { status: 'verified', amount: 12900, currency: 'eur', livemode: true, counts_as_proof: true }]);
   assert.equal((await moneyOf(p))[0].stripe_object_id, CH_UNTAGGED);
   // Its charge id alone still carries no tag: the bot is told to report the session, and no second row is made.
-  assert.equal((await one(p, { stripe_id: CH_UNTAGGED }, stripe)).reason, notTagged(p.slug));
+  assert.equal((await one(p, { stripe_id: CH_UNTAGGED }, stripe)).reason, notTagged(p.tag));
   assert.equal((await moneyOf(p)).length, 1);
   // The tag on the payment intent alone is enough for a charge id (payment_intent_data metadata).
   const q = await seed();
   const viaIntent = await one(q, { stripe_id: 'ch_FAKE_test_pitag_0001' }, stripe);
   assert.deepEqual([viaIntent.result, viaIntent.money?.status], ['stored', 'verified_test']);
   // The tag is read trimmed and lower-case; one that is not text is no tag.
-  for (const [value, ok] of [[` ${q.slug.toUpperCase()} `, true], [q.slug + 'x', false], ['', false], [7, false], [null, false], [[q.slug], false]] as const) {
+  for (const [value, ok] of [[` ${q.tag.toUpperCase()} `, true], [q.tag + 'x', false], [q.slug, false], ['', false], [7, false], [null, false], [[q.tag], false]] as const) {
     await sql()`DELETE FROM brain_money`;
     const odd = fakeStripe({ respond: (url) => (url.endsWith(CH_TEST) ? new Response(JSON.stringify({ ...FIXTURES.get(CH_TEST), payment_intent: null, metadata: { earnkit_project: value } }), { status: 200 }) : undefined) });
     assert.equal((await one(q, { stripe_id: CH_TEST }, odd)).result, ok ? 'stored' : 'rejected', JSON.stringify(value));
@@ -572,15 +586,15 @@ test('payment_reported is refused from an untrusted source, and no lookup is mad
   assert.equal((await moneyOf(p)).length, 1);
 });
 
-test('at most 10 lookups in one report, and the same id is looked up once', { skip }, async () => {
+test('at most 5 lookups in one report, and the same id is looked up once', { skip }, async () => {
   const p = await seed();
   const stripe = fakeStripe();
   const ids = Array.from({ length: PAYMENT_LOOKUPS_MAX + 2 }, (_, i) => `ch_FAKE_missing_${String(i).padStart(4, '0')}`);
   const r = await rep(p, [...ids.map((stripe_id) => paid({ stripe_id })), paid({ stripe_id: ids[0] })], stripe);
   assert.deepEqual(r.events.map((e) => e.reason), [...Array(PAYMENT_LOOKUPS_MAX).fill(NOT_FOUND), TOO_MANY_PAYMENTS, TOO_MANY_PAYMENTS, NOT_FOUND]);
-  // Two keys tried for each of the 10 ids, and nothing for the rest.
+  // Two keys tried for each of the 5 ids, and nothing for the rest.
   assert.equal(stripe.calls.length, PAYMENT_LOOKUPS_MAX * 2);
-  assert.equal(PAYMENT_LOOKUPS_MAX, 10);
+  assert.equal(PAYMENT_LOOKUPS_MAX, 5);
 });
 
 test('the Stripe client has no write: only the three reads are exported, each a GET to api.stripe.com, and without an injected fetch the test guard refuses the call', { skip }, async () => {
@@ -601,10 +615,10 @@ test('the Stripe client has no write: only the three reads are exported, each a 
   // What a read returns is a few named fields, never Stripe's body.
   assert.deepEqual(await readCharge(CH_TEST, KEYS.test, stripe.options), {
     ok: true,
-    object: { id: CH_TEST, paid: true, status: 'succeeded', refunded: false, amount: 4900, amount_refunded: 0, currency: 'usd', livemode: false, disputed: false, payment_intent: PI_TEST, project_tag: FIXTURE_TAG },
+    object: { id: CH_TEST, paid: true, status: 'succeeded', refunded: false, amount: 4900, captured: true, amount_captured: 4900, amount_refunded: 0, currency: 'usd', livemode: false, disputed: false, payment_intent: PI_TEST, project_tag: FIXTURE_TAG },
   });
   assert.deepEqual(await readPaymentIntent(PI_TEST, KEYS.test, stripe.options), { ok: true, object: { id: PI_TEST, status: 'succeeded', livemode: false, latest_charge: CH_TEST, project_tag: FIXTURE_TAG } });
-  assert.deepEqual(await readCheckoutSession(CS_TEST, KEYS.test, stripe.options), { ok: true, object: { id: CS_TEST, payment_status: 'paid', livemode: false, payment_intent: PI_TEST, project_tag: FIXTURE_TAG } });
+  assert.deepEqual(await readCheckoutSession(CS_TEST, KEYS.test, stripe.options), { ok: true, object: { id: CS_TEST, mode: 'payment', payment_status: 'paid', livemode: false, payment_intent: PI_TEST, project_tag: FIXTURE_TAG } });
   // With the default fetch the call goes to the global one, which the test guard refuses: no test reaches Stripe.
   const real = console.log;
   console.log = () => undefined;
@@ -613,6 +627,85 @@ test('the Stripe client has no write: only the three reads are exported, each a 
   } finally {
     console.log = real;
   }
+});
+
+// ---- Phase B fix round ----
+
+test('a live, correctly tagged charge that was authorised and never captured is rejected', { skip }, async () => {
+  const p = await seed();
+  const stripe = fakeStripe();
+  const r = await one(p, { stripe_id: 'ch_FAKE_live_uncaptured_0001' }, stripe);
+  assert.deepEqual(r, { index: 0, type: 'payment_reported', result: 'rejected', reason: NOT_CAPTURED });
+  assert.equal(NOT_CAPTURED, 'that payment was authorised but not captured');
+  assert.equal(await rowCount(p), 0);
+  // The fixture is what such a charge looks like at Stripe: paid, succeeded, and nothing taken.
+  const read = await readCharge('ch_FAKE_live_uncaptured_0001', KEYS.live, stripe.options);
+  assert.ok(read.ok);
+  assert.deepEqual([read.object.paid, read.object.status, read.object.captured, read.object.amount, read.object.amount_captured, read.object.project_tag], [true, 'succeeded', false, 4900, 0, p.tag]);
+  // A charge that does not say what was captured is read as nothing captured.
+  const { captured: _c, amount_captured: _a, ...bare } = FIXTURES.get(CH_LIVE) as Record<string, unknown>;
+  void _c;
+  void _a;
+  const silent = fakeStripe({ respond: (url) => (url.endsWith(CH_LIVE) ? new Response(JSON.stringify({ ...bare, payment_intent: null, metadata: { earnkit_project: p.tag } }), { status: 200 }) : undefined) });
+  assert.equal((await one(p, { stripe_id: CH_LIVE }, silent)).reason, NOT_CAPTURED);
+  assert.equal(await rowCount(p), 0);
+});
+
+test('a partially captured charge records the captured amount', { skip }, async () => {
+  const p = await seed();
+  const r = await one(p, { stripe_id: 'ch_FAKE_live_partcapture_0001', amount: 10000, currency: 'usd' }, fakeStripe());
+  assert.deepEqual([r.result, r.money], ['stored', { status: 'verified', amount: 6000, currency: 'usd', livemode: true, counts_as_proof: true }]);
+  const [row] = await moneyOf(p);
+  assert.deepEqual([row.amount, row.status, row.counts_as_proof], ['6000', 'verified', true]);
+});
+
+test('a paid subscription checkout is rejected with what to report instead', { skip }, async () => {
+  const p = await seed();
+  const stripe = fakeStripe();
+  const r = await one(p, { stripe_id: 'cs_live_FAKE_subscription_0001' }, stripe);
+  assert.deepEqual(r, { index: 0, type: 'payment_reported', result: 'rejected', reason: SUBSCRIPTION_CHECKOUT });
+  assert.equal(SUBSCRIPTION_CHECKOUT, 'That is a subscription checkout. Report the charge or payment intent id of its first invoice.');
+  assert.equal(await rowCount(p), 0);
+  // One read, the session: there is no new Stripe endpoint behind it.
+  assert.deepEqual(stripe.calls.map((c) => c.url.replace('https://api.stripe.com/v1/', '')), ['checkout/sessions/cs_live_FAKE_subscription_0001']);
+  // An open payment checkout still says it has no payment yet.
+  assert.equal((await one(p, { stripe_id: 'cs_test_FAKE_open_0001' }, stripe)).reason, NO_PAYMENT_YET);
+});
+
+test('a Stripe outage holds a report for one request: 5 ids with a hanging fetch make exactly one request', { skip }, async () => {
+  const p = await seed();
+  const hung = fakeStripe({ respond: () => new Promise<Response>(() => undefined) });
+  const slow = { calls: hung.calls, options: { ...hung.options, timeoutMs: 30 } } as Stripe;
+  const ids = Array.from({ length: PAYMENT_LOOKUPS_MAX }, (_, i) => `ch_FAKE_outage_${String(i).padStart(4, '0')}`);
+  const started = Date.now();
+  const r = await rep(p, [...ids.map((stripe_id) => paid({ stripe_id })), { type: 'books_done' }], slow);
+  assert.ok(Date.now() - started < 2_000);
+  assert.deepEqual(r.events.map((e) => [e.result, e.reason]), [...ids.map(() => ['rejected', STRIPE_UNREACHABLE]), ['stored', undefined]]);
+  assert.equal(hung.calls.length, 1);
+  assert.equal(await rowCount(p), 0);
+  // A 500 stops the rest the same way; an id Stripe does not have stops nothing.
+  const down = fakeStripe({ respond: () => new Response('{"error":{"type":"api_error"}}', { status: 500 }) });
+  await rep(p, ids.map((stripe_id) => paid({ stripe_id })), down);
+  assert.equal(down.calls.length, 1);
+  const up = fakeStripe();
+  const found = await rep(p, [paid({ stripe_id: 'ch_FAKE_missing_0001' }), paid({ stripe_id: CH_TEST })], up);
+  assert.deepEqual(found.events.map((e) => e.result), ['rejected', 'stored']);
+  // verifyPayment marks the outage, and nothing else, as unavailable.
+  assert.deepEqual(await verifyPayment(CH_TEST, KEYS, p.tag, slow.options), { ok: false, reason: STRIPE_UNREACHABLE, unavailable: true });
+  assert.deepEqual(await verifyPayment('ch_FAKE_missing_0001', KEYS, p.tag, up.options), { ok: false, reason: NOT_FOUND });
+});
+
+test('money totals past the safe integer range come back as a string of digits', { skip }, async () => {
+  const p = await seed();
+  const big = '9000000000000000';
+  for (let i = 0; i < 3; i++) await sql()`INSERT INTO brain_money (project_id, kind, amount, currency, status) VALUES (${p.id}, 'payment', ${big}, 'usd', 'stated')`;
+  await sql()`INSERT INTO brain_money (project_id, kind, amount, currency, status) VALUES (${p.id}, 'payment', 4900, 'eur', 'stated')`;
+  const r = (await money({ builderId: p.builderId, installationId: 1, now: NOW }, { project: p.slug })) as MoneyReply;
+  assert.deepEqual(r.totals, [
+    { status: 'stated', currency: 'eur', amount: 4900, count: 1 },
+    { status: 'stated', currency: 'usd', amount: '27000000000000000', count: 3 },
+  ]);
+  assert.deepEqual([safeTotal('0'), safeTotal('9007199254740991'), safeTotal('9007199254740992'), safeTotal('x')], [0, 9007199254740991, '9007199254740992', 0]);
 });
 
 // ---- B2: the `money` tool ----

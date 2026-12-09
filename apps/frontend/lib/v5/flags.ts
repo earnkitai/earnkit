@@ -42,7 +42,7 @@ export const flagPreviewOn = (): boolean => preview.getStore() === true;
 /**
  * Brain v1: `brain` is on for a request when EARNKIT_FLAGS names it, or when the request runs inside
  * `withBrainCaller(true, ...)`: lib/v6/flag-preview.ts decides that once per request, from the caller's linked
- * builder's GitHub login and the env list EARNKIT_BRAIN_LOGINS. Nothing else turns it on.
+ * builder's GitHub account id and the env list EARNKIT_BRAIN_GITHUB_IDS. Nothing else turns it on.
  */
 const brainCaller = new AsyncLocalStorage<boolean>();
 export const withBrainCaller = <T>(on: boolean, fn: () => T): T => brainCaller.run(on, fn);

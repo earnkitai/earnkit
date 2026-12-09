@@ -32,6 +32,7 @@ import {
   slugFromName,
   slugProblem,
   BRAND_WORDS,
+  PAYMENT_TAG,
   whichProjectLine,
   type Project,
 } from './projects';
@@ -454,4 +455,22 @@ test('the lines a founder reads are short and plain; a currency is stored lower-
   assert.equal(normalizeCurrency(' Eur '), 'eur');
   assert.equal(normalizeCurrency('inr'), 'inr');
   for (const bad of ['', 'us', 'dollars', 'u$d', '123']) assert.equal(normalizeCurrency(bad), null, bad);
+});
+
+test('Phase B fix round: a new project gets a payment tag of its own, and the tag is not reissued when a slug is', { skip }, async () => {
+  const ada = await founder();
+  const first = await createProject(ada, { idea: 'A booking page for dog groomers', name: 'Tag Reuse Check' });
+  assert.ok(first.ok);
+  assert.match(first.project.payment_tag, PAYMENT_TAG);
+  assert.equal(first.project.slug, 'tag-reuse-check');
+  assert.equal((await getProject(ada, 'tag-reuse-check') as { project: Project }).project.payment_tag, first.project.payment_tag);
+  // The account's projects are deleted (as an account delete does); the slug is free again, the tag is not given again.
+  await sql()`DELETE FROM brain_projects WHERE id = ${first.project.id}`;
+  const grace = await founder();
+  const second = await createProject(grace, { idea: 'Something else', name: 'Tag Reuse Check' });
+  assert.ok(second.ok);
+  assert.equal(second.project.slug, 'tag-reuse-check');
+  assert.match(second.project.payment_tag, PAYMENT_TAG);
+  assert.notEqual(second.project.payment_tag, first.project.payment_tag);
+  assert.notEqual(second.project.payment_tag, second.project.slug);
 });

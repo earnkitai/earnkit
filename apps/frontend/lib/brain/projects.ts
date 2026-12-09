@@ -20,6 +20,8 @@ export type Project = {
   id: string;
   builder_id: number;
   slug: string;
+  /** What a Stripe payment carries as metadata `earnkit_project` to be verified for this project. Never reissued. */
+  payment_tag: string;
   stage: Stage;
   /** When the project last entered its stage. */
   stage_entered_at: Date;
@@ -49,7 +51,7 @@ export type Project = {
   created_at: Date;
 };
 const COLUMNS = [
-  'id', 'builder_id', 'slug', 'stage', 'stage_entered_at', 'idea_raw', 'first_offer', 'roadmap', 'product_name', 'price_cents', 'currency', 'promise',
+  'id', 'builder_id', 'slug', 'payment_tag', 'stage', 'stage_entered_at', 'idea_raw', 'first_offer', 'roadmap', 'product_name', 'price_cents', 'currency', 'promise',
   'period', 'delivery_days', 'payment_link_url', 'offer_set_at', 'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law', 'sensitive_data',
   'first_send_at', 'review_at', 'extensions_used', 'merchant_of_record', 'flags', 'created_at',
 ];
@@ -207,6 +209,14 @@ export function generatedSlug(): string {
   }
 }
 
+/** The schema's CHECK on `payment_tag`. */
+export const PAYMENT_TAG = /^ek_[0-9a-f]{16}$/;
+/**
+ * A new project's payment tag: `ek_` and 16 random hex characters. It is drawn once, when the project is made, and
+ * is not built from the slug: a deleted account frees its slugs, and a tag must never come back for another project.
+ */
+export const newPaymentTag = (): string => `ek_${randomBytes(8).toString('hex')}`;
+
 /** The slugs tried for one base, in order: the base, then -2 to -9, then three random endings. */
 function candidates(base: string): string[] {
   const random = Array.from({ length: 3 }, () => `${base}-${randomBytes(4).toString('hex')}`);
@@ -216,8 +226,8 @@ function candidates(base: string): string[] {
 /**
  * A new project for the founder. An idea starts it at `intake` with `idea_raw` set; "none" starts it at `discover`.
  * The slug comes from `name` when given (refused when malformed or reserved), else it is generated; a slug that is
- * taken, by anyone, gets a suffix. Only the builder, slug, stage, the time it entered that stage (`now`) and the idea
- * are written: every other column keeps its schema default. No cap is checked here; `openProject` checks them.
+ * taken, by anyone, gets a suffix. Only the builder, slug, a new payment tag, stage, the time it entered that stage
+ * (`now`) and the idea are written: every other column keeps its schema default. No cap is checked here; `openProject` checks them.
  */
 export async function createProject(builderId: number | null, input: unknown, db: Db = sql(), now: Date = new Date()): Promise<CreateResult> {
   if (builderId === null) return SIGN_IN;
@@ -231,8 +241,8 @@ export async function createProject(builderId: number | null, input: unknown, db
   for (const slug of candidates(base)) {
     if (slugProblem(slug)) continue;
     const rows = await db<Project[]>`
-      INSERT INTO brain_projects (builder_id, slug, stage, stage_entered_at, idea_raw)
-      VALUES (${builderId}, ${slug}, ${none ? 'discover' : 'intake'}, ${now}, ${none ? null : idea})
+      INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at, idea_raw)
+      VALUES (${builderId}, ${slug}, ${newPaymentTag()}, ${none ? 'discover' : 'intake'}, ${now}, ${none ? null : idea})
       ON CONFLICT (slug) DO NOTHING
       RETURNING ${db(COLUMNS)}`;
     if (rows.length > 0) return { ok: true, project: rows[0] };

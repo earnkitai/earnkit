@@ -15,6 +15,7 @@ import { NOT_A_ROUTE, TERMS_DOWN, config, proxy, termsGate } from '../../proxy';
 import ProjectTermsPage, { dynamic, generateMetadata } from '../../app/t/[slug]/page';
 import { TERMS_REQUIRED } from './offer';
 import type { Stage } from './playbook';
+import { newPaymentTag } from './projects';
 import { ITEM_TITLES, REFUND_TEXT, TERMS_UNAVAILABLE, dateText, priceText, readTermsRow, termsPage, termsPageBySlug, termsPageOrNull, termsText, type TermsRow } from './terms';
 
 // tsx compiles the components without the automatic JSX runtime, so they need React in scope.
@@ -67,7 +68,7 @@ async function seed(over: Partial<TermsRow> & { payment_link_url?: string } = {}
   const { created_at: _c, ...row } = { ...FULL, slug: `terms-page-${n}`, stage, ...over };
   void _c;
   const db = sql();
-  await db`INSERT INTO brain_projects ${db({ builder_id: b.id as number, ...row })}`;
+  await db`INSERT INTO brain_projects ${db({ builder_id: b.id as number, payment_tag: newPaymentTag(), ...row })}`;
   return row.slug;
 }
 
@@ -135,7 +136,7 @@ test('terms page with a missing field returns 404', { skip }, async () => {
   }
   // A project that only has an idea: nothing set at all.
   const [b] = await sql()`INSERT INTO builders (github_id, login) VALUES (949999, 'brain-terms-bare') RETURNING id`;
-  await sql()`INSERT INTO brain_projects (builder_id, slug, stage, idea_raw) VALUES (${b.id}, 'terms-page-bare', 'intake', 'An idea') `;
+  await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, idea_raw) VALUES (${b.id}, 'terms-page-bare', ${newPaymentTag()}, 'intake', 'An idea') `;
   assert.equal(rewriteOf(await get('/t/terms-page-bare')), NOT_A_ROUTE);
   await throws404(ProjectTermsPage(params('terms-page-bare')));
 });

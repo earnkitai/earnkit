@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sql } from '../v5/db';
+import { newPaymentTag } from './projects';
 import { checkSchema, describeViolations } from '../v6/schema-guard';
 
 const SCHEMA = readFileSync(join(import.meta.dirname, '..', '..', 'db', 'schema.sql'), 'utf8');
@@ -21,7 +22,7 @@ async function project(over: { slug?: string } = {}): Promise<{ builderId: numbe
   n++;
   const [b] = await sql()`INSERT INTO builders (github_id, login) VALUES (${880000 + n}, ${'brain-schema-' + n}) RETURNING id`;
   const slug = over.slug ?? `brain-schema-${n}`;
-  const [p] = await sql()`INSERT INTO brain_projects (builder_id, slug, stage) VALUES (${b.id}, ${slug}, 'intake') RETURNING id`;
+  const [p] = await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${b.id}, ${slug}, ${newPaymentTag()}, 'intake') RETURNING id`;
   return { builderId: b.id as number, id: p.id as string, slug };
 }
 /** The Postgres error of a statement that must fail: its code and the constraint it names. */
@@ -87,7 +88,7 @@ test('a run may carry the step ids of a routine, as a text array; a run with non
 
 test('a project slug is unique', { skip }, async () => {
   const p = await project();
-  const r = await refused(() => sql()`INSERT INTO brain_projects (builder_id, slug, stage) VALUES (${p.builderId}, ${p.slug}, 'discover')`);
+  const r = await refused(() => sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${p.builderId}, ${p.slug}, ${newPaymentTag()}, 'discover')`);
   assert.equal(r.code, UNIQUE);
 });
 
@@ -95,14 +96,30 @@ test('a project slug must be a lower-case DNS label', { skip }, async () => {
   const p = await project();
   const bad = ['Acme', 'acme_co', 'acme.co', 'acme/co', '-acme', 'acme-', 'a b', '', 'a'.repeat(64), 'acmé', 'acme\n'];
   for (const slug of bad) {
-    const r = await refused(() => sql()`INSERT INTO brain_projects (builder_id, slug, stage) VALUES (${p.builderId}, ${slug}, 'intake')`);
+    const r = await refused(() => sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${p.builderId}, ${slug}, ${newPaymentTag()}, 'intake')`);
     assert.deepEqual(r, { code: CHECK, constraint: 'brain_projects_slug_check' }, JSON.stringify(slug));
   }
   for (const slug of ['a', 'a1', 'acme-co-2', 'a'.repeat(63)]) await project({ slug });
 });
 
+test('a project needs a payment tag of the form ek_ and 16 hex characters, and no two projects share one', { skip }, async () => {
+  const p = await project();
+  const [{ payment_tag: tag }] = await sql()<{ payment_tag: string }[]>`SELECT payment_tag FROM brain_projects WHERE id = ${p.id}`;
+  assert.match(tag, /^ek_[0-9a-f]{16}$/);
+  const insert = (slug: string, payment_tag: string | null) => refused(() => sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${p.builderId}, ${slug}, ${payment_tag}, 'intake')`);
+  assert.equal((await refused(() => sql()`INSERT INTO brain_projects (builder_id, slug, stage) VALUES (${p.builderId}, 'no-tag', 'intake')`)).code, '23502');
+  assert.equal((await insert('null-tag', null)).code, '23502');
+  for (const bad of ['', p.slug, 'ek_', 'ek_123', 'EK_0123456789abcdef', 'ek_0123456789ABCDEF', 'ek_0123456789abcdeg', 'ek_0123456789abcdef0', 'xk_0123456789abcdef', 'ek_0123456789abcdef\n'])
+    assert.deepEqual(await insert('bad-tag', bad), { code: CHECK, constraint: 'brain_projects_payment_tag_check' }, JSON.stringify(bad));
+  // Unique across founders and slugs.
+  const taken = await insert('same-tag', tag);
+  assert.deepEqual([taken.code, taken.constraint], [UNIQUE, 'brain_projects_payment_tag_key']);
+  for (let i = 0; i < 50; i++) assert.match(newPaymentTag(), /^ek_[0-9a-f]{16}$/);
+  assert.equal(new Set(Array.from({ length: 200 }, newPaymentTag)).size, 200);
+});
+
 test('a project needs a builder that exists', { skip }, async () => {
-  const r = await refused(() => sql()`INSERT INTO brain_projects (builder_id, slug, stage) VALUES (2147483000, 'no-builder', 'intake')`);
+  const r = await refused(() => sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (2147483000, 'no-builder', ${newPaymentTag()}, 'intake')`);
   assert.equal(r.code, '23503');
 });
 

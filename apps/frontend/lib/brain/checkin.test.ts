@@ -43,7 +43,7 @@ import {
 import { PRIVACY_MINIMUM, limitsFor } from './limits';
 import { report, type ReportReply } from './report';
 import { ROLES, STAGES, playbookVersion, referencesForStep, runCadence, standingText, stepsFor, type ReferenceSection, type Role, type Stage } from './playbook';
-import { NOT_FOUND_LINE, NO_PROJECT_LINE, TOO_MANY_LIVE_LINE, TOO_MANY_TOTAL_LINE } from './projects';
+import { NOT_FOUND_LINE, NO_PROJECT_LINE, PAYMENT_TAG, TOO_MANY_LIVE_LINE, TOO_MANY_TOTAL_LINE, newPaymentTag } from './projects';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -60,16 +60,16 @@ const founder = async (): Promise<number> => {
   const [b] = await sql()`INSERT INTO builders (github_id, login) VALUES (${870000 + n}, ${'brain-checkin-' + n}) RETURNING id`;
   return b.id as number;
 };
-type Seeded = { builderId: number; id: string; slug: string };
+type Seeded = { builderId: number; id: string; slug: string; tag: string };
 /** A founder (a new one unless given) with one project at `stage`, entered 10 days before NOW. */
 async function seed(stage: Stage, over: { builderId?: number; entered?: Date; sensitive?: boolean; idea?: string } = {}): Promise<Seeded> {
   const builderId = over.builderId ?? (await founder());
   n++;
   const slug = `checkin-${stage}-${n}`;
   const [p] = await sql()`
-    INSERT INTO brain_projects (builder_id, slug, stage, stage_entered_at, sensitive_data, idea_raw)
-    VALUES (${builderId}, ${slug}, ${stage}, ${over.entered ?? at(-10 * DAY)}, ${over.sensitive ?? false}, ${over.idea ?? null}) RETURNING id`;
-  return { builderId, id: p.id as string, slug };
+    INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at, sensitive_data, idea_raw)
+    VALUES (${builderId}, ${slug}, ${newPaymentTag()}, ${stage}, ${over.entered ?? at(-10 * DAY)}, ${over.sensitive ?? false}, ${over.idea ?? null}) RETURNING id, payment_tag`;
+  return { builderId, id: p.id as string, slug, tag: p.payment_tag as string };
 }
 const call = (builderId: number | null, args: Record<string, unknown>, now: Date = NOW) => checkin({ builderId, installationId: 1, now }, args);
 /** A checkin that must give a reply, not a refusal. */
@@ -125,7 +125,9 @@ test('checkin serves the step for stage and role', { skip }, async () => {
     const p = await seed(stage);
     const r = await ok(p, role);
     const label = `${stage} ${role}`;
-    assert.deepEqual(r.project, { slug: p.slug, stage }, label);
+    // Phase B fix round: the project's payment tag rides along, for the payment link's metadata.
+    assert.deepEqual(r.project, { slug: p.slug, stage, payment_tag: p.tag }, label);
+    assert.match(r.project.payment_tag, PAYMENT_TAG, label);
     assert.equal(r.role, role, label);
     assert.equal(r.nothing_due, false, label);
     assert.equal(r.step_id, stepId, label);
@@ -651,7 +653,8 @@ test('a Chief checkin with an idea starts a project; a retry, another role and a
   assert.equal((await sql()`SELECT 1 FROM brain_projects WHERE builder_id = ${ada}`).length, 0);
   // The Chief brings the idea: a project at intake, entered now, and its first step.
   const made = (await call(ada, { role: 'Chief', idea: '  A booking page for dog groomers  ', name: 'Groom Book' })) as CheckinReply;
-  assert.deepEqual([made.created, made.project, made.step_id, made.already_running], [true, { slug: 'groom-book', stage: 'intake' }, 'intake-chief-setup-tell', false]);
+  assert.deepEqual([made.created, made.project, made.step_id, made.already_running], [true, { slug: 'groom-book', stage: 'intake', payment_tag: made.project.payment_tag }, 'intake-chief-setup-tell', false]);
+  assert.match(made.project.payment_tag, PAYMENT_TAG);
   const [row] = await sql()`SELECT idea_raw, stage, stage_entered_at FROM brain_projects WHERE slug = 'groom-book'`;
   assert.deepEqual([row.idea_raw, row.stage, (row.stage_entered_at as Date).getTime()], ['A booking page for dog groomers', 'intake', NOW.getTime()]);
   // The bot retries the same call: the same project, the same run, nothing new.
@@ -662,7 +665,7 @@ test('a Chief checkin with an idea starts a project; a retry, another role and a
   assert.deepEqual(['created' in other, other.project.slug, other.run_id], [false, 'groom-book', made.run_id]);
   assert.equal((await sql()`SELECT 1 FROM brain_projects WHERE builder_id = ${ada}`).length, 1);
   // Other roles now find it with no name.
-  assert.equal((await ok({ builderId: ada, id: '', slug: '' }, 'growth')).project.slug, 'groom-book');
+  assert.equal((await ok({ builderId: ada, id: '', slug: '', tag: '' }, 'growth')).project.slug, 'groom-book');
 
   // "none" starts at discover; the Researcher then has its first step.
   const bob = await founder();
@@ -1063,10 +1066,14 @@ test('missed run is flagged overdue on next chief checkin', { skip }, async () =
   // An overdue run is not held and not done: the role's next checkin is served the same step in a new run.
   const g2 = await ok(p, 'growth', at(9 * HOUR));
   assert.deepEqual([g2.step_id, g2.already_running, g2.run_id === g.run_id, g2.nothing_due, g2.blocked], [g.step_id, false, false, false, []]);
-  // Still listed until that role reports again.
-  assert.deepEqual((await overdueOf(p, at(9 * HOUR + MIN))).filter((o) => o.role === 'growth'), flagged.overdue);
-  await tell(p, 'growth', at(9 * HOUR + 2 * MIN), { run_id: g2.run_id, step_id: g2.step_id });
-  assert.deepEqual((await overdueOf(p, at(9 * HOUR + 3 * MIN))).filter((o) => o.role === 'growth'), []);
+  // Phase B fix round: it has checked in, so it is no longer listed, though the marked run stays in the table.
+  assert.deepEqual((await overdueOf(p, at(9 * HOUR + MIN))).filter((o) => o.role === 'growth'), []);
+  assert.deepEqual((await overdueOf(p, at(11 * HOUR))).filter((o) => o.role === 'growth'), []);
+  assert.deepEqual((await runsOf(p, 'growth')).map((r) => [String(r.id), r.status]), [[g.run_id, 'overdue'], [g2.run_id, 'running']]);
+  // Left unreported for 2 hours in its turn, it is listed again, from the first missed time.
+  assert.deepEqual((await overdueOf(p, at(11 * HOUR + MIN))).filter((o) => o.role === 'growth'), flagged.overdue);
+  await tell(p, 'growth', at(11 * HOUR + 2 * MIN), { run_id: g2.run_id, step_id: g2.step_id });
+  assert.deepEqual((await overdueOf(p, at(11 * HOUR + 3 * MIN))).filter((o) => o.role === 'growth'), []);
   // The run left behind was closed with it, as neither done nor blocked.
   assert.deepEqual((await sql()`SELECT status, outcome FROM brain_runs WHERE id = ${g.run_id}`)[0], { status: 'failed', outcome: 'superseded' });
 
@@ -1106,8 +1113,9 @@ test('overdue: a reported run whose next_due is more than 2 hours past, with no 
   // The marker is no run of a step: the role's next checkin is served what it would have been, and the done step stays done.
   const g2 = await ok(p, 'growth', past(OVERDUE_MS + 2 * HOUR));
   assert.deepEqual([g2.nothing_due, g2.already_running, g2.step_id !== g.step_id], [false, false, true]);
-  // Checked in, not yet reported: still listed. Reported: cleared. And a marker cannot be reported on.
-  assert.deepEqual((await overdueOf(p, past(OVERDUE_MS + 2 * HOUR + MIN))).filter((o) => o.role === 'growth'), flagged);
+  // Phase B fix round: checked in, so no longer listed, though the marker row stays. And a marker cannot be reported on.
+  assert.deepEqual((await overdueOf(p, past(OVERDUE_MS + 2 * HOUR + MIN))).filter((o) => o.role === 'growth'), []);
+  assert.equal((await markersOf(p)).filter((m) => m.role === 'growth').length, 1);
   const [marker] = await sql()`SELECT id FROM brain_runs WHERE project_id = ${p.id} AND role = 'growth' AND status = 'overdue' AND step_id IS NULL`;
   assert.equal(isRefused(await report({ builderId: p.builderId, installationId: 1, now: past(OVERDUE_MS + 2 * HOUR + MIN) }, { role: 'growth', project: p.slug, outcome: 'done', run_id: String(marker.id) })), true);
   await tell(p, 'growth', past(OVERDUE_MS + 2 * HOUR + 2 * MIN), { run_id: g2.run_id });
@@ -1179,7 +1187,16 @@ test('overdue, pure: the three cases, and an overdue run is not done, blocked or
   assert.equal(missed([row({ created_at: at(-OVERDUE_MS) })], entered, NOW, true), null);
   assert.deepEqual(missed([row({ id: '7', created_at: at(-OVERDUE_MS - 1) })], entered, NOW, true), { since: at(-OVERDUE_MS - 1), mark: ['7'], marker: false });
   assert.deepEqual(missed([row({ id: '7', status: 'overdue', created_at: at(-5 * HOUR) })], entered, NOW, true), { since: at(-5 * HOUR), mark: [], marker: false });
-  assert.deepEqual(missed([row({ id: '7', status: 'overdue', created_at: at(-5 * HOUR) }), row({ id: '8', created_at: at(-MIN) })], entered, NOW, true), { since: at(-5 * HOUR), mark: [], marker: false });
+  // Phase B fix round: a running run opened after the missed time means the role has checked in: not listed. Left
+  // for more than 2 hours in its turn, the role is listed again from the first missed time, and that run is marked.
+  const marked = row({ id: '7', status: 'overdue', created_at: at(-5 * HOUR) });
+  assert.equal(missed([marked, row({ id: '8', created_at: at(-MIN) })], entered, NOW, true), null);
+  assert.equal(missed([marked, row({ id: '8', created_at: at(-OVERDUE_MS) })], entered, NOW, true), null);
+  assert.deepEqual(missed([marked, row({ id: '8', created_at: at(-OVERDUE_MS - 1) })], entered, NOW, true), { since: at(-5 * HOUR), mark: ['8'], marker: false });
+  // The same for a marker row (cases 1 and 3): the row stays, and the role is off the list once it has a run after it.
+  const marker = row({ id: '9', step_id: null, status: 'overdue', started_at: at(-5 * HOUR), created_at: at(-3 * HOUR) });
+  assert.deepEqual(missed([marker], entered, NOW, true), { since: at(-5 * HOUR), mark: [], marker: false });
+  assert.equal(missed([marker, row({ id: '8', created_at: at(-MIN) })], entered, NOW, true), null);
   // Reported since: cleared.
   const done = (o: Parameters<typeof row>[0]) => row({ status: 'done', outcome: 'done', ...o });
   assert.equal(missed([row({ id: '7', status: 'overdue', created_at: at(-5 * HOUR) }), done({ id: '8', created_at: at(-HOUR), finished_at: at(-MIN), next_due: at(DAY) })], entered, NOW, true), null);

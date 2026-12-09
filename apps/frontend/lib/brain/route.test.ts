@@ -1,7 +1,8 @@
 /**
  * Brain v1 A7 fixes: who gets the brain tools, at the /mcp route. `brain` is on for a request when EARNKIT_FLAGS
- * names it, or when the caller's linked builder's GitHub login is on EARNKIT_BRAIN_LOGINS. A client name, a person's
- * test reason and the owner/test preview never turn it on. Every test sets and clears the env itself, so the file
+ * names it, or when the caller's linked builder's GitHub account id is on EARNKIT_BRAIN_GITHUB_IDS (Phase B fix
+ * round: ids, not logins, because a login can be renamed and registered again by someone else). A login, a client
+ * name, a person's test reason and the owner/test preview never turn it on. Every test sets and clears the env itself, so the file
  * passes under `pnpm test` and `pnpm test:flags-on`.
  */
 import { after, afterEach, beforeEach, test } from 'node:test';
@@ -12,12 +13,12 @@ import { saveInstallation } from '../v5/installations';
 import { BRAIN_INSTRUCTIONS } from '../v5/tool-text';
 import { POST } from '../../app/mcp/route';
 import { linkInstallation, upsertBuilder } from '../v6/builders';
-import { brainForInstallation, brainLogins, isBrainLogin, previewForInstallation, withBrainFlag } from '../v6/flag-preview';
+import { brainForInstallation, brainGithubIds, isBrainGithubId, previewForInstallation, withBrainFlag } from '../v6/flag-preview';
 import base from './fixtures/tools-067a2cec.json';
 
 after(() => sql().end());
 
-const ENV_KEYS = ['EARNKIT_FLAGS', 'EARNKIT_BRAIN_LOGINS', 'EARNKIT_OWNER_LOGINS', 'EARNKIT_DOGFOOD_LOGINS', 'EARNKIT_TEST_INSTALLATIONS'];
+const ENV_KEYS = ['EARNKIT_FLAGS', 'EARNKIT_BRAIN_GITHUB_IDS', 'EARNKIT_OWNER_LOGINS', 'EARNKIT_DOGFOOD_LOGINS', 'EARNKIT_TEST_INSTALLATIONS'];
 const clear = () => {
   for (const k of ENV_KEYS) delete process.env[k];
 };
@@ -32,9 +33,10 @@ let gh = 930_000;
 async function install(clientName: string | null, login?: string) {
   const token = uniq('ek_brain_route');
   const id = await saveInstallation(token, clientName);
-  const b = login ? await upsertBuilder({ github_id: ++gh, login, name: null, avatar_url: null }, NOW) : null;
+  const githubId = login ? ++gh : null;
+  const b = login ? await upsertBuilder({ github_id: githubId!, login, name: null, avatar_url: null }, NOW) : null;
   if (b) await linkInstallation(id, b.id, NOW);
-  return { token, id, builderId: b?.id ?? null };
+  return { token, id, builderId: b?.id ?? null, githubId };
 }
 const HEADERS = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
 const post = async (token: string, body: unknown) =>
@@ -49,11 +51,11 @@ const names = async (token: string) => (await post(token, LIST)).result.tools!.m
 const FOUR = ['find', 'track', 'record', 'screen'];
 const brainRows = async () => (await sql()`SELECT count(*)::int AS c FROM brain_projects`)[0].c as number;
 
-test('route: a builder whose login is on EARNKIT_BRAIN_LOGINS gets the brain tools, and a checkin reaches the tool', async () => {
+test('route: a builder whose GitHub id is on EARNKIT_BRAIN_GITHUB_IDS gets the brain tools, and a checkin reaches the tool', async () => {
   const login = uniq('Brain-Founder');
   const on = await install('Grok Bot', login);
   const off = await install('Grok Bot', uniq('someone-else'));
-  process.env.EARNKIT_BRAIN_LOGINS = ` other-login , @${login.toUpperCase()} ,`;
+  process.env.EARNKIT_BRAIN_GITHUB_IDS = ` 1 , ${on.githubId} ,not-a-number,`;
   assert.equal(flagOn('brain'), false);
   assert.deepEqual(await names(on.token), [...FOUR, 'checkin', 'report', 'money']);
   assert.deepEqual(await names(off.token), FOUR);
@@ -73,12 +75,42 @@ test('route: a builder whose login is on EARNKIT_BRAIN_LOGINS gets the brain too
 test('route: with brain off for the caller, a call to checkin or report gets exactly the unknown-tool answer', async () => {
   const before = await brainRows();
   const linked = await install('Grok Bot', uniq('not-listed'));
-  process.env.EARNKIT_BRAIN_LOGINS = 'somebody-else';
+  process.env.EARNKIT_BRAIN_GITHUB_IDS = '1';
   for (const [name, args] of [['checkin', { role: 'chief', idea: 'An idea' }], ['report', { role: 'chief', outcome: 'done' }]] as const) {
     const r = await post(linked.token, call(name, args));
     assert.deepEqual(r, name === 'checkin' ? base.unknown_checkin : base.unknown_report, name);
   }
   assert.deepEqual(await post(linked.token, call('nope')), base.unknown_tool);
+  assert.equal(await brainRows(), before);
+});
+
+test('route: a builder whose login equals a listed value but whose id differs does not get the brain tools', async () => {
+  const before = await brainRows();
+  // The listed account, and a second account that now holds a login spelled like the list's entry: the login the
+  // listed account once had, or the listed id's digits themselves.
+  const listed = await install('Grok Bot', uniq('renamed-founder'));
+  process.env.EARNKIT_BRAIN_GITHUB_IDS = String(listed.githubId);
+  const digits = await install('Grok Bot', String(listed.githubId));
+  const sameLogin = await install('Grok Bot', uniq('renamed-founder'));
+  await sql()`UPDATE builders SET login = (SELECT login FROM builders WHERE id = ${listed.builderId}) WHERE id = ${sameLogin.builderId}`;
+  assert.deepEqual(await names(listed.token), [...FOUR, 'checkin', 'report', 'money']);
+  for (const other of [digits, sameLogin]) {
+    assert.notEqual(other.githubId, listed.githubId);
+    assert.equal(await brainForInstallation(other.id), false);
+    assert.deepEqual(await names(other.token), FOUR);
+    assert.deepEqual(await post(other.token, call('checkin', { role: 'chief', idea: 'An idea' })), base.unknown_checkin);
+  }
+  // A login on the list is not an id: it names nobody, the account that has that login included.
+  const [{ login }] = await sql()<{ login: string }[]>`SELECT login FROM builders WHERE id = ${listed.builderId}`;
+  process.env.EARNKIT_BRAIN_GITHUB_IDS = `${login},@${login}`;
+  assert.deepEqual(brainGithubIds(), []);
+  assert.deepEqual(await names(listed.token), FOUR);
+  // A builder with no GitHub account (X only) is never on it.
+  const [x] = await sql()`INSERT INTO builders (x_user_id, x_handle) VALUES (${uniq('x')}, ${uniq('xh')}) RETURNING id`;
+  const xInstall = await install('Grok Bot');
+  await linkInstallation(xInstall.id, x.id as number, NOW);
+  process.env.EARNKIT_BRAIN_GITHUB_IDS = `${listed.githubId},0,null`;
+  assert.equal(await brainForInstallation(xInstall.id), false);
   assert.equal(await brainRows(), before);
 });
 
@@ -90,6 +122,10 @@ test('route: a persona or test-named client with EARNKIT_FLAGS unset does not ge
     assert.equal(await previewForInstallation(c.id), true, clientName);
     // And linked to a builder who is on no list.
     const linked = await install(clientName, uniq('persona-builder'));
+    // A client name never turns them on, whatever the list holds: not its own words, not a listed id as its name.
+    const named = await install('424242');
+    process.env.EARNKIT_BRAIN_GITHUB_IDS = `${clientName},424242`;
+    assert.deepEqual(await names(named.token), FOUR, clientName);
     for (const who of [c, linked]) {
       assert.equal(await brainForInstallation(who.id), false, clientName);
       assert.deepEqual(await names(who.token), FOUR, clientName);
@@ -116,7 +152,7 @@ test('route: a persona or test-named client with EARNKIT_FLAGS unset does not ge
 
 test('route: an unlinked caller never gets the brain tools from the list; EARNKIT_FLAGS naming brain gives them to everyone', async () => {
   const unlinked = await install('Grok Bot');
-  process.env.EARNKIT_BRAIN_LOGINS = 'grok bot,null,undefined,,';
+  process.env.EARNKIT_BRAIN_GITHUB_IDS = `grok bot,null,undefined,,${unlinked.id}`;
   assert.equal(await brainForInstallation(unlinked.id), false);
   assert.deepEqual(await names(unlinked.token), FOUR);
   assert.deepEqual(await post(unlinked.token, call('checkin', { role: 'chief' })), base.unknown_checkin);
@@ -128,14 +164,15 @@ test('route: an unlinked caller never gets the brain tools from the list; EARNKI
   assert.equal((JSON.parse(r.result.content![0].text) as { reason: string }).reason, 'sign_in');
 });
 
-test('the list: trimmed, any letter case, unset means nobody; a failed lookup follows EARNKIT_FLAGS', async () => {
-  assert.deepEqual(brainLogins({}), []);
-  assert.deepEqual(brainLogins({ EARNKIT_BRAIN_LOGINS: '' }), []);
-  assert.deepEqual(brainLogins({ EARNKIT_BRAIN_LOGINS: ' Jenil04 , @Ada,,ada ' }), ['jenil04', 'ada', 'ada']);
-  const env = { EARNKIT_BRAIN_LOGINS: 'Jenil04' };
-  assert.equal(isBrainLogin('JENIL04', env), true);
-  for (const login of ['jenil', 'jenil044', '', null, undefined]) assert.equal(isBrainLogin(login, env), false, String(login));
-  for (const login of ['', null, 'anyone']) assert.equal(isBrainLogin(login, {}), false);
+test('the list: numeric ids only, trimmed, unset means nobody; a failed lookup follows EARNKIT_FLAGS', async () => {
+  assert.deepEqual(brainGithubIds({}), []);
+  assert.deepEqual(brainGithubIds({ EARNKIT_BRAIN_GITHUB_IDS: '' }), []);
+  // Anything that is not a number is ignored: a login, a signed or spaced number, a decimal, a leading zero.
+  assert.deepEqual(brainGithubIds({ EARNKIT_BRAIN_GITHUB_IDS: ' 583231 , @ada,,ada, 12,-5, 1 2, 3.0, 007, 0x1f, 1e3 ' }), ['583231', '12']);
+  const env = { EARNKIT_BRAIN_GITHUB_IDS: '583231,12' };
+  for (const id of ['583231', 583231, BigInt(12)]) assert.equal(isBrainGithubId(id, env), true, String(id));
+  for (const id of ['58323', '5832310', ' 583231', '0583231', 'ada', '', 0, null, undefined]) assert.equal(isBrainGithubId(id, env), false, String(id));
+  for (const id of ['', null, '583231']) assert.equal(isBrainGithubId(id, {}), false);
   // No list: no query is made (an id that is no installation would otherwise still be a query).
   assert.equal(await brainForInstallation(-1), false);
   const errors: unknown[] = [];

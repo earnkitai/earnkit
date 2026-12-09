@@ -7,8 +7,9 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
 import { UNTRUSTED_APPROVAL } from './guards';
-import { EMPTY_OFFER, NO_OFFER_YES, OFFER_FIELDS, TERMS_REQUIRED, missingTermsFields, readContact, readOffer, readPaymentLink, termsUrl } from './offer';
+import { EMPTY_OFFER, KILLED_OFFER, SENSITIVE_STAYS, NO_OFFER_YES, OFFER_FIELDS, TERMS_REQUIRED, missingTermsFields, readContact, readOffer, readPaymentLink, termsUrl } from './offer';
 import type { Stage } from './playbook';
+import { newPaymentTag } from './projects';
 import { report, type EventResult, type ReportReply } from './report';
 import { reportHelp } from './tool-text';
 
@@ -17,13 +18,13 @@ after(() => sql().end());
 
 const NOW = new Date('2026-12-09T12:00:00Z');
 let n = 0;
-type Seeded = { builderId: number; id: string; slug: string };
+type Seeded = { builderId: number; id: string; slug: string; tag: string };
 async function seed(stage: Stage = 'validate'): Promise<Seeded> {
   n++;
   const [b] = await sql()`INSERT INTO builders (github_id, login) VALUES (${930000 + n}, ${'brain-offer-' + n}) RETURNING id`;
   const slug = `offer-${stage}-${n}`;
-  const [p] = await sql()`INSERT INTO brain_projects (builder_id, slug, stage) VALUES (${b.id}, ${slug}, ${stage}) RETURNING id`;
-  return { builderId: b.id as number, id: p.id as string, slug };
+  const [p] = await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${b.id}, ${slug}, ${newPaymentTag()}, ${stage}) RETURNING id, payment_tag`;
+  return { builderId: b.id as number, id: p.id as string, slug, tag: p.payment_tag as string };
 }
 type Event = { type: string; source?: string; idempotency_key?: string; payload?: Record<string, unknown> };
 async function send(p: Seeded, events: Event[], now: Date = NOW): Promise<ReportReply> {
@@ -89,7 +90,7 @@ test('partial sets accumulate, and the result lists the fields the terms page st
   await one(p, yes());
   const first = await send(p, [set({ product_name: ' Ledger Lint ', price_cents: 4900, currency: 'USD' })]);
   assert.equal(first.events[0].result, 'stored');
-  assert.deepEqual(first.events[0].offer, { missing: ['promise', 'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law'] });
+  assert.deepEqual(first.events[0].offer, { missing: ['promise', 'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law'], payment_tag: p.tag });
   assert.equal(first.show_to_builder, 'The terms page still needs: promise, seller_legal_name, seller_country, seller_contact, governing_law.');
   let r = await row(p);
   // Stored trimmed, the currency lower-case; what was never sent keeps its default.
@@ -98,13 +99,13 @@ test('partial sets accumulate, and the result lists the fields the terms page st
 
   const later = new Date(NOW.getTime() + 3_600_000);
   const second = await one(p, set({ promise: 'A weekly report.\r\nSent every Monday.', seller_legal_name: 'Ada Lovelace LLC', seller_country: 'United States', period: 'month' }), later);
-  assert.deepEqual(second.offer, { missing: ['seller_contact', 'governing_law'] });
+  assert.deepEqual(second.offer, { missing: ['seller_contact', 'governing_law'], payment_tag: p.tag });
   r = await row(p);
   assert.deepEqual([r.product_name, r.price_cents, r.promise, r.period, r.offer_set_at.toISOString()], ['Ledger Lint', 4900, 'A weekly report.\nSent every Monday.', 'month', later.toISOString()]);
 
   const third = await send(p, [set({ seller_contact: 'ada@example.com' }), set({ governing_law: 'England and Wales', payment_link_url: 'https://buy.stripe.com/test_abc123', delivery_days: 5, sensitive_data: true })]);
-  assert.deepEqual(third.events[0].offer, { missing: ['governing_law'] });
-  assert.deepEqual(third.events[1].offer, { missing: [], terms_url: `https://earnkit.com/t/${p.slug}` });
+  assert.deepEqual(third.events[0].offer, { missing: ['governing_law'], payment_tag: p.tag });
+  assert.deepEqual(third.events[1].offer, { missing: [], terms_url: `https://earnkit.com/t/${p.slug}`, payment_tag: p.tag });
   // One line for the founder: where the page stands after the last part.
   assert.equal(third.show_to_builder, `The terms page is at https://earnkit.com/t/${p.slug}.`);
   r = await row(p);
@@ -118,7 +119,7 @@ test('partial sets accumulate, and the result lists the fields the terms page st
   assert.deepEqual([events[0].source, events[0].state], ['trusted', 'done']);
   // A later change to one field keeps the rest.
   const changed = await one(p, set({ price_cents: 9900 }));
-  assert.deepEqual(changed.offer, { missing: [], terms_url: termsUrl(p.slug) });
+  assert.deepEqual(changed.offer, { missing: [], terms_url: termsUrl(p.slug), payment_tag: p.tag });
   assert.deepEqual([(await row(p)).price_cents, (await row(p)).product_name], [9900, 'Ledger Lint']);
 });
 
@@ -252,4 +253,59 @@ test('the report help table has a row for offer_set that names every field', () 
   assert.match(help.checked, /first_offer or intake>validate/);
   assert.match(help.checked, /Never accepted with source untrusted\./);
   assert.equal(/[—–]/.test(JSON.stringify(help)), false);
+});
+
+// ---- Phase B fix round ----
+
+test('an offer_set for a project in stage killed is refused', { skip }, async () => {
+  const p = await seed('killed');
+  await one(p, yes());
+  await rejected(p, { product_name: 'Ledger Lint' }, KILLED_OFFER);
+  await rejected(p, FULL, KILLED_OFFER);
+  const r = await row(p);
+  assert.deepEqual([r.product_name, r.offer_set_at], [null, null]);
+  assert.equal((await sql()`SELECT 1 FROM brain_events WHERE project_id = ${p.id} AND type = 'offer_set'`).length, 0);
+  // Back in validate (the founder's next offer), it is taken again.
+  await sql()`UPDATE brain_projects SET stage = 'validate' WHERE id = ${p.id}`;
+  assert.equal((await one(p, set({ product_name: 'Ledger Lint' }))).result, 'stored');
+});
+
+test('sensitive_data goes from false to true freely, and back to false only after a privacy_review_logged event', { skip }, async () => {
+  const p = await seed();
+  await one(p, yes());
+  // false to false and false to true need nothing.
+  assert.equal((await one(p, set({ sensitive_data: false }))).result, 'stored');
+  assert.equal((await one(p, set({ sensitive_data: true, product_name: 'Ledger Lint' }))).result, 'stored');
+  assert.equal((await row(p)).sensitive_data, true);
+  // Back to false with no privacy review: the whole event is rejected, its other fields with it.
+  await rejected(p, { sensitive_data: false }, SENSITIVE_STAYS);
+  await rejected(p, { sensitive_data: false, product_name: 'Another Name' }, SENSITIVE_STAYS);
+  let r = await row(p);
+  assert.deepEqual([r.sensitive_data, r.product_name], [true, 'Ledger Lint']);
+  // So the review before build cannot be dodged: the move is still refused.
+  await one(p, { type: 'founder_yes', payload: { gate: 'validate>build', quote: 'yes, build it' } });
+  const move = await one(p, { type: 'stage_change', payload: { to: 'build' } });
+  assert.deepEqual([move.result, /privacy_review_logged/.test(move.reason ?? '')], ['rejected', true]);
+  // An untrusted privacy review does not count.
+  assert.equal((await one(p, { type: 'privacy_review_logged', source: 'untrusted' })).result, 'rejected');
+  await rejected(p, { sensitive_data: false }, SENSITIVE_STAYS);
+  // Setting it true again, and other fields, are still taken.
+  assert.equal((await one(p, set({ sensitive_data: true, price_cents: 4900 }))).result, 'stored');
+  // With the review logged it may be set back.
+  assert.equal((await one(p, { type: 'privacy_review_logged', payload: { note: 'no client data is kept' } })).result, 'stored');
+  assert.equal((await one(p, set({ sensitive_data: false }))).result, 'stored');
+  r = await row(p);
+  assert.equal(r.sensitive_data, false);
+});
+
+test('the offer_set result carries the payment tag, which is not the slug and never changes', { skip }, async () => {
+  const p = await seed();
+  await one(p, yes());
+  const r = await one(p, set({ product_name: 'Ledger Lint' }));
+  assert.equal(r.offer?.payment_tag, p.tag);
+  assert.match(p.tag, /^ek_[0-9a-f]{16}$/);
+  assert.notEqual(p.tag, p.slug);
+  // No offer field can write it.
+  await rejected(p, { payment_tag: 'ek_0000000000000000' }, /offer_set does not take payload\.payment_tag/);
+  assert.equal((await row(p)).payment_tag, p.tag);
 });

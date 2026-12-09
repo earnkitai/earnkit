@@ -8,14 +8,18 @@
  *   payment intent through `latest_charge`; a checkout session through its payment intent). An id that does not say
  *   its mode is tried with the project's test key, then its live key; `cs_test_` and `cs_live_` pick the key. The
  *   payment must be tagged for the project: the first of the charge, its payment intent and the checkout session
- *   (when one was reported) that carries metadata `earnkit_project` must name the project's slug. Every project's key
- *   names may point at one Stripe account, so without the tag any project could claim any payment on it. No tag, or
- *   a tag for another slug, is rejected with the same words. A payment link's metadata reaches the checkout session
- *   only, so the bot reports the session id. Then the
- *   charge Stripe returns decides, and nothing the bot sent does: paid, status succeeded, not refunded (in whole or in
- *   part) and not disputed, in test mode, is a `brain_money` row `verified_test`; in live mode `verified`, with
- *   `counts_as_proof` true when the amount is above zero. Anything else is rejected with a short reason and no row.
- *   Amount, currency (lower-case) and livemode are Stripe's.
+ *   (when one was reported) that carries metadata `earnkit_project` must hold the project's payment tag
+ *   (`brain_projects.payment_tag`: `ek_` and 16 hex characters, made once with the project and never given to
+ *   another, where a slug is free again once its account is deleted). Every project's key names may point at one
+ *   Stripe account, so without the tag any project could claim any payment on it. No tag, or another project's tag,
+ *   is rejected with the same words, which name only the caller's own tag. A payment link's metadata reaches the
+ *   checkout session only, so the bot reports the session id. A subscription checkout has no payment intent of its
+ *   own and is rejected with words that say what to report instead. Then the charge Stripe returns decides, and
+ *   nothing the bot sent does: paid, status succeeded, captured with an amount above zero, not refunded (in whole or
+ *   in part) and not disputed, in test mode, is a `brain_money` row `verified_test`; in live mode `verified`, which
+ *   counts as proof. An authorisation that was never captured is rejected. Anything else is rejected with a short
+ *   reason and no row. The amount is what was captured (less than the charge on a partial capture); it, the currency
+ *   (lower-case) and livemode are Stripe's.
  * - One payment is one row: the row holds the charge id, so the same id again, or the payment intent after its
  *   charge, is `duplicate: true` and writes nothing. A charge already recorded under another project is rejected with
  *   a reason that names no project.
@@ -24,12 +28,14 @@
  * - From an untrusted source it is refused like every typed event; but a verified row does not lean on trust at all.
  *
  * B2: `money` is the read-only tool: a project's money rows, newest first (at most 200), the totals by status and
- * currency, and `verified_customers`, the number of rows that count as proof. A row shows the last 4 characters of
+ * currency (a total past the largest whole number a JSON number holds exactly is given as a string of digits), and
+ * `verified_customers`, the number of rows that count as proof. A row shows the last 4 characters of
  * its Stripe id and never the id. Only the caller's own project is read: another founder's is not found.
  *
  * The Stripe reads never run under a lock: `report` calls `verifyPayment` before its transaction (`keyNames` reads the
  * project's two key names with no lock), then `recordPayment` writes under the project's row lock and checks for a
- * duplicate again there. When Stripe cannot be reached the event is rejected and nothing is stored.
+ * duplicate again there. When Stripe cannot be reached the event is rejected and nothing is stored, and the
+ * verification says `unavailable`, so `report` asks Stripe nothing more for that report.
  */
 import type postgres from 'postgres';
 import { z } from 'zod';
@@ -53,10 +59,13 @@ export const NOT_SUCCEEDED = 'that payment has not succeeded';
 export const REFUNDED = 'that payment was refunded';
 export const DISPUTED = 'that payment is disputed';
 export const NO_PAYMENT_YET = 'that checkout has no payment yet';
+export const NOT_CAPTURED = 'that payment was authorised but not captured';
+export const NOTHING_CAPTURED = 'that payment captured no money';
+export const SUBSCRIPTION_CHECKOUT = 'That is a subscription checkout. Report the charge or payment intent id of its first invoice.';
 export const BAD_STRIPE_ID = 'payload.stripe_id is not a Stripe charge, payment intent or checkout session id';
-/** The same words whether there is no tag or the tag names another project: the other slug is never shown. */
-export const notTagged = (slug: string): string =>
-  `That payment is not tagged for this project. Add metadata ${PROJECT_TAG}=${slug} to the payment link in Stripe, then report the checkout session id.`;
+/** The same words whether there is no tag or the tag is another project's: only the caller's own tag is shown. */
+export const notTagged = (tag: string): string =>
+  `That payment is not tagged for this project. Add metadata ${PROJECT_TAG}=${tag} to the payment link in Stripe, then report the checkout session id.`;
 export const UNTRUSTED_PAYMENT = 'payment_reported cannot come from an untrusted source';
 export const STATED_NEEDS = 'payment_reported needs payload.stripe_id, or payload.amount (a whole number in the smallest unit, like 4900 for 49.00) and payload.currency (three letters, like usd)';
 const noKey = (name: string): string => `the env var ${name} is not set`;
@@ -86,18 +95,21 @@ export function readPayment(p: Payload): { ok: true; claim: PaymentClaim } | { o
 export type KeyNames = { test: string; live: string };
 export type Verification =
   | { ok: true; charge_id: string; status: 'verified' | 'verified_test'; amount: number; currency: string; livemode: boolean; counts_as_proof: boolean }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; /** Stripe did not answer: asking it again in the same report would only wait again. */ unavailable?: true };
 
-/** What a charge Stripe returned is worth. Pure. */
+/** What a charge Stripe returned is worth: only money that was captured counts, and the amount is what was captured. Pure. */
 export function judgeCharge(c: Charge): Verification {
   if (c.disputed) return { ok: false, reason: DISPUTED };
   if (c.refunded || c.amount_refunded > 0) return { ok: false, reason: REFUNDED };
   if (!c.paid || c.status !== 'succeeded') return { ok: false, reason: NOT_SUCCEEDED };
+  if (!c.captured) return { ok: false, reason: NOT_CAPTURED };
+  if (c.amount_captured <= 0) return { ok: false, reason: NOTHING_CAPTURED };
+  const amount = c.amount_captured;
   const currency = normalizeCurrency(c.currency);
   if (currency === null) return { ok: false, reason: STRIPE_UNREACHABLE };
   return c.livemode
-    ? { ok: true, charge_id: c.id, status: 'verified', amount: c.amount, currency, livemode: true, counts_as_proof: c.amount > 0 }
-    : { ok: true, charge_id: c.id, status: 'verified_test', amount: c.amount, currency, livemode: false, counts_as_proof: false };
+    ? { ok: true, charge_id: c.id, status: 'verified', amount, currency, livemode: true, counts_as_proof: true }
+    : { ok: true, charge_id: c.id, status: 'verified_test', amount, currency, livemode: false, counts_as_proof: false };
 }
 
 /** Why no key found the object, in one short line: the strongest of what each key said. Pure. */
@@ -124,7 +136,8 @@ async function chargeWith(stripeId: string, keyName: string, o: ReadOptions): Pr
   if (kindOf(id) === 'checkout_session') {
     const s = await readCheckoutSession(id, keyName, o);
     if (!s.ok) return { ok: false, failure: s };
-    if (s.object.payment_intent === null) return { ok: false, reason: NO_PAYMENT_YET };
+    // A paid subscription checkout has no payment intent of its own: its money is on its first invoice.
+    if (s.object.payment_intent === null) return { ok: false, reason: s.object.mode === 'subscription' && s.object.payment_status === 'paid' ? SUBSCRIPTION_CHECKOUT : NO_PAYMENT_YET };
     sessionTag = s.object.project_tag;
     id = s.object.payment_intent;
   }
@@ -146,30 +159,31 @@ async function chargeWith(stripeId: string, keyName: string, o: ReadOptions): Pr
   return { ok: true, charge: c.object, tags: [c.object.project_tag, intentTag, sessionTag] };
 }
 
-/** Whether what Stripe returned is tagged for this project: the first tag found, charge first, must be its slug. Pure. */
-export function taggedFor(tags: readonly (string | null)[], slug: string): boolean {
+/** Whether what Stripe returned is tagged for this project: the first tag found, charge first, must be its payment tag. Pure. */
+export function taggedFor(tags: readonly (string | null)[], tag: string): boolean {
   const first = tags.find((t) => t !== null);
-  return first !== undefined && first === slug.trim().toLowerCase();
+  return first !== undefined && first === tag.trim().toLowerCase();
 }
 
 /**
- * Looks a reported id up in Stripe and says what it is worth to the project `slug`. `cs_test_` reads with the test
- * key and `cs_live_` with the live key; any other id is tried with the test key, then the live key. A payment not
- * tagged for the project is rejected before anything else about it is said. Reads only; no database, no lock.
+ * Looks a reported id up in Stripe and says what it is worth to the project whose payment tag is `tag`. `cs_test_`
+ * reads with the test key and `cs_live_` with the live key; any other id is tried with the test key, then the live
+ * key. A payment not tagged for the project is rejected before anything else about it is said. When Stripe did not
+ * answer the result is marked `unavailable`. Reads only; no database, no lock.
  */
-export async function verifyPayment(stripeId: string, keys: KeyNames, slug: string, o: ReadOptions = {}): Promise<Verification> {
+export async function verifyPayment(stripeId: string, keys: KeyNames, tag: string, o: ReadOptions = {}): Promise<Verification> {
   if (kindOf(stripeId) === null) return { ok: false, reason: BAD_STRIPE_ID };
   const order = stripeId.startsWith('cs_test_') ? [keys.test] : stripeId.startsWith('cs_live_') ? [keys.live] : [keys.test, keys.live];
   const failures: ReadFailure[] = [];
   for (const keyName of order) {
     const found = await chargeWith(stripeId, keyName, o);
-    if (found.ok) return taggedFor(found.tags, slug) ? judgeCharge(found.charge) : { ok: false, reason: notTagged(slug) };
+    if (found.ok) return taggedFor(found.tags, tag) ? judgeCharge(found.charge) : { ok: false, reason: notTagged(tag) };
     if ('reason' in found) return found;
     failures.push(found.failure);
     // Stripe did not answer: the other key would say nothing truer. Report it again later.
     if (found.failure.reason === 'unavailable') break;
   }
-  return { ok: false, reason: failureReason(failures) };
+  return { ok: false, reason: failureReason(failures), ...(failures.some((f) => f.reason === 'unavailable') ? { unavailable: true as const } : {}) };
 }
 
 /** The names of the env vars that hold a project's Stripe keys (never a value). No lock is taken. */
@@ -227,7 +241,13 @@ export type MoneyListRow = {
   /** The last 4 characters of the Stripe charge id; null on a stated row. */
   stripe_id_last4: string | null;
 };
-export type MoneyTotal = { status: MoneyStatus; currency: string; amount: number; count: number };
+/** `amount`: a number, or its digits as a string when it is past the largest whole number a JSON number holds exactly. */
+export type MoneyTotal = { status: MoneyStatus; currency: string; amount: number | string; count: number };
+/** A sum Postgres gave as digits: a number when a number holds it exactly, else the digits. Pure. */
+export function safeTotal(digits: string): number | string {
+  if (!/^[0-9]+$/.test(digits)) return 0;
+  return BigInt(digits) <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(digits) : digits.replace(/^0+(?=[0-9])/, '');
+}
 export type MoneyReply = {
   project: { slug: string; stage: Stage };
   /** Newest first, at most 200. */
@@ -276,7 +296,7 @@ export async function money(ctx: CheckinContext, args: unknown, db: Db = sql()):
       created_at: r.created_at.toISOString(),
       stripe_id_last4: r.last4,
     })),
-    totals: totals.map((t) => ({ status: t.status, currency: t.currency, amount: Number(t.amount), count: t.count })),
+    totals: totals.map((t) => ({ status: t.status, currency: t.currency, amount: safeTotal(t.amount), count: t.count })),
     verified_customers: totals.reduce((n, t) => n + t.proof, 0),
     ...(all > rows.length ? { more_rows: all - rows.length } : {}),
   };

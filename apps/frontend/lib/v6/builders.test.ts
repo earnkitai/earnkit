@@ -6,7 +6,7 @@ import { record, summary } from '../v5/ledger';
 import { getProgram, upsertProgram } from '../v5/programs';
 import { LinkRefused, deleteBuilder, getBuilder, hasUnlinkedNotice, linkInstallation, ownerKey, takeUnlinkedNotice, unlinkInstallation, unlinkedReason, upsertBuilder } from './builders';
 import { createSession } from './sessions';
-import { lockProject } from '../brain/projects';
+import { lockProject, newPaymentTag } from '../brain/projects';
 import { createLinkCode } from './link-routes';
 import { jobStatus } from './screen-jobs';
 
@@ -150,7 +150,7 @@ test('deleteBuilder removes their brain projects with the runs, events and money
   const other = await builder('brain-keep');
   const db = sql();
   const project = async (builderId: number, slug: string) => {
-    const [p] = await db`INSERT INTO brain_projects (builder_id, slug, stage) VALUES (${builderId}, ${slug}, 'intake') RETURNING id`;
+    const [p] = await db`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${builderId}, ${slug}, ${newPaymentTag()}, 'intake') RETURNING id`;
     const [run] = await db`INSERT INTO brain_runs (project_id, role, status) VALUES (${p.id}, 'chief', 'running') RETURNING id`;
     await db`INSERT INTO brain_events (project_id, run_id, type, idempotency_key, state, source) VALUES (${p.id}, ${run.id}, 'send', 'k1', 'intended', 'trusted')`;
     await db`INSERT INTO brain_events (project_id, type, state, source) VALUES (${p.id}, 'checkin', 'done', 'trusted')`;
@@ -172,7 +172,7 @@ test('deleteBuilder removes their brain projects with the runs, events and money
 test('deleteBuilder waits for a brain report in flight: a row written under the project lock is deleted too, and nothing raises', async () => {
   const b = await builder('brain-race');
   const db = sql();
-  const [p] = await db`INSERT INTO brain_projects (builder_id, slug, stage) VALUES (${b.id}, 'brain-race-one', 'intake') RETURNING id`;
+  const [p] = await db`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${b.id}, 'brain-race-one', ${newPaymentTag()}, 'intake') RETURNING id`;
   let release!: () => void;
   const held = new Promise<void>((r) => (release = r));
   let locked!: () => void;
@@ -203,7 +203,7 @@ test('deleteBuilder waits for a brain report in flight: a row written under the 
 test('deleteBuilder takes the builder lock before the brain project locks, as checkin does: the two at once never deadlock', async () => {
   const b = await builder('brain-order');
   const db = sql();
-  const [p] = await db`INSERT INTO brain_projects (builder_id, slug, stage) VALUES (${b.id}, 'brain-order-one', 'intake') RETURNING id`;
+  const [p] = await db`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${b.id}, 'brain-order-one', ${newPaymentTag()}, 'intake') RETURNING id`;
   let release!: () => void;
   const held = new Promise<void>((r) => (release = r));
   let locked!: () => void;

@@ -802,6 +802,9 @@ CREATE TABLE IF NOT EXISTS brain_projects (
   builder_id            int NOT NULL REFERENCES builders(id),
   -- Also the terms page's path (/t/<slug>), and later a host (<slug>.earnkit.com): a lower-case DNS label of 1 to 63.
   slug                  text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+  -- What a Stripe payment must carry as metadata earnkit_project to be verified for this project: made once with
+  -- the project and never given to another (a slug is free again once its account is deleted).
+  payment_tag           text NOT NULL UNIQUE CHECK (payment_tag ~ '^ek_[0-9a-f]{16}$'),
   stage                 text NOT NULL CHECK (stage IN ('discover', 'intake', 'validate', 'build', 'sell', 'deliver', 'killed')),
   -- When the project last entered its stage: a step done once is done once per entry into a stage.
   stage_entered_at      timestamptz NOT NULL DEFAULT now(),

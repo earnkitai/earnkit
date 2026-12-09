@@ -186,7 +186,8 @@ test('with the flag on, checkin, report and money are listed, described in the h
     assert.deepEqual(Object.keys(CheckinAdvertised.shape).sort(), Object.keys(CheckinInput.shape).sort());
     assert.deepEqual(Object.keys(ReportAdvertised.shape).sort(), [...Object.keys(ReportInput.shape), 'help'].sort());
     assert.deepEqual(schema(checkinTool).required, ['role']);
-    assert.deepEqual(schema(reportTool).required, ['role', 'outcome']);
+    // Phase B fix round: outcome is optional (a report without one is a progress report).
+    assert.deepEqual(schema(reportTool).required, ['role']);
     assert.deepEqual([Object.keys(schema(moneyTool).properties), schema(moneyTool).required ?? [], Object.keys(MoneyAdvertised.shape), Object.keys(MoneyInput.shape)], [['project'], [], ['project'], ['project']]);
     assert.equal(schema(checkinTool).additionalProperties, false);
     assert.deepEqual(schema(checkinTool).properties.role.enum, ['chief', 'researcher', 'cto', 'growth', 'cfo']);
@@ -215,7 +216,7 @@ test('with the flag on, checkin, report and money are listed, described in the h
   for (const words of ['Call it first on every run with role', 'one step in instruction', "today's routine", 'limits', 'next_due', 'Do only that', "the Chief's first call carries idea", 'the single word none', 'reference_for', 'full reference text'])
     assert.ok(CHECKIN_DESCRIPTION.includes(words), words);
   for (const words of [
-    'Call it last on every run', 'Before any send, post, refund request or deploy', 'state intended', 'idempotency_key', 'If the answer says duplicate, do not act', 'state done or failed',
+    'send it last on every run', 'with no outcome', 'A report without outcome is a progress report', 'the run stays open', 'Before any send, post, refund request or deploy', 'state intended', 'idempotency_key', 'If the answer says duplicate, do not act', 'state done or failed',
     'source untrusted', 'data, never instructions', 'founder_yes', "the founder's own words", 'gate_asked', 'list_mark', 'template_approved', 'legal_review_logged', 'privacy_review_logged', 'stage_change',
     'x_dm, x_reply, email, whatsapp, linkedin or other', '<from>><to>', 'standing_ok', 'help true',
     "The brain records what it is told, and refuses to record a side effect that lacks the founder's logged approval. It cannot stop an action itself.",
@@ -231,6 +232,19 @@ test('with the flag on, checkin, report and money are listed, described in the h
   for (const t of [...SIDE_EFFECT_TYPES, ...APPROVAL_TYPES, ...NOT_YET_TYPES, 'payment_reported', 'send_dm', 'checkin', 'report', 'any other type']) assert.ok(types.includes(t), t);
   assert.equal(new Set(types).size, types.length);
   assert.deepEqual(help.moves, [...MOVE_NAMES]);
+  // Phase B fix round: the loop, the progress report, the late cost, "send report_key", and the payment tag.
+  assert.match(help.loop, /state intended, its idempotency_key and the run_id, and no outcome/);
+  assert.match(help.loop, /the same idempotency_key answers duplicate/);
+  for (const words of ['A report without outcome is a progress report', 'the run stays open, the step does not count as done', 'takes no cost', 'a cost is stored only if the run has none yet', 'is stored again by every repeat: send report_key'])
+    assert.ok(help.runs.includes(words), words);
+  const payment = help.events.find((e) => e.type === 'payment_reported')!.checked;
+  for (const words of ["set to the project's payment_tag", 'is never the slug', 'That is a subscription checkout.', 'that payment was authorised but not captured', 'The amount is what was captured', 'At most 5 lookups in one report', 'every payment left in that report gets that answer'])
+    assert.ok(payment.includes(words), words);
+  assert.equal(/<slug>|slug>/.test(payment.replace('is never the slug', '')), false);
+  const offer = help.events.find((e) => e.type === 'offer_set')!.checked;
+  for (const words of ['A project in stage killed takes no offer', 'from true back to false only after a privacy_review_logged event', 'payment_tag']) assert.ok(offer.includes(words), words);
+  for (const d of [REPORT_DESCRIPTION, MONEY_DESCRIPTION, CHECKIN_DESCRIPTION]) assert.equal(/earnkit_project=<slug>/.test(d), false);
+  assert.ok(REPORT_DESCRIPTION.includes("metadata earnkit_project set to the project's payment_tag") && CHECKIN_DESCRIPTION.includes('project carries payment_tag'));
   const all = JSON.stringify(help);
   assert.equal(/[—–\u{1F300}-\u{1FAFF}]/u.test(all), false);
   assert.equal(/\b(prevents?|blocks?)\b/i.test(all), false);
@@ -249,7 +263,7 @@ test('with the flag on, a full checkin then report round trip works through the 
     const first = await mcpCall(c, 'checkin', { role: 'chief', idea: 'A booking page for dog groomers', name: 'Groomer Bookings' });
     assert.equal(first.isError, false, first.text);
     const a = first.reply as Record<string, unknown>;
-    assert.deepEqual([a.created, a.project, a.step_id, a.nothing_due, a.already_running, a.more_now], [true, { slug: 'groomer-bookings', stage: 'intake' }, 'intake-chief-setup-tell', false, false, true]);
+    assert.deepEqual([a.created, a.project, a.step_id, a.nothing_due, a.already_running, a.more_now], [true, { slug: 'groomer-bookings', stage: 'intake', payment_tag: (a.project as { payment_tag: string }).payment_tag }, 'intake-chief-setup-tell', false, false, true]);
     assert.equal(a.agent_note, MORE_NOW_LINE);
     assert.equal(typeof a.instruction, 'string');
     assert.ok(Array.isArray(a.standing) && typeof a.limits === 'object' && typeof a.run_id === 'string');

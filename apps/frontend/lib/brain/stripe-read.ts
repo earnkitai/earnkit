@@ -7,7 +7,8 @@
  *   stores it) and reads its value from the environment at call time. An unset variable is `no_key`, with the name.
  * - An id is checked before any request (`STRIPE_ID`), so a malformed id makes no call and can never change the path.
  * - Each object's `project_tag` is its metadata `earnkit_project` (trimmed, lower-case), or null: money.ts records a
- *   payment as verified only when that tag names the project.
+ *   payment as verified only when that tag is the project's payment tag.
+ * - A charge carries `captured` and `amount_captured`: money.ts counts only what was captured.
  * - What comes back is a typed result with a few named fields of the object, or a typed reason: `not_found` (404, or
  *   Stripe's `resource_missing`), `key_problem` (401, 403), `unavailable` (a timeout after 10 seconds, a network
  *   error, a 5xx, a rate limit, an answer that is not the JSON object asked for).
@@ -40,6 +41,10 @@ export type Charge = {
   status: string;
   refunded: boolean;
   amount: number;
+  /** Whether the money was taken. False on an authorisation that was never captured. */
+  captured: boolean;
+  /** What was taken, in the currency's smallest unit: less than `amount` on a partial capture. */
+  amount_captured: number;
   amount_refunded: number;
   currency: string;
   livemode: boolean;
@@ -48,7 +53,8 @@ export type Charge = {
   project_tag: string | null;
 };
 export type PaymentIntent = { id: string; status: string; livemode: boolean; latest_charge: string | null; project_tag: string | null };
-export type CheckoutSession = { id: string; payment_status: string; livemode: boolean; payment_intent: string | null; project_tag: string | null };
+/** `mode`: `payment`, `subscription` or `setup`. A subscription session has no payment intent of its own. */
+export type CheckoutSession = { id: string; mode: string; payment_status: string; livemode: boolean; payment_intent: string | null; project_tag: string | null };
 /** The metadata key that says which project a payment is for. */
 export const PROJECT_TAG = 'earnkit_project';
 export type Read<T> = { ok: true; object: T } | ReadFailure;
@@ -139,6 +145,8 @@ export async function readCharge(id: string, keyName: string, o: ReadOptions = {
   const b = r.body;
   if (typeof b.amount !== 'number' || !Number.isSafeInteger(b.amount) || b.amount < 0 || typeof b.currency !== 'string' || typeof b.status !== 'string') return UNAVAILABLE;
   const refundedAmount = typeof b.amount_refunded === 'number' ? b.amount_refunded : 0;
+  // A charge that does not say what was captured is read as nothing captured.
+  const capturedAmount = typeof b.amount_captured === 'number' && Number.isSafeInteger(b.amount_captured) && b.amount_captured >= 0 ? b.amount_captured : 0;
   return {
     ok: true,
     object: {
@@ -147,6 +155,8 @@ export async function readCharge(id: string, keyName: string, o: ReadOptions = {
       status: b.status,
       refunded: b.refunded === true,
       amount: b.amount,
+      captured: b.captured === true,
+      amount_captured: capturedAmount,
       amount_refunded: refundedAmount,
       currency: b.currency,
       livemode: b.livemode as boolean,
@@ -175,6 +185,6 @@ export async function readCheckoutSession(id: string, keyName: string, o: ReadOp
   const intent = idOf(b.payment_intent);
   return {
     ok: true,
-    object: { id, payment_status: typeof b.payment_status === 'string' ? b.payment_status : '', livemode: b.livemode as boolean, payment_intent: kindOf(intent) === 'payment_intent' ? intent : null, project_tag: tagOf(b) },
+    object: { id, mode: typeof b.mode === 'string' ? b.mode : '', payment_status: typeof b.payment_status === 'string' ? b.payment_status : '', livemode: b.livemode as boolean, payment_intent: kindOf(intent) === 'payment_intent' ? intent : null, project_tag: tagOf(b) },
   };
 }

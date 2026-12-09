@@ -28,7 +28,8 @@
  * 30,000 characters). Any other id is refused with `no_step`.
  *
  * The reply (field names are fixed; `report` and the MCP layer read them):
- * - `project`: `{ slug, stage }`. `role`. `created`: true only when this call made the project.
+ * - `project`: `{ slug, stage, payment_tag }` (the tag a Stripe payment link carries as metadata `earnkit_project`,
+ *   money.ts). `role`. `created`: true only when this call made the project.
  * - `nothing_due`: false with a step, true without; then `reason` and `show_to_builder` say why in one plain line.
  * - `instruction`: the step's text; for a routine one fixed line and the steps as a numbered list, each with its id.
  *   Null when nothing is due.
@@ -51,8 +52,9 @@
  * overdue when (1) its last reported run's `next_due` is more than 2 hours past and no run came after it, (2) a run
  * it opened more than 2 hours ago was never reported, or (3) it runs daily and has no run at all 26 hours after the
  * stage began. A run of case 2 is marked `overdue`; for cases 1 and 3 one marker row is written (status `overdue`,
- * no step), so a second Chief checkin writes nothing more for the same gap. The role stays listed until it reports
- * a run again. A role the usage rule stops is not overdue, and the Chief is never listed. An `overdue` row is not
+ * no step), so a second Chief checkin writes nothing more for the same gap. The role stays listed until it checks
+ * in again: a `running` run it opened after the missed time takes it off the list (the marked run and the marker
+ * row stay in the table), and it is listed again only if that run in turn is left unreported for 2 hours. A role the usage rule stops is not overdue, and the Chief is never listed. An `overdue` row is not
  * done, blocked or held: the role's next checkin is served as if it were not there, and a late report on a marked
  * run still closes it (report.ts). The Chief's reply also carries `cost_this_week` (`costSummary`): the cost the
  * week's reports gave, since Monday 00:00 UTC.
@@ -145,7 +147,7 @@ export type CheckinInput = z.infer<typeof CheckinInput>;
 export type CheckinContext = { builderId: number | null; installationId: number; now: Date };
 
 export type CheckinReply = {
-  project: { slug: string; stage: Stage };
+  project: { slug: string; stage: Stage; payment_tag: string };
   role: Role;
   created?: true;
   nothing_due: boolean;
@@ -504,7 +506,12 @@ export function missed(runs: readonly RoleRun[], enteredAt: Date, now: Date, dai
   // Case 2: opened more than 2 hours ago and never reported.
   const left = after.filter((r) => r.status === 'running' && r.started_at !== null && t - r.started_at.getTime() > OVERDUE_MS);
   const since = [...marked, ...left].map((r) => (r.started_at ?? r.created_at).getTime());
-  if (since.length > 0) return { since: new Date(Math.min(...since)), mark: left.map((r) => String(r.id)), marker: false };
+  if (since.length > 0) {
+    const from = Math.min(...since);
+    // The role has checked in since: a run it opened after the missed time is still inside its 2 hours.
+    const back = after.some((r) => r.status === 'running' && r.started_at !== null && r.started_at.getTime() > from && t - r.started_at.getTime() <= OVERDUE_MS);
+    return back ? null : { since: new Date(from), mark: left.map((r) => String(r.id)), marker: false };
+  }
   if (after.length > 0) return null;
   // Case 1: the last reported run's next_due is more than 2 hours past, and nothing came after it.
   if (last) return last.next_due !== null && t - last.next_due.getTime() > OVERDUE_MS ? { since: last.next_due, mark: [], marker: true } : null;
@@ -580,7 +587,7 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
   const choice = choose(steps, runs, project.stage_entered_at, now, stopped);
   const version = playbookVersion();
   const base = {
-    project: { slug: project.slug, stage: project.stage },
+    project: { slug: project.slug, stage: project.stage, payment_tag: project.payment_tag },
     role,
     ...(created ? { created: true as const } : {}),
   };

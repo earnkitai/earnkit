@@ -7,9 +7,10 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
 import { isRefused } from '../v5/tool-input';
-import { MORE_NOW_LINE, ROUTINE, checkin, type CheckinReply } from './checkin';
+import { HOLD_MS, MORE_NOW_LINE, ROUTINE, checkin, type CheckinReply } from './checkin';
 import { stepsFor, type Role, type Stage } from './playbook';
-import { PERCENT_LINE, ALREADY_RECORDED, COST_MAX_BYTES, EVENTS_MAX, INTENDED_FIRST, PAYLOAD_MAX_BYTES, STEP_ID, readEvent, report, unstorable, type ReportRefusal, type ReportReply } from './report';
+import { newPaymentTag } from './projects';
+import { COST_NEEDS_OUTCOME_LINE, NOTHING_TO_REPORT_LINE, PROGRESS_REASON, PERCENT_LINE, ALREADY_RECORDED, COST_MAX_BYTES, EVENTS_MAX, INTENDED_FIRST, PAYLOAD_MAX_BYTES, STEP_ID, readEvent, report, unstorable, type ReportRefusal, type ReportReply } from './report';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -32,7 +33,7 @@ async function seed(stage: Stage, over: { builderId?: number } = {}): Promise<Se
   n++;
   const slug = `report-${stage}-${n}`;
   const [p] = await sql()`
-    INSERT INTO brain_projects (builder_id, slug, stage, stage_entered_at) VALUES (${builderId}, ${slug}, ${stage}, ${at(-10 * DAY)}) RETURNING id`;
+    INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at) VALUES (${builderId}, ${slug}, ${newPaymentTag()}, ${stage}, ${at(-10 * DAY)}) RETURNING id`;
   return { builderId, id: p.id as string, slug };
 }
 const send = (p: Seeded, args: Record<string, unknown>, now: Date = NOW) => report({ builderId: p.builderId, installationId: 1, now }, { project: p.slug, ...args });
@@ -800,4 +801,154 @@ test('A4 fix round S5: a blank project reads as absent in report', { skip }, asy
     assert.equal(isRefused(r), false, JSON.stringify(project));
     assert.equal((r as ReportReply).project.slug, p.slug);
   }
+});
+
+// ---- Phase B fix round: outcome is optional, and it is what closes a run ----
+
+/** A progress report: no outcome. */
+async function progress(p: Seeded, args: Record<string, unknown>, now: Date = NOW): Promise<ReportReply> {
+  const r = await send(p, { role: 'growth', ...args }, now);
+  assert.equal(isRefused(r), false, JSON.stringify(r));
+  return r as ReportReply;
+}
+const approvals = [{ type: 'legal_review_logged' }, { type: 'template_approved', payload: { template: 'dm', version: 1 } }, { type: 'list_mark', payload: { recipient: 'ada', mark: 'go' } }];
+const dm = (state: string, key = 'card-1') => ({ type: 'send', idempotency_key: key, state, channel: 'x_dm', payload: state === 'intended' ? { recipient: 'ada', template: 'dm', version: 1 } : { message_id: 'm-77' } });
+
+test('the full loop: checkin, intended with run_id and no outcome, act, done with outcome and cost: the run ends done with its cost', { skip }, async () => {
+  const p = await seed('validate');
+  await ok(p, { events: approvals }, at(-HOUR));
+  const c = await check(p, 'growth');
+  // 1. intended, with the run and no outcome: stored, and the run is still open.
+  const intended = await progress(p, { run_id: c.run_id, events: [dm('intended')] }, at(60_000));
+  assert.deepEqual(intended, {
+    project: { slug: p.slug, stage: 'validate' },
+    role: 'growth',
+    run_id: c.run_id,
+    outcome: null,
+    run_open: true,
+    next_due: null,
+    next_due_reason: PROGRESS_REASON,
+    events: [{ index: 0, type: 'send', result: 'stored', duplicate: false, event_id: intended.events[0].event_id }],
+  });
+  let run = (await runsOf(p)).find((r) => r.id === c.run_id)!;
+  assert.deepEqual([run.status, run.outcome, run.finished_at, run.cost, run.next_due], ['running', null, null, null, null]);
+  // The step does not count as done from a progress report: the same step, the same run, held.
+  const held = await check(p, 'growth', at(90_000));
+  assert.deepEqual([held.step_id, held.run_id, held.already_running], [c.step_id, c.run_id, true]);
+  // A progress report writes no report event of its own (no key, no note), and the event sits on the run.
+  assert.equal((await sql()`SELECT 1 FROM brain_events WHERE project_id = ${p.id} AND type = 'report' AND run_id = ${c.run_id}`).length, 0);
+  assert.equal(String((await eventsOf(p)).find((e) => e.type === 'send')!.run_id), c.run_id);
+  // 2. done, with outcome and cost: the run is closed, and nothing is lost.
+  const cost = { usd: 0.4, minutes: 6, source: 'grok', grok_pct_after: 90 };
+  const done = await ok(p, { role: 'growth', run_id: c.run_id, note: 'sent the first card', cost, events: [dm('done')] }, at(120_000));
+  assert.deepEqual([done.outcome, done.run_id, done.already_reported, 'run_open' in done], ['done', c.run_id, undefined, false]);
+  assert.deepEqual(done.events, [{ index: 0, type: 'send', result: 'stored', duplicate: false, event_id: intended.events[0].event_id }]);
+  run = (await runsOf(p)).find((r) => r.id === c.run_id)!;
+  assert.deepEqual([run.status, run.outcome, run.finished_at?.toISOString()], ['done', 'done', at(120_000).toISOString()]);
+  assert.deepEqual(run.cost, cost);
+  const [row] = (await eventsOf(p)).filter((e) => e.type === 'send');
+  assert.deepEqual([row.state, row.payload.result], ['done', { message_id: 'm-77' }]);
+  const [project] = await sql()`SELECT first_send_at FROM brain_projects WHERE id = ${p.id}`;
+  assert.equal(project.first_send_at?.toISOString(), at(120_000).toISOString());
+  const [own] = await sql()`SELECT payload FROM brain_events WHERE project_id = ${p.id} AND type = 'report' AND run_id = ${c.run_id}`;
+  assert.deepEqual(own.payload, { role: 'growth', step_id: c.step_id, outcome: 'done', note: 'sent the first card' });
+  // The Chief sees the cost, and a non-essential role is stopped by the reported 90 percent.
+  const chief = await check(p, 'chief', at(180_000));
+  assert.deepEqual(chief.cost_this_week, { usd: 0.4, minutes: 6, grok_pct_after: 90, runs_without_cost: 0 });
+  const cto = await check(p, 'cto', at(180_000));
+  assert.equal(cto.nothing_due, true);
+  assert.match(cto.reason!, /75 percent/);
+  assert.equal((await check(p, 'growth', at(180_000))).nothing_due, false);
+});
+
+test('a bot that reports intended and then dies leaves the run running; after the 2 hour hold the step is served again and the same key answers duplicate', { skip }, async () => {
+  const p = await seed('validate');
+  await ok(p, { events: approvals }, at(-HOUR));
+  const c = await check(p, 'growth');
+  const intended = await progress(p, { run_id: c.run_id, events: [dm('intended')] }, at(60_000));
+  assert.equal(intended.events[0].result, 'stored');
+  // Inside the hold: the same run. The run is running, with no outcome and no cost.
+  const inside = await check(p, 'growth', at(HOLD_MS - 1));
+  assert.deepEqual([inside.run_id, inside.already_running], [c.run_id, true]);
+  let runs = (await runsOf(p)).filter((r) => r.role === 'growth');
+  assert.deepEqual(runs.map((r) => [r.id, r.status, r.outcome, r.cost]), [[c.run_id, 'running', null, null]]);
+  // After it: the step is served again, in a new run.
+  const again = await check(p, 'growth', at(HOLD_MS + 60_000));
+  assert.deepEqual([again.step_id, again.already_running, again.nothing_due, again.run_id === c.run_id], [c.step_id, false, false, false]);
+  // The new bot follows the same loop with the same key: duplicate, so it does not send a second time.
+  const dup = await progress(p, { run_id: again.run_id, events: [dm('intended')] }, at(HOLD_MS + 120_000));
+  assert.deepEqual(dup.events, [{ index: 0, type: 'send', result: 'duplicate', duplicate: true, event_id: intended.events[0].event_id, reason: ALREADY_RECORDED }]);
+  assert.deepEqual([dup.outcome, dup.run_open], [null, true]);
+  assert.equal((await eventsOf(p)).filter((e) => e.type === 'send').length, 1);
+  runs = (await runsOf(p)).filter((r) => r.role === 'growth');
+  assert.deepEqual(runs.map((r) => r.status), ['running', 'running']);
+  const [project] = await sql()`SELECT first_send_at FROM brain_projects WHERE id = ${p.id}`;
+  assert.equal(project.first_send_at, null);
+});
+
+test('a progress report closes nothing: it takes no cost, needs an event, attaches by step_id, and repeats safely under a report_key', { skip }, async () => {
+  const p = await seed('validate');
+  const c = await check(p, 'growth');
+  const before = await counts(p);
+  // No cost without an outcome, and no empty report: refused, and nothing is written.
+  const noCost = (await send(p, { role: 'growth', run_id: c.run_id, events: [{ type: 'note_made' }], cost: { usd: 1, grok_pct_after: 90 } })) as ReportRefusal;
+  assert.deepEqual([isRefused(noCost), noCost.reason, noCost.show_to_builder], [true, 'bad_input', COST_NEEDS_OUTCOME_LINE]);
+  for (const args of [{}, { run_id: c.run_id }, { events: [] }, { note: 'nothing yet' }]) {
+    const empty = (await send(p, { role: 'growth', ...args })) as ReportRefusal;
+    assert.deepEqual([isRefused(empty), empty.reason, empty.show_to_builder], [true, 'bad_input', NOTHING_TO_REPORT_LINE], JSON.stringify(args));
+  }
+  assert.deepEqual(await counts(p), before);
+  assert.equal((await check(p, 'cto')).nothing_due, false);
+  // By step_id, with a key and a note: the events sit on the run, and the report event keeps the key and the note.
+  const args = { step_id: c.step_id, report_key: 'growth-progress-1', note: 'half way', events: [{ type: 'list_built', payload: { count: 12 } }] };
+  const first = await progress(p, args, at(60_000));
+  assert.deepEqual([first.run_id, first.outcome, first.run_open, first.next_due, first.next_due_reason], [c.run_id, null, true, null, PROGRESS_REASON]);
+  assert.deepEqual(await progress(p, args, at(120_000)), { ...first, already_reported: true });
+  assert.deepEqual((await eventsOf(p)).map((e) => [e.type, String(e.run_id)]), [['list_built', c.run_id]]);
+  const [own] = await sql()`SELECT payload - 'reply' AS payload, idempotency_key FROM brain_events WHERE project_id = ${p.id} AND type = 'report'`;
+  assert.deepEqual([own.payload, own.idempotency_key], [{ role: 'growth', step_id: c.step_id, progress: true, note: 'half way' }, 'growth-progress-1']);
+  const [run] = (await runsOf(p)).filter((r) => r.id === c.run_id);
+  assert.deepEqual([run.status, run.outcome, run.finished_at, run.cost], ['running', null, null, null]);
+  // Outside a step: stored with no run, and no report event is written for it.
+  const events = (await counts(p)).events;
+  const out = await progress(p, { events: [{ type: 'idea_noted' }] }, at(180_000));
+  assert.deepEqual([out.run_id, out.outcome, 'run_open' in out, out.next_due_reason], [null, null, false, PROGRESS_REASON]);
+  assert.equal((await counts(p)).events, events + 1);
+  // A run that is not this role's, or not there, is refused as for any report.
+  assert.equal(((await send(p, { role: 'cto', run_id: c.run_id, events: [{ type: 'note_made' }] })) as ReportRefusal).reason, 'no_run');
+  // On a run already closed a progress report records its events and says so; the run is not changed.
+  await ok(p, { role: 'growth', run_id: c.run_id, outcome: 'blocked' }, at(240_000));
+  const late = await progress(p, { run_id: c.run_id, events: [{ type: 'late_note' }] }, at(300_000));
+  assert.deepEqual([late.already_reported, late.outcome, 'run_open' in late, late.events[0].result], [true, 'blocked', false, 'stored']);
+  // A stage change in a progress report closes the open runs of the stage it left, so the run is not said to be open.
+  const q = await seed('validate');
+  const g = await check(q, 'growth');
+  const moved = await progress(q, { run_id: g.run_id, events: [{ type: 'founder_yes', payload: { gate: 'validate>build', quote: 'yes, build it' } }, { type: 'stage_change', payload: { to: 'build' } }] }, at(60_000));
+  assert.deepEqual([moved.events.map((e) => e.result), 'run_open' in moved, moved.project.stage], [['stored', 'stored'], false, 'build']);
+});
+
+test('a cost that arrives after the run was closed is stored once, and the usage rule reads it; the outcome is not changed', { skip }, async () => {
+  const p = await seed('validate');
+  const r = await check(p, 'growth', at(-2 * HOUR));
+  assert.equal(typeof r.run_id, 'string');
+  // The old shape of the loop: the run is closed by the first report, with no cost.
+  await ok(p, { role: 'growth', run_id: r.run_id, events: [{ type: 'demand_read' }] }, at(-HOUR));
+  const late = await ok(p, { role: 'growth', run_id: r.run_id, outcome: 'failed', cost: { usd: 0.2, grok_pct_after: 90 } }, at(-HOUR / 4));
+  assert.deepEqual([late.already_reported, late.outcome], [true, 'done']);
+  let [run] = (await runsOf(p)).filter((x) => x.id === r.run_id);
+  assert.deepEqual([run.status, run.outcome, run.finished_at?.toISOString(), run.cost], ['done', 'done', at(-HOUR).toISOString(), { usd: 0.2, grok_pct_after: 90 }]);
+  // The usage rule and the Chief's cost line see it.
+  const cto = await check(p, 'cto');
+  assert.equal(cto.nothing_due, true);
+  assert.match(cto.reason!, /75 percent/);
+  assert.deepEqual((await check(p, 'chief')).cost_this_week, { usd: 0.2, minutes: 0, grok_pct_after: 90, runs_without_cost: 0 });
+  // A stored cost is never replaced, and an empty one stores nothing.
+  await ok(p, { role: 'growth', run_id: r.run_id, cost: { usd: 99, grok_pct_after: 1 } }, at(HOUR));
+  [run] = (await runsOf(p)).filter((x) => x.id === r.run_id);
+  assert.deepEqual(run.cost, { usd: 0.2, grok_pct_after: 90 });
+  const q = await seed('validate');
+  const g = await check(q, 'growth');
+  await ok(q, { role: 'growth', run_id: g.run_id });
+  await ok(q, { role: 'growth', run_id: g.run_id, cost: {} }, at(HOUR));
+  assert.equal((await runsOf(q)).find((x) => x.id === g.run_id)!.cost, null);
 });
