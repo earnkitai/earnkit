@@ -1,6 +1,6 @@
 # Brain v2 design: one loop, one brief a day
 
-Status: draft for the owner's OK. Nothing here is built.
+Status: direction and decisions agreed by the owner on 2026-12-09. Nothing here is built. v2.0 gets its own plan after v1.1 ships.
 Date: 2026-12-09.
 
 ## Intent
@@ -127,14 +127,15 @@ One read call returns this record, so a bot that starts fresh has the state.
 | Grant tools loaded in brain sessions | Grants lane orders that name the tool call |
 | `screen` and `record` in Chief's tool list | The brain's read call |
 
-## Owner decisions needed
+## Owner decisions (2026-12-09)
 
-1. **Replies and posts on X.** Recommended: bots draft, the founder taps once a day to send the batch. The
-   alternative is posting with no tap, which is faster and risks the account.
-2. **Gates.** Recommended: a yes is needed only for money, stage moves and the day's outbound batch. Everything
-   else runs.
-3. **Budget.** What share of the week's usage EarnKit may spend. Recommended start: half.
-4. **The daily brief time**, and the time zone.
+1. **Replies and posts on X.** Bots draft. The founder taps once a day to send the batch. Nothing posts with no tap.
+2. **Gates.** A yes is needed only for money, stage moves and the day's outbound batch. Everything else runs.
+3. **Budget.** EarnKit may spend 75 percent of the week's usage.
+4. **The daily brief.** 9:30 am, Asia/Kolkata. The routine starts early enough that the brief is waiting at 9:30.
+   The owner's other options were 7:30 am and 10:00 am, so the time is a setting on the project, not a constant.
+5. **Agent.** Grok Bot only in this version.
+6. **Who the founder deals with.** Chief, daily. Cards from Growth and Researcher are fine to open from the brief.
 
 ## Build order
 
