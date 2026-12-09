@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import localFont from 'next/font/local';
 import './globals.css';
+import './home.css';
 import SchemaOrg from '@/app/components/ui/SchemaOrg';
 import NotFoundHeader from '@/app/components/common/NotFoundHeader';
 import { SITE } from '@/lib/v5/site-theme';
@@ -38,7 +39,8 @@ export const metadata: Metadata = SITE_METADATA;
  * `main#content`; `#site-root` wraps everything but the install modal's portal, so the modal makes it `inert`. The
  * layout reads no cookie (v6.1.17 Task 4), so every page but /me is static (ISR): the header asks /api/me/signed-in
  * after load for `Your record`, and the footer always links /me. The site header comes in through the `header` slot
- * (app/@header): the header on every path, and nothing where a project's terms page (/t/<slug>) renders, which is a
+ * (app/@header): the header on every path, nothing on the home page (site v1: it has its own navigation on the
+ * painting; its styles are home.css) and nothing where a project's terms page (/t/<slug>) renders, which is a
  * seller's page. The 404 for a path no route serves is rendered with no slots at all, so the layout puts the header
  * there itself (NotFoundHeader, a client component, so its words stay out of every other page's data).
  */

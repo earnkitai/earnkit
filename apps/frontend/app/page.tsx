@@ -1,13 +1,17 @@
-import HomeView from './HomeView';
-import { getLanding } from './lib/landing-cache';
-import { pageMeta, SITE_TITLE } from './lib/meta';
-import { ONE_LINE } from '../lib/v5/site-copy';
+import FirstDollar from './components/home/FirstDollar';
+import { HOME_METADATA, ldText, WEBSITE_LD } from './lib/meta';
 
-export const metadata = pageMeta({ path: '/', title: SITE_TITLE, description: ONE_LINE });
+export const metadata = HOME_METADATA;
 
-/** The landing data is read server-side and revalidated every 10 minutes. */
-export const revalidate = 600;
-
-export default async function Home() {
-  return <HomeView landing={await getLanding()} />;
+/**
+ * The home page (site v1): "Earn your first dollar". It reads nothing, so it is static. The grants landing that was
+ * here is at /grants. The WebSite block sits beside the layout's Organization block.
+ */
+export default function Home() {
+  return (
+    <>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ldText(WEBSITE_LD) }} />
+      <FirstDollar />
+    </>
+  );
 }

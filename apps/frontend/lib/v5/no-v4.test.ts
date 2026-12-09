@@ -66,6 +66,8 @@ const APP_DIRS = new Set([
   'me', 'me/edit', 'me/approve', 'me/policy', 'me/delete', 'me/signout', 'me/unlink', 'me/link', 'me/sent',
   // v3.8 E12: the onboarding form, its post, and the privacy page.
   'me/start', 'me/consent', 'privacy',
+  // Site v1: the home page's own parts, and the grants landing (the old home page).
+  'components/home', 'grants', 'docs/start',
 ]);
 
 function walk(dir: string, out: string[] = []): string[] {
