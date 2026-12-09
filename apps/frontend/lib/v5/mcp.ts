@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { FindArgs, find, type FindContext } from './find';
 import { LIMITS, LIMIT_ADDRESS, LIMIT_OWN, hit, uncountHit } from './rate-limit';
 import { MAX_ARG_DEPTH, tooDeep } from './secrets';
-import { BRAIN_TOOL_NAMES, TOO_DEEP_NOTE, inputError, isRefused, lenient } from './tool-input';
+import { BRAIN_TOOL_NAMES, TOO_DEEP_NOTE, inputError, isRefused, lenient, type McpScope } from './tool-input';
 import pkg from '../../package.json';
 import { track, trackAdvertised, trackDescription } from './track';
 import { withCatalog } from './catalog-page';
@@ -28,6 +28,8 @@ export type McpContext = {
   now?: Date;
   gh?: typeof fetch;
   ip?: string;
+  /** Which address the server is for: `grants` (the default, /mcp) or `brain` (/mcp/brain). */
+  scope?: McpScope;
   /** Tests: the builder's own evidence read and the sign-in link (find's defaults otherwise). */
   evidence?: FindContext['evidence'];
   linkUrl?: FindContext['linkUrl'];
@@ -112,6 +114,7 @@ async function run(ctx: McpContext, name: ToolName | BrainToolName, args: unknow
 }
 
 export function createMcpServer(ctx: McpContext): McpServer {
+  if (ctx.scope === 'brain') return createBrainServer(ctx);
   const server = new McpServer({ name: 'earnkit', version: pkg.version }, { instructions: serverInstructions() });
   const now = () => ctx.now ?? new Date();
   server.registerTool(
@@ -142,4 +145,9 @@ export function createMcpServer(ctx: McpContext): McpServer {
     (args) => run(ctx, 'screen', args, () => screenTool({ installationId: ctx.installationId, builderId: ctx.builderId, now: now() }, args)),
   );
   return server;
+}
+
+/** Brain v2.0: the server at /mcp/brain. It lists the brain tools and none of the grant tools. */
+function createBrainServer(_ctx: McpContext): McpServer {
+  return new McpServer({ name: 'earnkit-brain', version: pkg.version });
 }

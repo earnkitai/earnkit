@@ -20,7 +20,13 @@ test('L19-9: protected-resource metadata is served at the exact path and the /mc
     assert.equal(r.status, 200, path);
     assert.deepEqual(await r.json(), { resource: 'https://earnkit.test/mcp', authorization_servers: ['https://earnkit.test'], bearer_methods_supported: ['header'], resource_name: 'EarnKit' });
   }
-  for (const segs of [['anything', 'else'], ['mcp', 'x'], ['other'], ['MCP']]) {
+  // Brain v2.0: the brain address is its own resource, and its metadata names it and nothing else.
+  for (const path of ['/.well-known/oauth-protected-resource/mcp/brain', '/.well-known/oauth-protected-resource/mcp/brain/']) {
+    const r = await prMeta.GET(req(path), at(['mcp', 'brain']));
+    assert.equal(r.status, 200, path);
+    assert.deepEqual(await r.json(), { resource: 'https://earnkit.test/mcp/brain', authorization_servers: ['https://earnkit.test'], bearer_methods_supported: ['header'], resource_name: 'EarnKit' });
+  }
+  for (const segs of [['anything', 'else'], ['mcp', 'x'], ['other'], ['MCP'], ['mcp', 'brain', 'x'], ['brain'], ['mcp', 'Brain']]) {
     const r = await prMeta.GET(req(`/.well-known/oauth-protected-resource/${segs.join('/')}`), at(segs));
     assert.equal(r.status, 404, segs.join('/'));
     assert.deepEqual(await r.json(), { error: 'not_found' });

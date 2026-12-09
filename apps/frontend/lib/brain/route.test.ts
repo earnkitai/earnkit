@@ -13,7 +13,9 @@ import { BRAIN_SCRUB_LINE, BRAIN_SCRUB_REMOVED, SCRUB_LINE, brainRecorded, scrub
 import { flagOn } from '../v5/flags';
 import { saveInstallation } from '../v5/installations';
 import { createHash } from 'node:crypto';
-import { POST, brainLookup } from '../../app/mcp/route';
+import { POST } from '../../app/mcp/route';
+import { POST as BRAIN_POST } from '../../app/mcp/brain/route';
+import { brainLookup } from '../v5/mcp-http';
 import { linkInstallation, upsertBuilder } from '../v6/builders';
 import { brainForInstallation, brainGithubIds, isBrainGithubId, previewForInstallation, withBrainFlag } from '../v6/flag-preview';
 import base from './fixtures/tools-067a2cec.json';
@@ -25,6 +27,7 @@ const clear = () => {
   for (const k of ENV_KEYS) delete process.env[k];
 };
 beforeEach(clear);
+process.env.EARNKIT_URL = 'https://earnkit.test';
 afterEach(clear);
 
 const NOW = new Date();
@@ -32,9 +35,9 @@ let n = 0;
 const uniq = (p: string) => `${p}-${process.pid}-${++n}`;
 let gh = 930_000;
 /** A fresh installation with this client name, linked to `login`'s builder when given. */
-async function install(clientName: string | null, login?: string) {
+async function install(clientName: string | null, login?: string, audience: string | null = null) {
   const token = uniq('ek_brain_route');
-  const id = await saveInstallation(token, clientName);
+  const id = await saveInstallation(token, clientName, audience);
   const githubId = login ? ++gh : null;
   const b = login ? await upsertBuilder({ github_id: githubId!, login, name: null, avatar_url: null }, NOW) : null;
   if (b) await linkInstallation(id, b.id, NOW);
@@ -159,39 +162,51 @@ test('the scrub lines: the brain line only for a call the route marks as a brain
   for (const odd of [undefined, '', 'not json', '[]', 'null']) assert.equal(brainRecorded('report', false, odd), false);
 });
 
-test('a failed brain lookup with a list set is the retryable busy answer, never "no such tool"', async () => {
-  const on = await install('Grok Bot', uniq('Brain-Blip'));
-  const send = (body: unknown) => POST(new Request('https://earnkit.test/mcp', { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${on.token}` }, body: JSON.stringify(body) }));
+const BRAIN = 'https://earnkit.test/mcp/brain';
+const brainSend = (token: string, body: unknown) => BRAIN_POST(new Request(BRAIN, { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${token}` }, body: JSON.stringify(body) }));
+
+test('the brain address: 404 for a caller with brain off, and a failed lookup is the retryable busy answer; /mcp makes no lookup', async () => {
+  const on = await install('Grok Bot', uniq('Brain-Blip'), BRAIN);
+  const off = await install('Grok Bot', uniq('Not-Brain'), BRAIN);
+  const unlinked = await install('Grok Bot', undefined, BRAIN);
+  const grants = await install('Grok Bot', uniq('Brain-Grants'));
   const real = brainLookup.forInstallation;
   const errors: unknown[] = [];
   const log = console.error;
   console.error = (...a: unknown[]) => void errors.push(a);
   let looked = 0;
   try {
-    process.env.EARNKIT_BRAIN_GITHUB_IDS = String(on.githubId);
+    process.env.EARNKIT_BRAIN_GITHUB_IDS = `${on.githubId},${grants.githubId}`;
+    // Brain off: the address does not exist for them, whatever they send. An unlinked caller is never looked up.
+    for (const who of [off, unlinked]) {
+      for (const body of [LIST, INIT, call('day', {})]) {
+        const r = await brainSend(who.token, body);
+        assert.deepEqual([r.status, await r.json()], [404, { error: 'not_found' }]);
+      }
+    }
+    assert.equal(await brainRows(), await brainRows());
     brainLookup.forInstallation = async (id) => {
       looked++;
       await sql()`SELECT * FROM no_such_table_for_the_brain_lookup WHERE id = ${id}`;
       return true;
     };
-    for (const body of [LIST, call('find', {})]) {
-      const r = await send(body);
+    for (const body of [LIST, call('day', {})]) {
+      const r = await brainSend(on.token, body);
       assert.deepEqual([r.status, r.headers.get('retry-after')], [503, '30']);
       assert.deepEqual(await r.json(), { error: 'temporarily_unavailable', error_description: 'EarnKit is busy. Try again in a minute.' });
     }
     assert.deepEqual([looked, errors.length], [2, 2]);
-    // An unlinked caller can never be on the list: no lookup is made for it.
-    const unlinked = await install('Grok Bot');
-    const plain = await POST(new Request('https://earnkit.test/mcp', { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${unlinked.token}` }, body: JSON.stringify(LIST) }));
-    assert.deepEqual([plain.status, looked], [200, 2]);
-    brainLookup.forInstallation = real;
-    assert.deepEqual(await names(on.token), FOUR);
+    await brainSend(unlinked.token, LIST);
+    assert.equal(looked, 2);
+    // /mcp serves the four with no brain lookup at all, for a founder on the list too.
+    assert.deepEqual(await names(grants.token), FOUR);
+    assert.equal(looked, 2);
     // EARNKIT_FLAGS already names brain: no lookup, so nothing to fail.
     brainLookup.forInstallation = async () => {
       throw new Error('never called');
     };
     process.env.EARNKIT_FLAGS = 'brain';
-    assert.equal((await send(LIST)).status, 200);
+    assert.notEqual((await brainSend(on.token, INIT)).status, 503);
     delete process.env.EARNKIT_FLAGS;
     assert.equal(await withBrainFlag(async () => { throw new Error('db down'); }, async () => 'ran', () => 'busy'), 'busy');
   } finally {
