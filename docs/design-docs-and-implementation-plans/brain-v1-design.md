@@ -262,7 +262,7 @@ The owner ran the first real test with EarnKit itself as the project. Five thing
 1. Own brand name. `earnkit` and `earnkit-dogfood` were refused for the owner. Now an EarnKit owner account may use EarnKit's own names (`OWN_BRAND_WORDS`: earnkit, tokenfi) in a project name. An owner account is a builder whose numeric GitHub account id is on `EARNKIT_OWNER_GITHUB_IDS`. Payment brands, trust words and infrastructure labels stay refused for the owner too. Everyone else gets one line that says to pick another name.
 2. Steps branch. The Chief reports the idea's class in an event `intake_classified` (payload `kind`: `master_plan`, `vague` or `narrow`). It is kept on the project in `flags.intake_kind`. A step's tag may say `only=<classes>`. `checkin` serves a step only to a project of a listed class. With no class yet, `checkin` stops at the first such step and asks for the class. A report that ends the classify step done without a class is refused and nothing in it is written.
 3. Check-in beside report. The close of a run was already one statement in one transaction under the founder and project row locks, so there was no race in the database. The bot called the two tools at once and `checkin` won the lock. Now: the tool text says to wait for `report`; a run with an outcome is never held, whatever its status; a held reply says the run is still open and to wait for `report`; a report with an outcome that names no run says which run is still open.
-4. Who does a check. A step's tag may say `who=<roles>`. `checkin` adds one line, `who`. In the playbook each intake check names its role. Check 1 (proven pain) is the Researcher's and check 3 (100 buyers on X) is Growth's. The Chief hands them over and waits. "Unknown" is allowed only after the role tried, with its searches listed.
+4. Who does a check. In the playbook each intake check names its role, in the step text. No tag and no reply field carry it (the review removed the unenforced `who=` tag). Check 1 (proven pain) is the Researcher's and check 3 (100 buyers on X) is Growth's. The Chief hands them over and waits. "Unknown" is allowed only after the role tried, with its searches listed.
 5. Vague steps. "Find public facts yourself" now names four facts, where to look and what done means. The vague step, the Researcher step and the Growth step were rewritten the same way.
 
 ### The eleven from the audit
@@ -278,5 +278,14 @@ The owner ran the first real test with EarnKit itself as the project. Five thing
 - I. The move from `intake` to `validate` is refused until every once step the CTO, Researcher and Growth have in intake has a done run. The reason names the missing ones. In `intake` the Researcher and the CTO are essential, so the usage stop does not hold the move up.
 - J. The exits stay the founder's yes alone. `validate` to `build` with no verified payment, and `sell` to `deliver` with fewer than 10 verified payments, add one warning line.
 - K. A send of kind `reply` may go to a person the founder marked `warm_intro` once an inbound event from an earlier report names them in `from`, `sender` or `author`. A person with no mark is still refused, and so is skip: a bot reports the inbound event, so it alone opens nothing. The 25 a day rule is unchanged.
+
+### From the code review
+
+- A stopped project comes back at `validate` only if it had reached `validate` before. One stopped in `discover` or `intake` starts again as a new project.
+- With no class on the project, a nothing-due reply says come back in one hour.
+- Only the Chief reports `intake_classified`. A new class closes the open runs of steps that no longer apply.
+- A done or failed report reopens a blocked run only within the same stage entry.
+- The idea picked in `discover` gets the same text check as a new project's idea.
+- Deleted: the `who=` tag and its reply line. The step text names each role.
 
 Rulings taken alone, owner steps and what is deferred to v1.2 are in the ledger.

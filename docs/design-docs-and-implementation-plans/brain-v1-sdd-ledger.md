@@ -180,6 +180,10 @@ change.
 | C | `offer_set`, and a public terms page at `/t/<slug>` built from the project's fields. |
 | D | `pnpm brain:seed-check`, the full review fixes, docs. |
 
+## Review fixes
+
+A stopped project that never reached validate cannot come back at validate. With no class, checkin says come back in an hour. Only the Chief classes an idea, and a new class closes open runs of steps that no longer apply. A blocked run of an earlier stage entry stays closed. The picked idea gets the same text check as a new idea. The unenforced who= tag is deleted; each check still names its role in the step text.
+
 ## What is not in it
 
 - No webhook, no cron, no heartbeat.
@@ -240,7 +244,7 @@ Design: `brain-v1-design.md`, section "v1.1: loop fixes". Tests first for each t
 | 1 | Owner may use EarnKit's own names in a project name | done | `v11.test.ts` (3) |
 | 2 | Intake steps branch on the idea's class (`only=`, `intake_classified`) | done | `v11.test.ts` (3), `playbook.test.ts` (2) |
 | 3 | Checkin never returns a reported run; tool text; interleaved test | done | `v11.test.ts` (3) |
-| 4 | Each check names its role (`who=`); X search to Researcher and Growth | done | `v11.test.ts` (1), `playbook.test.ts` |
+| 4 | Each check names its role in the step text; X search to Researcher and Growth (the `who=` tag was removed in the review) | done | `v11.test.ts` (1), `playbook.test.ts` |
 | 5 | Steps name the exact facts to find | done | `playbook.test.ts` |
 | A | Owner may name EarnKit in an offer | done | `v11b.test.ts` |
 | B | Too-long idea says the limit | done | `v11b.test.ts` |
@@ -262,7 +266,7 @@ Design: `brain-v1-design.md`, section "v1.1: loop fixes". Tests first for each t
 4. With no class, `checkin` serves nothing past the classify step and says what to report. A report that ends the classify step done with no class is refused whole. `blocked` and `failed` are not refused.
 5. A project whose classify step was done under v1 (the owner's own) is asked for its class at the next Chief checkin. One report outside a step fixes it.
 6. Check 1 goes to the Researcher and check 3 to Growth. If the usage rule has stopped the Researcher, the Chief hands check 1 to Growth. After task I the Researcher is essential in intake, so this is rare.
-7. `who` is one fixed line built from role names. It is not enforced: the brain does not hold the Chief's step until the others report. Task I enforces it at the stage move instead.
+7. The step text names the role of each check. It is not enforced per step: the brain does not hold the Chief's step until the others report. Task I enforces it at the stage move instead. (The `who=` tag and reply line were removed in the review.)
 8. The Growth intake step no longer names sell.md. Its reply fell from 7,990 to 2,269 characters.
 9. Playbook version is 0.7. Seven owner lines were reworded on purpose; they are listed in `playbook.test.ts` (`NOT_THE_OWNERS_WORDS`).
 10. The report description cap in `mcp.test.ts` went from 2,500 to 2,600 characters for one event name and four moves to `killed`.
@@ -297,8 +301,24 @@ Tool list size. Reference text resent with each routine (a Chief routine reply i
 
 ### Found and not fixed
 
-- `offer.test.ts` "sensitive_data goes from false to true freely" fails on main since 2026-12-09 12:00 UTC: the test's fixed clock is now before the seeded project's `stage_entered_at`. Not from this branch.
 - The first three setup replies carry 3,000 to 6,900 characters of reference each.
+
+### Review fixes (2026-12-09, after the code review; no blocker)
+
+| # | Fix | Test |
+|---|---|---|
+| 1 | `killed>validate` is refused (`NEVER_VALIDATED`) unless the project has a stored `stage_change` to `validate` | `v11c.test.ts` review 1; `guards.test.ts` seeds that event where a seeded project comes back |
+| 2 | A nothing-due reply for a project with no class gives `next_due` one hour on, not now | `v11c.test.ts` review 2 and 4; `v11.test.ts` |
+| 3 | `offer.test.ts` seeds `stage_entered_at` a day before its fixed clock. No other brain test runs a fixed clock against a database default time that matters: every other seed sets `stage_entered_at`, and the suite already runs after its fixed clock | `offer.test.ts` |
+| 4 | `intake_classified` is refused unless the Chief reports it (`KIND_CHIEF_ONLY`) | `v11c.test.ts` review 2 and 4 |
+| 5 | A new class closes, as superseded, the open runs of intake steps that no longer apply, in the same transaction | `v11c.test.ts` review 5 |
+| 6 | A done or failed report reopens a blocked run only when the run is of this stage entry | `v11c.test.ts` review 6 |
+| 7 | The picked idea is read by `ideaText`, the reader a new project's idea uses (plain text, trimmed, 1 to 4,000 characters) | `v11c.test.ts` review 7 |
+| 8 | Deleted: the `who=` tag (tag word, parser branch, `whoLine`, the `who` reply field); `dueFor` and `servableFor` became one read, `whenNext`; `guards.ts` uses `onceNotDone`, the read behind `not_done`; the hold no longer checks outcome and finish time, behind a test that a report closes a run in one update. 59 lines added, 86 removed | `v11.test.ts`, `playbook.test.ts` |
+
+Not merged in 8: the pure functions `dueAt` and `servableAt` stay two. A step just served and a report of done answer with the cadence, and `dueAt` would answer with the 2 hour hold there. One function would need a mode flag, which is not a deletion.
+
+Rulings in the review: the never-validated check comes before the founder yes check, so the founder is not asked for a yes that cannot work. `intake_classified` with no role given is refused. A new class closes stale runs of every role, not only the reporter's.
 
 ### Reply sizes (characters of JSON)
 
@@ -311,6 +331,8 @@ Tool list size. Reference text resent with each routine (a Chief routine reply i
 | All four roles through intake | 61,272 | 56,241 |
 | Chief nothing due (validate) | 1,272 | 1,351 |
 | Chief routine (validate) | 16,084 | 16,219 |
+
+After the review fixes the last two rows are unchanged (1,351 and 16,219, measured again). The intake checks step lost its `who` line, about 110 characters; the intake rows above were not measured again.
 
 ### PR description
 
@@ -347,7 +369,7 @@ Tool list size, reference text resent each routine, batching once steps, per-pro
 
 ## Tests and gates
 
-See the gate counts in the PR conversation. New tests: v11.test.ts, v11b.test.ts and two in playbook.test.ts. One test fails on main too (offer.test.ts, a fixed clock that passed on 2026-12-09).
+tsc clean. Lint: 2 errors and 2 warnings, all on main already. test and test:flags-on: 2648 tests, 2645 pass, 3 fail, the 3 that fail on main. next build passes. New tests: v11.test.ts, v11b.test.ts, v11c.test.ts and two in playbook.test.ts. The offer.test.ts clock failure that main has is fixed here.
 
 ## Owner steps
 
