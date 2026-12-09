@@ -55,6 +55,8 @@ const APP_DIRS = new Set([
   'api/stats', 'api/cron',
   // v6.1.17 Task 4: the header's signed-in check, and the page a guide goes to when its ids cannot be read.
   'api/me', 'api/me/signed-in', 'guide-unavailable',
+  // Brain v1 C2: a project's terms page, and the page it goes to when its project cannot be read.
+  't', 't/[slug]', 'terms-unavailable',
   'link', 'link/[code]', 'link/[code]/confirm', 'auth', 'auth/github', 'auth/github/callback', 'auth/x',
   // v3.8 E5: X's callback, at the URI the X app has registered since the pre-v5 X sign-in.
   'x', 'x/callback',

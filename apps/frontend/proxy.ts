@@ -158,7 +158,5 @@ export const config = {
     // L43-20 (v6.1.19): the two files a crawler reads answer OPTIONS as the pages do (405, Allow: GET, HEAD).
     '/sitemap.xml',
     '/robots.txt',
-    // Brain v1 C2: a terms path whose last part has a dot is no slug; matched so it gets the same true 404.
-    '/t/:slug',
   ],
 };

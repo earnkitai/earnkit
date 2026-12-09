@@ -190,9 +190,9 @@ test('an unknown and a malformed slug are 404, and a malformed one makes no quer
     await throws404(ProjectTermsPage(params(bad)));
     assert.match(String((await generateMetadata(params(bad))).title), /Not found/);
   }
-  for (const path of ['/t/-lead', '/t/under_score', '/t/a%20b', '/t/%00', `/t/${'a'.repeat(64)}`, '/t/a.b', `/t/${slug}.html`]) assert.equal(rewriteOf(await get(path)), NOT_A_ROUTE, path);
-  // A last part with a dot is outside the page entry of the matcher, so /t has its own.
-  assert.ok(config.matcher.includes('/t/:slug'));
+  for (const path of ['/t/-lead', '/t/under_score', '/t/a%20b', '/t/%00', `/t/${'a'.repeat(64)}`]) assert.equal(rewriteOf(await get(path)), NOT_A_ROUTE, path);
+  // A last part with a dot never reaches the proxy (the matcher leaves file names out): the page's own notFound() answers.
+  for (const bad of ['a.b', `${slug}.html`]) await throws404(ProjectTermsPage(params(bad)));
   // A path with an upper-case letter is the site's usual 308 to its lower-case form; slugs are stored lower-case.
   const before = process.env.EARNKIT_URL;
   process.env.EARNKIT_URL = 'https://earnkit.com';
