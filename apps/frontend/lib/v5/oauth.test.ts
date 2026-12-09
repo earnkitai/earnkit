@@ -1,4 +1,3 @@
-import { flagOn } from './flags';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -680,8 +679,19 @@ test('Brain v2.0: /mcp/brain is its own resource: a token works only at the addr
   const brainToken = await tokenOf(await mint('https://earnkit.test/mcp/brain'));
   assert.equal((await connectInstallation(brainToken))?.audience, 'https://earnkit.test/mcp/brain');
   await unauthorised(await mcpWith(brainToken), 'Bearer resource_metadata="https://earnkit.test/.well-known/oauth-protected-resource/mcp"');
-  const known = await brainWith(brainToken);
-  assert.deepEqual([known.status, await known.json()], [404, { error: 'not_found' }]);
+  const flags = process.env.EARNKIT_FLAGS;
+  process.env.EARNKIT_FLAGS = '';
+  try {
+    const known = await brainWith(brainToken);
+    assert.deepEqual([known.status, await known.json()], [404, { error: 'not_found' }]);
+    // With `brain` on for the caller the same token lists the two brain tools.
+    process.env.EARNKIT_FLAGS = 'brain';
+    const listed = (await (await brainWith(brainToken)).json()) as { result: { tools: { name: string }[] } };
+    assert.deepEqual(listed.result.tools.map((t) => t.name), ['day', 'report']);
+  } finally {
+    if (flags === undefined) delete process.env.EARNKIT_FLAGS;
+    else process.env.EARNKIT_FLAGS = flags;
+  }
   // A token issued for /mcp, and one with no audience (from before v6.1.16, when /mcp was the only address), are refused at the brain address.
   const grantToken = await tokenOf(await mint('https://earnkit.test/mcp'));
   assert.equal((await mcpWith(grantToken)).status, 200);

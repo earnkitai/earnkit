@@ -10,7 +10,6 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { sql } from '../v5/db';
 import { isRefused } from '../v5/tool-input';
-import type { BrainRefusal as CheckinRefusal } from './access';
 import { UNTRUSTED_APPROVAL, prepare } from './guards';
 import {
   ALREADY_RECORDED_PAYMENT,
@@ -34,7 +33,7 @@ import {
   verifyPayment,
 } from './money';
 import { PAYMENT_TAG, newPaymentTag, type Stage } from './projects';
-import { PAYMENT_LOOKUPS_MAX, TOO_MANY_PAYMENTS, report, type EventResult, type EventsReply, type ReportReply } from './report';
+import { PAYMENT_LOOKUPS_MAX, TOO_MANY_PAYMENTS, report, type EventResult, type EventsReply } from './report';
 import * as stripeRead from './stripe-read';
 import { KEY_NAME, STRIPE_ID, kindOf, readCharge, readCheckoutSession, readPaymentIntent } from './stripe-read';
 

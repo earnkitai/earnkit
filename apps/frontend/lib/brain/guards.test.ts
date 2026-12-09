@@ -40,7 +40,7 @@ import {
   type SendFacts,
 } from './guards';
 import { LIVE_MAX, STAGES, newPaymentTag, type Stage } from './projects';
-import { report, type EventResult, type EventsReply, type ReportReply } from './report';
+import { report, type EventResult, type EventsReply } from './report';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());

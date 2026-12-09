@@ -12,6 +12,9 @@ import { SAMPLES, journey, steadyDay } from './samples';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
+// The replies are read as loose JSON here: each field asserted is named.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = Record<string, any>;
 const chars = (replies: readonly unknown[]): number => replies.reduce((n: number, r) => n + JSON.stringify(r).length, 0);
 
 test('idea to the first verified payment: four dates, 11 calls, inside 15 calls and 28,000 characters', { skip }, async () => {
@@ -19,7 +22,7 @@ test('idea to the first verified payment: four dates, 11 calls, inside 15 calls 
   for (const [i, r] of replies.entries()) assert.equal(isRefused(r), false, `call ${i + 1}: ${JSON.stringify(r)}`);
   assert.ok(replies.length <= BUDGETS.idea_to_first_payment.calls && chars(replies) <= BUDGETS.idea_to_first_payment.chars, `${replies.length} calls, ${chars(replies)} characters`);
   assert.equal(replies.length, 11);
-  const [d1, r1, d2, r2, d3, r3, t3, d4, r4, t4, record] = replies as Record<string, any>[];
+  const [d1, r1, d2, r2, d3, r3, t3, d4, r4, t4, record] = replies as Any[];
   // Date 1: the project starts in intake with its four orders; one report takes the checks, the offer and the move.
   assert.deepEqual([d1.created, d1.orders.map((o: { id: string }) => o.id)], [true, ['intake-researcher-demand', 'intake-cto-delivery-paragraph', 'intake-growth-count', 'intake-chief-card']]);
   assert.deepEqual([r1.project.stage, r1.stored, r1.rejected, r1.events.map((e: { result: string }) => e.result)], ['validate', { taps: 2, results: 4 }, undefined, ['stored', 'stored', 'stored']]);
@@ -42,7 +45,7 @@ test('idea to the first verified payment: four dates, 11 calls, inside 15 calls 
 
 test('a steady day is 3 calls inside 5,250 characters; a day with nothing due is 1 call inside 525', { skip }, async () => {
   const { replies } = await steadyDay();
-  const [d, work, taps] = replies as Record<string, any>[];
+  const [d, work, taps] = replies as Any[];
   assert.deepEqual([replies.length, chars(replies) <= BUDGETS.steady_day.chars], [3, true]);
   assert.deepEqual(work, { project: d.project, day: '2026-12-16', stored: { results: 4, drafts: 25 }, needs_yes: ['batch'], streak: 1 });
   assert.deepEqual(taps, { project: d.project, day: '2026-12-16', stored: { sent: 24, skipped: 1, taps: 1 }, streak: 2, come_back_at: '2026-12-17T08:45:00+05:30' });

@@ -14,7 +14,7 @@ import {
   holdsDomain,
 } from './offer';
 import { BRAND_WORDS, CURRENCIES, TRUST_WORDS, allowedCurrency, newPaymentTag, type Stage } from './projects';
-import { report, type EventResult, type EventsReply, type ReportReply } from './report';
+import { report, type EventResult, type EventsReply } from './report';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());

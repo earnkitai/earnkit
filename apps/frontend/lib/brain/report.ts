@@ -53,7 +53,7 @@ import { comeBackAt } from './calendar';
 import { DAY_COLUMNS, USAGE_LINE, clockOf, streakOf, type DayRow } from './day';
 import { FIRST_MAX, OTHER_MAX } from './orders';
 import { readUsage } from './usage';
-import { inputDetail, refuse, type Refused } from '../v5/tool-input';
+import { inputDetail } from '../v5/tool-input';
 import { badInput, lockedProject, optionalText, signInRefusal, type BrainContext, type BrainRefusal } from './access';
 import { CUSTOMERS_FOR_DELIVER, EVENT_STATES, NO_PAYMENT_WARNING, REVIEW_AFTER_MS, fewPaymentsWarning, SEND_NEEDS_BATCH, countsAsFirst, sendProblem, MARKED_SKIP, NO_LEGAL_REVIEW, SEND_KINDS, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, sendFacts, storedSource, type EventState, type GuardEvent, type Source } from './guards';
 import { ALREADY_RECORDED_PAYMENT, STRIPE_UNREACHABLE, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
