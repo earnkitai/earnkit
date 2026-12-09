@@ -293,8 +293,7 @@ test('/mcp with a token lists the four tools; a body over 1 MB is 413', async ()
   const r = await mcpPost(new Request('https://earnkit.test/mcp', { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }));
   assert.equal(r.status, 200);
   const body = (await r.json()) as { result: { tools: { name: string }[] } };
-  // Brain v1 flags-on suite: `brain` lists checkin, report and money after the four.
-  assert.deepEqual(body.result.tools.map((t) => t.name), ['find', 'track', 'record', 'screen', ...(flagOn('brain') ? ['checkin', 'report', 'money'] : [])]);
+  assert.deepEqual(body.result.tools.map((t) => t.name), ['find', 'track', 'record', 'screen']);
   const key = 'sk_live_' + 'a1'.repeat(12);
   const call = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'find', arguments: { project: { name: 'X', description: `my key ${key}` } } } };
   const s = await mcpPost(new Request('https://earnkit.test/mcp', { method: 'POST', headers, body: JSON.stringify(call) }));

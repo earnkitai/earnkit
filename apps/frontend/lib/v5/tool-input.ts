@@ -14,7 +14,6 @@ import { cleanText } from './controls';
 import { OLD_TOOLS as OLD_TOOL_NAMES } from './old-tools';
 import { echoName } from './programs';
 import { errorReply, replyFieldsOn } from './reply-fields';
-import { flagOn } from './flags';
 
 /** v3.8 E13: a refusal the route answers before any tool runs, with `status` and `state` when `reply_fields` is on. */
 const refusedFields = <T extends object>(r: T): T | (T & { status: 'refused'; state: 'unchanged' }) =>
@@ -206,19 +205,18 @@ export const TOOL_NAMES = ['find', 'track', 'record', 'screen'] as const;
 /** L45-17 (v6.1.19): the reply to a tool EarnKit has not. */
 export const NO_TOOL = (name: string): string =>
   name ? `No tool ${name}${name.endsWith('...') ? '' : '.'} ${toolsLine()}` : `No tool by that name. ${toolsLine()}`;
-/** Brain v1: the brain tools, EarnKit's only for a caller with `brain` on. */
-export const BRAIN_TOOL_NAMES = ['checkin', 'report', 'money'] as const;
+/** Brain v2.0: the brain tools. None is served at /mcp; the brain address fills this list when it registers its tools. */
+export const BRAIN_TOOL_NAMES: readonly string[] = [];
 const TOOLS_LINE = 'The tools are find, track, record and screen.';
-const TOOLS_LINE_BRAIN = 'The tools are find, track, record, screen, checkin, report and money.';
-const toolsLine = (): string => (flagOn('brain') ? TOOLS_LINE_BRAIN : TOOLS_LINE);
-/** The tool names this caller has: the four, and the brain tools with `brain` on. */
-const toolNames = (): readonly string[] => (flagOn('brain') ? [...TOOL_NAMES, ...BRAIN_TOOL_NAMES] : TOOL_NAMES);
+const toolsLine = (): string => TOOLS_LINE;
+/** The tool names every caller has at /mcp: the four. */
+const toolNames = (): readonly string[] => TOOL_NAMES;
 
 /**
  * L45-17 (v6.1.19): JSON-RPC params checked before the library: a `tools/call` with no params object or no text name,
  * and an `initialize` with no text protocolVersion or no clientInfo object, are -32602 (invalid params); a tools/call
- * of a name that is none of EarnKit's tools (nor an old one, answered by old-tools.ts) is answered with the four (and
- * the three brain tools for a caller with `brain` on). The rest goes on (null when nothing is left). Pure given the flags.
+ * of a name that is none of EarnKit's tools (nor an old one, answered by old-tools.ts) is answered with the four.
+ * The rest goes on (null when nothing is left). Pure.
  */
 export function answerParams(body: unknown, old: readonly string[] = OLD_TOOL_NAMES): { answers: unknown[]; rest: unknown | null } {
   const items = Array.isArray(body) ? body : [body];

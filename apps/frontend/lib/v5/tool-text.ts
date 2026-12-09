@@ -30,8 +30,6 @@ export const recordDescription = (env: Record<string, string | undefined> = proc
 /** v3.9 proof-first: the words `proof_first` adds to the server instructions. */
 export const PROOF_INSTRUCTIONS =
   ' Collect proof of traction and team from the repo and environment you can read and save it with record. Ask the builder only for what neither you nor a public source can give.';
-/** Brain v1: the sentence `brain` adds to the server instructions, for a caller that runs a role in a founder's bot team. */
-export const BRAIN_INSTRUCTIONS = " If you run a role in a founder's bot team, call checkin first and report last.";
 /** The server instructions by the flags on. Pure given `env`. */
 export const serverInstructions = (env: Record<string, string | undefined> = process.env): string =>
-  SERVER_INSTRUCTIONS + (flagOn('proof_first', env) ? PROOF_INSTRUCTIONS : '') + (flagOn('brain', env) ? BRAIN_INSTRUCTIONS : '');
+  SERVER_INSTRUCTIONS + (flagOn('proof_first', env) ? PROOF_INSTRUCTIONS : '');

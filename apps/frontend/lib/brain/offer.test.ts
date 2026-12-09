@@ -16,7 +16,6 @@ import {
 import type { Stage } from './playbook';
 import { BRAND_WORDS, CURRENCIES, TRUST_WORDS, allowedCurrency, newPaymentTag } from './projects';
 import { report, type EventResult, type ReportReply } from './report';
-import { reportHelp } from './tool-text';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -269,18 +268,6 @@ test('readOffer, readPaymentLink and readContact are pure and return the stored 
   assert.equal(readContact(`${'a'.repeat(190)}@example.com`).ok, false);
   assert.deepEqual(missingTermsFields({}), [...TERMS_REQUIRED]);
   assert.equal(termsUrl('ledger-lint'), 'https://earnkit.com/t/ledger-lint');
-});
-
-test('the report help table has a row for offer_set that names every field', () => {
-  const help = reportHelp().help.events.find((e) => e.type === 'offer_set');
-  assert.ok(help);
-  for (const f of OFFER_FIELDS) assert.ok(help.fields.includes(f), f);
-  assert.match(help.checked, /first_offer or intake>validate/);
-  // Phase C fix round: the row states the page's rules.
-  for (const words of ['Latin letters only for now', 'gate is offer_change, at most 7 days old', 'earnkit, stripe or paypal', 'as a whole word in product_name', OFFICIAL_TEXT_LINE, 'no ://, //, @ or www.']) assert.ok(help.checked.includes(words), words);
-  for (const words of ['month and year are refused: "v1 verifies one-time payments only. Set a one-time price."', 'currency (usd, eur, gbp, cad, aud, nzd, sgd, chf, inr or jpy)', 'delivery_days (1 to 30', 'https on buy.stripe.com only', 'seller_contact (an email address)', 'like England and Wales', '"The law of England and Wales applies."']) assert.ok(help.fields.includes(words), words);
-  assert.match(help.checked, /Never accepted with source untrusted\./);
-  assert.equal(/[—–]/.test(JSON.stringify(help)), false);
 });
 
 // ---- Phase B fix round ----

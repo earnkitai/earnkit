@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { sql } from './db';
 import { mcpCall, mcpInstructions, mcpListTools } from './fixtures/mcp-call';
 import { FIND_DESCRIPTION, RECORD_DESCRIPTION, SCREEN_DESCRIPTION, SERVER_INSTRUCTIONS, TRACK_DESCRIPTION, limitReply, refusedFor } from './mcp';
-import { BRAIN_INSTRUCTIONS, PROOF_INSTRUCTIONS, PROOF_RECORD_TEXT, SESSION_START } from './tool-text';
+import { PROOF_INSTRUCTIONS, PROOF_RECORD_TEXT, SESSION_START } from './tool-text';
 import { PROJECT_DESCRIPTION } from './project-input';
 import { clientIp, windowStart } from './rate-limit';
 import { flagOn } from './flags';
@@ -31,8 +31,7 @@ async function ctx() {
 test('four tools, their descriptions and the server instructions, verbatim', async () => {
   const c = await ctx();
   const tools = await mcpListTools(c);
-  // Brain v1 flags-on suite: `brain` lists checkin, report and money after the four (lib/brain/mcp.test.ts).
-  assert.deepEqual(tools.map((t) => t.name), ['find', 'track', 'record', 'screen', ...(flagOn('brain') ? ['checkin', 'report', 'money'] : [])]);
+  assert.deepEqual(tools.map((t) => t.name), ['find', 'track', 'record', 'screen']);
   assert.equal(
     FIND_DESCRIPTION,
     "What can this repo earn: the programs it fits with every field pre-filled, the ones one change away, and your applications by name. Call it first in every session with the project you are in, and again when the builder asks about money or programs. Pass every project fact you can read before the first call: chains with contract addresses, live_url, users (true only if you know), first_commit_at. Programs match on them, and a missing fact shows as a gap. With program_id: whether the project fits that program, and its details and form. A project needs a description when it has no repo_url. filter.all: names and money for the builder of every program that fits or nearly fits; for all of them, call find with no project.",
@@ -67,7 +66,7 @@ test('four tools, their descriptions and the server instructions, verbatim', asy
     "Call find first in every session with the project you are in, unless the builder is only screening applicants. Call record with get after that, and only when find's reply has linked true. Show find's reply as given, in the builder's language when they write in another (names, money and links unchanged); shorten if you must, keep money first and the last action. Draft every form from find's fields: 'earnkit' and 'record' values as given, 'agent' values you draft from the field's sources, 'builder' values you ask the builder for once, all together; approved answers fitted by cutting, never by adding. Anything the builder tells you that a form could ask, save with record before using it. Submit in your own browser only after track started, and only when the builder said yes or their standing approval covers it. After each submission call track applied. When the builder sends a form themselves, ask whether it went and call track applied with submitted_by builder. When find's reply carries a sign-in link, show it once as the reply gives it; until the builder signs in, nothing is saved across agents. Never write a sentence about traction yourself. Never name tools, fields or files. Never invent an amount, a deadline or a rule.",
   );
   // v3.9 proof-first: proof_first appends its collect sentence.
-  assert.equal(await mcpInstructions(c), SERVER_INSTRUCTIONS + (flagOn('proof_first') ? PROOF_INSTRUCTIONS : '') + (flagOn('brain') ? BRAIN_INSTRUCTIONS : ''));
+  assert.equal(await mcpInstructions(c), SERVER_INSTRUCTIONS + (flagOn('proof_first') ? PROOF_INSTRUCTIONS : ''));
   assert.ok(SERVER_INSTRUCTIONS.startsWith(SESSION_START));
   assert.ok(!SERVER_INSTRUCTIONS.includes('in your own words'));
 });
@@ -79,12 +78,9 @@ test('L25-5 (v6.1.16): tools/list gives every tool a title; find alone is read-o
     ['track', 'Track an application'],
     ['record', 'Your record'],
     ['screen', 'Screen applicants'],
-    // Brain v1 flags-on suite: the three brain tools, with `brain` on.
-    ...(flagOn('brain') ? [['checkin', 'Check in for your next step'], ['report', 'Report what you did'], ['money', 'Money this project has earned']] : []),
   ]);
   assert.equal(tools[0].annotations?.readOnlyHint, true);
-  // Brain v1 B2: money (with `brain` on) only reads too.
-  for (const t of tools.slice(1)) assert.equal(t.annotations?.readOnlyHint, t.name === 'money' ? true : undefined, t.name);
+  for (const t of tools.slice(1)) assert.equal(t.annotations?.readOnlyHint, undefined, t.name);
   // L25-24 (v6.1.16): track's note is described.
   const note = (tools[1].inputSchema as { properties: Record<string, { description?: string }> }).properties.note;
   assert.equal(note.description, 'What you want remembered about this send.');

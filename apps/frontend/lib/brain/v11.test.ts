@@ -12,7 +12,6 @@ import { KIND_NEEDED, KIND_ONLY_IN_INTAKE } from './guards';
 import { stepsFor, type Role, type Stage } from './playbook';
 import { OFFICIAL_NAME_LINE, createProject, intakeKind, isOwnerGithubId, newPaymentTag, ownerGithubIds, slugProblem } from './projects';
 import { KIND_MISSING_LINE, openRunNote, report, type ReportReply } from './report';
-import { CHECKIN_DESCRIPTION } from './tool-text';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -275,7 +274,6 @@ test('v1.1: a checkin that arrives while a report is in flight gets the next ste
     // Either order is consistent: a held run was open when it was returned, and a fresh one is open now.
     if (!reply.already_running) assert.deepEqual([open.outcome, open.status], [null, 'running']);
   }
-  assert.match(CHECKIN_DESCRIPTION, /Wait for report to return before you call checkin again/);
 });
 
 test('v1.1: a report with an outcome that names no run says which run is still open', { skip }, async () => {

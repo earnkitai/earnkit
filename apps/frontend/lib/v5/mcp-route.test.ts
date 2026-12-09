@@ -15,8 +15,7 @@ const headers = { 'content-type': 'application/json', accept: 'application/json,
 const post = (body: unknown) => POST(new Request('https://earnkit.test/mcp', { method: 'POST', headers, body: JSON.stringify(body) }));
 const call = (id: number, name: string, args: unknown = {}) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
 // v3.8 flags-on suite: with reply_fields on (E13) an old or unknown tool's line is the agent note of a refused reply, no builder line.
-// Brain v1 flags-on suite: with `brain` on the unknown-tool line names the three brain tools too.
-const TOOLS_ARE = flagOn('brain') ? 'The tools are find, track, record, screen, checkin, report and money.' : 'The tools are find, track, record and screen.';
+const TOOLS_ARE = 'The tools are find, track, record and screen.';
 const agentLine = (line: string) => (flagOn('reply_fields') ? JSON.stringify({ show_to_builder: '', agent_note: line, status: 'refused', state: 'unchanged' }) : line);
 // v3.8 flags-on suite: with reply_fields on (E13) a refusal carries status refused and state unchanged after its own keys.
 const refusal = (r: { show_to_builder: string; agent_note: string; refused: true }) => (flagOn('reply_fields') ? { ...r, status: 'refused', state: 'unchanged' } : r);
