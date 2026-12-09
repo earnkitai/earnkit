@@ -1,1 +1,37 @@
 profile: ae6e24ff180d7ee8
+
+# EarnKit
+
+EarnKit is an AI team that helps a founder find an idea, build it and sell it, to earn a first dollar.
+
+Who it is for: a founder who wants to earn a first dollar from something of their own.
+
+The three steps:
+1. Find. What people will pay for.
+2. Build. The smallest version of it.
+3. Sell. To the first people who need it.
+
+How to start: press "Start earning" on https://earnkit.com/. It opens https://x.com/jenilt on X. Send a message there.
+Setup steps: https://earnkit.com/docs/start
+Docs: https://earnkit.com/docs
+
+Company: EarnKit is a product of Tokenfi Inc.
+Contact: j@earnkit.com
+X: https://x.com/EarnKitAI
+LinkedIn: https://www.linkedin.com/company/tokenfi-inc/
+Terms: https://earnkit.com/terms
+
+---
+
+# EarnKit grant tools
+
+The grant tools stay as they are. Their page is https://earnkit.com/grants.
+EarnKit finds the grants, hackathons and investments a builder's repo fits, pre-fills every application from the
+repo, and tracks the result. It runs inside the builder's own agent. Free.
+
+MCP server: https://earnkit.com/mcp (standard MCP OAuth)
+Tools: find, track, record, screen
+Install steps: https://earnkit.com/docs#install
+Programs: https://earnkit.com/programs
+Programs API, public and read only: https://earnkit.com/api/programs
+Full details for agents: https://earnkit.com/llms.txt

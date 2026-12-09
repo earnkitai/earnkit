@@ -1,8 +1,12 @@
-/** The text at /llms.txt: what EarnKit is and how an agent or a researcher uses it. */
+/**
+ * The text at /llms.txt. Site v1: it opens with the new direction (what EarnKit is, who it is for, the three steps, how
+ * to start, the company), then a separate part keeps the grant tools and the MCP details as they were.
+ */
 import { AGENTS, MCP_URL, type Agent } from './agents';
 import { FIND_DESCRIPTION, RECORD_DESCRIPTION, SCREEN_DESCRIPTION, SHOW_REPLY, TRACK_DESCRIPTION } from './tool-text';
 import { APPROVAL_LINE, DOCS_DELETE, DOCS_NEXT, DOCS_READER, DOCS_SEES } from './site-copy';
 import { flagOn } from './flags';
+import { CONTACT_EMAIL, HOME_ABOUT, HOME_STEPS, LINKEDIN_URL, START_URL, X_URL } from './home-copy';
 import { DOCS_SEES_PROOF, FIND_PROOF_TEXT, SCREEN_DESCRIPTION_PROOF, SORT_LINE } from './proof-copy';
 
 /** llms.txt's first session step (L25-7, v6.1.16): find first, record once signed in. */
@@ -20,6 +24,35 @@ function connectLines(a: Agent): string {
 const textOf = (proof: boolean): string => {
   const sees = proof ? DOCS_SEES_PROOF : DOCS_SEES;
   return `# EarnKit
+
+> ${HOME_ABOUT}
+
+## Who it is for
+
+A founder who wants to earn a first dollar from something of their own.
+
+## The three steps
+
+${HOME_STEPS.map((x, i) => `${i + 1}. ${x.name}. ${x.line}`).join('\n')}
+
+## How to start
+
+Press "Start earning" on https://earnkit.com/. It opens ${START_URL} on X. Send a message there.
+The setup steps are at https://earnkit.com/docs/start. The docs are at https://earnkit.com/docs.
+
+## Company and contact
+
+EarnKit is a product of Tokenfi Inc.
+Contact: ${CONTACT_EMAIL}
+X: ${X_URL}
+LinkedIn: ${LINKEDIN_URL}
+Terms: https://earnkit.com/terms
+
+---
+
+# EarnKit grant tools
+
+Everything below is about the grant tools, which stay as they are. Their page is https://earnkit.com/grants.
 
 EarnKit finds the grants, hackathons and investments a builder's repo fits, pre-fills every
 application from the repo, and tracks the result. It runs inside the builder's own agent.

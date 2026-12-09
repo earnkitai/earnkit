@@ -10,11 +10,12 @@ import { gatedGuidePage, guideTextById, listGuideIds } from './guide-page';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { CTA_INSTALL, EARN_ALL, EARN_EMPTY, HERO_SUB, ONE_LINE, PROGRAMS_DESCRIPTION } from './site-copy';
+import { HOME_ABOUT, HOME_DESCRIPTION } from './home-copy';
 // v3.9 proof_first (PR4): the hero and the steps by the flag (proof-copy.ts); off, main's HERO_TITLE and STEPS.
 import { heroTitle, steps } from './proof-copy';
 import SchemaOrg from '../../app/components/ui/SchemaOrg';
 import type { Landing, Tile } from './landing';
-import Home from '../../app/page';
+import Grants, { metadata as grantsMetadata } from '../../app/grants/page';
 import HomeView from '../../app/HomeView';
 import Steps from '../../app/components/landing/Steps';
 import Opportunities, { Logo } from '../../app/components/landing/Opportunities';
@@ -76,8 +77,9 @@ const tileOf = (i: number): Tile => ({
 const TILES45 = Array.from({ length: 45 }, (_, i) => tileOf(i));
 const LANDING45: Landing = { chip: '$1.7M in grants and prizes open now', tiles: TILES45, featured: TILES45.slice(0, 6), total: 45 };
 
-test('/ shows the hero, the steps, at most six programs, the link to all of them and the install button', async () => {
-  const m = html(await Home());
+// Site v1: the landing these tests pin moved from / to /grants, unchanged (the new home page is pinned in home.test.ts).
+test('/grants shows the hero, the steps, at most six programs, the link to all of them and the install button', async () => {
+  const m = html(await Grants());
   const t = textOf(m);
   assert.ok(t.includes(heroTitle()));
   for (const step of steps()) assert.ok(t.includes(step), step);
@@ -166,18 +168,22 @@ test('the steps: one card, an ordered list of the three lines with serif numeral
   assert.equal(textOf(m), steps().map((s, i) => `${i + 1} ${s}`).join(' '));
 });
 
-test('#1 (v6.1.15), L25-2 (v6.1.16): the meta description, every share card and SchemaOrg say the one line: it fills the forms, never applies', async () => {
+test('#1 (v6.1.15), L25-2 (v6.1.16): the grants landing says the one line: it fills the forms, never applies; the layout, the home page and SchemaOrg say the new direction (site v1)', async () => {
   assert.equal(ONE_LINE, 'Your agent finds the grants and prizes your repo fits and fills the forms. Free.');
   assert.equal(HERO_SUB, ONE_LINE);
   const layout = readFileSync(join(import.meta.dirname, '..', '..', 'app', 'layout.tsx'), 'utf8');
   assert.ok(layout.includes('export const metadata: Metadata = SITE_METADATA;'));
   assert.ok(!layout.includes('applies'));
-  assert.equal(layoutMetadata.description, ONE_LINE);
-  assert.equal(layoutMetadata.openGraph?.description, ONE_LINE);
-  assert.equal(homeMetadata.description, ONE_LINE);
-  assert.equal(homeMetadata.openGraph?.description, ONE_LINE);
+  assert.equal(grantsMetadata.description, ONE_LINE);
+  assert.equal(grantsMetadata.openGraph?.description, ONE_LINE);
+  assert.equal(HOME_DESCRIPTION, 'An AI team that finds the idea, builds it and sells it with you.');
+  assert.equal(layoutMetadata.description, HOME_DESCRIPTION);
+  assert.equal(layoutMetadata.openGraph?.description, HOME_DESCRIPTION);
+  assert.equal(homeMetadata.description, HOME_DESCRIPTION);
+  assert.equal(homeMetadata.openGraph?.description, HOME_DESCRIPTION);
   const ld = JSON.parse(/<script[^>]*>([\s\S]*)<\/script>/.exec(html(React.createElement(SchemaOrg)))![1]) as { description: string };
-  assert.equal(ld.description, 'Your agent finds the grants and prizes your repo fits and fills the forms. Free. Agents connect at https://earnkit.com/mcp.');
+  assert.equal(ld.description, HOME_ABOUT);
+  assert.equal(ld.description, 'EarnKit is an AI team that helps a founder find an idea, build it and sell it, to earn a first dollar.');
   assert.ok(!ld.description.includes('applies'));
 });
 
@@ -185,6 +191,7 @@ test('L25-6 (v6.1.16, Review Focus 13): every page has its own share card: og:ur
   await upsertProgram(programFixture({ id: 'zz-page-card', title: 'Page Card Grants', summary: 'Up to $7,500 · rolling', max_award_usd: 7500, description: 'Grants for card makers. Second sentence here.' }), 'file', new Date());
   const metas = [
     ['/', homeMetadata],
+    ['/grants', grantsMetadata],
     ['/docs', docsMetadata()],
     ['/programs', programsMetadata],
     ['/terms', termsMetadata()],
@@ -195,7 +202,7 @@ test('L25-6 (v6.1.16, Review Focus 13): every page has its own share card: og:ur
   const titles = new Set<string>();
   for (const [path, m] of metas) {
     const og = m.openGraph as { url?: string; title?: string; description?: string; images?: unknown[] };
-    assert.equal(String(m.alternates?.canonical), path === '/' ? 'https://earnkit.com' : `https://earnkit.com${path}`, path);
+    assert.equal(String(m.alternates?.canonical), `https://earnkit.com${path}`, path);
     assert.equal(String(og.url), String(m.alternates?.canonical), path);
     assert.ok(og.title && og.description && (og.images ?? []).length === 1, path);
     titles.add(String(og.title));
@@ -358,7 +365,7 @@ test('/api/programs lists the programs', async () => {
 
 test('the sitemap lists the pages and every listed program', async () => {
   const urls = (await sitemap()).map((e) => e.url);
-  for (const u of ['https://earnkit.com', 'https://earnkit.com/programs', 'https://earnkit.com/docs', 'https://earnkit.com/terms', 'https://earnkit.com/programs/zz-page-open', 'https://earnkit.com/programs/zz-page-soon'])
+  for (const u of ['https://earnkit.com/', 'https://earnkit.com/grants', 'https://earnkit.com/programs', 'https://earnkit.com/docs', 'https://earnkit.com/terms', 'https://earnkit.com/programs/zz-page-open', 'https://earnkit.com/programs/zz-page-soon'])
     assert.ok(urls.includes(u), u);
   assert.ok(!urls.some((u) => /leaderboard|feed/.test(u)));
   assert.ok(!urls.includes('https://earnkit.com/programs/zz-page-shut'));

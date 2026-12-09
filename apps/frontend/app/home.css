@@ -1,0 +1,570 @@
+/*
+ * Site v1: the home page, "Earn your first dollar" (app/components/home/FirstDollar.tsx). The values are the approved
+ * mock's (docs/design-docs-and-implementation-plans/site-v1-mock/mock.html). Every rule sits under .fd-site, so no
+ * other page is touched. Spacing 8 16 24 40 64 96. Type 14 15 18 21 44 56 76. Corners 40 for tiles, 48 for scenes.
+ * All motion is CSS and stops under prefers-reduced-motion.
+ */
+body:has(.fd-site) {
+  background-color: #06070c;
+}
+
+.fd-site {
+  --fd-gap: 16px;
+  --fd-r: 40px;
+  --fd-display: var(--font-kaftan), 'Iowan Old Style', Georgia, serif;
+  --fd-muted: rgba(255, 255, 255, 0.5);
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 16px 16px 16px;
+  display: grid;
+  gap: var(--fd-gap);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+/* On a painting the focus ring is white: the site's blue ring is lost on the art. */
+.fd-site a:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+  border-radius: 999px;
+}
+.fd-foot a:focus-visible {
+  border-radius: 4px;
+}
+
+/*
+ * A painting behind its block. Layers inside a block, bottom to top: the painting (0), its shades (1), the words (2).
+ * No negative layer: WebKit drew the block's black fill over a painting on a negative one.
+ */
+.fd-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+/* ---------- hero ---------- */
+.fd-hero {
+  position: relative;
+  isolation: isolate;
+  border-radius: 48px;
+  overflow: hidden;
+  min-height: 720px;
+  display: flex;
+  flex-direction: column;
+  background: #000;
+}
+.fd-hero > .fd-art {
+  object-position: center 30%;
+}
+.fd-hero > :not(.fd-art),
+.fd-step > :not(.fd-art),
+.fd-close > :not(.fd-art) {
+  position: relative;
+  z-index: 2;
+}
+.fd-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    linear-gradient(90deg, rgba(4, 6, 14, 0.8) 0%, rgba(4, 6, 14, 0.52) 38%, rgba(4, 6, 14, 0.08) 70%),
+    linear-gradient(180deg, rgba(4, 6, 14, 0.45) 0%, rgba(4, 6, 14, 0) 22%);
+}
+.fd-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 28px 40px 0 64px;
+  color: #fff;
+}
+.fd-nav-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fd-glass {
+  display: inline-grid;
+  place-items: center;
+  height: 48px;
+  padding: 0 24px;
+  border-radius: 999px;
+  font-size: 15px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+.fd-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  line-height: 1;
+  height: 48px;
+  padding: 0 18px 0 24px;
+  border-radius: 999px;
+  background: #fff;
+  color: #0b0c14;
+  font-weight: 600;
+  font-size: 15px;
+  white-space: nowrap;
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.6) inset,
+    0 8px 24px rgba(0, 0, 0, 0.25);
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+/* The arrow sits close to the last letter, centred on the words' x-height. */
+.fd-btn svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  position: relative;
+  top: 0.5px;
+  transition: transform 0.2s ease;
+}
+.fd-btn:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.6) inset,
+    0 12px 32px rgba(0, 0, 0, 0.35);
+}
+.fd-btn:hover svg {
+  transform: translateX(3px);
+}
+.fd-btn-big {
+  height: 56px;
+  padding: 0 22px 0 28px;
+  font-size: 17px;
+  gap: 4px;
+}
+.fd-btn-big svg {
+  width: 16px;
+  height: 16px;
+}
+.fd-hero-in {
+  margin: auto 0;
+  padding: 40px 64px 96px;
+  max-width: 720px;
+}
+.fd-hero h1 {
+  font-family: var(--fd-display);
+  font-weight: 400;
+  color: #fff;
+  font-size: 76px;
+  line-height: 1.02;
+  text-wrap: balance;
+  max-width: 9em;
+}
+.fd-hero p {
+  margin: 24px 0 40px;
+  max-width: 26ch;
+  font-size: 21px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+/* ---------- steps ---------- */
+.fd-steps {
+  display: flex;
+  gap: var(--fd-gap);
+  height: 520px;
+  list-style: none;
+}
+.fd-step {
+  position: relative;
+  isolation: isolate;
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: var(--fd-r);
+  overflow: hidden;
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  color: #fff;
+  background: #000;
+  transition: flex-grow 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.fd-step-find > .fd-art {
+  object-position: center 22%;
+}
+.fd-step::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(180deg, rgba(4, 6, 14, 0.3) 0%, rgba(4, 6, 14, 0.05) 40%, rgba(4, 6, 14, 0.82) 100%);
+}
+/* A tile rests slightly dimmed and comes to full colour when pointed at. */
+.fd-step::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: rgba(6, 8, 16, 0.42);
+  transition: opacity 0.5s ease;
+}
+.fd-chip {
+  width: 80px;
+  height: 80px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  margin-bottom: auto;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  transition:
+    box-shadow 0.35s ease,
+    background 0.35s ease,
+    transform 0.35s ease;
+}
+.fd-chip svg {
+  display: block;
+  width: 40px;
+  height: 40px;
+}
+.fd-step h2 {
+  margin: 0 0 8px;
+  font-family: var(--fd-display);
+  font-weight: 400;
+  font-size: 44px;
+  line-height: 1.05;
+}
+.fd-step p {
+  font-size: 18px;
+  color: rgba(255, 255, 255, 0.88);
+  white-space: nowrap;
+}
+/* The pointed tile widens and its circle glows. Only where there is a pointer that hovers. */
+@media (hover: hover) and (min-width: 861px) {
+  .fd-steps:hover .fd-step {
+    flex-grow: 0.8;
+  }
+  .fd-steps .fd-step:hover {
+    flex-grow: 1.9;
+  }
+  .fd-step:hover::after {
+    opacity: 0;
+  }
+  .fd-step:hover .fd-chip {
+    background: rgba(255, 255, 255, 0.24);
+    transform: scale(1.06);
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.5),
+      0 0 28px rgba(255, 236, 200, 0.65),
+      0 0 72px rgba(255, 210, 140, 0.45);
+  }
+}
+
+/* ---------- backed by ---------- */
+.fd-backed {
+  padding: 48px 0 56px;
+  display: grid;
+  gap: 32px;
+  justify-items: center;
+}
+.fd-label {
+  font-size: 14px;
+  color: var(--fd-muted);
+}
+.fd-marquee {
+  width: 100%;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+.fd-track {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  animation: fd-slide 36s linear infinite;
+}
+.fd-marquee:hover .fd-track,
+.fd-marquee:focus-within .fd-track {
+  animation-play-state: paused;
+}
+.fd-logos {
+  display: flex;
+  align-items: center;
+  list-style: none;
+}
+.fd-logos li {
+  display: grid;
+  place-items: center;
+  padding: 0 44px;
+  height: 48px;
+}
+/* The files are white; half strength is the mock's logo colour. */
+.fd-logos img {
+  display: block;
+  max-width: none;
+  opacity: 0.5;
+}
+@keyframes fd-slide {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+/* ---------- close ---------- */
+.fd-close {
+  margin-top: 80px;
+  position: relative;
+  isolation: isolate;
+  border-radius: 48px;
+  overflow: hidden;
+  min-height: 460px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 32px;
+  text-align: center;
+  padding: 64px 24px;
+  background: #000;
+  color: #fff;
+}
+.fd-close > .fd-art {
+  object-position: center 30%;
+}
+.fd-close::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(ellipse at center, rgba(4, 6, 14, 0.35) 0%, rgba(4, 6, 14, 0.72) 100%);
+}
+.fd-close h2 {
+  font-family: var(--fd-display);
+  font-weight: 400;
+  font-size: 56px;
+  line-height: 1.05;
+}
+
+/* ---------- footer ---------- */
+.fd-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 32px 8px;
+  font-size: 14px;
+  color: var(--fd-muted);
+}
+/* The links' padding is their tap target; the nav steps out by the same 14px so the words keep their places. */
+.fd-foot nav {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0 -14px;
+}
+/* Each link is a 44px tap target, and at least 44px wide (the one-letter X). The words sit 28px apart, as before. */
+.fd-foot a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  color: rgba(255, 255, 255, 0.72);
+}
+/* Shown at 860px and under only (the footer's Docs link, which stands in for the nav's Docs pill there). */
+.fd-foot .fd-phone-only {
+  display: none;
+}
+.fd-foot a:hover {
+  color: #fff;
+}
+
+/* The pinned button is a phone thing: on a wider screen it is not rendered at all. */
+.fd-pin {
+  display: none;
+}
+
+/* ---------- phone ---------- */
+@media (max-width: 860px) {
+  /* Room under the footer for the pinned button (56px tall, 16px off the edge), so it never covers the links. */
+  .fd-site {
+    padding: 12px 12px calc(100px + env(safe-area-inset-bottom, 0px));
+    --fd-gap: 12px;
+    --fd-r: 32px;
+  }
+  .fd-hero {
+    min-height: 600px;
+    border-radius: 36px;
+  }
+  .fd-nav {
+    padding: 20px 20px 0 24px;
+  }
+  .fd-nav .fd-glass {
+    display: none;
+  }
+  .fd-nav .fd-btn {
+    height: 44px;
+    font-size: 14px;
+  }
+  .fd-hero::before {
+    background: linear-gradient(180deg, rgba(4, 6, 14, 0.55) 0%, rgba(4, 6, 14, 0.35) 40%, rgba(4, 6, 14, 0.85) 100%);
+  }
+  .fd-hero-in {
+    padding: 24px 24px 40px;
+    margin: auto 0 0;
+  }
+  .fd-hero h1 {
+    font-size: 46px;
+  }
+  .fd-hero p {
+    font-size: 18px;
+    margin: 16px 0 28px;
+  }
+  .fd-steps {
+    flex-direction: column;
+    height: auto;
+  }
+  .fd-step {
+    min-height: 300px;
+    padding: 24px;
+  }
+  .fd-chip {
+    width: 64px;
+    height: 64px;
+  }
+  .fd-chip svg {
+    width: 32px;
+    height: 32px;
+  }
+  .fd-step h2 {
+    font-size: 36px;
+  }
+  .fd-logos li {
+    padding: 0 28px;
+  }
+  .fd-backed {
+    padding: 40px 0 28px;
+  }
+  /* On a phone the dim is lighter and never changes. */
+  .fd-step::after {
+    background: rgba(6, 8, 16, 0.2);
+  }
+  .fd-close {
+    margin-top: 40px;
+    min-height: 380px;
+    border-radius: 36px;
+  }
+  .fd-close h2 {
+    font-size: 40px;
+  }
+  .fd-foot {
+    padding: 12px 12px 0;
+    gap: 0;
+  }
+  .fd-foot nav {
+    order: -1;
+    width: calc(100% + 28px);
+  }
+  .fd-foot .fd-phone-only {
+    display: inline-flex;
+  }
+  /* Start earning stays in reach: one white pill, centred, fixed above the bottom edge and the home bar. */
+  .fd-pin {
+    display: inline-flex;
+    position: fixed;
+    z-index: 50;
+    left: 0;
+    right: 0;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    width: max-content;
+    margin: 0 auto;
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.6) inset,
+      0 10px 32px rgba(0, 0, 0, 0.45),
+      0 2px 8px rgba(0, 0, 0, 0.3);
+  }
+  .fd-pin:hover {
+    transform: none;
+  }
+  /* The closing scene's own button would sit right under the pinned one, so only one is shown. */
+  .fd-close-btn {
+    display: none;
+  }
+}
+
+/*
+ * A short screen (a phone on its side, a small window): the pinned button would cover too much of it, so it goes and
+ * the closing scene's own button comes back. The action is never missing.
+ */
+@media (max-width: 860px) and (max-height: 640px) {
+  .fd-site {
+    padding-bottom: 12px;
+  }
+  .fd-pin {
+    display: none;
+  }
+  .fd-close-btn {
+    display: inline-flex;
+  }
+}
+
+/* ---------- less motion: nothing moves; the logos sit still, wrapped and centred, with nothing cut off ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .fd-step,
+  .fd-step::after,
+  .fd-chip,
+  .fd-btn,
+  .fd-btn svg {
+    transition: none !important;
+  }
+  .fd-btn:hover,
+  .fd-btn:hover svg,
+  .fd-step:hover .fd-chip {
+    transform: none;
+  }
+  .fd-marquee {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .fd-track {
+    animation: none !important;
+    width: auto;
+    justify-content: center;
+  }
+  .fd-logos {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 16px;
+  }
+  .fd-logos[aria-hidden='true'] {
+    display: none;
+  }
+}
+
+/* Print: the paintings and the moving copy are left out (globals.css sets the page white). */
+@media print {
+  .fd-art,
+  .fd-pin,
+  .fd-logos[aria-hidden='true'] {
+    display: none !important;
+  }
+  .fd-track {
+    animation: none !important;
+    width: auto;
+  }
+  .fd-logos {
+    flex-wrap: wrap;
+  }
+  .fd-logos img {
+    filter: invert(1);
+    opacity: 1;
+  }
+}

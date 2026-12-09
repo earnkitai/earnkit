@@ -274,7 +274,7 @@ test('delete removes everything', async () => {
   const r = await deletePost(post('/me/delete', { csrf, confirm: 'deleteme' }, { cookie }), deps);
   assert.equal(r.status, 303);
   // L21-9 (v6.1.16): the home page says the account is deleted.
-  assert.equal(r.headers.get('location'), '/?deleted=1');
+  assert.equal(r.headers.get('location'), '/grants?deleted=1');
   assert.match(r.headers.get('set-cookie') ?? '', /^ek_me=;.*Max-Age=0/);
   assert.equal(await getBuilder(b.id), null);
   assert.equal((await sql()`SELECT count(*)::int AS n FROM sessions WHERE builder_id = ${b.id}`)[0].n, 0);
