@@ -115,8 +115,9 @@ streak.
 EarnKit holds the list. Growth fills it and keeps it current. The founder sees it only in Chief's chat. There is
 no page to open: the founder's one interface is Chief.
 
-- Growth goes through the founder's followers and marks the ones who fit the ideal customer, with one line on
-  why and how the founder knows them.
+- Growth goes through the people the founder already has, in this order: X followers, LinkedIn connections,
+  email contacts. It marks the ones who fit the ideal customer, with one line on why and how the founder knows
+  them. A source the agent cannot read yet is skipped and named in the brief once.
 - Chief's daily brief shows the day's suggested people, best fit first, at most ten. The founder answers in the
   chat: yes to all, or which to skip.
 - Approved people enter the send batch, warm ones first, in the channel order X, LinkedIn, email.
@@ -144,17 +145,25 @@ Nothing for the founder to edit or maintain, and no web page in this version.
 
 These count EarnKit's text only. The bots' own thinking is theirs, and smaller orders reduce it too.
 
-## What the brain stores that it does not store today
+## Memory: what EarnKit keeps and what the agent keeps (owner, 2026-12-09)
 
-| New | Why |
+The agent's own memory gets better every year and is run by a far larger company. EarnKit does not copy it.
+EarnKit keeps only what is checked, shared across companies, or needed to gate the loop.
+
+| EarnKit keeps | The agent's memory keeps |
 |---|---|
-| The plan and the ideal customer, in full | Every lane reads them; today a plan over 4,000 characters is refused |
-| Materials: kind, link, date | Shared by Sell and Grants |
-| People: who they are, how the founder knows them, last contact, channel | Warm intros first; channel order per person |
-| Posts: text, link, and the counts a day later | Tone comes from the founder's own best posts |
-| The link from a project to its grant applications | One company, one record |
+| The offer and the ideal customer, each in a few lines | The full plan, notes and research |
+| People: who, channel, how known, and the status of each (drafted, sent, replied, call, paid) | The conversation with each person, and what to say next |
+| Sends and posts: that it happened, when, the link, and the counts a day later | The founder's tone, his past posts, drafts and what he rejected |
+| Materials: kind, link, date | The working files |
+| Applications and their results | Program notes |
+| Payments, checked | |
+| The stage, the gates passed, the streak, the usage figure | How the team likes to work |
 
-One read call returns this record, so a bot that starts fresh has the state.
+This also removes a v1 problem: a long plan no longer has to fit in EarnKit, because EarnKit holds the short
+form and the agent holds the rest.
+
+One read call returns EarnKit's side, so Chief can answer the founder and a fresh bot has the state that matters.
 
 ## What gets deleted
 
