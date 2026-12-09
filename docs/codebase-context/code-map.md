@@ -308,7 +308,7 @@ The record behind a founder's bot team: three tools (`checkin`, `report`, `money
 - `apps/frontend/app/terms-unavailable/page.tsx`: Brain v1: where proxy.ts sends a terms path whose project could not be read; per request, never a 404
 - `apps/frontend/app/t/[slug]/load.ts`: Brain v1: `loadTerms(slug)`, the one read per request (React `cache`) the terms page, its metadata and the header slot share
 - `apps/frontend/app/@header/page.tsx`: Site v1: the `header` slot at /: nothing (the home page has its own nav)
-- `apps/frontend/app/components/home/FirstDollar.tsx`: Site v1: the home page view (hero, investor line, steps, closing scene, footer, the phone's pinned button); server only; `HERO_SRCSET`, `HERO_SIZES`
+- `apps/frontend/app/components/home/FirstDollar.tsx`: Site v1: the home page view (hero, investor line, steps, the pattern closing scene, footer); server only; `HERO_SRCSET`, `HERO_SIZES`
 - `apps/frontend/app/components/home/icons.tsx`: Site v1: `StepIcon` (Phosphor light: magnifying glass, hammer, hand with coins) and `Arrow`
 - `apps/frontend/app/home.css`: Site v1: the home page's styles, all under `.fd-`; CSS-only motion; phone and reduced-motion rules; imported by the root layout
 - `apps/frontend/app/docs/start/page.tsx`: Site v1: /docs/start, the three setup steps (`START_DOC`)

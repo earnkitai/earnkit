@@ -3214,7 +3214,8 @@ Design: `docs/design-docs-and-implementation-plans/site-v1-design.md`; the appro
 
 **The home page.** `app/page.tsx` renders `FirstDollar` (`app/components/home/`): the hero on Eckersberg's arches with
 a floating nav (the wordmark, a glass Docs pill, the white Start earning button), the "Backed by" line of nine investor
-logos, three painted step tiles (Find, Build, Sell), a closing scene on Panini's Pantheon and a one-line footer. It is
+logos, three painted step tiles (Find, Build, Sell), a closing scene with no painting (v1.1: a dark tile, a warm glow and a
+dot grid, all CSS) and a one-line footer. It is
 a server component with no client code and reads nothing, so `/` is static. Every word and link is in
 `lib/v5/home-copy.ts`; `START_URL` there feeds every Start earning button.
 
@@ -3223,21 +3224,25 @@ a server component with no client code and reads nothing, so `/` is static. Ever
   button's arrow slides, the logo line drifts and pauses on hover. Under `prefers-reduced-motion` nothing moves and
   the logos wrap, centred, with the loop copy hidden.
 - Layers inside a painted block: the painting `<img>` (0), its shades as pseudo-elements (1), the words (2). No
-  negative z-index: WebKit drew the block's black fill over a painting on a negative layer.
+  negative z-index: WebKit drew the block's black fill over a painting on a negative layer. The closing scene uses
+  the same layers without a painting: its glow is the block's background, the masked dot grid is `::before` (1), the
+  words and the button are 2.
+- The "Backed by" label is small capitals by CSS (`text-transform`); the words in the page stay "Backed by".
+- "Ready when you are." is balanced (`text-wrap: balance`), and on a phone a `max-width` of 7.5em breaks it
+  "Ready when / you are." where balance is not supported.
 - Paintings are plain `<img>` with the pre-sized files in `public/art` (no image optimizer). The hero is eager with
   `fetchPriority="high"`, so React writes its preload; the rest are lazy. All are absolutely placed, so nothing shifts.
 - Investor logos are white SVG files in `public/investors/`, drawn at 50% opacity with alt text, in a `<ul>` named by
   the "Backed by" line. The second copy of the list only fills the loop and is `aria-hidden` with empty alt text.
 - Phone (860px and under): the steps stack, the Docs pill leaves the nav and a Docs link comes first in the footer
-  (`.fd-phone-only`), the hero words sit at the bottom, and one Start earning button is pinned to the bottom of the
-  screen (`.fd-pin`, `display: none` on a wider screen). The closing scene's own button is hidden there, and the
-  page has bottom padding so the footer links are never covered. On a short screen (640px high and under) the
-  pinned button goes and the closing scene's button comes back.
+  (`.fd-phone-only`) and the hero words sit at the bottom. The footer is one centred column: the links row, then
+  the company. Nothing is fixed to the screen (v1.1 removed the pinned button): Start earning is on the page three
+  times at every width, in the nav, the hero and the closing scene.
 - The footer links are Terms, X and LinkedIn, each a 44px tap target. No Privacy link: `/privacy` is a 404 while
   the `form` flag is off. A test checks every internal link on the page is a route served with every flag off.
 - Image weight: `HERO_SIZES` asks for 533px at 860px and under, so a phone takes the 1600 hero file at most (2x and
-  3x); the 3200 file is for wide 2x screens. The Pantheon takes 1400 on a phone, 2800 on a wide 2x screen. Each
-  step tile has one 1200px file.
+  3x); the 3200 file is for wide 2x screens. Each step tile has one 1200px file. The Pantheon files stay in
+  `public/art` for the site footer on the other pages.
 - No site header: `app/@header/page.tsx` renders nothing in the layout's header slot at `/`. The site footer is
   rendered by each page, so the home page does not render it. The home page's internal links are plain `<a>`: a
   client-side move from `/` would keep the empty slot on the next page, and a full load does not.
@@ -3269,7 +3274,7 @@ name Tokenfi Inc., the X and LinkedIn accounts, the contact email. One WebSite b
 company and the contact email), then a divider, then the grant tools as before. `lib/brain/mcp.test.ts` pins the
 grant part of llms.txt to the hash it had at 067a2cec. `earnkit.txt` keeps the owner's `profile:` proof line first.
 
-Tests: `lib/v5/home.test.ts` (20 tests): the copy sheet word for word, the block order, headings and landmarks, the
-buttons and `START_URL`, the pinned phone button, the footer links, the nine logos, no site header or footer, the
+Tests: `lib/v5/home.test.ts` (22 tests): the copy sheet word for word, the block order, headings and landmarks, the
+buttons and `START_URL` (exactly three), no pinned button, the pattern closing scene, the label rule, the footer links, the nine logos, no site header or footer, the
 CSS-only motion and reduced motion, the paintings, the metadata, the share card, the JSON-LD, the contact email, the
 agent files, the sitemap, robots.txt, `/grants` and `/docs/start`.
