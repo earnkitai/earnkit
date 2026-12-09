@@ -7,8 +7,18 @@ import {
 
 /** The hero painting's files (public/art) and the width each is asked at: the scene is at most 1328px wide. */
 export const HERO_SRCSET = '/art/hero-eckersberg-800.jpg 800w, /art/hero-eckersberg-1600.jpg 1600w, /art/hero-eckersberg-3200.jpg 3200w';
-/** On a phone the scene is taller than wide, so the painting is drawn about 930px wide to cover its 600px height. */
-export const HERO_SIZES = '(max-width: 860px) 930px, (max-width: 1360px) calc(100vw - 32px), 1328px';
+/**
+ * At 860px and under the hero asks for 533px, so a phone takes the 1600 file at most: 533 x 3 = 1599 (3x) and
+ * 533 x 2 = 1066 (2x) both pick 1600w, 1x picks 800w. The 3200 file (1.6 MB) is for wide 2x screens only
+ * (1328 x 2 = 2656). The painting is drawn about 930px wide on a phone, so 1600 is still 1.7 pixels per point.
+ */
+export const HERO_SIZES = '(max-width: 860px) 533px, (max-width: 1360px) calc(100vw - 32px), 1328px';
+/**
+ * The closing painting fills its block's width: a 390px phone asks for 358px, so 2x (716) and 3x (1074) both take
+ * the 1400 file; only a 2x screen wider than about 730px takes 2800.
+ */
+export const CLOSE_SRCSET = '/art/foot-panini-700.jpg 700w, /art/foot-panini-1400.jpg 1400w, /art/foot-panini-2800.jpg 2800w';
+export const CLOSE_SIZES = '(max-width: 1360px) calc(100vw - 32px), 1328px';
 const HERO_SRC = '/art/hero-eckersberg-1600.jpg';
 
 /**
@@ -100,8 +110,8 @@ export default function FirstDollar() {
         <img
           className="fd-art"
           src="/art/foot-panini-1400.jpg"
-          srcSet="/art/foot-panini-700.jpg 700w, /art/foot-panini-1400.jpg 1400w, /art/foot-panini-2800.jpg 2800w"
-          sizes="(max-width: 1360px) calc(100vw - 32px), 1328px"
+          srcSet={CLOSE_SRCSET}
+          sizes={CLOSE_SIZES}
           alt=""
           loading="lazy"
           decoding="async"
@@ -115,7 +125,7 @@ export default function FirstDollar() {
         <span>{HOME_COMPANY}</span>
         <nav aria-label="Footer">
           {HOME_FOOT_LINKS.map((l) => (
-            <a key={l.href} href={l.href} {...(l.external ? { rel: 'noopener' } : {})}>
+            <a key={l.href} href={l.href} {...(l.external ? { rel: 'noopener' } : {})} {...(l.phoneOnly ? { className: 'fd-phone-only' } : {})}>
               {l.label}
             </a>
           ))}

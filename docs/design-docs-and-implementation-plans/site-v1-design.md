@@ -19,7 +19,7 @@ the rules, the copy and the decisions. The owner approved round 7.
 | Backed by | One moving line of nine logos. It pauses on hover. Soft faded edges. |
 | Steps | Three painted tiles: Find, Build, Sell. Each has a glass icon circle, a name and one sentence. A tile rests slightly dimmed. The pointed tile widens, comes to full colour and its circle glows. |
 | Close | 80px of space, then Panini's Pantheon. "Ready when you are." and the button. |
-| Footer | "Tokenfi Inc." left. Terms, Privacy, X, LinkedIn right. |
+| Footer | "Tokenfi Inc." left. Terms, X, LinkedIn right. On a phone, Docs comes first. No Privacy link until `/privacy` is public. |
 
 ## Decisions from the mock's notes
 
@@ -38,6 +38,23 @@ the rules, the copy and the decisions. The owner approved round 7.
   stop under `prefers-reduced-motion`.
 - Phone (860px and under): steps stack, the hero line is 46px, the words sit at the bottom of the painting, the
   nav shows the logo and the button only.
+
+## Every word on the page
+
+| Where | Copy |
+|---|---|
+| Nav | EarnKit logo, Docs, Start earning |
+| Hero | Earn your first dollar. |
+| Under hero | An AI team that finds the idea, builds it and sells it with you. |
+| Button | Start earning |
+| Investors | Backed by |
+| Steps | Find. What people will pay for. Build. The smallest version of it. Sell. To the first people who need it. |
+| Close | Ready when you are. Start earning |
+| Footer | Tokenfi Inc., Terms, X, LinkedIn. On a phone: Docs, Terms, X, LinkedIn |
+| Phone only | Start earning, pinned to the bottom of the screen |
+
+The mock's table still lists Privacy in the footer. The link was removed after review because `/privacy` is a 404
+while the `form` flag is off.
 
 ## How it is built
 
@@ -63,7 +80,8 @@ the rules, the copy and the decisions. The owner approved round 7.
   line in Kaftan. `/grants` and the other pages keep `og.png`.
 - JSON-LD: one Organization block in the layout (EarnKit, legal name Tokenfi Inc., X and LinkedIn) and a WebSite
   block on the home page.
-- `sitemap.xml` lists `/`, `/grants`, `/programs`, `/docs`, `/terms`, `/privacy` and the program guides.
+- `sitemap.xml` lists `/`, `/grants`, `/programs`, `/docs`, `/docs/start`, `/terms` and the program guides, and
+  `/privacy` only while its flag serves it.
 - `/llms.txt` and `/earnkit.txt` open with the new direction, then keep the grant tools in their own section.
 
 ## Out of scope

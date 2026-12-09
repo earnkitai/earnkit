@@ -17,7 +17,7 @@ import { LLMS_TEXT } from './llms';
 import * as copy from './home-copy';
 import Home, { metadata as homeMetadata } from '../../app/page';
 import HomeHeader from '../../app/@header/page';
-import FirstDollar, { HERO_SIZES, HERO_SRCSET } from '../../app/components/home/FirstDollar';
+import FirstDollar, { CLOSE_SIZES, CLOSE_SRCSET, HERO_SIZES, HERO_SRCSET } from '../../app/components/home/FirstDollar';
 import HomeView from '../../app/HomeView';
 import Header from '../../app/components/common/Header';
 import SchemaOrg from '../../app/components/ui/SchemaOrg';
@@ -55,7 +55,8 @@ test('the home page says every word of the copy sheet, and nothing else', () => 
       'Backed by',
       'Find', 'What people will pay for.', 'Build', 'The smallest version of it.', 'Sell', 'To the first people who need it.',
       'Ready when you are.', 'Start earning',
-      'Tokenfi Inc.', 'Terms', 'Privacy', 'X', 'LinkedIn',
+      // Docs is the footer's phone-only link (display: none on a wide screen, where the nav has the Docs pill).
+      'Tokenfi Inc.', 'Docs', 'Terms', 'X', 'LinkedIn',
       // The phone's pinned button, last in the page; on a wide screen it is not rendered (display: none).
       'Start earning',
     ].join(' '),
@@ -111,25 +112,50 @@ test('on a phone Start earning is pinned to the bottom of the screen, once: the 
   assert.match(phone, /\.fd-close-btn \{\s*display: none;/);
   // The footer links are never under it: the page ends 100px (plus the home bar) below the footer, the pill needs 72px.
   assert.match(phone, /\.fd-site \{\s*padding: 12px 12px calc\(100px \+ env\(safe-area-inset-bottom, 0px\)\);/);
+  // A short screen (640px and under): the pinned button goes and the closing scene's own comes back.
+  const short = css.slice(css.indexOf('@media (max-width: 860px) and (max-height: 640px)'), css.indexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(short, /\.fd-pin \{\s*display: none;\s*\}\s*\.fd-close-btn \{\s*display: inline-flex;/);
+  assert.match(short, /\.fd-site \{\s*padding-bottom: 12px;/);
 });
 
-test('the footer: Tokenfi Inc., then Terms, Privacy, X and LinkedIn with their exact addresses', () => {
+test('the footer: Tokenfi Inc., then Terms, X and LinkedIn with their exact addresses; Docs first on a phone only; no Privacy', () => {
   const foot = /<footer class="fd-foot">([\s\S]*)<\/footer>/.exec(HOME)![1];
   assert.match(foot, /^<span>Tokenfi Inc\.<\/span><nav aria-label="Footer">/);
   assert.deepEqual(
-    [...foot.matchAll(/<a href="([^"]*)"( rel="([^"]*)")?>([^<]*)<\/a>/g)].map((m) => [m[4], m[1], m[3] ?? null]),
+    [...foot.matchAll(/<a href="([^"]*)"( rel="([^"]*)")?( class="([^"]*)")?>([^<]*)<\/a>/g)].map((m) => [m[6], m[1], m[3] ?? null, m[5] ?? null]),
     [
-      ['Terms', '/terms', null],
-      ['Privacy', '/privacy', null],
-      ['X', 'https://x.com/EarnKitAI', 'noopener'],
-      ['LinkedIn', 'https://www.linkedin.com/company/tokenfi-inc/', 'noopener'],
+      ['Docs', '/docs', null, 'fd-phone-only'],
+      ['Terms', '/terms', null, null],
+      ['X', 'https://x.com/EarnKitAI', 'noopener', null],
+      ['LinkedIn', 'https://www.linkedin.com/company/tokenfi-inc/', 'noopener', null],
     ],
   );
+  // /privacy is a 404 while the `form` flag is off, so the page does not link it.
+  assert.ok(!HOME.includes('/privacy') && !/Privacy/.test(HOME));
+  // The Docs link shows at 860px and under only; each link is a 44px tap target; the nav steps out by the padding.
+  const css = read('app/home.css');
+  const [wide, phone] = [css.slice(0, css.indexOf('@media (max-width: 860px)')), css.slice(css.indexOf('@media (max-width: 860px)'), css.indexOf('@media (max-width: 860px) and (max-height: 640px)'))];
+  assert.match(wide, /\.fd-foot \.fd-phone-only \{\s*display: none;/);
+  assert.match(phone, /\.fd-foot \.fd-phone-only \{\s*display: inline-flex;/);
+  assert.match(wide, /\.fd-foot a \{\s*display: inline-flex;\s*align-items: center;\s*justify-content: center;\s*min-height: 44px;\s*min-width: 44px;\s*padding: 0 14px;/);
+  assert.match(wide, /\.fd-foot nav \{\s*display: flex;\s*flex-wrap: wrap;\s*margin: 0 -14px;/);
   // Every link off the site carries rel="noopener"; none on the page lacks an address.
   for (const [tag, href] of [...HOME.matchAll(/<a ([^>]*)>/g)].map((m) => [m[1], /href="([^"]*)"/.exec(m[1])?.[1]] as const)) {
     assert.ok(href, tag);
     if (/^https?:/.test(href!)) assert.ok(tag.includes('rel="noopener"'), tag);
   }
+});
+
+test('every internal link on the home page is a route that is served with every flag off', () => {
+  const internal = [...new Set([...HOME.matchAll(/<a [^>]*href="(\/[^"#?]*)/g)].map((m) => m[1]))];
+  assert.deepEqual(internal.sort(), ['/docs', '/terms']);
+  for (const path of internal) {
+    const file = `app${path}/page.tsx`;
+    assert.ok(existsSync(join(FRONTEND, file)), file);
+    // A page behind a flag answers 404 through notFound() (as /privacy does); none of these does.
+    assert.ok(!/notFound\(|flagOn\(/.test(read(file)), file);
+  }
+  assert.ok(/flagOn\('form'\)\) notFound\(\)/.test(read('app/privacy/page.tsx')), 'why /privacy is not linked');
 });
 
 test('Backed by: nine logos in order at the mock\'s heights, a named list, the loop copy hidden; no Cooper Turley', () => {
@@ -178,7 +204,7 @@ test('the page reads complete with scripts off: no client code, CSS-only motion 
   // Every selector sits under .fd-site, so no other page is touched.
   const selectors = css.replace(/\/\*[\s\S]*?\*\//g, '').split('}').map((r) => r.split('{').slice(-2, -1)[0]?.trim()).filter((x): x is string => !!x && !x.startsWith('@') && !/^(to|from|\d+%)$/.test(x));
   for (const sel of selectors.flatMap((x) => x.split(',').map((y) => y.trim()))) assert.match(sel, /^(body:has\(\.fd-site\)|\.fd-[a-z-]+)/, sel);
-  assert.match(css, /\.fd-marquee:hover \.fd-track \{\s*animation-play-state: paused;/);
+  assert.match(css, /\.fd-marquee:hover \.fd-track,\s*\.fd-marquee:focus-within \.fd-track \{\s*animation-play-state: paused;/);
   assert.match(css, /mask-image: linear-gradient\(90deg, transparent, #000 12%, #000 88%, transparent\)/);
   assert.match(css, /\.fd-steps \.fd-step:hover \{\s*flex-grow: 1\.9;/);
   assert.match(css, /\.fd-step:hover::after \{\s*opacity: 0;/);
@@ -214,6 +240,20 @@ test('the paintings: the hero is high priority and eager with its three sizes, t
   for (const a of art.slice(1)) assert.ok(a.includes('loading="lazy"'), a);
   assert.deepEqual(art.slice(1, 4).map((a) => /src="([^"]*)"/.exec(a)![1]), ['/art/step-find-1200.jpg', '/art/step-build-1200.jpg', '/art/step-sell-1200.jpg']);
   assert.match(art[4], /foot-panini-700\.jpg 700w, \/art\/foot-panini-1400\.jpg 1400w, \/art\/foot-panini-2800\.jpg 2800w/);
+  // The file a screen takes: the smallest candidate at least as wide as the asked width times the pixel ratio.
+  const pick = (srcset: string, sizes: string, width: number, dpr: number) => {
+    const asked = sizes.split(', ').map((x) => /^\(max-width: (\d+)px\) (.+)$/.exec(x) ?? [x, '99999', x]).find(([, max]) => width <= Number(max))![2];
+    const px = /calc\(100vw - (\d+)px\)/.test(asked) ? width - Number(/- (\d+)px/.exec(asked)![1]) : parseFloat(asked);
+    const files = srcset.split(', ').map((c) => Number(/ (\d+)w$/.exec(c)![1]));
+    return files.find((w) => w >= px * dpr) ?? files[files.length - 1];
+  };
+  // A phone never takes the 3200 hero (1.6 MB): 1600 at 2x and 3x. A wide 2x screen may.
+  assert.deepEqual([[390, 1], [390, 2], [390, 3], [430, 3], [860, 2], [1440, 1], [1440, 2]].map(([w, d]) => pick(HERO_SRCSET, HERO_SIZES, w, d)), [800, 1600, 1600, 1600, 1600, 1600, 3200]);
+  // The Pantheon: 1400 on a phone at 2x and 3x, 2800 only on a wide 2x screen.
+  assert.deepEqual([[390, 1], [390, 2], [390, 3], [430, 3], [1440, 1], [1440, 2]].map(([w, d]) => pick(CLOSE_SRCSET, CLOSE_SIZES, w, d)), [700, 1400, 1400, 1400, 1400, 2800]);
+  assert.ok(art[4].includes(`sizes="${CLOSE_SIZES}"`));
+  // The step tiles have one 1200px file each, under 150 KB, lazy: a 366px tile at 3x needs 1098.
+  for (const k of ['find', 'build', 'sell']) assert.ok(readFileSync(join(FRONTEND, `public/art/step-${k}-1200.jpg`)).length < 150_000, k);
   for (const f of [...page.matchAll(/\/art\/[a-z0-9-]+\.jpg/g)].map((m) => m[0])) assert.ok(existsSync(join(FRONTEND, 'public', f)), f);
 });
 
@@ -361,11 +401,15 @@ test('/docs/start: "Start", three steps with only what is true today, linked fro
   assert.deepEqual([...m.matchAll(/<h1[^>]*>([^<]*)<\/h1>/g)].map((x) => x[1]), ['Start']);
   assert.deepEqual([...m.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g)].map((x) => textOf(x[1])), ['1. Connect EarnKit', '2. Give your team its instructions', '3. Connect payments']);
   for (const line of [
-    'Three steps to set up EarnKit.',
+    'Three steps to set up EarnKit. For now, setup is done with Jenil.',
     'Add EarnKit to your assistant and sign in.',
     'Jenil sends these to each early founder during setup.',
     "You need a Stripe account. Payment links carry your project's tag, so each payment is counted.",
   ]) assert.ok(t.includes(line), line);
+  // The team tools are not self-serve: the way in is Jenil, by the same link as every Start earning button.
+  assert.match(m, /<a href="https:\/\/x\.com\/jenilt" rel="noopener"[^>]*>Start earning<\/a>/);
+  assert.ok(!/self-serve|sign up|automatic/i.test(t));
+  assert.equal(startMetadata.description, 'The three steps to set up EarnKit, done with Jenil for now: connect it, give your team its instructions, connect payments.');
   // Step 1 points at the install steps the docs already hold; no instruction text is invented for step 2.
   assert.match(m, /<a[^>]*href="\/docs#install"[^>]*>See the install steps\.<\/a>/);
   assert.equal(copy.START_DOC.steps.length, 3);

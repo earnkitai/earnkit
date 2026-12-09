@@ -291,7 +291,8 @@ body:has(.fd-site) {
   align-items: center;
   animation: fd-slide 36s linear infinite;
 }
-.fd-marquee:hover .fd-track {
+.fd-marquee:hover .fd-track,
+.fd-marquee:focus-within .fd-track {
   animation-play-state: paused;
 }
 .fd-logos {
@@ -358,15 +359,29 @@ body:has(.fd-site) {
   align-items: center;
   gap: 16px;
   flex-wrap: wrap;
-  padding: 24px 32px 16px;
+  padding: 16px 32px 8px;
   font-size: 14px;
   color: var(--fd-muted);
 }
+/* The links' padding is their tap target; the nav steps out by the same 14px so the words keep their places. */
+.fd-foot nav {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0 -14px;
+}
+/* Each link is a 44px tap target, and at least 44px wide (the one-letter X). The words sit 28px apart, as before. */
 .fd-foot a {
-  display: inline-block;
-  margin-left: 28px;
-  padding: 8px 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
   color: rgba(255, 255, 255, 0.72);
+}
+/* Shown at 860px and under only (the footer's Docs link, which stands in for the nav's Docs pill there). */
+.fd-foot .fd-phone-only {
+  display: none;
 }
 .fd-foot a:hover {
   color: #fff;
@@ -451,14 +466,15 @@ body:has(.fd-site) {
     font-size: 40px;
   }
   .fd-foot {
-    padding: 20px 12px 8px;
-  }
-  .fd-foot a {
-    margin: 0 20px 0 0;
+    padding: 12px 12px 0;
+    gap: 0;
   }
   .fd-foot nav {
     order: -1;
-    width: 100%;
+    width: calc(100% + 28px);
+  }
+  .fd-foot .fd-phone-only {
+    display: inline-flex;
   }
   /* Start earning stays in reach: one white pill, centred, fixed above the bottom edge and the home bar. */
   .fd-pin {
@@ -481,6 +497,22 @@ body:has(.fd-site) {
   /* The closing scene's own button would sit right under the pinned one, so only one is shown. */
   .fd-close-btn {
     display: none;
+  }
+}
+
+/*
+ * A short screen (a phone on its side, a small window): the pinned button would cover too much of it, so it goes and
+ * the closing scene's own button comes back. The action is never missing.
+ */
+@media (max-width: 860px) and (max-height: 640px) {
+  .fd-site {
+    padding-bottom: 12px;
+  }
+  .fd-pin {
+    display: none;
+  }
+  .fd-close-btn {
+    display: inline-flex;
   }
 }
 

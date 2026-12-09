@@ -26,18 +26,41 @@ Branch `site-v1-first-dollar`, from `origin/main` 12172d58. Plan: `site-v1-plan.
 - On a phone one Start earning button is pinned to the bottom of the screen.
 - The Start page was built at `/docs/start`.
 
+## Review fixes
+
+1. The footer's Privacy link is gone: `/privacy` is a 404 while the `form` flag is off. A test checks that every
+   internal link on the home page is a route served with every flag off.
+2. Image weight. The hero asks for 533px at 860px and under, so a phone never takes the 3200 file.
+
+   | Screen | Hero | Pantheon | Step tiles |
+   |---|---|---|---|
+   | 390 wide, 1x | 800 | 700 | 1200 |
+   | 390 wide, 2x | 1600 | 1400 | 1200 |
+   | 390 wide, 3x | 1600 | 1400 | 1200 |
+   | 1440 wide, 1x | 1600 | 1400 | 1200 |
+   | 1440 wide, 2x | 3200 | 2800 | 1200 |
+
+   The Pantheon and the step tiles are lazy. A 366px tile at 3x needs 1098 pixels; the one file is 1200.
+3. On a phone the footer starts with a Docs link to `/docs`. A wide screen's footer is as the mock, less Privacy.
+4. On a screen 640px high or less the pinned button is hidden and the closing scene's own button comes back.
+5. Each footer link is a 44px tap target, at least 44px wide. The words keep their 28px spacing. The logo line also
+   pauses on `:focus-within`.
+6. `/docs/start` says setup is done with Jenil for now and links Start earning. It keeps the install link and has
+   its own description.
+7. The site header and footer logos, the 404's "Go home." and the prefill text are left as they are.
+
 ## Gates
 
 | Gate | Result |
 |---|---|
 | `pnpm exec tsc --noEmit -p apps/frontend` | clean |
 | `pnpm -s lint` | 2 errors, 2 warnings, all on main already (cron.test.ts, owner-digest.test.ts, applicants.ts) |
-| `pnpm -s test` | 2617 tests, 2614 pass, 3 fail, all on main already (L1g-4, official-reader items 3 and 5) |
-| `pnpm -s test:flags-on` | 2617 tests, 2614 pass, the same 3 fail |
+| `pnpm -s test` | 2618 tests, 2615 pass, 3 fail, all on main already (L1g-4, official-reader items 3 and 5) |
+| `pnpm -s test:flags-on` | 2618 tests, 2615 pass, the same 3 fail |
 | `next build` | passes; `┌ ○ /` (static). `/grants` static with 10 minute revalidation, `/docs/start` static |
 | `next start` on 4567 | 200: `/`, `/grants`, `/docs`, `/docs/start`, `/terms`, `/programs`, `/sitemap.xml`, `/llms.txt`, `/earnkit.txt`, `/robots.txt`, `/og-home.jpg`, `/og.png`. 404: `/privacy` (the `form` flag is off). 302: `/me` |
 
-19 new tests in `apps/frontend/lib/v5/home.test.ts`. The served `/` holds every line of the copy sheet with all
+20 new tests in `apps/frontend/lib/v5/home.test.ts`. The served `/` holds every line of the copy sheet with all
 scripts removed, and no site header. The served `/grants` holds the site header and the old hero.
 
 ## Rulings taken alone
@@ -83,8 +106,8 @@ scripts removed, and no site header. The served `/grants` holds the site header 
 
 - The canonical tag reads `https://earnkit.com` with no closing slash. Next removes it. The metadata object, the
   sitemap and the JSON-LD use `https://earnkit.com/`. Both name the same address.
-- `/privacy` is a 404 in production today (the `form` flag is off), so the footer's Privacy link is dead until the
-  owner acts. See owner step 2.
+- The footer has no Privacy link, unlike the mock. `/privacy` is a 404 in production today (the `form` flag is off).
+  See owner step 2.
 - The home page's Docs pill goes to `/docs`, which is still the grant tools' install page.
 - The share card cannot be redrawn by a script in the repo. Its source page is kept beside the mock.
 
@@ -93,10 +116,18 @@ scripts removed, and no site header. The served `/grants` holds the site header 
 1. Start earning opens https://x.com/jenilt (your ruling). It is `START_URL` in
    `apps/frontend/lib/v5/home-copy.ts`. To open a direct message instead, give your numeric X account id. The link
    becomes `https://x.com/messages/compose?recipient_id=<id>`. Your DMs must be open to everyone for either to work.
-2. The footer's Privacy link goes to `/privacy`, which is a 404 while the `form` flag is off. Pick one: turn the flag
-   on, make `/privacy` public without the flag, or drop the link.
+2. Add Privacy back to the footer when `/privacy` is public (the `form` flag on, or the page made public). It is
+   one line in `HOME_FOOT_LINKS`.
 3. Check the share card: `apps/frontend/public/og-home.jpg`.
 4. Deploy when ready. No migration and no new environment variable.
+
+## Open owner items
+
+- On the grant pages (`/grants`, `/programs`, `/docs`, `/terms`) the header and footer logos and the 404's "Go
+  home." now lead to the new home page. Left as they are; your call.
+- `/grants` has no inbound link from the new home page, by design. It is reached from the sitemap, llms.txt and
+  direct links.
+- The prefill text is unchanged.
 
 ## PR text
 
@@ -108,9 +139,12 @@ Title: Site v1: Earn your first dollar home page
   steps (Find, Build, Sell), a closing scene and a one-line footer. It follows the approved mock.
 - It is a server component with no client code. Hover effects and the moving logo line are CSS. The page reads
   complete with scripts off and stays static.
-- On a phone the steps stack and one Start earning button is pinned to the bottom of the screen.
+- On a phone the steps stack, the footer starts with a Docs link, and one Start earning button is pinned to the
+  bottom of the screen. On a short screen the closing scene's own button shows in its place.
+- A phone takes the 1600 hero file at most. The 3200 file is for wide 2x screens.
+- The footer is Tokenfi Inc., Terms, X, LinkedIn. No Privacy link: `/privacy` is a 404 while its flag is off.
 - Every Start earning button goes to `START_URL` (https://x.com/jenilt).
-- New page `/docs/start`: three setup steps, linked from the docs.
+- New page `/docs/start`: three setup steps, done with Jenil for now, linked from the docs.
 
 ### What moved
 
@@ -131,16 +165,15 @@ Title: Site v1: Earn your first dollar home page
 
 ### Tests and gates
 
-- 19 new tests in `lib/v5/home.test.ts`. Existing tests updated only where the move required it.
+- 20 new tests in `lib/v5/home.test.ts`. Existing tests updated only where the move required it.
 - tsc clean. Lint: 2 errors and 2 warnings, all on main already.
-- `pnpm test` and `pnpm test:flags-on`: 2617 tests, 2614 pass. The 3 failures are on main already.
+- `pnpm test` and `pnpm test:flags-on`: 2618 tests, 2615 pass. The 3 failures are on main already.
 - `next build` passes and `/` is static. Pages checked on `next start` with curl and screenshots at 1440 and 390.
 
 ### Owner steps
 
 1. Give your numeric X account id if Start earning should open a direct message. Keep your DMs open to everyone.
-2. `/privacy` is a 404 while the `form` flag is off, so the footer's Privacy link is dead. Turn the flag on, make the
-   page public, or drop the link.
+2. Add Privacy back to the footer when `/privacy` is public.
 3. Check the share card, then deploy. No migration and no new environment variable.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

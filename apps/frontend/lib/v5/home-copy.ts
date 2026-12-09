@@ -33,12 +33,16 @@ export const HOME_STEPS = [
 export const X_URL = 'https://x.com/EarnKitAI';
 export const LINKEDIN_URL = 'https://www.linkedin.com/company/tokenfi-inc/';
 
-/** The footer's links, in order. `external` ones open on their own site with rel="noopener". */
+/**
+ * The footer's links, in order. `external` ones open on their own site with rel="noopener". `phoneOnly`: shown at
+ * 860px and under only, where the nav's Docs pill is left out. No Privacy link: /privacy is a 404 while the `form`
+ * flag is off; it comes back when that page is public (the ledger's owner steps).
+ */
 export const HOME_FOOT_LINKS = [
-  { label: 'Terms', href: '/terms', external: false },
-  { label: 'Privacy', href: '/privacy', external: false },
-  { label: 'X', href: X_URL, external: true },
-  { label: 'LinkedIn', href: LINKEDIN_URL, external: true },
+  { label: 'Docs', href: '/docs', external: false, phoneOnly: true },
+  { label: 'Terms', href: '/terms', external: false, phoneOnly: false },
+  { label: 'X', href: X_URL, external: true, phoneOnly: false },
+  { label: 'LinkedIn', href: LINKEDIN_URL, external: true, phoneOnly: false },
 ] as const;
 
 /**
@@ -66,8 +70,10 @@ export const HOME_ABOUT = 'EarnKit is an AI team that helps a founder find an id
  */
 export const START_DOC = {
   title: 'Start',
-  intro: 'Three steps to set up EarnKit.',
-  description: 'Three steps to set up EarnKit: connect it, give your team its instructions, connect payments.',
+  intro: 'Three steps to set up EarnKit. For now, setup is done with Jenil.',
+  /** The way to Jenil, under the intro: the same link as every Start earning button. */
+  start: 'Start earning',
+  description: 'The three steps to set up EarnKit, done with Jenil for now: connect it, give your team its instructions, connect payments.',
   steps: [
     { title: 'Connect EarnKit', text: 'Add EarnKit to your assistant and sign in.', link: { label: 'See the install steps.', href: '/docs#install' } },
     { title: 'Give your team its instructions', text: 'Jenil sends these to each early founder during setup.' },

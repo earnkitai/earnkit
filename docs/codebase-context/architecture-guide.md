@@ -3228,9 +3228,16 @@ a server component with no client code and reads nothing, so `/` is static. Ever
   `fetchPriority="high"`, so React writes its preload; the rest are lazy. All are absolutely placed, so nothing shifts.
 - Investor logos are white SVG files in `public/investors/`, drawn at 50% opacity with alt text, in a `<ul>` named by
   the "Backed by" line. The second copy of the list only fills the loop and is `aria-hidden` with empty alt text.
-- Phone (860px and under): the steps stack, the Docs pill leaves the nav, the hero words sit at the bottom, and one
-  Start earning button is pinned to the bottom of the screen (`.fd-pin`, `display: none` on a wider screen). The
-  closing scene's own button is hidden there, and the page has bottom padding so the footer links are never covered.
+- Phone (860px and under): the steps stack, the Docs pill leaves the nav and a Docs link comes first in the footer
+  (`.fd-phone-only`), the hero words sit at the bottom, and one Start earning button is pinned to the bottom of the
+  screen (`.fd-pin`, `display: none` on a wider screen). The closing scene's own button is hidden there, and the
+  page has bottom padding so the footer links are never covered. On a short screen (640px high and under) the
+  pinned button goes and the closing scene's button comes back.
+- The footer links are Terms, X and LinkedIn, each a 44px tap target. No Privacy link: `/privacy` is a 404 while
+  the `form` flag is off. A test checks every internal link on the page is a route served with every flag off.
+- Image weight: `HERO_SIZES` asks for 533px at 860px and under, so a phone takes the 1600 hero file at most (2x and
+  3x); the 3200 file is for wide 2x screens. The Pantheon takes 1400 on a phone, 2800 on a wide 2x screen. Each
+  step tile has one 1200px file.
 - No site header: `app/@header/page.tsx` renders nothing in the layout's header slot at `/`. The site footer is
   rendered by each page, so the home page does not render it. The home page's internal links are plain `<a>`: a
   client-side move from `/` would keep the empty slot on the next page, and a full load does not.
@@ -3262,7 +3269,7 @@ name Tokenfi Inc., the X and LinkedIn accounts, the contact email. One WebSite b
 company and the contact email), then a divider, then the grant tools as before. `lib/brain/mcp.test.ts` pins the
 grant part of llms.txt to the hash it had at 067a2cec. `earnkit.txt` keeps the owner's `profile:` proof line first.
 
-Tests: `lib/v5/home.test.ts` (19 tests): the copy sheet word for word, the block order, headings and landmarks, the
+Tests: `lib/v5/home.test.ts` (20 tests): the copy sheet word for word, the block order, headings and landmarks, the
 buttons and `START_URL`, the pinned phone button, the footer links, the nine logos, no site header or footer, the
 CSS-only motion and reduced motion, the paintings, the metadata, the share card, the JSON-LD, the contact email, the
 agent files, the sitemap, robots.txt, `/grants` and `/docs/start`.
