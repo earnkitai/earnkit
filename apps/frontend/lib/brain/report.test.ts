@@ -9,11 +9,11 @@ import { sql } from '../v5/db';
 import { isRefused } from '../v5/tool-input';
 import { newPaymentTag, type Stage } from './projects';
 import { ALREADY_RECORDED, EVENTS_MAX, INTENDED_FIRST, NOTHING_TO_REPORT_LINE, PAYLOAD_MAX_BYTES, readEvent, report, unstorable, type EventsReply, type ReportRefusal, type ReportReply } from './report';
-import { BATCH_CLOSED, DONE_STAYS, NOT_ISSUED, NOT_SERVED, NO_POST, NO_SELL_ORDER, firstMaxLine, otherMaxLine } from './report';
+import { KEYS_NEED_BATCH, NO_DRAFT, OLD_BATCH, BATCH_CLOSED, DONE_STAYS, NOT_ISSUED, NOT_SERVED, NO_POST, NO_SELL_ORDER, firstMaxLine, otherMaxLine } from './report';
 import { BUDGETS } from './budget';
 import { day as dayCall, type DayReply } from './day';
-import { MARKED_SKIP, NO_CHANNEL, NO_LEGAL_REVIEW } from './guards';
-import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedProject, seedSend, seedSteady, type Seeded as Sample } from './samples';
+import { DAY_LIMIT, INTAKE_NOT_DONE, MARKED_SKIP, NO_CHANNEL, NO_LEGAL_REVIEW, NO_PAYMENT_WARNING, NO_SETTINGS, SEND_NEEDS_BATCH, UNTRUSTED_APPROVAL } from './guards';
+import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedProject, seedResult, seedSend, seedSteady, type Seeded as Sample } from './samples';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -413,4 +413,128 @@ test('key replays the first reply and writes nothing; the reply with 25 drafts i
   assert.deepEqual(r, { project: { slug: q.slug, stage: 'validate' }, day: '2026-12-16', stored: { results: s.orders!.length }, come_back_at: '2026-12-17T08:45:00+05:30' });
   assert.deepEqual([(await serve(q)).nothing_due, (await serve(q)).come_back_at], [true, r.come_back_at]);
   void seedSend;
+});
+
+// Brain v2.0 task 13: the taps.
+const sendsOf = (p: Sample, date = '2026-12-16') => sql()<{ key: string; state: string; payload: Record<string, unknown> }[]>`
+  SELECT idempotency_key AS key, state, payload FROM brain_events WHERE project_id = ${p.id} AND type = 'send' AND payload->>'day' = ${date} ORDER BY id`;
+const project = async (p: Sample) => (await sql()`SELECT stage, first_send_at, review_at, time_zone, brief_time, usage_share_pct, usage_reset_dow FROM brain_projects WHERE id = ${p.id}`)[0];
+const LATER = new Date(SAMPLE_NOW.getTime() + 2 * HOUR);
+/** A build-stage project ready to sell, with no send yet. */
+async function fresh(): Promise<Sample> {
+  const p = await seedProject('build', SAMPLE_OFFER);
+  await seedEvent(p, 'legal_review_logged');
+  await seedMoney(p, 'verified_test', 4900);
+  return p;
+}
+
+test('a send reaches done or failed only through the batch tap, in a later report than the one that drafted it', { skip }, async () => {
+  const p = await fresh();
+  await serve(p);
+  // A tap in the report that drafts: the taps are read first, so its keys are no drafts yet.
+  const same = await tell(p, { drafts: [draft(1), draft(2), draft(3)], taps: [{ gate: 'batch', quote: 'send them', sent: ['d-1'] }] });
+  assert.deepEqual([same.stored, same.rejected, same.needs_yes], [{ taps: 1, drafts: 3 }, [{ in: 'taps', at: [0], reason: NO_DRAFT, keys: ['d-1'] }], ['batch']]);
+  // A done or a failed reported as an event is refused in every state, and send_dm with it.
+  for (const e of [{ type: 'send', state: 'done' }, { type: 'send', state: 'failed' }, { type: 'send_dm', state: 'done' }, { type: 'send', state: 'intended' }]) {
+    const r = await tell(p, { events: [{ ...e, idempotency_key: 'd-1', channel: 'x_dm', payload: { recipient: 'person_1' } }] });
+    assert.deepEqual([r.events![0].result, r.events![0].reason], ['rejected', SEND_NEEDS_BATCH]);
+  }
+  assert.deepEqual([(await sendsOf(p)).map((e) => e.state), (await project(p)).first_send_at, (await dayRow(p)).batch_sent_at], [['intended', 'intended', 'intended'], null, null]);
+
+  // The tap, in a later report: each sent key is done, each skipped key failed, a key with no draft is rejected.
+  const tap = await tell(p, { taps: [{ gate: 'batch', quote: 'sent two, skip the third', sent: ['d-1', 'd-2', 'ghost'], skipped: ['d-3'] }] }, LATER);
+  assert.deepEqual(tap, {
+    project: { slug: p.slug, stage: 'build' }, day: '2026-12-16', stored: { sent: 2, skipped: 1, taps: 1 },
+    rejected: [{ in: 'taps', at: [0], reason: NO_DRAFT, keys: ['ghost'] }], streak: 1,
+  });
+  const sends = await sendsOf(p);
+  assert.deepEqual(sends.map((e) => [e.key, e.state, e.payload.done_at ?? e.payload.failed_at]), [['d-1', 'done', LATER.toISOString()], ['d-2', 'done', LATER.toISOString()], ['d-3', 'failed', LATER.toISOString()]]);
+  const row = await project(p);
+  assert.deepEqual([row.first_send_at.toISOString(), (await dayRow(p)).batch_sent_at.toISOString()], [LATER.toISOString(), LATER.toISOString()]);
+  const [yes] = await sql()`SELECT source, payload FROM brain_events WHERE project_id = ${p.id} AND type = 'founder_yes' ORDER BY id DESC LIMIT 1`;
+  assert.deepEqual([yes.source, yes.payload], ['trusted', { gate: 'batch', quote: 'sent two, skip the third', day: '2026-12-16', sent: 2, skipped: 1 }]);
+  // The same tap again writes nothing new; the batch takes no more drafts.
+  const twice = await tell(p, { taps: [{ gate: 'batch', quote: 'again', sent: ['d-1'], skipped: ['d-3', 'd-2'] }], drafts: [draft(9)] }, LATER);
+  assert.deepEqual([twice.stored, twice.duplicates, twice.rejected], [{ taps: 1 }, 2, [{ in: 'taps', at: [0], reason: 'already recorded as sent', keys: ['d-2'] }, { in: 'drafts', at: [0], reason: BATCH_CLOSED }]]);
+});
+
+test('a tap from an untrusted source, with no words, or with keys on another gate is refused; a tap with nothing sent leaves the batch unsent', { skip }, async () => {
+  const p = await fresh();
+  await serve(p);
+  await tell(p, { drafts: [draft(1)] });
+  const r = await tell(p, { taps: [{ gate: 'batch', quote: 'yes', sent: ['d-1'], source: 'untrusted' }, { gate: 'batch', quote: ' ', sent: ['d-1'] }, { gate: 'build>sell', quote: 'go', sent: ['d-1'] }, { gate: 'batch', quote: 'none today', skipped: [] }] }, LATER);
+  assert.deepEqual([r.stored, r.rejected!.map((x) => [x.at, x.reason === UNTRUSTED_APPROVAL || /quote/.test(x.reason) || x.reason === KEYS_NEED_BATCH]), r.needs_yes], [{ taps: 1 }, [[[0], true], [[1], true], [[2], true]], ['batch']]);
+  assert.deepEqual([(await sendsOf(p))[0].state, (await dayRow(p)).batch_sent_at], ['intended', null]);
+});
+
+test('a skip mark and the 25 a date cap refuse a send whatever the tap says; the cap counts sends done on the founder\'s date', { skip }, async () => {
+  const p = await fresh();
+  await serve(p);
+  await tell(p, { drafts: [draft(1), draft(2), draft(3, { kind: 'reply' })] });
+  await seedEvent(p, 'list_mark', { recipient: 'person_1', mark: 'skip' });
+  // 24 first messages done today in Kolkata, one done the date before, and 5 drafts that count for nothing.
+  for (let i = 0; i < 24; i++) await seedSend(p, `old_${i}`, -0.01);
+  await seedSend(p, 'old_y', 0.5);
+  for (let i = 0; i < 5; i++) await seedSend(p, `drafted_${i}`, 0, { state: 'intended' });
+  const r = await tell(p, { taps: [{ gate: 'batch', quote: 'all', sent: ['d-1', 'd-2', 'd-3'] }] }, LATER);
+  assert.deepEqual([r.stored, r.rejected], [{ sent: 1, taps: 1 }, [{ in: 'taps', at: [0], reason: MARKED_SKIP, keys: ['d-1'] }, { in: 'taps', at: [0], reason: DAY_LIMIT, keys: ['d-3'] }]]);
+  // d-2 was the 25th. d-3 is a reply to a person never sent to, so it counts as a first message and is over.
+  assert.deepEqual((await sendsOf(p)).map((e) => e.state), ['intended', 'done', 'intended']);
+});
+
+test('a tap for yesterday\'s carried batch counts for today; a tap for a day that is over is refused', { skip }, async () => {
+  const p = await fresh();
+  await seedDay(p, '2026-12-14', { drafts: 1 });
+  await seedSend(p, 'gone', 2, { state: 'failed', day: '2026-12-14' });
+  await seedDay(p, '2026-12-15', { drafts: 2, orders: [{ id: 'sell-first', lane: 'sell', role: 'growth', max: 15 }] });
+  await sql()`INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at) VALUES (${p.id}, 'send', 'y-1', 'intended', 'trusted', 'x_dm', ${sql().json({ recipient: 'yan', kind: 'first', day: '2026-12-15' })}, ${SAMPLE_NOW})`;
+  await sql()`INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at) VALUES (${p.id}, 'send', 'old-1', 'intended', 'trusted', 'x_dm', ${sql().json({ recipient: 'zed', kind: 'first', day: '2026-12-14' })}, ${SAMPLE_NOW})`;
+  // Before today is served, the latest day is the 15th: a tap naming the 14th is refused.
+  assert.deepEqual((await tell(p, { day: '2026-12-14', taps: [{ gate: 'batch', quote: 'late', sent: ['old-1'] }] })).rejected, [{ in: 'taps', at: [0], reason: OLD_BATCH }]);
+  const d = await serve(p);
+  assert.deepEqual(d.brief!.carried, { messages: 1, from: '2026-12-15' });
+  // The 15th is over now; its batch is tapped through today. A key from a day before the carried one is no draft of it.
+  assert.deepEqual((await tell(p, { day: '2026-12-15', taps: [{ gate: 'batch', quote: 'late', sent: ['y-1'] }] })).rejected, [{ in: 'taps', at: [0], reason: OLD_BATCH }]);
+  const r = await tell(p, { taps: [{ gate: 'batch', quote: 'sent', sent: ['y-1', 'old-1'] }] }, LATER);
+  assert.deepEqual([r.stored, r.rejected, r.streak], [{ sent: 1, taps: 1 }, [{ in: 'taps', at: [0], reason: NO_DRAFT, keys: ['old-1'] }], 1]);
+  assert.deepEqual([(await dayRow(p, '2026-12-15')).batch_sent_at, (await dayRow(p)).batch_sent_at.toISOString()], [null, LATER.toISOString()]);
+});
+
+test('stage moves: intake to validate needs the three done results and the offer; a tap and its stage_change go in one report; the warning with no payment', { skip }, async () => {
+  const p = await seedProject('intake');
+  const d = await serve(p);
+  const move = { taps: [{ gate: 'intake>validate', quote: 'yes, go' }], events: [{ type: 'stage_change', payload: { to: 'validate' } }] };
+  const offer = { type: 'offer_set', payload: { product_name: 'Kit', promise: 'A thing in 7 days.', price_cents: 4900, currency: 'usd', customer: 'Solo founders with a product.' } };
+  // The offer needs its own yes; the move needs the checks and the offer.
+  assert.match((await tell(p, { events: [offer] })).events![0].reason!, /founder_yes/);
+  assert.equal((await tell(p, move)).events![0].reason, INTAKE_NOT_DONE);
+  assert.equal((await tell(p, { taps: [{ gate: 'first_offer', quote: 'that offer' }], events: [offer, move.events[0]] })).events![1].reason, INTAKE_NOT_DONE);
+  const checks = d.orders!.filter((o) => o.id !== 'intake-chief-card').map((o) => ({ order: o.id, outcome: 'done' }));
+  assert.equal(checks.length, 3);
+  const r = await tell(p, { results: checks, ...move });
+  assert.deepEqual([r.project.stage, r.events![0].result, r.show_to_builder], ['validate', 'stored', 'The project is now in validate.']);
+  // The customer line reaches the first-message order's facts through first_offer.
+  assert.deepEqual((await sql()`SELECT first_offer FROM brain_projects WHERE id = ${p.id}`)[0].first_offer, { customer: 'Solo founders with a product.' });
+  // validate to build on the yes alone, with the warning; a move with no yes is refused.
+  assert.match((await tell(p, { events: [{ type: 'stage_change', payload: { to: 'build' } }] })).events![0].reason!, /no founder_yes for the gate "validate>build"/);
+  const build = await tell(p, { taps: [{ gate: 'validate>build', quote: 'build it' }], events: [{ type: 'stage_change', payload: { to: 'build' } }] }, LATER);
+  assert.deepEqual([build.project.stage, build.show_to_builder], ['build', `The project is now in build. ${NO_PAYMENT_WARNING}`]);
+  void seedResult;
+});
+
+test('a settings event changes the four columns within their ranges and needs the founder\'s words', { skip }, async () => {
+  const p = await seedProject('build');
+  const set = async (payload: Record<string, unknown>, more: Record<string, unknown> = {}) => (await tell(p, { events: [{ type: 'settings', payload, ...more }] })).events![0];
+  assert.equal((await set({ time_zone: 'America/New_York' })).reason, NO_SETTINGS);
+  assert.equal((await set({ quote: 'change it' })).reason, NO_SETTINGS);
+  assert.match((await set({ quote: 'q', time_zone: 'Mars/Base' })).reason!, /time_zone/);
+  assert.match((await set({ quote: 'q', brief_time: '9:30am' })).reason!, /brief_time/);
+  assert.match((await set({ quote: 'q', usage_share_pct: 95 })).reason!, /10 to 90/);
+  assert.match((await set({ quote: 'q', usage_reset_dow: 7 })).reason!, /0 \(Sunday\)/);
+  assert.equal((await set({ quote: 'q', usage_share_pct: 50 }, { source: 'untrusted' })).reason, UNTRUSTED_APPROVAL);
+  assert.deepEqual(Object.values(await project(p)).slice(3), ['Asia/Kolkata', '09:30', 75, 1]);
+  assert.equal((await set({ quote: 'New York, 8 am, half, Sunday', time_zone: 'America/New_York', brief_time: '08:00', usage_share_pct: 50, usage_reset_dow: 0 })).result, 'stored');
+  assert.deepEqual(Object.values(await project(p)).slice(3), ['America/New_York', '08:00', 50, 0]);
+  const d = await serve(p);
+  assert.deepEqual([d.day, d.brief!.usage.share_pct], ['2026-12-16', 50]);
 });

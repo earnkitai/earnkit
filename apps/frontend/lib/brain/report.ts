@@ -18,7 +18,12 @@
  *   `intended` that carries the day's date, and adds to the day's `drafts`. It is taken only for the latest day,
  *   before its batch is sent, when the day issued a Sell order for that kind, the legal review is logged, the
  *   person is not marked skip and the batch is within 15 first messages and 10 others, carried drafts counted in.
- * - A tap is the founder's answer (see `storeTap`).
+ * - A tap is the founder's answer: `gate` and `quote` (his words), stored as a `founder_yes`. A tap from an
+ *   untrusted source is refused. The gate `batch` also carries `sent` and `skipped`: keys of drafts. Each sent key
+ *   must be a draft of the latest served day or of the batch carried into it; it moves to `done` with `done_at`.
+ *   A key with no such draft is rejected and the rest stand. A person marked skip and the 25 first messages a date
+ *   are refused whatever the tap says. A skipped key moves to `failed`. With at least one key sent the day's
+ *   `batch_sent_at` is set. A tap for any day but the latest is refused: that batch was carried or dropped.
  *
  * The reply is thin: counts of what was stored, each rejection once with the places it applies to, whether the batch
  * needs its yes, the streak, and `come_back_at` once nothing more is owed that day. Events answer as before, one
@@ -44,13 +49,13 @@ import type postgres from 'postgres';
 import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
 import { tooDeep } from '../v5/secrets';
-import { comeBackAt } from './calendar';
+import { comeBackAt, dayOf } from './calendar';
 import { DAY_COLUMNS, USAGE_LINE, clockOf, streakOf, type DayRow } from './day';
 import { FIRST_MAX, OTHER_MAX } from './orders';
 import { readUsage } from './usage';
 import { inputDetail, refuse, type Refused } from '../v5/tool-input';
 import { badInput, lockedProject, optionalText, signInRefusal, type BrainContext, type BrainRefusal } from './access';
-import { CUSTOMERS_FOR_DELIVER, EVENT_STATES, NO_PAYMENT_WARNING, REVIEW_AFTER_MS, fewPaymentsWarning, MARKED_SKIP, NO_LEGAL_REVIEW, SEND_KINDS, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, sendFacts, storedSource, type EventState, type GuardEvent, type Source } from './guards';
+import { CUSTOMERS_FOR_DELIVER, EVENT_STATES, NO_PAYMENT_WARNING, REVIEW_AFTER_MS, fewPaymentsWarning, SEND_NEEDS_BATCH, countsAsFirst, sendProblem, MARKED_SKIP, NO_LEGAL_REVIEW, SEND_KINDS, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, sendFacts, storedSource, type EventState, type GuardEvent, type Source } from './guards';
 import { ALREADY_RECORDED_PAYMENT, STRIPE_UNREACHABLE, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
 import { changedPageFields, offerLine, offerStatus, type OfferFields, type OfferStatus } from './offer';
 import type { ReadOptions } from './stripe-read';
@@ -79,6 +84,10 @@ export const NOT_ISSUED = 'the day did not issue this order';
 export const DONE_STAYS = 'this order already has a done result';
 export const BATCH_CLOSED = 'the batch of that day is closed: drafts go to the latest served day, before its batch is sent';
 export const NO_SELL_ORDER = 'the day issued no order for this kind of message';
+export const TAPS_MAX = 10;
+export const OLD_BATCH = 'that day is over: its unsent drafts were carried into the next day or dropped; report the tap for the latest day';
+export const NO_DRAFT = 'no draft with this key in the batch';
+export const KEYS_NEED_BATCH = 'sent and skipped go with the gate batch';
 export const NO_POST = 'kind is one of first, follow_up, reply';
 export const firstMaxLine = `the batch already holds ${FIRST_MAX} first messages`;
 export const otherMaxLine = `the batch already holds ${OTHER_MAX} follow-ups and replies`;
@@ -109,11 +118,14 @@ export const ReportInput = z
     usage_pct: z.unknown().optional(),
     results: optional(z.array(z.unknown()).max(RESULTS_MAX)),
     drafts: optional(z.array(z.unknown()).max(DRAFTS_MAX)),
+    taps: optional(z.array(z.unknown()).max(TAPS_MAX)),
     events: optional(z.array(z.unknown()).max(EVENTS_MAX)),
   })
   .strict();
 export type ReportInput = z.infer<typeof ReportInput>;
 const ResultInput = z.object({ order: z.string().min(1).max(60), outcome: z.enum(OUTCOMES), note: optional(z.string().max(4000)) }).strict();
+const keyList = optional(z.array(keyText).max(DRAFTS_MAX));
+const TapInput = z.object({ gate: z.string().max(64), quote: z.string().max(4000), sent: keyList, skipped: keyList, source: optional(z.enum(SOURCES)) }).strict();
 const DraftInput = z.object({ key: keyText, person: z.string().min(1).max(400), channel: z.string().min(1).max(40), kind: optional(z.string().max(40)) }).strict();
 
 export const EventInput = z
@@ -222,6 +234,66 @@ async function storeResult(d: DayScope, at: number, raw: unknown): Promise<void>
   count(d, 'results');
 }
 
+/** One tap: the founder's yes to a gate. The gate `batch` marks each sent key done and each skipped key failed. */
+async function storeTap(d: DayScope, at: number, raw: unknown): Promise<void> {
+  const no = (reason: string, key?: string) => reject(d, 'taps', at, reason, key);
+  const parsed = TapInput.safeParse(raw);
+  if (!parsed.success) return no(inputDetail(parsed.error));
+  const { gate, quote, sent = [], skipped = [] } = parsed.data;
+  const shape = prepare({ type: 'founder_yes', state: 'done', source: parsed.data.source ?? 'trusted', payload: { gate, quote } });
+  if (!shape.ok) return no(shape.reason);
+  const batch: { sent?: number; skipped?: number } = {};
+  if (gate !== 'batch' && sent.length + skipped.length > 0) return no(KEYS_NEED_BATCH);
+  if (gate === 'batch') {
+    if (!d.latest) return no(OLD_BATCH);
+    const days = [d.row.day, ...(d.row.carried_from === null ? [] : [d.row.carried_from])];
+    const keys = [...new Set([...sent, ...skipped])];
+    const rows = keys.length === 0 ? [] : await d.tx<{ id: string; key: string; state: EventState; payload: Record<string, unknown> }[]>`
+      SELECT id, idempotency_key AS key, state, payload FROM brain_events
+      WHERE project_id = ${d.project.id} AND type = 'send' AND idempotency_key IN ${d.tx(keys)} AND payload->>'day' IN ${d.tx(days)}`;
+    const drafts = new Map(rows.map((r) => [r.key, r]));
+    const zone = clockOf(d.project).zone;
+    for (const key of new Set(sent)) {
+      const row = drafts.get(key);
+      if (!row) no(NO_DRAFT, key);
+      else if (row.state === 'done') d.duplicates++;
+      else if (row.state === 'failed') no('already recorded as not sent', key);
+      else {
+        const facts = await sendFacts(d.tx, d.project.id, row.payload, d.now, zone);
+        const problem = sendProblem(row.payload, facts);
+        if (problem !== null) { no(problem, key); continue; }
+        const stamp = { done_at: d.now.toISOString(), ...(row.payload.kind !== 'first' && countsAsFirst(row.payload, facts) ? { counts_as_first: true } : {}) };
+        await d.tx`UPDATE brain_events SET state = 'done', payload = payload || ${d.tx.json(stamp as never)} WHERE id = ${row.id}`;
+        row.state = 'done';
+        batch.sent = (batch.sent ?? 0) + 1;
+        if (d.project.first_send_at === null) {
+          const review_at = new Date(d.now.getTime() + REVIEW_AFTER_MS);
+          await d.tx`UPDATE brain_projects SET first_send_at = ${d.now}, review_at = ${review_at} WHERE id = ${d.project.id} AND first_send_at IS NULL`;
+          d.project = { ...d.project, first_send_at: d.now, review_at };
+        }
+      }
+    }
+    for (const key of new Set(skipped)) {
+      const row = drafts.get(key);
+      if (!row) no(NO_DRAFT, key);
+      else if (row.state === 'failed') d.duplicates++;
+      else if (row.state === 'done') no('already recorded as sent', key);
+      else {
+        await d.tx`UPDATE brain_events SET state = 'failed', payload = payload || ${d.tx.json({ failed_at: d.now.toISOString(), skipped: true } as never)} WHERE id = ${row.id}`;
+        row.state = 'failed';
+        batch.skipped = (batch.skipped ?? 0) + 1;
+      }
+    }
+    if (batch.sent) await d.tx`UPDATE brain_days SET batch_sent_at = COALESCE(batch_sent_at, ${d.now}) WHERE id = ${d.row.id}`;
+    if (batch.sent) count(d, 'sent', batch.sent);
+    if (batch.skipped) count(d, 'skipped', batch.skipped);
+  }
+  await d.tx`
+    INSERT INTO brain_events (project_id, type, state, source, payload, created_at)
+    VALUES (${d.project.id}, 'founder_yes', 'done', 'trusted', ${d.tx.json({ gate, quote, day: d.row.day, ...batch } as never)}, ${d.now})`;
+  count(d, 'taps');
+}
+
 /** One draft: a send in state `intended` that carries the day's date. The day's batch is its drafts. */
 async function storeDraft(d: DayScope, at: number, raw: unknown): Promise<void> {
   const no = (reason: string) => reject(d, 'drafts', at, reason);
@@ -236,7 +308,7 @@ async function storeDraft(d: DayScope, at: number, raw: unknown): Promise<void> 
   if (prior) return prior.type === 'send' ? void d.duplicates++ : no(`this key is already used by a ${prior.type} event`);
   if (!d.latest || d.row.batch_sent_at !== null) return no(BATCH_CLOSED);
   if (!d.row.orders.some((o) => (kind === 'first' ? o.id === 'sell-first' : o.lane === 'sell'))) return no(NO_SELL_ORDER);
-  const facts = await sendFacts(d.tx, d.project.id, shape.payload, d.now);
+  const facts = await sendFacts(d.tx, d.project.id, shape.payload, d.now, clockOf(d.project).zone);
   if (!facts.legalReviewed) return no(NO_LEGAL_REVIEW);
   if (facts.mark === 'skip') return no(MARKED_SKIP);
   const days = [d.row.day, ...(d.row.carried_from === null ? [] : [d.row.carried_from])];
@@ -289,6 +361,8 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
   const by = { owner: s.owner === true };
   const shape = prepare(guarded, by);
   if (!shape.ok) return rejected(shape.reason);
+  // A send is a draft, then the founder's tap: never an event, in any state.
+  if (e.type === 'send') return rejected(SEND_NEEDS_BATCH);
 
   let prior: EventRow | undefined;
   if (e.idempotency_key !== undefined) {
@@ -304,11 +378,6 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     const result = Object.keys(e.payload).length > 0 ? { result: excerpt(e.payload).payload } : {};
     const stamp = { [state === 'done' ? 'done_at' : 'failed_at']: s.now.toISOString(), ...result };
     await s.tx`UPDATE brain_events SET state = ${state}, payload = payload || ${s.tx.json(stamp as never)} WHERE id = ${prior.id}`;
-    if (e.type === 'send' && state === 'done' && s.project.first_send_at === null) {
-      const review_at = new Date(s.now.getTime() + REVIEW_AFTER_MS);
-      await s.tx`UPDATE brain_projects SET first_send_at = ${s.now}, review_at = ${review_at} WHERE id = ${s.project.id} AND first_send_at IS NULL`;
-      s.project = { ...s.project, first_send_at: s.now, review_at };
-    }
     return { index, type, result: 'stored', duplicate: false, event_id: String(prior.id) };
   }
   if (prior) return { index, type, result: 'duplicate', duplicate: true, event_id: String(prior.id), reason: ALREADY_RECORDED };
@@ -340,13 +409,24 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     s.project = { ...s.project, stage, stage_entered_at: s.now };
     s.lines.push(`The project is now in ${stage}.`);
   }
+  if (e.type === 'settings') {
+    const { quote: _quote, ...fields } = allowed.payload;
+    void _quote;
+    await s.tx`UPDATE brain_projects SET ${s.tx(fields)} WHERE id = ${s.project.id}`;
+    s.project = { ...s.project, ...fields };
+  }
   let offer: OfferStatus | undefined;
   if (e.type === 'offer_set') {
     // Only the fields readOffer returned: its keys are the offer columns, never a Stripe key-name column.
-    const fields = allowed.payload as OfferFields;
+    const { customer, ...fields } = allowed.payload as OfferFields;
+    if (customer !== undefined) {
+      const first_offer = { ...(s.project.first_offer && typeof s.project.first_offer === 'object' ? s.project.first_offer : {}), customer };
+      await s.tx`UPDATE brain_projects SET first_offer = ${s.tx.json(first_offer as never)} WHERE id = ${s.project.id}`;
+      s.project = { ...s.project, first_offer };
+    }
     // The page's date moves only when something the page shows changed.
     const offer_set_at = changedPageFields(fields, s.project).length > 0 ? s.now : s.project.offer_set_at;
-    await s.tx`UPDATE brain_projects SET ${s.tx(fields as Record<string, unknown>)}, offer_set_at = ${offer_set_at} WHERE id = ${s.project.id}`;
+    if (Object.keys(fields).length > 0) await s.tx`UPDATE brain_projects SET ${s.tx(fields as Record<string, unknown>)}, offer_set_at = ${offer_set_at} WHERE id = ${s.project.id}`;
     s.project = { ...s.project, ...fields, offer_set_at };
     offer = offerStatus(s.project);
     // One line however many parts one report carries: the last says where the page stands.
@@ -409,7 +489,7 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
   const usage = sent === undefined || sent === null ? null : readUsage(sent);
   if (sent !== undefined && sent !== null && usage === null) return badInput('usage_pct: a number from 0 to 100, like 41', USAGE_LINE);
   const size = (list?: unknown[]): number => (list ?? []).length;
-  const dayParts = size(input.results) + size(input.drafts) > 0;
+  const dayParts = size(input.results) + size(input.drafts) + size(input.taps) > 0;
   if (!dayParts && usage === null && size(input.events) === 0) return badInput('a report carries results, drafts, taps or events', NOTHING_TO_REPORT_LINE);
   // The Stripe reads, before the transaction: a slow answer never holds a row lock.
   const looked = await lookUpPayments(builderId, input, ctx.stripe, db);
@@ -438,7 +518,9 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     const scope: Scope = { tx, project, now: ctx.now, lines: [], warnings: [], payments };
     const d: DayScope | null = row ? { tx, project, now: ctx.now, row, latest: row.day === newest.day, stored: {}, duplicates: 0, rejected: [] } : null;
     if (d && usage !== null) await tx`UPDATE brain_days SET usage_end = ${usage} WHERE id = ${d.row.id}`;
+    for (const [at, raw] of (d ? (input.taps ?? []) : []).entries()) await storeTap(d!, at, raw);
     for (const [at, raw] of (d ? (input.results ?? []) : []).entries()) await storeResult(d!, at, raw);
+    if (d) scope.project = d.project;
     const events: EventResult[] = [];
     for (const [index, raw] of (input.events ?? []).entries()) events.push(await storeEvent(scope, index, raw));
     if (d) d.project = scope.project;

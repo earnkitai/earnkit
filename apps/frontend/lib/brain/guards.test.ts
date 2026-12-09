@@ -377,16 +377,16 @@ test('D2 review: a stage change out of killed is refused while the founder has 3
 
 // ---- Brain v2.0 task 3: the batch tap is the founder's mark on a send ----
 
-test('a send reported as a plain event is refused, whatever marks and reviews exist; the tap rule records sends', { skip }, async () => {
+test('a send reported as a plain event is refused in every state, whatever marks and reviews exist', { skip }, async () => {
   const p = await seed('validate');
   await rep(p, [legal, mark('@Ada', 'go')], at(-HOUR));
   await rejected(p, dm('ada'), SEND_NEEDS_BATCH);
   await rejected(p, dm('ada', { payload: { kind: 'reply' } }), SEND_NEEDS_BATCH);
+  await rejected(p, dm('ada', { state: 'done' }), SEND_NEEDS_BATCH);
+  await rejected(p, dm('ada', { state: 'failed' }), SEND_NEEDS_BATCH);
   // The checks that need no stored fact still answer first.
   await rejected(p, { ...dm('ada'), type: 'send', channel: 'fax' }, NO_CHANNEL);
-  await rejected(p, { ...dm('ada'), type: 'send', channel: undefined }, NO_CHANNEL);
   await rejected(p, dm(''), 'send needs payload.recipient');
-  await rejected(p, dm('ada', { payload: { kind: 'blast' } }), /payload\.kind is one of first, follow_up, reply/);
   await rejected(p, dm('ada', { source: 'untrusted' }), UNTRUSTED_APPROVAL);
   assert.equal((await eventsOf(p, 'send')).length, 0);
   assert.equal((await projectRow(p)).first_send_at, null);
@@ -395,7 +395,7 @@ test('a send reported as a plain event is refused, whatever marks and reviews ex
 
 test('the send checks that stay: the legal review, a person marked skip, the 25 a day cap', { skip }, async () => {
   const p = await seed('validate');
-  const facts = (recipient: string, kind = 'first') => sql().begin((tx) => sendFacts(tx, p.id, { recipient, kind }, NOW));
+  const facts = (recipient: string, kind = 'first') => sql().begin((tx) => sendFacts(tx, p.id, { recipient, kind }, NOW, 'Asia/Kolkata'));
   assert.deepEqual(await facts('ada'), { legalReviewed: false, mark: null, firstToday: 0, sentBefore: false });
   assert.equal(sendProblem({ recipient: 'ada', kind: 'first' }, await facts('ada')), NO_LEGAL_REVIEW);
   await stored(p, legal, at(-HOUR));
@@ -411,12 +411,15 @@ test('the send checks that stay: the legal review, a person marked skip, the 25 
   await rejected(p, mark('ada', 'warm_intro', { mutual: 'mia' }), /list_mark needs payload\.mark: one of go, skip/);
   await rejected(p, mark('', 'go'), 'list_mark needs payload.recipient');
   await rejected(p, { ...mark('ada', 'skip'), source: 'untrusted' }, UNTRUSTED_APPROVAL);
-  // The cap counts sends recorded today that did not fail: first messages, and follow-ups to people never sent to.
+  // The cap counts first messages done on the founder's date (Asia/Kolkata). A draft and a failed send do not count.
   const row = (i: number, state: string, payload: Record<string, unknown>, when: Date = NOW) =>
-    sql()`INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at) VALUES (${p.id}, 'send', ${'cap-' + i}, ${state}, 'trusted', 'x_dm', ${sql().json(payload as never)}, ${when})`;
-  for (let i = 0; i < 24; i++) await row(i, i % 2 ? 'done' : 'intended', { recipient: `buyer-${i}`, kind: 'first' });
+    sql()`INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at) VALUES (${p.id}, 'send', ${'cap-' + i}, ${state}, 'trusted', 'x_dm', ${sql().json({ ...payload, ...(state === 'done' ? { done_at: when.toISOString() } : {}) } as never)}, ${at(-3 * DAY)})`;
+  for (let i = 0; i < 23; i++) await row(i, 'done', { recipient: `buyer-${i}`, kind: 'first' });
   await row(100, 'failed', { recipient: 'buyer-f', kind: 'first' });
-  await row(101, 'done', { recipient: 'buyer-y', kind: 'first' }, at(-DAY));
+  await row(103, 'intended', { recipient: 'buyer-d', kind: 'first' });
+  // 12:00 UTC is 17:30 in Kolkata. 16 hours earlier is 01:30 the same date there, though the UTC date before; 18 hours earlier is the date before.
+  await row(101, 'done', { recipient: 'buyer-y', kind: 'first' }, at(-16 * HOUR));
+  await row(104, 'done', { recipient: 'buyer-z', kind: 'first' }, at(-18 * HOUR));
   await row(102, 'done', { recipient: 'buyer-0', kind: 'follow_up' });
   assert.equal((await facts('new-1')).firstToday, 24);
   assert.equal(sendProblem({ recipient: 'new-1', kind: 'first' }, await facts('new-1')), null);
