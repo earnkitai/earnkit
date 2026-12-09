@@ -45,11 +45,14 @@
  *   cap, the basis rule, gates, the send guard). A stored `stage_change` moves the project to its new stage at the
  *   report's time and closes every `running` run of the stage it left (status `failed`, outcome `superseded`); the
  *   first `send` that reaches `done` sets `first_send_at` and `review_at` (30 days on).
+ * - C1: a stored `offer_set` writes its fields to the project row and sets `offer_set_at`; fields it does not name
+ *   keep their value, so an offer is reported in parts. Its result carries `offer`: the fields the terms page still
+ *   needs (`missing`) and, once it needs none, `terms_url`. The stored payload is the fields that were set.
  * One rejected event undoes nothing else.
  *
  * The reply: `{ project: { slug, stage }, role, run_id, outcome, next_due, events }`, plus `next_due_reason` when
  * there is no next run, `more_now` and `agent_note` when more waits, `already_reported: true` on a repeat and
- * `show_to_builder` after a stage change. A refusal is shaped like checkin's, with one more reason, `no_run`.
+ * `show_to_builder` after a stage change or an `offer_set`. A refusal is shaped like checkin's, with one more reason, `no_run`.
  */
 import type postgres from 'postgres';
 import { z } from 'zod';
@@ -59,6 +62,7 @@ import { inputDetail, refuse, type Refused } from '../v5/tool-input';
 import { SUPERSEDED, badInput, lockedProject, moreWaits, nextDue, optionalText, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
 import { EVENT_STATES, REVIEW_AFTER_MS, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, storedSource, type EventState, type GuardEvent, type Source } from './guards';
 import { ALREADY_RECORDED_PAYMENT, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
+import { offerLine, offerStatus, type OfferFields, type OfferStatus } from './offer';
 import { ROLES, type Role, type Stage } from './playbook';
 import type { ReadOptions } from './stripe-read';
 import { resolveProject, type Project } from './projects';
@@ -153,6 +157,8 @@ export type EventResult = {
   source?: 'untrusted';
   /** `payment_reported` only: the money row as recorded (Stripe's amount, currency and mode for a verified one). */
   money?: MoneyFacts;
+  /** `offer_set` only: what the terms page still needs, and its address once it needs nothing. */
+  offer?: OfferStatus;
 };
 /** `report`'s context: checkin's, and (tests) how the Stripe reads are made. */
 export type ReportContext = CheckinContext & { stripe?: ReadOptions };
@@ -187,6 +193,8 @@ export type Scope = {
   runId: string | null;
   now: Date;
   lines: string[];
+  /** Where the terms page stands after the report's last stored `offer_set`. */
+  offerLine?: string;
   /** What Stripe said for each `payment_reported` with an id, by the event's index; looked up before the transaction. */
   payments: ReadonlyMap<number, Verification>;
 };
@@ -269,7 +277,17 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     s.project = { ...s.project, stage, stage_entered_at: s.now };
     s.lines.push(`The project is now in ${stage}.`);
   }
-  return { index, type, result: 'stored', duplicate: false, event_id: String(row.id), ...forced, ...(stored.money ? { money: stored.money } : {}) };
+  let offer: OfferStatus | undefined;
+  if (e.type === 'offer_set') {
+    // Only the fields readOffer returned: its keys are the offer columns, never a Stripe key-name column.
+    const fields = allowed.payload as OfferFields;
+    await s.tx`UPDATE brain_projects SET ${s.tx(fields as Record<string, unknown>)}, offer_set_at = ${s.now} WHERE id = ${s.project.id}`;
+    s.project = { ...s.project, ...fields, offer_set_at: s.now };
+    offer = offerStatus(s.project);
+    // One line however many parts one report carries: the last says where the page stands.
+    s.offerLine = offerLine(offer);
+  }
+  return { index, type, result: 'stored', duplicate: false, event_id: String(row.id), ...forced, ...(stored.money ? { money: stored.money } : {}), ...(offer ? { offer } : {}) };
 }
 
 /**
@@ -401,6 +419,7 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
       due = nextDue(scope.project.stage, role, ctx.now, more);
       if (run) await tx`UPDATE brain_runs SET next_due = ${due.next_due} WHERE id = ${run.id}`;
     }
+    const lines = scope.offerLine === undefined ? scope.lines : [...scope.lines, scope.offerLine];
     const reply: ReportReply = {
       project: { slug: scope.project.slug, stage: scope.project.stage },
       role,
@@ -409,7 +428,7 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
       ...due,
       ...(run && !open ? { already_reported: true as const } : {}),
       events,
-      ...(scope.lines.length > 0 ? { show_to_builder: scope.lines.join(' ') } : {}),
+      ...(lines.length > 0 ? { show_to_builder: lines.join(' ') } : {}),
     };
     if (input.report_key !== undefined && ownId !== null) await tx`UPDATE brain_events SET payload = payload || ${tx.json({ reply } as never)} WHERE id = ${ownId}`;
     return reply;

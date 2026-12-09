@@ -36,14 +36,18 @@
  *    leading @, and stored that way. Template names are compared trimmed and lower-case.
  * 7. `legal_review_logged` and `privacy_review_logged` are plain trusted events with an optional short `note`.
  * 8. `payment_reported` (B1, money.ts) carries a Stripe id to look up, or a stated amount and currency; it is never
- *    accepted as untrusted. `offer_set` is refused until its own task builds it. Any other type is a plain record.
+ *    accepted as untrusted. Any other type is a plain record.
  * 9. A stored `stage_change` also closes the project's `running` runs of the stage it leaves (report.ts).
+ * 10. C1: `offer_set` carries the offer and seller fields (offer.ts), any of them, each checked; a key outside the
+ *    list is refused by name. It is recorded only when a trusted `founder_yes` exists for the gate `first_offer` or
+ *    `intake>validate` (the founder's yes on the first-offer card), at any time in the project's life.
  */
 import type postgres from 'postgres';
 import { scrubSecrets } from '../v5/secrets';
 import { GATE_NAME } from './checkin';
 import { FIRST_MESSAGES_RANGE } from './limits';
 import { UNTRUSTED_PAYMENT, readPayment } from './money';
+import { NO_OFFER_YES, OFFER_GATES, readOffer } from './offer';
 import { STAGES, isStage, type Stage } from './playbook';
 
 export const EVENT_STATES = ['intended', 'done', 'failed'] as const;
@@ -57,8 +61,8 @@ export const isSideEffect = (type: string): boolean => (SIDE_EFFECT_TYPES as rea
 export const APPROVAL_TYPES: readonly string[] = [
   'founder_yes', 'gate_asked', 'list_mark', 'template_approved', 'legal_review_logged', 'privacy_review_logged', 'offer_set', 'stage_change',
 ];
-/** Types later tasks build (C1): refused until then, so nothing stores an unchecked one. */
-export const NOT_YET_TYPES: readonly string[] = ['offer_set'];
+/** Types later tasks build: refused until then, so nothing stores an unchecked one. None are left after C1. */
+export const NOT_YET_TYPES: readonly string[] = [];
 export const CHANNELS = ['x_dm', 'x_reply', 'email', 'whatsapp', 'linkedin', 'other'] as const;
 export const MARKS = ['go', 'skip', 'warm_intro'] as const;
 export type MarkName = (typeof MARKS)[number];
@@ -222,6 +226,10 @@ export function prepare(e: GuardEvent): Prepared {
       const read = readPayment(p);
       return read.ok ? { ok: true, payload: { ...read.claim } } : no(read.reason);
     }
+    case 'offer_set': {
+      const read = readOffer(p);
+      return read.ok ? { ok: true, payload: { ...read.fields } } : no(read.reason);
+    }
     default:
       // A plain record is data whoever sent it: the same scrub and cut as untrusted text.
       return { ok: true, payload: excerpt(p).payload };
@@ -354,6 +362,11 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
             AND payload->>'gate' = ${gateFor(project.stage, to)} AND created_at >= ${project.stage_entered_at} LIMIT 1`
       : [];
     problem = stageProblem(project, to, { yes: yes.length > 0, privacyReviewed: await exists(tx, project.id, 'privacy_review_logged') });
+  } else if (e.type === 'offer_set') {
+    const yes = await tx`
+      SELECT 1 FROM brain_events
+      WHERE project_id = ${project.id} AND type = 'founder_yes' AND source = 'trusted' AND payload->>'gate' IN ${tx([...OFFER_GATES])} LIMIT 1`;
+    if (yes.length === 0) problem = NO_OFFER_YES;
   } else if (e.type === 'send' && e.state === 'intended') {
     const facts = await sendFacts(tx, project.id, prepared.payload, now);
     problem = sendProblem(prepared.payload, facts);

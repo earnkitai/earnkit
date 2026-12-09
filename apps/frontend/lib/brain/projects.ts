@@ -30,8 +30,12 @@ export type Project = {
   price_cents: number | null;
   currency: string | null;
   promise: string | null;
+  /** How often the price is charged. */
+  period: 'once' | 'month' | 'year';
   delivery_days: number;
   payment_link_url: string | null;
+  /** When an `offer_set` last wrote the offer. */
+  offer_set_at: Date | null;
   seller_legal_name: string | null;
   seller_country: string | null;
   seller_contact: string | null;
@@ -46,12 +50,12 @@ export type Project = {
 };
 const COLUMNS = [
   'id', 'builder_id', 'slug', 'stage', 'stage_entered_at', 'idea_raw', 'first_offer', 'roadmap', 'product_name', 'price_cents', 'currency', 'promise',
-  'delivery_days', 'payment_link_url', 'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law', 'sensitive_data',
+  'period', 'delivery_days', 'payment_link_url', 'offer_set_at', 'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law', 'sensitive_data',
   'first_send_at', 'review_at', 'extensions_used', 'merchant_of_record', 'flags', 'created_at',
 ];
 
 /**
- * Names a project slug may never take: a slug is also a host (<slug>.earnkit.com) and a path (/t/<slug>), so it must
+ * Names a project slug may never take: a slug is also a path (/t/<slug>) and later a host (<slug>.earnkit.com), so it must
  * not read as one of EarnKit's own hosts, routes or mailboxes.
  */
 export const RESERVED_SLUGS: readonly string[] = [

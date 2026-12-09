@@ -12,6 +12,7 @@ import { refuse, type Refused } from '../v5/tool-input';
 import { HOLD_MS, PENDING_GATES_MAX, REFERENCE_FOR_MAX, REFERENCE_MAX, ROUTINE } from './checkin';
 import { BASIS_GATE, BASIS_MAX_AGE_MS, CHANNELS, EXCERPT_MAX, FIRST_SENDS_PER_DAY, MARKS, MOVES, NOTE_MAX, NOT_YET, NOT_YET_TYPES, QUOTE_MAX, SEND_KINDS, STANDING_OK, TEMPLATE_NAME_MAX, gateFor } from './guards';
 import { MONEY_ROWS_MAX, PAYMENT_NOTE_MAX, STRIPE_UNREACHABLE } from './money';
+import { DELIVERY_DAYS_MAX, OFFER_GATES, PERIODS, PRICE_MAX_CENTS, PRICE_MIN_CENTS, TEXT_MAX } from './offer';
 import { ROLES, STAGES, type Stage } from './playbook';
 import { PROJECT_TAG } from './stripe-read';
 import { EVENTS_MAX, KEY_MAX, OUTCOMES, PAYLOAD_MAX_BYTES, PAYLOAD_MAX_DEPTH, PAYMENT_LOOKUPS_MAX, PERCENT_FIELDS } from './report';
@@ -179,6 +180,11 @@ export function reportHelp(): { agent_note: string; help: { summary: string; run
       type: 'payment_reported',
       fields: `payload.stripe_id (a Stripe charge, payment intent or checkout session id), or payload.amount (a whole number in the currency's smallest unit) and payload.currency (three letters); payload.note (optional, at most ${PAYMENT_NOTE_MAX} characters)`,
       checked: `With stripe_id the brain reads the payment in Stripe itself, with the project's test key then its live key. The payment must be tagged for the project: metadata ${PROJECT_TAG}=<the project's slug> on the charge, its payment intent or the reported checkout session. Put it on the payment link and report the checkout session id (a payment link's metadata reaches the session only). A payment with no tag, or tagged for another project, is rejected and nothing is stored. Then: paid, succeeded, not refunded and not disputed is recorded as verified_test (test mode) or verified (live mode; it counts as proof when the amount is above zero). Amount, currency and mode are Stripe's, whatever the payload says. Anything else is rejected with the reason, and "${STRIPE_UNREACHABLE}" means try again. One payment is one row: the same id again, or the payment intent after its charge, is a duplicate. Without stripe_id the row is stated and never counts as proof. At most ${PAYMENT_LOOKUPS_MAX} lookups in one report. The result carries money: status, amount, currency, livemode, counts_as_proof. Never accepted with source untrusted. The brain only reads Stripe: it never charges or refunds.`,
+    },
+    {
+      type: 'offer_set',
+      fields: `payload, any of: product_name (1 to ${TEXT_MAX.product_name} characters), promise (what the buyer gets, 1 to ${TEXT_MAX.promise}), price_cents (a whole number from ${PRICE_MIN_CENTS} to ${PRICE_MAX_CENTS}), currency (three letters), period (${list(PERIODS)}; once when never sent), delivery_days (1 to ${DELIVERY_DAYS_MAX}; 7 when never sent), payment_link_url (https on buy.stripe.com or another stripe.com host), seller_legal_name (1 to ${TEXT_MAX.seller_legal_name}), seller_country (1 to ${TEXT_MAX.seller_country}), seller_contact (an email address or an https address), governing_law (1 to ${TEXT_MAX.governing_law}), sensitive_data (true or false)`,
+      checked: `A trusted founder_yes whose gate is ${OFFER_GATES.join(' or ')} exists (the founder's yes on the first-offer card). Each field is plain text or a number as listed: no line break (but in promise), no < > [ ], and no web address in any text; any other key is rejected by name. Recorded, the fields are written to the project and the rest keep their value, so the offer can be reported in parts. The result carries offer: missing (the fields the terms page still needs) and, once none is missing, terms_url. The page at earnkit.com/t/<slug> renders from these fields alone. ${APPROVAL}`,
     },
     ...NOT_YET_TYPES.map((type) => ({ type, fields: 'none yet', checked: `Rejected: ${NOT_YET}.` })),
     { type: 'checkin, report', fields: 'none', checked: "Rejected: the brain's own event types." },

@@ -4,6 +4,7 @@
  * through the real `report`, and every checkin is the real `checkin`.
  */
 import { after, test } from 'node:test';
+import { NO_OFFER_YES } from './offer';
 import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
 import { KEY_REMOVED } from '../v5/secrets';
@@ -226,7 +227,7 @@ test('S2: the basis is a founder_yes for that action; a yes for a stage move or 
 test('an untrusted founder_yes is rejected, and so is every other approval from an untrusted source', { skip }, async () => {
   const p = await seed('validate');
   await rejected(p, { ...yes('validate>build'), source: 'untrusted' }, UNTRUSTED_APPROVAL);
-  for (const type of APPROVAL_TYPES) await rejected(p, { type, source: 'untrusted', payload: { gate: 'validate>build', quote: 'yes', to: 'build', recipient: 'ada', mark: 'go', template: 'dm', version: 1 } }, type === 'offer_set' ? NOT_YET : UNTRUSTED_APPROVAL);
+  for (const type of APPROVAL_TYPES) await rejected(p, { type, source: 'untrusted', payload: { gate: 'validate>build', quote: 'yes', to: 'build', recipient: 'ada', mark: 'go', template: 'dm', version: 1 } }, UNTRUSTED_APPROVAL);
   for (const type of SIDE_EFFECT_TYPES) await rejected(p, { type, source: 'untrusted', idempotency_key: `u-${type}`, state: 'intended' }, UNTRUSTED_APPROVAL);
   const [{ c }] = await sql()`SELECT count(*)::int AS c FROM brain_events WHERE project_id = ${p.id} AND type NOT IN ('report')`;
   assert.equal(c, 0);
@@ -240,11 +241,11 @@ test('an untrusted founder_yes is rejected, and so is every other approval from 
 });
 
 // B1: this test began 'payment_reported and offer_set are not available yet'. B1 built payment_reported
-// (money.test.ts), so only offer_set is still refused until its own task.
-test('offer_set is not available yet; a review takes a short note; any other type is a plain record', { skip }, async () => {
+// (money.test.ts) and C1 built offer_set (offer.test.ts), so no type is refused as not built.
+test('no type is left unbuilt; a review takes a short note; any other type is a plain record', { skip }, async () => {
   const p = await seed('validate');
-  assert.deepEqual([...NOT_YET_TYPES], ['offer_set']);
-  await rejected(p, { type: 'offer_set', payload: { product_name: 'x' } }, NOT_YET);
+  assert.deepEqual([...NOT_YET_TYPES], []);
+  await rejected(p, { type: 'offer_set', payload: { product_name: 'x' } }, NO_OFFER_YES);
   assert.equal(NOT_YET, 'not available yet');
   await rejected(p, { type: 'legal_review_logged', payload: { note: 'x'.repeat(501) } }, /payload\.note is at most 500/);
   await rejected(p, { type: 'privacy_review_logged', payload: { note: 7 } }, /payload\.note is at most 500/);

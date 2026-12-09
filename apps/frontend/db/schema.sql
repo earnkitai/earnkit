@@ -800,7 +800,7 @@ CREATE INDEX IF NOT EXISTS date_reports_at ON date_reports (at);
 CREATE TABLE IF NOT EXISTS brain_projects (
   id                    bigserial PRIMARY KEY,
   builder_id            int NOT NULL REFERENCES builders(id),
-  -- Also the terms page's path (/t/<slug>) and host (<slug>.earnkit.com): a lower-case DNS label of 1 to 63.
+  -- Also the terms page's path (/t/<slug>), and later a host (<slug>.earnkit.com): a lower-case DNS label of 1 to 63.
   slug                  text NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
   stage                 text NOT NULL CHECK (stage IN ('discover', 'intake', 'validate', 'build', 'sell', 'deliver', 'killed')),
   -- When the project last entered its stage: a step done once is done once per entry into a stage.
@@ -813,8 +813,10 @@ CREATE TABLE IF NOT EXISTS brain_projects (
   price_cents           int CHECK (price_cents >= 0),
   currency              text CHECK (currency ~ '^[a-z]{3}$'),   -- lower-case, as Stripe gives it; null until the offer is set
   promise               text,
+  period                text NOT NULL DEFAULT 'once' CHECK (period IN ('once', 'month', 'year')),   -- how often the price is charged
   delivery_days         int NOT NULL DEFAULT 7 CHECK (delivery_days > 0),
   payment_link_url      text,
+  offer_set_at          timestamptz,           -- when an offer_set last wrote the offer: the date on the terms page
   -- The seller, for the terms page.
   seller_legal_name     text,
   seller_country        text,
