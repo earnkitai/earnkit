@@ -14,8 +14,10 @@
  * 4. Basis: a `post` or `refund_request` in state `intended` names `basis`, the id of a trusted `founder_yes` event
  *    of the same project whose gate is the action's own (`post`, `refund`), newer than 7 days. A yes for a stage
  *    move, or for any other gate, is never a basis. A `deploy` needs no yes; it is recorded once per key.
- * 10. `settings` carries the founder's words in `quote` and at least one of `time_zone`, `brief_time` (HH:MM),
- *    `usage_share_pct` (10 to 90) and `usage_reset_dow` (0 Sunday to 6 Saturday). It is never untrusted.
+ * 10. `settings` carries at least one of `time_zone` (a zone `Intl` knows), `brief_time` (HH:MM), `usage_share_pct`
+ *    (10 to 90) and `usage_reset_dow` (0 Sunday to 6 Saturday), and no other key. It is never untrusted, and it is
+ *    recorded only when a trusted `founder_yes` for the gate `settings` exists from an earlier report, newer than 7
+ *    days. report.ts writes the named columns only; a new time zone takes effect from the next day (day.ts).
  * 5. `stage_change` carries `to`. The move from intake to validate also needs the three intake checks reported done
  *    and the offer set. The gate of a move is named `<from>><to>`. It is recorded only when a trusted
  *    `founder_yes` for that gate exists from the time the project entered its stage. A project with
@@ -24,8 +26,8 @@
  * 6. `send`: the founder's mark on a send is the day's batch tap, and nothing else. A `send` reported as a plain
  *    event is refused (`SEND_NEEDS_BATCH`); report.ts records a send as a draft and marks it done from the tap.
  *    `sendProblem` holds the checks that stay whatever the tap says: the legal review is logged, the person is not
- *    marked `skip`, and at most 25 first messages done on one date in the founder's time zone. A draft does not
- *    count toward the 25. People are compared trimmed, lower-case, without a leading x.com or twitter.com address,
+ *    marked `skip`, and at most 25 first messages done in any 24 hours. A draft does not count toward the 25, and
+ *    no setting moves the window. People are compared trimmed, lower-case, without a leading x.com or twitter.com address,
  *    a trailing slash or a leading @, and stored that way.
  * 7. `list_mark` carries `recipient` and `mark` (`go` or `skip`). Only `skip` is a rule: the latest mark counts.
  * 8. `payment_reported` (money.ts) carries a Stripe id to look up, or a stated amount and currency; it is never
@@ -41,7 +43,7 @@ import { GATE_NAME } from './access';
 import { UNTRUSTED_PAYMENT, readPayment } from './money';
 import { KILLED_OFFER, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, PAGE_FIELDS, SENSITIVE_STAYS, changedPageFields, readOffer, type OfferFields } from './offer';
 import { LIVE_MAX, STAGES, isStage, type Project, type Stage } from './projects';
-import { dayOf, isBriefTime, isZone } from './calendar';
+import { isBriefTime, isZone } from './calendar';
 import { INTAKE_CHECKS } from './orders';
 import { SHARE_MAX, SHARE_MIN } from './usage';
 
@@ -68,7 +70,7 @@ export const NOTE_MAX = 500;
 export const PERSON_MAX = 200;
 export const BASIS_MAX_AGE_MS = 7 * 24 * 3_600_000;
 export const REVIEW_AFTER_MS = 30 * 24 * 3_600_000;
-/** First messages recorded per project per day, at most. */
+/** First messages done per project in any 24 hours, at most. */
 export const FIRST_SENDS_PER_DAY = 25;
 
 export const MOVES: Readonly<Record<Stage, readonly Stage[]>> = {
@@ -87,11 +89,13 @@ export const NO_LEGAL_REVIEW = 'no legal_review_logged event for this project: l
 export const MARKED_SKIP = 'the recipient is marked skip on the buyer list';
 /** A send is the founder's to mark: it is recorded from the day's batch, never as a plain event. */
 export const SEND_NEEDS_BATCH = 'a send is recorded from the day\'s batch: report it as a draft, then report the founder\'s tap on the batch';
-export const DAY_LIMIT = `the limit of ${FIRST_SENDS_PER_DAY} first messages a day for one project is reached`;
+export const DAY_LIMIT = `the limit of ${FIRST_SENDS_PER_DAY} first messages in 24 hours for one project is reached`;
 export const NO_CHANNEL = `send needs channel: one of ${CHANNELS.join(', ')}`;
 export const INTAKE_NOT_DONE = 'intake>validate needs the three intake checks reported done and the offer set';
 export const SETTINGS_FIELDS = ['time_zone', 'brief_time', 'usage_share_pct', 'usage_reset_dow'] as const;
-export const NO_SETTINGS = `settings needs payload.quote (the founder's words) and at least one of ${SETTINGS_FIELDS.join(', ')}`;
+export const NO_SETTINGS = `settings needs at least one of ${SETTINGS_FIELDS.join(', ')} in payload, and no other key`;
+export const SETTINGS_GATE = 'settings';
+export const NO_SETTINGS_YES = `no founder_yes for the gate "${SETTINGS_GATE}" from an earlier report in the last 7 days: report the founder's tap first, then report settings in the next report`;
 export const NO_PRIVACY_REVIEW = 'this project holds sensitive data: report privacy_review_logged before the change to build';
 /** v1.1 J: the stage moved on the founder's yes alone; the reply says what the playbook's exit asked for. */
 export const NO_PAYMENT_WARNING = 'Warning: no verified payment yet. The playbook asks for proof before build.';
@@ -194,12 +198,13 @@ export function prepare(e: GuardEvent, by: By = {}): Prepared {
     case 'settings': {
       const int = (v: unknown, min: number, max: number): boolean => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
       const out: Payload = {};
+      // Each value is checked and copied by name: nothing else of the payload is kept.
       if (p.time_zone != null) { if (!isZone(p.time_zone)) return no('payload.time_zone is a time zone name, like Asia/Kolkata'); out.time_zone = p.time_zone; }
       if (p.brief_time != null) { if (!isBriefTime(p.brief_time)) return no('payload.brief_time is a time, like 09:30'); out.brief_time = p.brief_time; }
       if (p.usage_share_pct != null) { if (!int(p.usage_share_pct, SHARE_MIN, SHARE_MAX)) return no(`payload.usage_share_pct is a whole number from ${SHARE_MIN} to ${SHARE_MAX}`); out.usage_share_pct = p.usage_share_pct; }
       if (p.usage_reset_dow != null) { if (!int(p.usage_reset_dow, 0, 6)) return no('payload.usage_reset_dow is a whole number from 0 (Sunday) to 6 (Saturday)'); out.usage_reset_dow = p.usage_reset_dow; }
-      if (typeof p.quote !== 'string' || p.quote.trim() === '' || p.quote.length > QUOTE_MAX || Object.keys(out).length === 0) return no(NO_SETTINGS);
-      return { ok: true, payload: { ...out, quote: p.quote } };
+      if (Object.keys(out).length === 0 || Object.keys(p).some((k) => !(SETTINGS_FIELDS as readonly string[]).includes(k))) return no(NO_SETTINGS);
+      return { ok: true, payload: out };
     }
     case 'post':
     case 'refund_request':
@@ -254,7 +259,7 @@ export type SendFacts = {
   legalReviewed: boolean;
   /** The latest list_mark of the recipient (`go` or `skip`), or null. */
   mark: string | null;
-  /** First messages done for the project on this date in the founder's time zone. */
+  /** First messages done for the project in the last 24 hours. */
   firstToday: number;
   /** Whether the project already has a done send to the recipient. */
   sentBefore: boolean;
@@ -276,23 +281,22 @@ type Tx = postgres.TransactionSql;
 const exists = async (tx: Tx, projectId: string, type: string): Promise<boolean> =>
   (await tx`SELECT 1 FROM brain_events WHERE project_id = ${projectId} AND type = ${type} AND source = 'trusted' LIMIT 1`).length > 0;
 
-/** The facts `sendProblem` reads, for a prepared send payload. `zone`: the founder's time zone. Reads only. */
-export async function sendFacts(tx: Tx, projectId: string, payload: Payload, now: Date, zone: string): Promise<SendFacts> {
+/** The facts `sendProblem` reads, for a prepared send payload. Reads only. */
+export async function sendFacts(tx: Tx, projectId: string, payload: Payload, now: Date): Promise<SendFacts> {
   const [mark] = await tx<{ mark: string | null }[]>`
     SELECT payload->>'mark' AS mark FROM brain_events
     WHERE project_id = ${projectId} AND type = 'list_mark' AND source = 'trusted' AND payload->>'recipient' = ${String(payload.recipient)}
     ORDER BY id DESC LIMIT 1`;
-  // Sends done in the last two days, then the ones whose done time is on the founder's date.
-  const done = await tx<{ at: string }[]>`
-    SELECT payload->>'done_at' AS at FROM brain_events
+  // A rolling window on the time the brain stamped, in UTC: no setting moves it.
+  const [done] = await tx<{ c: number }[]>`
+    SELECT count(*)::int AS c FROM brain_events
     WHERE project_id = ${projectId} AND type = 'send' AND state = 'done'
       AND (COALESCE(payload->>'kind', 'first') = 'first' OR payload->'counts_as_first' = 'true'::jsonb)
-      AND payload->>'done_at' >= ${new Date(now.getTime() - 2 * 24 * 3_600_000).toISOString()}`;
-  const today = dayOf(now, zone);
+      AND payload->>'done_at' > ${new Date(now.getTime() - 24 * 3_600_000).toISOString()}`;
   const before = await tx`
     SELECT 1 FROM brain_events
     WHERE project_id = ${projectId} AND type = 'send' AND state = 'done' AND payload->>'recipient' = ${String(payload.recipient)} LIMIT 1`;
-  return { legalReviewed: await exists(tx, projectId, 'legal_review_logged'), mark: mark?.mark ?? null, firstToday: done.filter((r) => dayOf(new Date(r.at), zone) === today).length, sentBefore: before.length > 0 };
+  return { legalReviewed: await exists(tx, projectId, 'legal_review_logged'), mark: mark?.mark ?? null, firstToday: done.c, sentBefore: before.length > 0 };
 }
 
 /** What the rules read of the project: its stage and marks, and (for `offer_set`) its first send and the page's fields as stored. */
@@ -334,6 +338,12 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
       const [live] = await tx<{ c: number }[]>`SELECT count(*)::int AS c FROM brain_projects WHERE builder_id = ${project.builder_id} AND stage <> 'killed'`;
       if (live.c >= LIVE_MAX) problem = TOO_MANY_LIVE;
     }
+  } else if (e.type === 'settings') {
+    const yes = await tx`
+      SELECT 1 FROM brain_events
+      WHERE project_id = ${project.id} AND type = 'founder_yes' AND source = 'trusted' AND payload->>'gate' = ${SETTINGS_GATE}
+        AND created_at < ${now} AND created_at >= ${new Date(now.getTime() - BASIS_MAX_AGE_MS)} LIMIT 1`;
+    if (yes.length === 0) problem = NO_SETTINGS_YES;
   } else if (e.type === 'offer_set') {
     const yes = await tx`
       SELECT 1 FROM brain_events

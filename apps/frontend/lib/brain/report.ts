@@ -21,8 +21,8 @@
  * - A tap is the founder's answer: `gate` and `quote` (his words), stored as a `founder_yes`. A tap from an
  *   untrusted source is refused. The gate `batch` also carries `sent` and `skipped`: keys of drafts. Each sent key
  *   must be a draft of the latest served day or of the batch carried into it; it moves to `done` with `done_at`.
- *   A key with no such draft is rejected and the rest stand. A person marked skip and the 25 first messages a date
- *   are refused whatever the tap says. A skipped key moves to `failed`. With at least one key sent the day's
+ *   A key with no such draft is rejected and the rest stand. A person marked skip and more than 25 first messages in
+ *   24 hours are refused whatever the tap says. A skipped key moves to `failed`. With at least one key sent the day's
  *   `batch_sent_at` is set. A tap for any day but the latest is refused: that batch was carried or dropped.
  *
  * The reply is thin: counts of what was stored, each rejection once with the places it applies to, whether the batch
@@ -49,7 +49,7 @@ import type postgres from 'postgres';
 import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
 import { tooDeep } from '../v5/secrets';
-import { comeBackAt, dayOf } from './calendar';
+import { comeBackAt } from './calendar';
 import { DAY_COLUMNS, USAGE_LINE, clockOf, streakOf, type DayRow } from './day';
 import { FIRST_MAX, OTHER_MAX } from './orders';
 import { readUsage } from './usage';
@@ -88,6 +88,7 @@ export const TAPS_MAX = 10;
 export const OLD_BATCH = 'that day is over: its unsent drafts were carried into the next day or dropped; report the tap for the latest day';
 export const NO_DRAFT = 'no draft with this key in the batch';
 export const KEYS_NEED_BATCH = 'sent and skipped go with the gate batch';
+export const ZONE_NEXT_DAY = 'The new time zone starts with the next day.';
 export const NO_POST = 'kind is one of first, follow_up, reply';
 export const firstMaxLine = `the batch already holds ${FIRST_MAX} first messages`;
 export const otherMaxLine = `the batch already holds ${OTHER_MAX} follow-ups and replies`;
@@ -252,14 +253,13 @@ async function storeTap(d: DayScope, at: number, raw: unknown): Promise<void> {
       SELECT id, idempotency_key AS key, state, payload FROM brain_events
       WHERE project_id = ${d.project.id} AND type = 'send' AND idempotency_key IN ${d.tx(keys)} AND payload->>'day' IN ${d.tx(days)}`;
     const drafts = new Map(rows.map((r) => [r.key, r]));
-    const zone = clockOf(d.project).zone;
     for (const key of new Set(sent)) {
       const row = drafts.get(key);
       if (!row) no(NO_DRAFT, key);
       else if (row.state === 'done') d.duplicates++;
       else if (row.state === 'failed') no('already recorded as not sent', key);
       else {
-        const facts = await sendFacts(d.tx, d.project.id, row.payload, d.now, zone);
+        const facts = await sendFacts(d.tx, d.project.id, row.payload, d.now);
         const problem = sendProblem(row.payload, facts);
         if (problem !== null) { no(problem, key); continue; }
         const stamp = { done_at: d.now.toISOString(), ...(row.payload.kind !== 'first' && countsAsFirst(row.payload, facts) ? { counts_as_first: true } : {}) };
@@ -308,7 +308,7 @@ async function storeDraft(d: DayScope, at: number, raw: unknown): Promise<void> 
   if (prior) return prior.type === 'send' ? void d.duplicates++ : no(`this key is already used by a ${prior.type} event`);
   if (!d.latest || d.row.batch_sent_at !== null) return no(BATCH_CLOSED);
   if (!d.row.orders.some((o) => (kind === 'first' ? o.id === 'sell-first' : o.lane === 'sell'))) return no(NO_SELL_ORDER);
-  const facts = await sendFacts(d.tx, d.project.id, shape.payload, d.now, clockOf(d.project).zone);
+  const facts = await sendFacts(d.tx, d.project.id, shape.payload, d.now);
   if (!facts.legalReviewed) return no(NO_LEGAL_REVIEW);
   if (facts.mark === 'skip') return no(MARKED_SKIP);
   const days = [d.row.day, ...(d.row.carried_from === null ? [] : [d.row.carried_from])];
@@ -410,10 +410,12 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     s.lines.push(`The project is now in ${stage}.`);
   }
   if (e.type === 'settings') {
-    const { quote: _quote, ...fields } = allowed.payload;
-    void _quote;
-    await s.tx`UPDATE brain_projects SET ${s.tx(fields)} WHERE id = ${s.project.id}`;
-    s.project = { ...s.project, ...fields };
+    // The named columns only, each already checked. A new time zone waits for the next day (day.ts applies it).
+    const p = allowed.payload as { brief_time?: string; usage_share_pct?: number; usage_reset_dow?: number; time_zone?: string };
+    const set = { brief_time: p.brief_time ?? s.project.brief_time, usage_share_pct: p.usage_share_pct ?? s.project.usage_share_pct, usage_reset_dow: p.usage_reset_dow ?? s.project.usage_reset_dow };
+    await s.tx`UPDATE brain_projects SET brief_time = ${set.brief_time}, usage_share_pct = ${set.usage_share_pct}, usage_reset_dow = ${set.usage_reset_dow} WHERE id = ${s.project.id}`;
+    s.project = { ...s.project, ...set };
+    if (p.time_zone !== undefined && p.time_zone !== s.project.time_zone) s.lines.push(ZONE_NEXT_DAY);
   }
   let offer: OfferStatus | undefined;
   if (e.type === 'offer_set') {

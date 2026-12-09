@@ -22,6 +22,9 @@
  * Sizing (usage.ts): lanes are kept while their cost fits today's allowance; a lane cut is listed in `held`. With the
  * week's share spent there are no orders, and `then` says so.
  *
+ * A new time zone reported as a `settings` event is applied here, when the next day is made: the day in progress
+ * keeps the zone it began with.
+ *
  * `read: "record"` returns the record read (read.ts) in place of the day, and writes nothing.
  *
  * `idea` starts a project (or, for a project with no idea yet, becomes its idea). A call with no idea on a project
@@ -304,6 +307,15 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
   const [prev] = await tx<DayRow[]>`SELECT ${DAY_COLUMNS(tx)} FROM brain_days WHERE project_id = ${project.id} AND day < ${today}::date ORDER BY day DESC LIMIT 1`;
   const results = row ? await tx<{ step_id: string }[]>`SELECT step_id FROM brain_runs WHERE project_id = ${project.id} AND day = ${today}::date AND status IN ('done', 'failed')` : [];
   const reported = new Set(results.map((r) => r.step_id));
+  // A new time zone the founder asked for takes effect when a new day is made, never inside the day in progress.
+  if (!row) {
+    const [asked] = await tx<{ zone: string | null }[]>`
+      SELECT payload->>'time_zone' AS zone FROM brain_events WHERE project_id = ${project.id} AND type = 'settings' AND source = 'trusted' AND payload ? 'time_zone' ORDER BY id DESC LIMIT 1`;
+    if (asked && asked.zone !== project.time_zone && isZone(asked.zone)) {
+      await tx`UPDATE brain_projects SET time_zone = ${asked.zone} WHERE id = ${project.id}`;
+      return serve(tx, { ...project, time_zone: asked.zone }, now, given, extra);
+    }
+  }
   const tapOwed = row ? row.drafts > 0 && row.batch_sent_at === null : false;
   // A day that is over answers in one short line: nothing due, and when to come back.
   if (row && (row.closed_at !== null || (row.orders.every((o) => reported.has(o.id)) && !tapOwed))) return { ...head, nothing_due: true, come_back_at: comeBackAt(today, zone, briefTime) };

@@ -9,10 +9,10 @@ import { sql } from '../v5/db';
 import { isRefused } from '../v5/tool-input';
 import { newPaymentTag, type Stage } from './projects';
 import { ALREADY_RECORDED, EVENTS_MAX, INTENDED_FIRST, NOTHING_TO_REPORT_LINE, PAYLOAD_MAX_BYTES, readEvent, report, unstorable, type EventsReply, type ReportRefusal, type ReportReply } from './report';
-import { KEYS_NEED_BATCH, NO_DRAFT, OLD_BATCH, BATCH_CLOSED, DONE_STAYS, NOT_ISSUED, NOT_SERVED, NO_POST, NO_SELL_ORDER, firstMaxLine, otherMaxLine } from './report';
+import { ZONE_NEXT_DAY, KEYS_NEED_BATCH, NO_DRAFT, OLD_BATCH, BATCH_CLOSED, DONE_STAYS, NOT_ISSUED, NOT_SERVED, NO_POST, NO_SELL_ORDER, firstMaxLine, otherMaxLine } from './report';
 import { BUDGETS } from './budget';
 import { day as dayCall, type DayReply } from './day';
-import { DAY_LIMIT, INTAKE_NOT_DONE, MARKED_SKIP, NO_CHANNEL, NO_LEGAL_REVIEW, NO_PAYMENT_WARNING, NO_SETTINGS, SEND_NEEDS_BATCH, UNTRUSTED_APPROVAL } from './guards';
+import { DAY_LIMIT, INTAKE_NOT_DONE, MARKED_SKIP, NO_CHANNEL, NO_LEGAL_REVIEW, NO_PAYMENT_WARNING, NO_SETTINGS, NO_SETTINGS_YES, SEND_NEEDS_BATCH, UNTRUSTED_APPROVAL } from './guards';
 import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedProject, seedResult, seedSend, seedSteady, type Seeded as Sample } from './samples';
 
 const skip = !process.env.DATABASE_URL;
@@ -467,19 +467,26 @@ test('a tap from an untrusted source, with no words, or with keys on another gat
   assert.deepEqual([(await sendsOf(p))[0].state, (await dayRow(p)).batch_sent_at], ['intended', null]);
 });
 
-test('a skip mark and the 25 a date cap refuse a send whatever the tap says; the cap counts sends done on the founder\'s date', { skip }, async () => {
+test('a skip mark and the 25 in 24 hours cap refuse a send whatever the tap says; a zone change does not reset the cap; it frees as sends age', { skip }, async () => {
   const p = await fresh();
   await serve(p);
-  await tell(p, { drafts: [draft(1), draft(2), draft(3, { kind: 'reply' })] });
+  await tell(p, { drafts: [draft(1), draft(2), draft(3, { kind: 'reply' }), draft(4)] });
   await seedEvent(p, 'list_mark', { recipient: 'person_1', mark: 'skip' });
-  // 24 first messages done today in Kolkata, one done the date before, and 5 drafts that count for nothing.
-  for (let i = 0; i < 24; i++) await seedSend(p, `old_${i}`, -0.01);
-  await seedSend(p, 'old_y', 0.5);
+  // 24 first messages done 23 hours before the tap, one done 27 hours before, and 5 drafts that count for nothing.
+  for (let i = 0; i < 24; i++) await seedSend(p, `old_${i}`, 21 / 24);
+  await seedSend(p, 'old_y', 25 / 24);
   for (let i = 0; i < 5; i++) await seedSend(p, `drafted_${i}`, 0, { state: 'intended' });
   const r = await tell(p, { taps: [{ gate: 'batch', quote: 'all', sent: ['d-1', 'd-2', 'd-3'] }] }, LATER);
   assert.deepEqual([r.stored, r.rejected], [{ sent: 1, taps: 1 }, [{ in: 'taps', at: [0], reason: MARKED_SKIP, keys: ['d-1'] }, { in: 'taps', at: [0], reason: DAY_LIMIT, keys: ['d-3'] }]]);
   // d-2 was the 25th. d-3 is a reply to a person never sent to, so it counts as a first message and is over.
-  assert.deepEqual((await sendsOf(p)).map((e) => e.state), ['intended', 'done', 'intended']);
+  assert.deepEqual((await sendsOf(p)).map((e) => e.state), ['intended', 'done', 'intended', 'intended']);
+  // 25 sends, then a zone change where the date is another one: one more send is still refused.
+  await seedEvent(p, 'founder_yes', { gate: 'settings', quote: 'I moved' }, { at: SAMPLE_NOW });
+  assert.equal((await tell(p, { events: [{ type: 'settings', payload: { time_zone: 'Pacific/Kiritimati' } }] }, LATER)).events![0].result, 'stored');
+  assert.deepEqual((await tell(p, { taps: [{ gate: 'batch', quote: 'one more', sent: ['d-4'] }] }, LATER)).rejected, [{ in: 'taps', at: [0], reason: DAY_LIMIT, keys: ['d-4'] }]);
+  // Two hours on, the 24 old sends are past 24 hours: the cap is free again.
+  const freed = await tell(p, { taps: [{ gate: 'batch', quote: 'now', sent: ['d-4'] }] }, new Date(LATER.getTime() + 2 * HOUR));
+  assert.deepEqual([freed.stored, freed.rejected], [{ sent: 1, taps: 1 }, undefined]);
 });
 
 test('a tap for yesterday\'s carried batch counts for today; a tap for a day that is over is refused', { skip }, async () => {
@@ -522,19 +529,33 @@ test('stage moves: intake to validate needs the three done results and the offer
   void seedResult;
 });
 
-test('a settings event changes the four columns within their ranges and needs the founder\'s words', { skip }, async () => {
+test('a settings event needs the founder\'s yes from an earlier report, takes the four named values only, and a new zone starts with the next day', { skip }, async () => {
   const p = await seedProject('build');
-  const set = async (payload: Record<string, unknown>, more: Record<string, unknown> = {}) => (await tell(p, { events: [{ type: 'settings', payload, ...more }] })).events![0];
-  assert.equal((await set({ time_zone: 'America/New_York' })).reason, NO_SETTINGS);
-  assert.equal((await set({ quote: 'change it' })).reason, NO_SETTINGS);
-  assert.match((await set({ quote: 'q', time_zone: 'Mars/Base' })).reason!, /time_zone/);
-  assert.match((await set({ quote: 'q', brief_time: '9:30am' })).reason!, /brief_time/);
-  assert.match((await set({ quote: 'q', usage_share_pct: 95 })).reason!, /10 to 90/);
-  assert.match((await set({ quote: 'q', usage_reset_dow: 7 })).reason!, /0 \(Sunday\)/);
-  assert.equal((await set({ quote: 'q', usage_share_pct: 50 }, { source: 'untrusted' })).reason, UNTRUSTED_APPROVAL);
-  assert.deepEqual(Object.values(await project(p)).slice(3), ['Asia/Kolkata', '09:30', 75, 1]);
-  assert.equal((await set({ quote: 'New York, 8 am, half, Sunday', time_zone: 'America/New_York', brief_time: '08:00', usage_share_pct: 50, usage_reset_dow: 0 })).result, 'stored');
-  assert.deepEqual(Object.values(await project(p)).slice(3), ['America/New_York', '08:00', 50, 0]);
-  const d = await serve(p);
-  assert.deepEqual([d.day, d.brief!.usage.share_pct], ['2026-12-16', 50]);
+  const set = async (payload: Record<string, unknown>, more: Record<string, unknown> = {}, now: Date = LATER) => (await tell(p, { events: [{ type: 'settings', payload, ...more }] }, now)).events![0];
+  const values = async () => Object.values(await project(p)).slice(3);
+  // No yes: refused. A yes in the same report: refused, it must come from an earlier one.
+  assert.equal((await set({ usage_share_pct: 50 })).reason, NO_SETTINGS_YES);
+  await serve(p);
+  const same = await tell(p, { taps: [{ gate: 'settings', quote: 'half is enough' }], events: [{ type: 'settings', payload: { usage_share_pct: 50 } }] });
+  assert.deepEqual([same.stored, same.events![0].reason], [{ taps: 1 }, NO_SETTINGS_YES]);
+  // With the yes on record: each value is checked, and a key outside the four is refused.
+  assert.equal((await set({})).reason, NO_SETTINGS);
+  assert.equal((await set({ usage_share_pct: 50, stage: 'sell' })).reason, NO_SETTINGS);
+  assert.equal((await set({ usage_share_pct: 50, 'stage = \'sell\', slug': 'x' })).reason, NO_SETTINGS);
+  assert.match((await set({ time_zone: 'Mars/Base' })).reason!, /time_zone/);
+  assert.match((await set({ time_zone: "UTC'; DROP TABLE brain_days; --" })).reason!, /time_zone/);
+  assert.match((await set({ brief_time: '9:30am' })).reason!, /brief_time/);
+  assert.match((await set({ usage_share_pct: 95 })).reason!, /10 to 90/);
+  assert.match((await set({ usage_reset_dow: 7 })).reason!, /0 \(Sunday\)/);
+  assert.equal((await set({ usage_share_pct: 50 }, { source: 'untrusted' })).reason, UNTRUSTED_APPROVAL);
+  assert.deepEqual(await values(), ['Asia/Kolkata', '09:30', 75, 1]);
+  const r = await tell(p, { events: [{ type: 'settings', payload: { time_zone: 'America/New_York', brief_time: '08:00', usage_share_pct: 50, usage_reset_dow: 0 } }] }, LATER);
+  assert.deepEqual([r.events![0].result, r.show_to_builder], ['stored', ZONE_NEXT_DAY]);
+  // The zone waits: the day in progress keeps its date. The next day is made in the new zone.
+  assert.deepEqual(await values(), ['Asia/Kolkata', '08:00', 50, 0]);
+  assert.deepEqual([(await serve(p, LATER)).day, (await serve(p, LATER)).brief!.usage.share_pct], ['2026-12-16', 50]);
+  const next = await serve(p, new Date('2026-12-17T03:00:00Z'));
+  assert.deepEqual([next.day, (await values())[0]], ['2026-12-16', 'America/New_York']);
+  // A yes older than 7 days allows nothing.
+  assert.equal((await set({ usage_share_pct: 60 }, {}, new Date(SAMPLE_NOW.getTime() + 8 * DAY))).reason, NO_SETTINGS_YES);
 });

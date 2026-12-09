@@ -395,7 +395,7 @@ test('a send reported as a plain event is refused in every state, whatever marks
 
 test('the send checks that stay: the legal review, a person marked skip, the 25 a day cap', { skip }, async () => {
   const p = await seed('validate');
-  const facts = (recipient: string, kind = 'first') => sql().begin((tx) => sendFacts(tx, p.id, { recipient, kind }, NOW, 'Asia/Kolkata'));
+  const facts = (recipient: string, kind = 'first') => sql().begin((tx) => sendFacts(tx, p.id, { recipient, kind }, NOW));
   assert.deepEqual(await facts('ada'), { legalReviewed: false, mark: null, firstToday: 0, sentBefore: false });
   assert.equal(sendProblem({ recipient: 'ada', kind: 'first' }, await facts('ada')), NO_LEGAL_REVIEW);
   await stored(p, legal, at(-HOUR));
@@ -411,15 +411,14 @@ test('the send checks that stay: the legal review, a person marked skip, the 25 
   await rejected(p, mark('ada', 'warm_intro', { mutual: 'mia' }), /list_mark needs payload\.mark: one of go, skip/);
   await rejected(p, mark('', 'go'), 'list_mark needs payload.recipient');
   await rejected(p, { ...mark('ada', 'skip'), source: 'untrusted' }, UNTRUSTED_APPROVAL);
-  // The cap counts first messages done on the founder's date (Asia/Kolkata). A draft and a failed send do not count.
+  // The cap counts first messages done in the last 24 hours. A draft and a failed send do not count.
   const row = (i: number, state: string, payload: Record<string, unknown>, when: Date = NOW) =>
     sql()`INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at) VALUES (${p.id}, 'send', ${'cap-' + i}, ${state}, 'trusted', 'x_dm', ${sql().json({ ...payload, ...(state === 'done' ? { done_at: when.toISOString() } : {}) } as never)}, ${at(-3 * DAY)})`;
   for (let i = 0; i < 23; i++) await row(i, 'done', { recipient: `buyer-${i}`, kind: 'first' });
   await row(100, 'failed', { recipient: 'buyer-f', kind: 'first' });
   await row(103, 'intended', { recipient: 'buyer-d', kind: 'first' });
-  // 12:00 UTC is 17:30 in Kolkata. 16 hours earlier is 01:30 the same date there, though the UTC date before; 18 hours earlier is the date before.
-  await row(101, 'done', { recipient: 'buyer-y', kind: 'first' }, at(-16 * HOUR));
-  await row(104, 'done', { recipient: 'buyer-z', kind: 'first' }, at(-18 * HOUR));
+  await row(101, 'done', { recipient: 'buyer-y', kind: 'first' }, at(-23 * HOUR));
+  await row(104, 'done', { recipient: 'buyer-z', kind: 'first' }, at(-25 * HOUR));
   await row(102, 'done', { recipient: 'buyer-0', kind: 'follow_up' });
   assert.equal((await facts('new-1')).firstToday, 24);
   assert.equal(sendProblem({ recipient: 'new-1', kind: 'first' }, await facts('new-1')), null);
