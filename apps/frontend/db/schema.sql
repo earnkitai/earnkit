@@ -905,6 +905,8 @@ ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS usage_reset_dow int NOT NULL
 ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS money_checked_on date;
 ALTER TABLE brain_money ADD COLUMN IF NOT EXISTS reversed text CHECK (reversed IN ('refunded', 'disputed'));
 ALTER TABLE brain_runs ADD COLUMN IF NOT EXISTS day date;
+-- What the bot said of an order's result, cut to 500 characters.
+ALTER TABLE brain_runs ADD COLUMN IF NOT EXISTS note text CHECK (length(note) <= 600);
 -- One result per order per day.
 CREATE UNIQUE INDEX IF NOT EXISTS brain_runs_project_day_order ON brain_runs (project_id, day, step_id) WHERE day IS NOT NULL;
 

@@ -38,7 +38,7 @@ import {
   type MoneyReply,
 } from './money';
 import { PAYMENT_TAG, newPaymentTag, type Stage } from './projects';
-import { PAYMENT_LOOKUPS_MAX, TOO_MANY_PAYMENTS, report, type EventResult, type ReportReply } from './report';
+import { PAYMENT_LOOKUPS_MAX, TOO_MANY_PAYMENTS, report, type EventResult, type EventsReply, type ReportReply } from './report';
 import * as stripeRead from './stripe-read';
 import { KEY_NAME, STRIPE_ID, kindOf, readCharge, readCheckoutSession, readPaymentIntent } from './stripe-read';
 
@@ -120,11 +120,11 @@ async function seed(stage: Stage = 'sell', builderId?: number): Promise<Seeded> 
   return { builderId: b.id as number, id: p.id as string, slug, tag: p.payment_tag as string };
 }
 type Stripe = { calls: Call[]; options: stripeRead.ReadOptions };
-async function rep(p: Seeded, events: Record<string, unknown>[], stripe: Stripe, more: Record<string, unknown> = {}): Promise<ReportReply> {
+async function rep(p: Seeded, events: Record<string, unknown>[], stripe: Stripe, more: Record<string, unknown> = {}): Promise<EventsReply> {
   if (!pinned) tagged = p.tag;
   const r = await report({ builderId: p.builderId, installationId: 1, now: NOW, stripe: stripe.options }, { project: p.slug, events, ...more });
   assert.equal(isRefused(r), false, JSON.stringify(r));
-  return r as ReportReply;
+  return r as EventsReply;
 }
 const paid = (payload: Record<string, unknown>, more: Record<string, unknown> = {}) => ({ type: 'payment_reported', payload, ...more });
 const one = async (p: Seeded, payload: Record<string, unknown>, stripe: Stripe): Promise<EventResult> => (await rep(p, [paid(payload)], stripe)).events[0];
@@ -571,15 +571,15 @@ test('payment_reported is refused from an untrusted source, and no lookup is mad
   assert.equal(await rowCount(p), 0);
   assert.notEqual(UNTRUSTED_PAYMENT, UNTRUSTED_APPROVAL);
   assert.deepEqual(prepare({ type: 'payment_reported', state: 'done', source: 'untrusted', payload: { stripe_id: CH_LIVE } }), { ok: false, reason: UNTRUSTED_PAYMENT });
-  // No lookup either for a report whose project is not the caller's, or for a repeat of a report_key.
+  // No lookup either for a report whose project is not the caller's, or for a repeat of a key.
   const other = await seed();
   const theirs = await report({ builderId: other.builderId, installationId: 1, now: NOW, stripe: stripe.options }, { project: p.slug, events: [paid({ stripe_id: CH_LIVE })] });
   assert.equal(isRefused(theirs), true);
   assert.equal(stripe.calls.length, 0);
-  const first = await rep(p, [paid({ stripe_id: CH_TEST })], stripe, { report_key: 'cfo-1' });
+  const first = await rep(p, [paid({ stripe_id: CH_TEST })], stripe, { key: 'cfo-1' });
   const made = stripe.calls.length;
   assert.ok(made > 0);
-  assert.deepEqual(await rep(p, [paid({ stripe_id: CH_TEST })], stripe, { report_key: 'cfo-1' }), { ...first, already_reported: true });
+  assert.deepEqual(await rep(p, [paid({ stripe_id: CH_TEST })], stripe, { key: 'cfo-1' }), { ...first, already_reported: true });
   assert.equal(stripe.calls.length, made);
   assert.equal((await moneyOf(p)).length, 1);
 });

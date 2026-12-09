@@ -40,7 +40,7 @@ import {
   type SendFacts,
 } from './guards';
 import { LIVE_MAX, STAGES, newPaymentTag, type Stage } from './projects';
-import { report, type EventResult, type ReportReply } from './report';
+import { report, type EventResult, type EventsReply, type ReportReply } from './report';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -65,10 +65,10 @@ async function seed(stage: Stage, over: { entered?: Date; sensitive?: boolean } 
   return { builderId: b.id as number, id: p.id as string, slug };
 }
 type Event = Record<string, unknown>;
-async function rep(p: Seeded, events: Event[], now: Date = NOW, more: Record<string, unknown> = {}): Promise<ReportReply> {
+async function rep(p: Seeded, events: Event[], now: Date = NOW, more: Record<string, unknown> = {}): Promise<EventsReply> {
   const r = await report({ builderId: p.builderId, installationId: 1, now }, { project: p.slug, events, ...more });
   assert.equal(isRefused(r), false, JSON.stringify(r));
-  return r as ReportReply;
+  return r as EventsReply;
 }
 const one = async (p: Seeded, event: Event, now: Date = NOW): Promise<EventResult> => (await rep(p, [event], now)).events[0];
 async function stored(p: Seeded, event: Event, now: Date = NOW): Promise<string> {

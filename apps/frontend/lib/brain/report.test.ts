@@ -8,7 +8,12 @@ import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
 import { isRefused } from '../v5/tool-input';
 import { newPaymentTag, type Stage } from './projects';
-import { ALREADY_RECORDED, EVENTS_MAX, INTENDED_FIRST, NOTHING_TO_REPORT_LINE, PAYLOAD_MAX_BYTES, readEvent, report, unstorable, type ReportRefusal, type ReportReply } from './report';
+import { ALREADY_RECORDED, EVENTS_MAX, INTENDED_FIRST, NOTHING_TO_REPORT_LINE, PAYLOAD_MAX_BYTES, readEvent, report, unstorable, type EventsReply, type ReportRefusal, type ReportReply } from './report';
+import { BATCH_CLOSED, DONE_STAYS, NOT_ISSUED, NOT_SERVED, NO_POST, NO_SELL_ORDER, firstMaxLine, otherMaxLine } from './report';
+import { BUDGETS } from './budget';
+import { day as dayCall, type DayReply } from './day';
+import { MARKED_SKIP, NO_CHANNEL, NO_LEGAL_REVIEW } from './guards';
+import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedProject, seedSend, seedSteady, type Seeded as Sample } from './samples';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -34,10 +39,10 @@ async function seed(stage: Stage, over: { builderId?: number } = {}): Promise<Se
   return { builderId, id: p.id as string, slug };
 }
 const send = (p: Seeded, args: Record<string, unknown>, now: Date = NOW) => report({ builderId: p.builderId, installationId: 1, now }, { project: p.slug, ...args });
-async function ok(p: Seeded, args: Record<string, unknown>, now: Date = NOW): Promise<ReportReply> {
+async function ok(p: Seeded, args: Record<string, unknown>, now: Date = NOW): Promise<EventsReply> {
   const r = await send(p, args, now);
   assert.equal(isRefused(r), false, JSON.stringify(r));
-  return r as ReportReply;
+  return r as EventsReply;
 }
 async function refused(p: Seeded, args: Record<string, unknown>, now: Date = NOW): Promise<ReportRefusal> {
   const r = await send(p, args, now);
@@ -68,7 +73,7 @@ test('a report stores its events with no run, and answers one result per event',
   const [e] = await eventsOf(p);
   assert.deepEqual(r, { project: { slug: p.slug, stage: 'validate' }, events: [{ index: 0, type: 'legal_note', result: 'stored', duplicate: false, event_id: String(e.id) }] });
   assert.deepEqual([e.run_id, e.state, e.source, e.created_at.toISOString()], [null, 'done', 'trusted', at(60_000).toISOString()]);
-  // No run is made, and with no report_key the report writes no row of its own.
+  // No run is made, and with no key the report writes no row of its own.
   assert.deepEqual(await counts(p), { runs: 0, events: 1 });
 });
 
@@ -202,9 +207,9 @@ test('readEvent and unstorable are pure checks', () => {
     assert.equal(readEvent(bad).ok, false, JSON.stringify(bad));
 });
 
-test('a report_key makes the whole report repeat-safe, unkeyed plain events included', { skip }, async () => {
+test('a key makes the whole report repeat-safe, unkeyed plain events included', { skip }, async () => {
   const p = await seed('validate');
-  const args = { report_key: 'day-1', events: [{ type: 'cards_made', payload: { count: 3 } }, { type: 'brief_sent' }] };
+  const args = { key: 'day-1', events: [{ type: 'cards_made', payload: { count: 3 } }, { type: 'brief_sent' }] };
   const first = await ok(p, args, at(HOUR));
   assert.equal(first.already_reported, undefined);
   const before = await counts(p);
@@ -223,13 +228,13 @@ test('a report_key makes the whole report repeat-safe, unkeyed plain events incl
   assert.deepEqual(clash.events.map((e) => e.result), ['rejected', 'stored']);
   assert.match(clash.events[0].reason!, /already used by a report event/);
   const count = await counts(p);
-  assert.equal((await refused(p, { report_key: 'qa-9', events: [{ type: 'x_note' }] })).reason, 'bad_input');
-  for (const report_key of ['x'.repeat(201), 'a\u0000b', 7]) assert.equal((await refused(p, { report_key, events: [{ type: 'x_note' }] })).reason, 'bad_input', JSON.stringify(report_key));
+  assert.equal((await refused(p, { key: 'qa-9', events: [{ type: 'x_note' }] })).reason, 'bad_input');
+  for (const key of ['x'.repeat(201), 'a\u0000b', 7]) assert.equal((await refused(p, { key, events: [{ type: 'x_note' }] })).reason, 'bad_input', JSON.stringify(key));
   assert.deepEqual(await counts(p), count);
   // A blank key reads as not sent. Another project may use the same key.
-  assert.equal((await ok(p, { report_key: '  ', events: [{ type: 'x_note' }] })).already_reported, undefined);
+  assert.equal((await ok(p, { key: '  ', events: [{ type: 'x_note' }] })).already_reported, undefined);
   const q = await seed('validate');
-  assert.equal((await ok(q, { report_key: 'day-1', events: [{ type: 'x_note' }] })).already_reported, undefined);
+  assert.equal((await ok(q, { key: 'day-1', events: [{ type: 'x_note' }] })).already_reported, undefined);
 });
 
 test('report refuses a caller with no founder, no project or unreadable input, and writes nothing', { skip }, async () => {
@@ -248,7 +253,7 @@ test('report refuses a caller with no founder, no project or unreadable input, a
     assert.match(r.agent_note, /fix it and call again/);
   }
   // A report that says nothing.
-  for (const args of [{}, { events: [] }, { report_key: 'k' }]) assert.deepEqual([(await refused(p, args)).reason, (await refused(p, args)).show_to_builder], ['bad_input', NOTHING_TO_REPORT_LINE]);
+  for (const args of [{}, { events: [] }, { key: 'k' }]) assert.deepEqual([(await refused(p, args)).reason, (await refused(p, args)).show_to_builder], ['bad_input', NOTHING_TO_REPORT_LINE]);
   assert.deepEqual(await counts(p), { runs: 0, events: 0 });
   // A blank project reads as absent.
   for (const project of ['', '   ', '\n\t', null]) {
@@ -280,7 +285,7 @@ test('the 50 event cap', { skip }, async () => {
   assert.deepEqual((await eventsOf(p)).map((e) => e.payload.i), Array.from({ length: 50 }, (_, i) => i));
 });
 
-test('two concurrent reports: one key is stored once, and one report_key is taken once', { skip }, async () => {
+test('two concurrent reports: one key is stored once, and one key is taken once', { skip }, async () => {
   const p = await seed('build');
   const yes = await refundYes(p);
   const one = () => ok(p, { events: [refund(yes, 'race-1', 'intended')] });
@@ -289,8 +294,123 @@ test('two concurrent reports: one key is stored once, and one report_key is take
   assert.equal(a.events[0].event_id, b.events[0].event_id);
   assert.equal((await eventsOf(p)).length, 1);
   const q = await seed('validate');
-  const twice = () => ok(q, { report_key: 'both-1', events: [{ type: 'once_seen' }, { type: 'keyed_seen', idempotency_key: 'seen-1' }] });
+  const twice = () => ok(q, { key: 'both-1', events: [{ type: 'once_seen' }, { type: 'keyed_seen', idempotency_key: 'seen-1' }] });
   const both = await Promise.all([twice(), twice()]);
   assert.deepEqual(both.map((r) => r.already_reported === true).sort(), [false, true]);
   assert.equal((await eventsOf(q)).length, 2);
+});
+
+// Brain v2.0 task 12: results, drafts, usage and the key, on a served day.
+const dctx = (p: Sample, now: Date = SAMPLE_NOW) => ({ builderId: p.builderId, installationId: 1, now });
+const serve = async (p: Sample, now: Date = SAMPLE_NOW): Promise<DayReply> => (await dayCall(dctx(p, now), { project: p.slug, usage_pct: 41 })) as DayReply;
+const tell = async (p: Sample, args: Record<string, unknown>, now: Date = SAMPLE_NOW): Promise<ReportReply> => {
+  const r = await report(dctx(p, now), { project: p.slug, ...args });
+  assert.equal(isRefused(r), false, JSON.stringify(r));
+  return r as ReportReply;
+};
+const draft = (i: number, more: Record<string, unknown> = {}) => ({ key: `d-${i}`, person: `@Person_${i}`, channel: 'x_dm', kind: 'first', ...more });
+const runsOf = (p: Sample) => sql()<{ step_id: string; role: string; status: string; outcome: string; note: string | null; day: string }[]>`
+  SELECT step_id, role, status, outcome, note, day::text AS day FROM brain_runs WHERE project_id = ${p.id} AND day IS NOT NULL ORDER BY id`;
+const dayRow = async (p: Sample, date = '2026-12-16') => (await sql()`SELECT drafts, usage_end, batch_sent_at, closed_at FROM brain_days WHERE project_id = ${p.id} AND day = ${date}::date`)[0];
+
+test('a result is stored in brain_runs with its day; one the day did not issue is rejected; done is never replaced', { skip }, async () => {
+  const p = await seedSteady();
+  await serve(p);
+  const r = await tell(p, { results: [{ order: 'sell-first', outcome: 'blocked', note: 'x'.repeat(900) }, { order: 'build-ship', outcome: 'done' }, { order: 'intake-ideas', outcome: 'done' }, { order: 'sell-replies' }] });
+  assert.deepEqual(r, {
+    project: { slug: p.slug, stage: 'build' }, day: '2026-12-16', stored: { results: 2 },
+    rejected: [{ in: 'results', at: [2], reason: NOT_ISSUED }, { in: 'results', at: [3], reason: r.rejected![1].reason }],
+    streak: 1,
+  });
+  assert.match(r.rejected![1].reason, /outcome/);
+  const rows = await runsOf(p);
+  assert.deepEqual(rows.map((x) => [x.step_id, x.role, x.status, x.outcome, x.day, x.note?.length ?? null]), [['sell-first', 'growth', 'done', 'blocked', '2026-12-16', 500], ['build-ship', 'cto', 'done', 'done', '2026-12-16', null]]);
+  // A blocked result is replaced; a done one never is.
+  const again = await tell(p, { results: [{ order: 'sell-first', outcome: 'done' }, { order: 'build-ship', outcome: 'failed' }, { order: 'build-ship', outcome: 'done' }] });
+  assert.deepEqual([again.stored, again.duplicates, again.rejected], [{ results: 1 }, 1, [{ in: 'results', at: [1], reason: DONE_STAYS }]]);
+  assert.deepEqual((await runsOf(p)).map((x) => [x.step_id, x.outcome]), [['sell-first', 'done'], ['build-ship', 'done']]);
+  // The day shows only the orders with no result yet.
+  assert.deepEqual(((await serve(p)).orders ?? []).map((o) => o.id), ['sell-replies', 'sell-follow']);
+});
+
+test('a draft becomes an intended send with the day on it and adds to the batch; each bad one is rejected with one reason', { skip }, async () => {
+  const p = await seedSteady();
+  await serve(p);
+  await seedEvent(p, 'list_mark', { recipient: 'skipped_one', mark: 'skip' });
+  const r = await tell(p, {
+    usage_pct: 47,
+    drafts: [draft(1), draft(2, { kind: 'reply', channel: 'email' }), draft(3, { channel: 'pigeon' }), draft(4, { person: '@skipped_one' }), draft(5, { kind: 'post' }), draft(1), { key: 'd-6' }],
+  });
+  assert.deepEqual(r, {
+    project: { slug: p.slug, stage: 'build' }, day: '2026-12-16', stored: { drafts: 2 }, duplicates: 1,
+    rejected: [{ in: 'drafts', at: [2], reason: NO_CHANNEL }, { in: 'drafts', at: [3], reason: MARKED_SKIP }, { in: 'drafts', at: [4], reason: NO_POST }, { in: 'drafts', at: [6], reason: r.rejected![3].reason }],
+    needs_yes: ['batch'], streak: 1,
+  });
+  const sends = await sql()`SELECT idempotency_key AS key, state, channel, payload FROM brain_events WHERE project_id = ${p.id} AND type = 'send' AND payload->>'day' = '2026-12-16' ORDER BY id`;
+  assert.deepEqual(sends.map((e) => [e.key, e.state, e.channel, e.payload]), [
+    ['d-1', 'intended', 'x_dm', { recipient: 'person_1', kind: 'first', day: '2026-12-16' }],
+    ['d-2', 'intended', 'email', { recipient: 'person_2', kind: 'reply', day: '2026-12-16' }],
+  ]);
+  const row = await dayRow(p);
+  assert.deepEqual([row.drafts, Number(row.usage_end), row.batch_sent_at], [2, 47, null]);
+  // The day now waits for the tap: no come_back_at, and the brief asks for the batch.
+  const d = await serve(p);
+  assert.equal(d.come_back_at, undefined);
+  assert.ok(d.brief!.needs_yes!.includes('batch'));
+  // A send is never a plain event, and a bad usage figure is refused whole.
+  assert.match((await tell(p, { events: [{ type: 'send', idempotency_key: 's-1', state: 'intended', channel: 'x_dm', payload: { recipient: 'a' } }] })).events![0].reason!, /draft/);
+  assert.equal(isRefused(await report(dctx(p), { project: p.slug, usage_pct: 140 })), true);
+});
+
+test('a draft past the max, before the project is ready to sell, or for a day whose batch is closed is rejected', { skip }, async () => {
+  const p = await seedSteady();
+  await serve(p);
+  const many = await tell(p, { drafts: [...Array.from({ length: 16 }, (_, i) => draft(i)), ...Array.from({ length: 11 }, (_, i) => draft(100 + i, { kind: i % 2 ? 'reply' : 'follow_up' }))] });
+  assert.deepEqual([many.stored, many.rejected], [{ drafts: 25 }, [{ in: 'drafts', at: [15], reason: firstMaxLine }, { in: 'drafts', at: [26], reason: otherMaxLine }]]);
+  // Carried drafts count in.
+  const c = await seedSteady();
+  await sql()`UPDATE brain_days SET batch_sent_at = NULL, drafts = 14 WHERE project_id = ${c.id}`;
+  await sql()`UPDATE brain_events SET state = 'intended' WHERE project_id = ${c.id} AND type = 'send' AND payload->>'day' = '2026-12-15' AND state = 'done'`;
+  await serve(c);
+  assert.deepEqual((await tell(c, { drafts: [draft(1), draft(2)] })).rejected, [{ in: 'drafts', at: [1], reason: firstMaxLine }]);
+  assert.equal((await dayRow(c)).drafts, 15);
+
+  // Not ready to sell: the day issued no Sell order. With no legal review the draft is refused whatever the day says.
+  const setup = await seedProject('validate', SAMPLE_OFFER);
+  await serve(setup);
+  assert.deepEqual((await tell(setup, { drafts: [draft(1)] })).rejected, [{ in: 'drafts', at: [0], reason: NO_SELL_ORDER }]);
+  const q = await seedProject('build', SAMPLE_OFFER);
+  await seedMoney(q, 'verified_test', 4900);
+  await seedDay(q, '2026-12-16', { closed: false, orders: [{ id: 'sell-first', lane: 'sell', role: 'growth', max: 15 }] });
+  assert.deepEqual((await tell(q, { drafts: [draft(1)] })).rejected, [{ in: 'drafts', at: [0], reason: NO_LEGAL_REVIEW }]);
+
+  // A day that is not the latest, or whose batch is sent, takes no draft. A day never served refuses the report.
+  await seedEvent(q, 'legal_review_logged');
+  await seedDay(q, '2026-12-15', { drafts: 1, sent: true });
+  assert.deepEqual((await tell(q, { day: '2026-12-15', drafts: [draft(2)] })).rejected, [{ in: 'drafts', at: [0], reason: BATCH_CLOSED }]);
+  const none = await report(dctx(q), { project: q.slug, day: '2026-12-01', results: [{ order: 'sell-first', outcome: 'done' }] });
+  assert.equal(isRefused(none) && /not a served day/.test((none as ReportRefusal).agent_note), true, JSON.stringify(none));
+  assert.match(NOT_SERVED, /call day first/);
+});
+
+test('key replays the first reply and writes nothing; the reply with 25 drafts is inside its budget; a day with every result in says when to come back', { skip }, async () => {
+  const p = await seedSteady();
+  const d = await serve(p);
+  const args = { key: 'r-1', usage_pct: 44, results: d.orders!.map((o) => ({ order: o.id, outcome: 'done', note: 'ok' })), drafts: [...Array.from({ length: 15 }, (_, i) => draft(i)), ...Array.from({ length: 10 }, (_, i) => draft(50 + i, { kind: 'reply' }))] };
+  const first = await tell(p, args);
+  assert.deepEqual(first, { project: { slug: p.slug, stage: 'build' }, day: '2026-12-16', stored: { results: 4, drafts: 25 }, needs_yes: ['batch'], streak: 1 });
+  assert.ok(JSON.stringify(first).length <= BUDGETS.report.chars);
+  const before = await counts(p);
+  assert.deepEqual(await tell(p, args), { ...first, already_reported: true });
+  assert.deepEqual(await counts(p), before);
+  // A key that is a draft's key is refused.
+  assert.equal(isRefused(await report(dctx(p), { project: p.slug, key: 'd-1', usage_pct: 44 })), true);
+
+  // No batch: once every order has a result the reply says when to come back, and so does day.
+  const q = await seedProject('validate', SAMPLE_OFFER);
+  const s = await serve(q);
+  const r = await tell(q, { results: s.orders!.map((o) => ({ order: o.id, outcome: 'blocked' })) });
+  assert.deepEqual(r, { project: { slug: q.slug, stage: 'validate' }, day: '2026-12-16', stored: { results: s.orders!.length }, come_back_at: '2026-12-17T08:45:00+05:30' });
+  assert.deepEqual([(await serve(q)).nothing_due, (await serve(q)).come_back_at], [true, r.come_back_at]);
+  void seedSend;
 });

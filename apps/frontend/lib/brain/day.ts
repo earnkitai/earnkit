@@ -107,8 +107,8 @@ export type DayReply = {
 };
 /** What a day row keeps of an order. */
 export type IssuedOrder = { id: string; lane: AnyLane; role: string; max?: number };
-type DayRow = { id: string; day: string; served_at: Date; closed_at: Date | null; orders: IssuedOrder[]; held: Held[] | null; usage_start: string | null; usage_end: string | null; drafts: number; batch_sent_at: Date | null; carried_from: string | null };
-const DAY_COLUMNS = (tx: Tx) => tx`id, day::text AS day, served_at, closed_at, orders, held, usage_start, usage_end, drafts, batch_sent_at, carried_from::text AS carried_from`;
+export type DayRow = { id: string; day: string; served_at: Date; closed_at: Date | null; orders: IssuedOrder[]; held: Held[] | null; usage_start: string | null; usage_end: string | null; drafts: number; batch_sent_at: Date | null; carried_from: string | null };
+export const DAY_COLUMNS = (tx: Tx) => tx`id, day::text AS day, served_at, closed_at, orders, held, usage_start, usage_end, drafts, batch_sent_at, carried_from::text AS carried_from`;
 
 /** The project's time zone and brief time, or the defaults when a stored value is not usable. */
 export const clockOf = (p: Pick<Project, 'time_zone' | 'brief_time'>): { zone: string; briefTime: string } => ({

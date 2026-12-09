@@ -14,7 +14,7 @@ import {
   holdsDomain,
 } from './offer';
 import { BRAND_WORDS, CURRENCIES, TRUST_WORDS, allowedCurrency, newPaymentTag, type Stage } from './projects';
-import { report, type EventResult, type ReportReply } from './report';
+import { report, type EventResult, type EventsReply, type ReportReply } from './report';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -30,10 +30,10 @@ async function seed(stage: Stage = 'validate'): Promise<Seeded> {
   return { builderId: b.id as number, id: p.id as string, slug, tag: p.payment_tag as string };
 }
 type Event = { type: string; source?: string; idempotency_key?: string; payload?: Record<string, unknown> };
-async function send(p: Seeded, events: Event[], now: Date = NOW): Promise<ReportReply> {
+async function send(p: Seeded, events: Event[], now: Date = NOW): Promise<EventsReply> {
   const r = await report({ builderId: p.builderId, installationId: 1, now }, { project: p.slug, events });
   assert.ok('events' in r, JSON.stringify(r));
-  return r as ReportReply;
+  return r as EventsReply;
 }
 const one = async (p: Seeded, event: Event, now: Date = NOW): Promise<EventResult> => (await send(p, [event], now)).events[0];
 const yes = (gate = 'first_offer') => ({ type: 'founder_yes', payload: { gate, quote: 'yes, sell that' } });
