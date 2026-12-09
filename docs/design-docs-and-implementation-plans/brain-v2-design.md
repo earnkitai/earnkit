@@ -218,5 +218,5 @@ Table shapes, the reply format, the migration from v1 runs, and how v1's steps m
 - No post drafts in v2.0. The ideal customer is one line on the offer; there is no problem field.
 - Refunds and disputes are read again in Stripe once a day.
 - The minutes do not fall: Grok Bot shows one Send card per message. EarnKit records one tap for the batch.
-- Measured: tool list 1,287 tokens, steady day 643 tokens in 3 calls, nothing due 40 tokens, idea to first
-  payment 2,076 tokens in 11 calls. Every ruling is in `brain-v2-0-sdd-ledger.md`.
+- Measured: tool list 1,331 tokens, steady day 643 tokens in 3 calls, nothing due 40 tokens, idea to first
+  payment 2,056 tokens in 12 calls. Every ruling is in `brain-v2-0-sdd-ledger.md`.

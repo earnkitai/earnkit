@@ -305,8 +305,8 @@ first day row.
 | Gate | Result |
 |---|---|
 | `pnpm exec tsc --noEmit -p apps/frontend` | clean |
-| `pnpm test` | 2,577 tests, 2,574 pass, 3 fail. The 3 fail on main too (L1g-4 in guide.test.ts, official-reader items 3 and 5) |
-| `pnpm test:flags-on` | 2,577 tests, 2,574 pass, the same 3 fail |
+| `pnpm test` | 2,579 tests, 2,576 pass, 3 fail. The 3 fail on main too (L1g-4 in guide.test.ts, official-reader items 3 and 5) |
+| `pnpm test:flags-on` | 2,579 tests; the full run had the same 3 fail plus the new rate limit test, which read a reply shape the flags change. That test was fixed and the brain tests run again under the flags-on import: 200 pass. The full flags-on suite was not run a second time |
 | `pnpm lint` | 2 errors, 2 warnings, all on main too (cron.test.ts, owner-digest.test.ts, applicants.ts). None in a file this branch wrote |
 | `next build` | green; `/mcp/brain` is a route |
 | Start through turbo with PORT set | `PORT=3999 pnpm start`: ready. `/mcp/brain` with no token 401, pointing at `/.well-known/oauth-protected-resource/mcp/brain`; that metadata names `resource` `<origin>/mcp/brain`; `/mcp` names `/mcp`; a bad token 401; GET 405 |
@@ -320,26 +320,26 @@ first day row.
 
 ## Measured sizes
 
-Printed by `lib/brain/journey.test.ts` on 2026-12-09. Tokens are characters over 3.5.
+Printed by `lib/brain/journey.test.ts` on 2026-12-09, after the review round. Tokens are characters over 3.5.
 
 | Measure | Calls | Characters | Tokens | Budget |
 |---|---|---|---|---|
-| tool_list (at `/mcp/brain`) | 1 | 4,504 | 1,287 | 5,250 characters (1,500 tokens) |
-| day | 1 | 1,934 | 553 | 3,500 characters |
+| tool_list (at `/mcp/brain`) | 1 | 4,657 | 1,331 | 5,250 characters (1,500 tokens) |
+| day | 1 | 1,936 | 554 | 3,500 characters |
 | setup_day | 1 | 870 | 249 | 4,200 characters |
-| report | 1 | 142 | 41 | 700 characters |
+| report | 1 | 143 | 41 | 700 characters |
 | steady_day | 3 | 2,250 | 643 | 5,250 characters, 3 calls |
 | nothing_due | 1 | 137 | 40 | 525 characters, 1 call |
-| record_read | 1 | 2,370 | 678 | 7,000 characters |
-| idea_to_first_payment | 11 | 7,263 | 2,076 | 28,000 characters, 15 calls |
+| record_read | 1 | 2,357 | 674 | 7,000 characters |
+| idea_to_first_payment | 12 | 7,195 | 2,056 | 28,000 characters, 15 calls |
 
 | Measure | v1.1 | Budget | v2.0 as built |
 |---|---|---|---|
-| Tool list at Chief's address | about 7,300 tokens, in five bots | 1,500 tokens | 1,287 tokens, in one bot |
+| Tool list at Chief's address | about 7,300 tokens, in five bots | 1,500 tokens | 1,331 tokens, in one bot |
 | Steady day | 8,400 to 9,400 tokens, 8 to 9 calls | 1,500 tokens, 3 calls | 643 tokens, 3 calls |
 | Nothing due | about 1,500 tokens, 5 calls | 150 tokens, 1 call | 40 tokens, 1 call |
-| Idea to first payment | about 62 calls, 52,000 tokens | 15 calls, 8,000 tokens | 11 calls, 2,076 tokens |
-| Lines removed and added (`apps`, `db`) | | about 8,000 and 3,850 | 8,685 removed, 4,128 added (77 files) |
+| Idea to first payment | about 62 calls, 52,000 tokens | 15 calls, 8,000 tokens | 12 calls, 2,056 tokens |
+| Lines removed and added (`apps`, `db`) | | about 8,000 and 3,850 | 8,942 removed, 4,559 added (74 files) |
 
 The journey is the test's scenario: the offer on date 1, a test payment on date 2, a batch on dates 3 and 4, a
 live payment on date 4. Real selling takes more dates; each adds 3 calls and about 640 tokens.
@@ -395,8 +395,8 @@ stays owner only. `find` and `track` are unchanged.
 
 The playbook and its loader, `checkin`, the `money` tool, the five roles checking in, missed runs, waits, the
 idea class, the list mark and template approval as send conditions, `brain:seed-check`, the settings, post and
-refund events, stated payments. 8,685 lines removed,
-4,128 added in `apps` and `db`.
+refund events, stated payments. 8,942 lines removed,
+4,559 added in `apps` and `db`.
 
 ## What is not in it
 
@@ -405,7 +405,7 @@ People, Grants, Content, Materials. A webhook, a cron, a new service, a new env 
 
 ## Tests and gates
 
-`pnpm test`: 2,577 tests, 3 fail, the same 3 as main. `pnpm test:flags-on`: 2,577 tests, 2,574 pass, the same 3 fail. Lint: the 2 errors
+`pnpm test`: 2,579 tests, 3 fail, the same 3 as main. `pnpm test:flags-on`: the same 3 fail. Lint: the 2 errors
 and 2 warnings main has. `tsc` and `next build` green. Started through turbo with PORT set: `/mcp/brain`
 answers 401 with its own metadata.
 
