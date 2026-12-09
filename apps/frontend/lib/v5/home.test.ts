@@ -194,9 +194,9 @@ test('every internal link on the home page is a route that is served with every 
 });
 
 test('Backed by: nine logos in order at the mock\'s heights, a named list, the loop copy hidden; no Cooper Turley', () => {
-  const NAMES = ['The LAO', 'Volt Capital', 'Galaxy', 'IDEO CoLab', 'a_capital', 'Scalar Capital', 'GCR', 'DeFi Alliance', 'Block0'];
+  const NAMES = ['The LAO', 'Volt Capital', 'Galaxy', 'IDEO CoLab', 'a_capital', 'Scalar Capital', 'GCR', 'Alliance', 'Block0'];
   assert.deepEqual(copy.HOME_INVESTORS.map((v) => v.name), NAMES);
-  assert.deepEqual(copy.HOME_INVESTORS.map((v) => v.height), [34, 22, 24, 36, 17, 11, 17, 34, 15]);
+  assert.deepEqual(copy.HOME_INVESTORS.map((v) => v.height), [34, 22, 24, 36, 17, 11, 17, 14, 15]);
   const lists = [...HOME.matchAll(/<ul role="list" class="fd-logos"([^>]*)>([\s\S]*?)<\/ul>/g)];
   assert.equal(lists.length, 2);
   assert.equal(lists[0][1], ' aria-labelledby="fd-backed"');
