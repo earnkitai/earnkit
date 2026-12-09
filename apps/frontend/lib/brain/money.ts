@@ -232,6 +232,46 @@ export async function recordPayment(tx: postgres.TransactionSql, projectId: stri
   return { result: 'rejected', reason: ALREADY_RECORDED_PAYMENT };
 }
 
+/** Verified payments are read in Stripe again for this many days after they were recorded. */
+export const RECHECK_DAYS = 60;
+/** Payments read again in one day, at most, newest first. */
+export const RECHECK_MAX = 50;
+/**
+ * Brain v2.0: reads the project's verified live payments of the last RECHECK_DAYS days in Stripe again, at most once
+ * per calendar day (`today`, the date in the founder's time zone; the claim on `money_checked_on` is one statement,
+ * so two calls at once read once). A payment Stripe now shows refunded (in full or in part) or disputed is marked
+ * `reversed` and stops counting as proof. Nothing else is changed, and a read that fails changes nothing: after the
+ * first answer that says Stripe could not be reached no more is asked that day. Call it outside a transaction: no
+ * lock is held across the network. Null when the day's read was already made.
+ */
+export async function recheckPayments(projectId: string, today: string, now: Date, o: ReadOptions = {}, db: Db = sql()): Promise<{ read: number; reversed: number } | null> {
+  const claimed = await db`UPDATE brain_projects SET money_checked_on = ${today}::date WHERE id = ${projectId} AND money_checked_on IS DISTINCT FROM ${today}::date RETURNING id`;
+  if (claimed.length === 0) return null;
+  const rows = await db<{ id: string; stripe_object_id: string }[]>`
+    SELECT id, stripe_object_id FROM brain_money
+    WHERE project_id = ${projectId} AND kind = 'payment' AND status = 'verified' AND reversed IS NULL AND stripe_object_id IS NOT NULL
+      AND created_at >= ${new Date(now.getTime() - RECHECK_DAYS * 86_400_000)}
+    ORDER BY created_at DESC, id DESC LIMIT ${RECHECK_MAX}`;
+  if (rows.length === 0) return { read: 0, reversed: 0 };
+  const keys = await keyNames(projectId, db);
+  if (!keys) return { read: 0, reversed: 0 };
+  let read = 0;
+  let reversed = 0;
+  for (const row of rows) {
+    const got = await readCharge(row.stripe_object_id, keys.live, o);
+    if (!got.ok) {
+      if (got.reason === 'unavailable' || got.reason === 'no_key' || got.reason === 'key_problem') break;
+      continue;
+    }
+    read++;
+    const why = got.object.disputed ? 'disputed' : got.object.refunded || got.object.amount_refunded > 0 ? 'refunded' : null;
+    if (why === null) continue;
+    await db`UPDATE brain_money SET reversed = ${why}, counts_as_proof = false WHERE id = ${row.id} AND reversed IS NULL`;
+    reversed++;
+  }
+  return { read, reversed };
+}
+
 export const MONEY_ROWS_MAX = 200;
 export const MoneyInput = z.object({ project: optionalText }).strict();
 export type MoneyListRow = {

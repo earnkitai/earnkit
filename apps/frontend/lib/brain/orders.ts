@@ -179,12 +179,16 @@ export const ORDERS: readonly OrderDef[] = [
 ];
 export const ORDER_IDS: readonly string[] = ORDERS.map((o) => o.id);
 
+const orderFrom = (o: OrderDef, f: DayFacts): Order => {
+  const facts = o.facts ? o.facts(f) : {};
+  return { id: o.id, lane: o.lane, role: o.role, goal: o.goal, done: o.done, ...(Object.keys(facts).length > 0 ? { facts } : {}) };
+};
 /** The orders a project in `stage` is issued today, in the order above. Pure. A killed project gets none. */
-export function ordersFor(stage: Stage, f: DayFacts): Order[] {
-  return ORDERS.filter((o) => o.stages.includes(stage) && o.due(f)).map((o) => {
-    const facts = o.facts ? o.facts(f) : {};
-    return { id: o.id, lane: o.lane, role: o.role, goal: o.goal, done: o.done, ...(Object.keys(facts).length > 0 ? { facts } : {}) };
-  });
+export const ordersFor = (stage: Stage, f: DayFacts): Order[] => ORDERS.filter((o) => o.stages.includes(stage) && o.due(f)).map((o) => orderFrom(o, f));
+/** One order by id with today's facts, whether or not it would be issued now: a day keeps the orders it was made with. Pure. */
+export function orderOf(id: string, f: DayFacts): Order | null {
+  const def = ORDERS.find((o) => o.id === id);
+  return def ? orderFrom(def, f) : null;
 }
 
 /** The gates: where a project may move, and the condition in one line. A move always needs the founder's yes. */
