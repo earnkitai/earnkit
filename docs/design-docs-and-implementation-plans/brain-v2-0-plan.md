@@ -646,6 +646,31 @@ Those are the reasons to pay, and only the first two exist in v2.0.
 - The Chief routine is a text the owner pastes. If it drifts from the tools, nothing notices.
 - An export of the record for the founder.
 
+### Final answers, as built (2026-12-09)
+
+The three counts.
+
+| Count | v1.1 | v2.0 as built |
+|---|---|---|
+| Founder minutes a day | 10 to 15, plus watching five bots | 10 to 15. Not measured with the owner yet. One Send card per message still. |
+| Decisions asked a day | 1 to 3 | 1 (the batch) |
+| Setup steps for a new founder | about 13 | 5. The owner's switch: 3. |
+
+1. Missing for the vision: as planned. People, Grants, Content, Materials, checked sends, a second founder.
+2. Excessive: the `start` lane, `new_project`, `usage_reset_dow` and `sell-welcome` were built as planned and
+   can still go. Made smaller in the build: no post drafts, no problem field, no closing of the day by
+   `report`, no seed-check script.
+3. Decisions taken for him: time zone and brief time start at his defaults; deploys need no yes; carried and
+   dropped drafts need no answer. Stage moves and settings still ask.
+4. Value: a steady day is 643 tokens of replies in 3 calls, against 8,400 to 9,400 in 8 to 9. Idea to first
+   payment is 11 calls and 2,076 tokens in the test's scenario. The loop fits the limit. For a stranger the
+   answer is unchanged: not until People.
+5. Blind spots: one closed. A refund or dispute is now read again once a day. One added: the cap is a rolling
+   24 hours, so "25 today" in a brief can differ from the count by a few hours. The tap, the usage figure and
+   a silent Chief are as planned.
+6. Missing from the system: as planned. Also: a client that asks for no resource at sign-in gets a `/mcp`
+   token and cannot use `/mcp/brain`; not tested with Grok Bot itself.
+
 ## Where the design needs the owner's eye
 
 1. One tap for the batch is not possible in Grok Bot as the playbook describes it: one Send card per message.

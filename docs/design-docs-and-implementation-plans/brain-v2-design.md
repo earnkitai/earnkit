@@ -202,3 +202,15 @@ Each version is used by the owner on EarnKit for some days before the next start
 ## Left to the builder
 
 Table shapes, the reply format, the migration from v1 runs, and how v1's steps map to orders.
+
+## Changed during the build (v2.0, 2026-12-09)
+
+- Two tools, `day` and `report`, at their own address `/mcp/brain`. The read is `day` with `read: "record"`.
+- The 25 cap is first messages in any 24 hours, not a calendar day, so a time zone change cannot reset it.
+- A send is marked sent only by the founder's batch tap, reported in a later call than the one that drafted it.
+- A settings change needs the founder's yes, and a new time zone starts with the next day.
+- No post drafts in v2.0. The ideal customer is one line on the offer; there is no problem field.
+- Refunds and disputes are read again in Stripe once a day.
+- The minutes do not fall: Grok Bot shows one Send card per message. EarnKit records one tap for the batch.
+- Measured: tool list 1,287 tokens, steady day 643 tokens in 3 calls, nothing due 40 tokens, idea to first
+  payment 2,076 tokens in 11 calls. Every ruling is in `brain-v2-0-sdd-ledger.md`.
