@@ -1,6 +1,5 @@
 /**
- * Brain v2.0 task 4: every sample reply is inside its budget. `ALL_REQUIRED` turns a budget with no sample into a
- * failure; it is false until every reply exists (task 17).
+ * Brain v2.0: every sample reply is inside its budget. `ALL_REQUIRED` makes a budget with no sample a failure.
  */
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +9,7 @@ import { SAMPLES } from './samples';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
-export const ALL_REQUIRED = false;
+export const ALL_REQUIRED = true;
 
 test('tokensOf is characters over 3.5, rounded up', () => {
   assert.deepEqual([tokensOf(''), tokensOf('a'), tokensOf('a'.repeat(7)), tokensOf('a'.repeat(8)), tokensOf('a'.repeat(5250))], [0, 1, 2, 3, 1500]);
