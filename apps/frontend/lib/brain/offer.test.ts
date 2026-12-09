@@ -10,6 +10,8 @@ import { UNTRUSTED_APPROVAL } from './guards';
 import {
   EMPTY_OFFER, KILLED_OFFER, LATIN_ONLY, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_FIELDS, OFFICIAL_TEXT_LINE, ONE_TIME_ONLY, PAGE_FIELDS, SENSITIVE_STAYS, TERMS_REQUIRED, TEXT_BRAND_WORDS, WEB_ENDINGS,
   changedPageFields, foldText, isEmail, mailto, missingTermsFields, readContact, readOffer, readPaymentLink, readsAsOfficial, termsUrl, wordsOf,
+  TECH_NAMES,
+  holdsDomain,
 } from './offer';
 import type { Stage } from './playbook';
 import { BRAND_WORDS, CURRENCIES, TRUST_WORDS, allowedCurrency, newPaymentTag } from './projects';
@@ -424,7 +426,7 @@ test('a web address in any shape is refused; "Inc." and "U.S." stay allowed in t
   await one(p, yes());
   const web = (field: string) => new RegExp(`payload\\.${field} holds a web address`);
   await rejected(p, { promise: 'Pay now at stripe-secure.io/pay' }, web('promise'));
-  for (const text of ['Pay now at refunds.io/pay', 'see evil.com', 'Ledger.app', 'go to bit.ly/x', 'Shop.Example.CO.UK', 'get it at ledger2.dev', 'ftp://files here', '//evil here', 'mail ada@home', 'a.co']) {
+  for (const text of ['Pay now at refunds.io/pay', 'see evil.com', 'Ledger.app', 'go to bit.ly/x', 'Shop.Example.CO.UK', 'Evil.Net/pay', 'evil.net', 'EVIL.COM', 'Evil.Com', 'asp.net.evil.io', 'myasp.net', 'get it at ledger2.dev', 'ftp://files here', '//evil here', 'mail ada@home', 'a.co']) {
     const expectWeb = true;
     for (const field of ['product_name', 'promise', 'seller_country'] as const) {
       const r = await one(p, set({ [field]: text }));
@@ -433,6 +435,14 @@ test('a web address in any shape is refused; "Inc." and "U.S." stay allowed in t
     }
   }
   for (const text of ['see https://x', 'x://y', '//evil', 'ada@home', 'www.evil']) for (const field of ['seller_legal_name', 'governing_law']) await rejected(p, { [field]: text }, web(field));
+  // Second review: four technology names, as whole words in any case, and a bare .NET, are no address. Nothing else is exempt.
+  for (const text of ['ASP.NET migration audit', 'A .NET starter', '.NET developer', 'A VB.NET and asp.net audit', 'ADO.NET, ML.NET and Node.js', 'An audit of your ASP.NET.']) {
+    for (const field of ['product_name', 'promise'] as const) assert.equal((await one(p, set({ [field]: text }))).result, 'stored', `${field}: ${text}`);
+  }
+  assert.deepEqual(TECH_NAMES, ['asp.net', 'vb.net', 'ado.net', 'ml.net']);
+  const refused = ['EVIL.COM', 'Evil.Com', 'evil.net', 'Evil.Net/pay', 'asp.net.evil.io', 'myasp.net', 'ASP.NET/pay', 'asp.net-evil.io', 'ASP.NET and evil.net', 'x.Com', 'AI.DEV', 'F#.NET x.net'];
+  assert.deepEqual(refused.filter((t) => !holdsDomain(t)), []);
+  assert.deepEqual(['ASP.NET migration audit', 'A .NET starter', '(ASP.NET)', 'Node.js', 'v2.0', 'Inc.'].filter(holdsDomain), []);
   // Dots that are no address.
   assert.equal((await one(p, set({ seller_legal_name: 'Ada Lovelace, Inc.', governing_law: 'the State of Delaware, U.S.' }))).result, 'stored');
   assert.equal((await one(p, set({ seller_legal_name: 'A.B. Lovelace Ltd.' }))).result, 'stored');

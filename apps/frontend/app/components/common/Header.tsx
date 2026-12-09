@@ -3,7 +3,7 @@ import { InstallLink } from './InstallButton';
 import { Wordmark } from '../ui/Logo';
 import NavLinks from '../site/NavLinks';
 import { PILL_BLUE } from '../site/ui';
-import { NAV_INSTALL, NAV_INSTALL_SHORT, NAV_RECORD } from '../../../lib/v5/site-copy';
+import { NAV_INSTALL, NAV_INSTALL_SHORT, NAV_RECORD } from '../../../lib/v5/footer-words';
 
 /**
  * The one site header on every page, transparent and not sticky: the wordmark (home), Programs and Docs

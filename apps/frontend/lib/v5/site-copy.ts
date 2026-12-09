@@ -5,10 +5,10 @@
 import { categoryOf } from './program-file';
 import { usdFull } from './programs-read';
 import { quoteName } from './controls';
-import { ART_CREDIT, CTA_INSTALL, FOOT_CTA, NAV_RECORD } from './footer-words';
+import { ART_CREDIT, CTA_INSTALL, FOOT_CTA, NAV_INSTALL, NAV_INSTALL_SHORT, NAV_RECORD } from './footer-words';
 
 /** The footer's words live in footer-words.ts (no imports), so the client error panel can carry the footer (v6.1.17). */
-export { ART_CREDIT, CTA_INSTALL, FOOT_CTA, NAV_RECORD };
+export { ART_CREDIT, CTA_INSTALL, FOOT_CTA, NAV_INSTALL, NAV_INSTALL_SHORT, NAV_RECORD };
 
 /** L23-11 (v6.1.16): the one date formatter in builder text, "Nov 6" in the current year and "Nov 6, 2025" in any other. */
 export { dayWords } from './deadline';
@@ -38,12 +38,10 @@ export const HERO_TITLE = 'Get funded for what you ship.';
 /** The one line about EarnKit (L25-2, v6.1.16): the hero, the meta description, every share card and SchemaOrg. */
 export const ONE_LINE = 'Your agent finds the grants and prizes your repo fits and fills the forms. Free.';
 export const HERO_SUB = ONE_LINE;
-/** The nav pill says the CTA's words: one install action (v6.1.15, #13). */
-export const NAV_INSTALL = CTA_INSTALL;
+/** The nav pill says the CTA's words: one install action (v6.1.15, #13). NAV_INSTALL lives in footer-words.ts. */
 /** Pages for everyone (L27-8, L27-16, L27-17, v6.1.16): the skip link first on every page, the signed-in nav link to
  *  /me, and the install pill's word under 360px (the header fits two rows at 320px). */
 export const SKIP_LINK = 'Skip to content.';
-export const NAV_INSTALL_SHORT = 'Add';
 /** The one way the project-name limit is told on the pages (L27-31, v6.1.16): /me's hint and /docs' record card. */
 export const PROJECT_NAME_LIMIT = 'Project names are at most 80 characters.';
 /** One line each, no titles (v6.2.0). */

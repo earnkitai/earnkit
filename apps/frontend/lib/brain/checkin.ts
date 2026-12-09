@@ -286,13 +286,16 @@ export function roleCadence(stage: Stage, role: Role): RunCadence {
 export type NextDue = { next_due: string | null; next_due_reason?: string; more_now?: true; agent_note?: string };
 /**
  * When the role should check in next. `more`: work of this role waits right now, so the answer is now. Else the
- * role's cadence (`roleCadence`). Pure but for the playbook read.
+ * role's cadence (`roleCadence`). A cadence with no clock (once, on a handoff, on a payment) gives no time, unless
+ * the role still has a once step to do (`servable`, from `servableAt`): then it is that time, never null, so a role
+ * whose step is blocked or stopped is always told when to come back. Pure but for the playbook read.
  */
-export function nextDue(stage: Stage, role: Role, now: Date, more: boolean = false): NextDue {
+export function nextDue(stage: Stage, role: Role, now: Date, more: boolean = false, servable: Date | null = null): NextDue {
   if (more) return { next_due: now.toISOString(), more_now: true, agent_note: MORE_NOW_LINE };
   const cadence = roleCadence(stage, role);
   const ms = NEXT_DUE_MS[cadence];
-  return ms === undefined ? { next_due: null, next_due_reason: NEXT_DUE_REASON[cadence] } : { next_due: new Date(now.getTime() + ms).toISOString() };
+  if (ms !== undefined) return { next_due: new Date(now.getTime() + ms).toISOString() };
+  return servable === null ? { next_due: null, next_due_reason: NEXT_DUE_REASON[cadence] } : { next_due: servable.toISOString() };
 }
 
 /** The instruction for the steps served: one step's own text, or the routine's fixed line and its numbered steps. Pure. */
@@ -443,6 +446,22 @@ export function choose(steps: readonly PlaybookStep[], runs: readonly Run[], ent
   return { kind: 'nothing', reason: NOTHING_NOW_REASON, blocked };
 }
 
+/**
+ * When a role that has a once step still to do in this stage entry can next be served it, or null when it has none
+ * left. `stopped` (the usage rule applies to the caller): the next Monday 00:00 UTC, when the weekly pool starts
+ * again. A step reported blocked: the end of its 20 hour wait. Any other step not done (one just reported failed,
+ * which is not asked for again at once): 20 hours from now. Pure.
+ */
+export function servableAt(steps: readonly PlaybookStep[], runs: readonly Run[], enteredAt: Date, now: Date, stopped: boolean): Date | null {
+  const sinceEntry = runs.filter((r) => r.created_at.getTime() >= enteredAt.getTime());
+  const next = steps.find((s) => s.cadence === 'once' && !sinceEntry.some((r) => r.step_id === s.id && isDone(r)));
+  if (!next) return null;
+  if (stopped) return new Date(weekStart(now).getTime() + 7 * 24 * HOUR);
+  const last = sinceEntry.find((r) => r.step_id === next.id && r.outcome !== SUPERSEDED);
+  const end = last && last.outcome === 'blocked' ? finishedAt(last) + DAILY_MS : 0;
+  return new Date(end > now.getTime() ? end : now.getTime() + DAILY_MS);
+}
+
 /** The gates asked and not yet answered: a trusted `gate_asked` with no trusted `founder_yes` for the same gate after it. At most 10, the one asked longest ago first. */
 async function pendingGates(tx: postgres.TransactionSql, projectId: string): Promise<string[]> {
   const rows = await tx<{ type: string; gate: string | null }[]>`
@@ -461,17 +480,18 @@ async function pendingGates(tx: postgres.TransactionSql, projectId: string): Pro
 /** Whether the usage rule stops this caller now. */
 async function usageStops(tx: postgres.TransactionSql, project: Project, role: Role, now: Date): Promise<boolean> {
   // The latest percent any report carried: on a run it closed, or in the report event of a report outside a step.
-  const [latest] = await tx<{ pct: string }[]>`
-    SELECT pct FROM (
-      SELECT cost->>'grok_pct_after' AS pct, COALESCE(finished_at, created_at) AS at, id FROM brain_runs
+  // Read as a number, never as text: 78.33333333333333 is a percent like any other.
+  const [latest] = await tx<{ stop: boolean }[]>`
+    SELECT (pct #>> '{}')::numeric >= ${USAGE_STOP_PERCENT} AS stop FROM (
+      SELECT cost->'grok_pct_after' AS pct, COALESCE(finished_at, created_at) AS at, id FROM brain_runs
       WHERE project_id = ${project.id} AND jsonb_typeof(cost) = 'object'
       UNION ALL
-      SELECT payload->'cost'->>'grok_pct_after', created_at, id FROM brain_events
+      SELECT payload->'cost'->'grok_pct_after', created_at, id FROM brain_events
       WHERE project_id = ${project.id} AND type = 'report' AND run_id IS NULL AND jsonb_typeof(payload->'cost') = 'object'
     ) u
-    WHERE at >= ${weekStart(now)} AND at <= ${now} AND pct ~ '^[0-9]{1,6}([.][0-9]{1,6})?$'
+    WHERE at >= ${weekStart(now)} AND at <= ${now} AND jsonb_typeof(pct) = 'number'
     ORDER BY at DESC, id DESC LIMIT 1`;
-  if (!latest || Number(latest.pct) < USAGE_STOP_PERCENT) return false;
+  if (!latest || !latest.stop) return false;
   let moneyToday = false;
   if (role === 'cfo') {
     const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
@@ -499,6 +519,11 @@ export async function moreWaits(tx: postgres.TransactionSql, project: Project, r
   const choice = choose([...stepsFor(project.stage, role)], await runsFor(tx, project, role, now), project.stage_entered_at, now, await usageStops(tx, project, role, now));
   if (choice.kind !== 'serve') return false;
   return (choice.routine ? ROUTINE : choice.steps[0].id) !== notAgain;
+}
+
+/** `servableAt` for a role now, read under the project's row lock. */
+export async function servableFor(tx: postgres.TransactionSql, project: Project, role: Role, now: Date): Promise<Date | null> {
+  return servableAt(stepsFor(project.stage, role), await runsFor(tx, project, role, now), project.stage_entered_at, now, await usageStops(tx, project, role, now));
 }
 
 type RoleRun = { id: string; step_id: string | null; status: string; outcome: string | null; started_at: Date | null; finished_at: Date | null; next_due: Date | null; created_at: Date };
@@ -667,7 +692,7 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
       already_running: false,
       playbook_version: version,
       limits: limitsFor(project),
-      ...nextDue(project.stage, role, now),
+      ...nextDue(project.stage, role, now, false, servableAt(steps, runs, project.stage_entered_at, now, stopped)),
       ...rest,
     };
   }
@@ -687,7 +712,8 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
   // What waits behind this run: the choice again, with this run read as done.
   const opened = choice.kind === 'held' ? choice.run : null;
   const asDone: Run = { id: run_id, step_id, step_ids, status: 'done', outcome: 'done', started_at: opened?.started_at ?? now, finished_at: now, created_at: opened?.created_at ?? now };
-  const behind = choose(steps, [asDone, ...runs.filter((r) => String(r.id) !== run_id)], project.stage_entered_at, now, stopped);
+  const after = [asDone, ...runs.filter((r) => String(r.id) !== run_id)];
+  const behind = choose(steps, after, project.stage_entered_at, now, stopped);
   return {
     ...base,
     nothing_due: false,
@@ -700,7 +726,7 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
     already_running: choice.kind === 'held',
     playbook_version: version,
     limits: limitsFor(project),
-    ...nextDue(project.stage, role, now, behind.kind === 'serve'),
+    ...nextDue(project.stage, role, now, behind.kind === 'serve', servableAt(steps, after, project.stage_entered_at, now, stopped)),
     ...rest,
   };
 }

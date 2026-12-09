@@ -50,7 +50,7 @@ function withHeader(request: Request, name: string, value: string): Request {
  * are scrubbed of secret keys before the transport sees them (only the count is logged), and
  * `scrubbed` holds those calls' ids so their replies lead with the scrub line.
  */
-async function scrubbed(request: Request): Promise<{ request: Request | null; ids: Set<string | number>; brain?: Set<string | number>; old: unknown[]; batch: boolean; back?: (answer: unknown) => unknown } | Response> {
+async function scrubbed(request: Request): Promise<{ request: Request | null; ids: Set<string | number>; brain?: Map<string | number, string>; old: unknown[]; batch: boolean; back?: (answer: unknown) => unknown } | Response> {
   const none = new Set<string | number>();
   const old: unknown[] = [];
   let batch = false;
@@ -113,7 +113,7 @@ async function scrubbed(request: Request): Promise<{ request: Request | null; id
   const headers = new Headers(request.headers);
   headers.delete('content-length');
   // Brain v1: a scrubbed call to a brain tool, for a caller who has them, gets the brain's own line (secrets.ts).
-  const brain = new Set(flagOn('brain') ? [...scrub.tools].filter(([, name]) => (BRAIN_TOOL_NAMES as readonly string[]).includes(name)).map(([id]) => id) : []);
+  const brain = new Map(flagOn('brain') ? [...scrub.tools].filter(([, name]) => (BRAIN_TOOL_NAMES as readonly string[]).includes(name)) : []);
   return { request: again(JSON.stringify(scrub.body), headers), ids: scrub.ids, brain, old, batch, ...(back && { back }) };
 }
 
@@ -121,6 +121,12 @@ async function scrubbed(request: Request): Promise<{ request: Request | null; id
  * The hosted EarnKit MCP server (Streamable HTTP, stateless, a server per request). Requires an
  * installation token. Tool calls are rate limited per installation and per client IP (mcp.ts).
  */
+/** A database blip: a retry, never a bare 500 and never an answer that reads as permanent. */
+const busy = (): Response => json({ error: 'temporarily_unavailable', error_description: 'EarnKit is busy. Try again in a minute.' }, 503, { 'Retry-After': '30' });
+
+/** Brain v1: whether this installation's caller gets the brain tools. Replaced in tests, to make the lookup fail. */
+export const brainLookup = { forInstallation: brainForInstallation };
+
 async function handle(request: Request): Promise<Response> {
   const token = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
   let caller: Caller | null = null;
@@ -129,7 +135,7 @@ async function handle(request: Request): Promise<Response> {
   } catch {
     // A database blip is a retry, never a bare 500 (some clients then restart sign-in).
     console.error('[mcp] installation lookup failed');
-    return json({ error: 'temporarily_unavailable', error_description: 'EarnKit is busy. Try again in a minute.' }, 503, { 'Retry-After': '30' });
+    return busy();
   }
   // L19-5: a token issued for another resource is refused like no token; a null audience (before v6.1.16) is accepted.
   if (caller === null || (caller.audience !== null && caller.audience !== resourceOf(publicOrigin(request)))) {
@@ -141,7 +147,7 @@ async function handle(request: Request): Promise<Response> {
   // v3.8 owner/test preview: the rest of the request runs in the installation's flag context.
   const known = caller;
   // Brain v1: and `brain` is on only by EARNKIT_FLAGS or for a builder whose GitHub account id is on EARNKIT_BRAIN_GITHUB_IDS, never by the preview.
-  return withCallerFlags(() => previewForInstallation(known.id), () => withBrainFlag(() => brainForInstallation(known.id), () => serve(request, known)));
+  return withCallerFlags(() => previewForInstallation(known.id), () => withBrainFlag(() => brainLookup.forInstallation(known.id), () => serve(request, known), busy));
 }
 
 /** The request of a known installation: Accept, the scrub, then the transport. */

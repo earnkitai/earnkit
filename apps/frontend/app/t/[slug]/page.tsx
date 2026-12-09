@@ -1,10 +1,10 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { cache } from 'react';
 import { Unavailable } from '../../components/site/Unavailable';
 import { CARD_PANEL, H1_SITE, PAGE_COL } from '../../components/site/ui';
 import { NOT_FOUND_METADATA } from '../../../lib/v5/site-copy';
-import { HOSTED_LINE, TERMS_UNAVAILABLE, termsPageBySlug, type TermsPage } from '../../../lib/brain/terms';
+import { HOSTED_LINE, TERMS_UNAVAILABLE } from '../../../lib/brain/terms';
+import { loadTerms as load } from './load';
 
 /**
  * Brain v1 C2: rendered per request, never built ahead and never cached, so a project that was killed or changed
@@ -14,18 +14,6 @@ export const dynamic = 'force-dynamic';
 
 type Props = { params: Promise<{ slug: string }> };
 const NO_INDEX = { index: false, follow: false } as const;
-
-/**
- * The page at a slug, null for a 404, or 'error' when the read failed. Wrapped in React's `cache`, so the metadata
- * and the page of one request share one read; nothing is kept between requests.
- */
-const load = cache(async (slug: string): Promise<TermsPage | null | 'error'> => {
-  try {
-    return await termsPageBySlug(slug);
-  } catch {
-    return 'error';
-  }
-});
 
 /** The site's own author and keywords (the layout's) are taken off: the page is the seller's, not EarnKit's. */
 const NOT_EARNKIT = { authors: null, keywords: null } as const;
@@ -53,7 +41,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 /**
  * A project's terms page: the seven legal items and nothing else. No pay button, no sales copy, and none of the
  * site's own chrome: no install button and no site footer, only one plain line that says who hosts the page (the
- * layout's HeaderSlot leaves the site header off this path). Every word a founder supplied is
+ * layout's `header` slot is empty when this page renders: app/@header/t/[slug]/page.tsx). Every word a founder supplied is
  * rendered as text; the one link is the seller's contact, an email address, as a mailto link (offer.ts).
  * A slug with no page never reaches here: proxy.ts rewrites it to a path no route serves, so the site's 404 page is
  * in the server HTML with status 404. notFound() stays as the fallback (a project killed between the two reads). A

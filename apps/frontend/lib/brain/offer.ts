@@ -135,6 +135,16 @@ const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 const LINK = /https?:\/\/|:\/\/|\/\/|@|www\./i;
 /** A `word.tld` shape: a letter or digit, a full stop, then a common web ending as a whole word. "Node.js", "v2.0", "Inc." and "U.S." are not one. */
 const DOMAIN = new RegExp(`[\\p{L}\\p{N}]\\.(?:${WEB_ENDINGS.join('|')})(?![\\p{L}\\p{N}])`, 'iu');
+/** The only names with a web ending that are no address: technology names, as whole words, in any case. Nothing else is exempt. */
+export const TECH_NAMES: readonly string[] = ['asp.net', 'vb.net', 'ado.net', 'ml.net'];
+/**
+ * Whether a text holds a `word.tld` shape, in any case ("evil.net", "EVIL.COM", "Evil.Net/pay"). A word that is
+ * exactly one of TECH_NAMES is not one ("ASP.NET migration audit"; punctuation around the word is not part of it),
+ * and a bare ".NET" never was, having no name before its dot. "asp.net.evil.io" and "myasp.net" are addresses. Pure.
+ */
+export function holdsDomain(s: string): boolean {
+  return s.split(/\s+/u).some((word) => !TECH_NAMES.includes(word.replace(/^[("']+|[)"'.,;:!?]+$/g, '').toLowerCase()) && DOMAIN.test(word));
+}
 /** The fields where a `word.tld` shape is refused too; a legal name and a governing law may hold "Inc." or "U.S.". */
 const NO_DOMAIN: readonly TextField[] = ['product_name', 'promise', 'seller_country'];
 /** The field where a trust word is refused, as a whole word. A promise may say "support by email"; a legal name is a fact. */
@@ -183,7 +193,7 @@ function readText(field: TextField, v: unknown): Read<string> {
   if (UNSEEN.test(read)) return bad(`payload.${field} holds an invisible character or an emoji: send plain text`);
   if (!LETTER_OR_DIGIT.test(read)) return bad(`payload.${field} needs at least one letter or digit`);
   if ((read.match(LETTER) ?? []).some((c) => !LATIN.test(c))) return bad(`payload.${field}: ${LATIN_ONLY}`);
-  if (LINK.test(read) || (NO_DOMAIN.includes(field) && DOMAIN.test(read))) return bad(`payload.${field} holds a web address: the terms page carries no link but the seller's contact`);
+  if (LINK.test(read) || (NO_DOMAIN.includes(field) && holdsDomain(read))) return bad(`payload.${field} holds a web address: the terms page carries no link but the seller's contact`);
   const place = PLACE[field];
   if (place && !place.test(read)) return bad(`payload.${field} is ${PLACE_WORDS[field]}`);
   if (readsAsOfficial(field, read)) return bad(`payload.${field}: ${OFFICIAL_TEXT_LINE}`);

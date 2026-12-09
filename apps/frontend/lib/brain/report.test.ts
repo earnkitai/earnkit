@@ -416,7 +416,7 @@ test('S4: a report_key makes the whole report repeat-safe, unkeyed plain events 
   assert.match(clash.events[0].reason!, /already used by a report event/);
   const n = await counts(p);
   assert.equal((await refused(p, { report_key: 'qa-9' }, at(9 * HOUR))).reason, 'bad_input');
-  for (const report_key of ['', 'x'.repeat(201), 'a\u0000b', 7]) assert.equal((await refused(p, { report_key })).reason, 'bad_input', JSON.stringify(report_key));
+  for (const report_key of ['x'.repeat(201), 'a\u0000b', 7]) assert.equal((await refused(p, { report_key })).reason, 'bad_input', JSON.stringify(report_key));
   assert.deepEqual(await counts(p), n);
   // Another project may use the same key.
   const q = await seed('validate');
@@ -951,4 +951,24 @@ test('a cost that arrives after the run was closed is stored once, and the usage
   await ok(q, { role: 'growth', run_id: g.run_id });
   await ok(q, { role: 'growth', run_id: g.run_id, cost: {} }, at(HOUR));
   assert.equal((await runsOf(q)).find((x) => x.id === g.run_id)!.cost, null);
+});
+
+test('second review: a blank or whitespace-only report_key, step_id or run_id reads as not sent', { skip }, async () => {
+  const p = await seed('validate');
+  // The reviewer's payload: a bot that fills every field, the empty ones with blank text.
+  const r = await ok(p, { role: 'chief', outcome: 'done', run_id: '', step_id: '  ', report_key: '', events: [{ type: 'bot_note', payload: { text: 'hello' } }] });
+  assert.deepEqual([r.run_id, r.events.map((e) => e.result)], [null, ['stored']]);
+  for (const blank of ['', '   ', '\n\t', null]) {
+    const again = await ok(p, { role: 'chief', outcome: 'done', run_id: blank, step_id: blank, report_key: blank });
+    assert.deepEqual([again.run_id, 'already_reported' in again], [null, false], JSON.stringify(blank));
+  }
+  // No key was stored for any of them, so none can collide.
+  const keys = await sql()`SELECT idempotency_key FROM brain_events WHERE project_id = ${p.id} AND type = 'report'`;
+  assert.deepEqual([keys.length, keys.every((k) => k.idempotency_key === null)], [5, true]);
+  // With a run open, blank ids still close nothing; the run's own id does.
+  const run = await check(p, 'chief');
+  assert.equal((await ok(p, { role: 'chief', outcome: 'done', run_id: ' ', step_id: '' })).run_id, null);
+  assert.equal((await ok(p, { role: 'chief', outcome: 'done', run_id: run.run_id, report_key: ' ' })).run_id, run.run_id);
+  // Text that is not blank and is no id is still refused.
+  for (const bad of [{ run_id: 'abc' }, { step_id: 'Not A Step' }, { run_id: ' 0 ' }]) assert.equal((await refused(p, { role: 'chief', outcome: 'done', ...bad })).reason, 'bad_input', JSON.stringify(bad));
 });

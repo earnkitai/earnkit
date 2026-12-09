@@ -225,7 +225,8 @@ export function scrubToolCalls(body: unknown): { body: unknown; removed: number;
  * (every successful tool reply, mcp.ts run) gets it as a top-level `scrub_note`, and and at the start of `show_to_builder`, followed by
  * a blank line, wherever the reply has one; the easy reply stays last. Any other text (an error line) is prefixed with
  * SCRUB_LINE and a blank line. A JSON-RPC error (no result) is returned as is. `brain`: the call was to a brain
- * tool, whose line is BRAIN_SCRUB_LINE (BRAIN_SCRUB_REMOVED alone on a refusal), with no "Saved" case. Pure.
+ * tool, whose line is BRAIN_SCRUB_REMOVED, or BRAIN_SCRUB_LINE when the reply is a report that recorded something
+ * (`brainRecorded`), with no "Saved" case. Pure.
  */
 const withShowLine = (r: Record<string, unknown>, line: string, brain: boolean) => {
   const show = r.show_to_builder;
@@ -234,11 +235,31 @@ const withShowLine = (r: Record<string, unknown>, line: string, brain: boolean) 
   if (typeof show === 'string') out.show_to_builder = !brain && /^Saved \d/.test(show) ? `${show}\n\n${SCRUB_ROLL}` : show ? `${line}\n\n${show}` : line;
   return out;
 };
-export function withScrubNote(message: unknown, brain: boolean = false): unknown {
+/**
+ * Whether a brain tool's reply says something was recorded: a `report` that was not refused, is not the replay of a
+ * report already taken, and stored at least one event or closed a run. Nothing else a brain tool answers (money,
+ * checkin, reference_for, help, a report whose events were all rejected) recorded "the rest". Pure.
+ */
+export function brainRecorded(tool: string, isError: boolean, text: string | undefined): boolean {
+  if (tool !== 'report' || isError || text === undefined) return false;
+  let r: { already_reported?: unknown; run_open?: unknown; run_id?: unknown; outcome?: unknown; events?: unknown };
+  try {
+    r = JSON.parse(text) as typeof r;
+  } catch {
+    return false;
+  }
+  if (!r || typeof r !== 'object' || Array.isArray(r) || r.already_reported === true) return false;
+  const stored = Array.isArray(r.events) && r.events.some((e) => (e as { result?: unknown } | null)?.result === 'stored');
+  const closed = typeof r.run_id === 'string' && typeof r.outcome === 'string' && r.outcome !== '' && r.run_open !== true;
+  return stored || closed;
+}
+/** `brain`: the brain tool the call named (`report`, `checkin`, `money`), or false for any other call. */
+export function withScrubNote(message: unknown, brain: string | false = false): unknown {
   const m = message as { result?: { isError?: unknown; content?: { type?: string; text?: unknown }[] } };
   if (!m || typeof m !== 'object' || !m.result || !Array.isArray(m.result.content)) return message;
-  const line = brain ? (m.result.isError === true ? BRAIN_SCRUB_REMOVED : BRAIN_SCRUB_LINE) : SCRUB_LINE;
   const at = m.result.content.findIndex((c) => c?.type === 'text' && typeof c.text === 'string');
+  const first = at < 0 ? undefined : (m.result.content[at].text as string);
+  const line = brain === false ? SCRUB_LINE : brainRecorded(brain, m.result.isError === true, first) ? BRAIN_SCRUB_LINE : BRAIN_SCRUB_REMOVED;
   if (at < 0) return { ...m, result: { ...m.result, content: [{ type: 'text', text: line }, ...m.result.content] } };
   const c = m.result.content[at] as { type: string; text: string };
   let text: string;
@@ -246,7 +267,7 @@ export function withScrubNote(message: unknown, brain: boolean = false): unknown
     const parsed = JSON.parse(c.text) as unknown;
     text =
       parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? JSON.stringify(withShowLine(parsed as Record<string, unknown>, line, brain))
+        ? JSON.stringify(withShowLine(parsed as Record<string, unknown>, line, brain !== false))
         : `${line}\n\n${c.text}`;
   } catch {
     text = `${line}\n\n${c.text}`;
@@ -259,14 +280,14 @@ export function withScrubNote(message: unknown, brain: boolean = false): unknown
  * The transport's response with SCRUB_LINE on each scrubbed call's reply (by id). The hosted transport
  * answers in plain JSON (enableJsonResponse), so the reply is rewritten. A
  * response that isn't a 200 JSON body passes through (the call itself was still scrubbed). `brain`: the ids of the
- * scrubbed calls that went to a brain tool, whose replies get the brain's line instead.
+ * scrubbed calls that went to a brain tool, each with the tool it named, whose replies get the brain's line instead.
  */
-export async function withScrubNotes(response: Response, ids: Set<Id>, brain: ReadonlySet<Id> = new Set()): Promise<Response> {
+export async function withScrubNotes(response: Response, ids: Set<Id>, brain: ReadonlyMap<Id, string> = new Map()): Promise<Response> {
   if (ids.size === 0 || response.status !== 200 || !/application\/json/i.test(response.headers.get('content-type') ?? '')) return response;
   const parsed = (await response.json()) as unknown;
   const one = (m: unknown) => {
     const id = (m as { id?: unknown })?.id;
-    return (typeof id === 'string' || typeof id === 'number') && ids.has(id) ? withScrubNote(m, brain.has(id)) : m;
+    return (typeof id === 'string' || typeof id === 'number') && ids.has(id) ? withScrubNote(m, brain.get(id) ?? false) : m;
   };
   const body = Array.isArray(parsed) ? parsed.map(one) : one(parsed);
   const headers = new Headers(response.headers);

@@ -98,16 +98,20 @@ export async function brainForInstallation(installationId: number, env: Env = pr
 }
 
 /**
- * Runs `fn` with `brain` on for this request when `resolve` says the caller is on the list. A lookup that throws is
- * logged and follows EARNKIT_FLAGS. When EARNKIT_FLAGS already names `brain` there is nothing to look up.
+ * Runs `fn` with `brain` on for this request when `resolve` says the caller is on the list. When EARNKIT_FLAGS
+ * already names `brain` there is nothing to look up. A lookup that throws is logged; with `failed` the answer is
+ * `failed()` and `fn` does not run (the /mcp route answers its retryable busy response: with brain off the bot would
+ * be told the tools do not exist, which reads as permanent); without it the request follows EARNKIT_FLAGS.
+ * `brainForInstallation` makes no query with the list empty or unset, so it cannot fail then.
  */
-export async function withBrainFlag<T>(resolve: () => Promise<boolean>, fn: () => Promise<T>): Promise<T> {
+export async function withBrainFlag<T>(resolve: () => Promise<boolean>, fn: () => Promise<T>, failed?: () => T): Promise<T> {
   let on = false;
   if (!flagOn('brain')) {
     try {
       on = await resolve();
     } catch (err) {
-      console.error('[flags] brain lookup failed, EARNKIT_FLAGS only', err instanceof Error ? err.name : typeof err);
+      console.error(`[flags] brain lookup failed, ${failed ? 'try again' : 'EARNKIT_FLAGS only'}`, err instanceof Error ? err.name : typeof err);
+      if (failed) return failed();
     }
   }
   return withBrainCaller(on, fn);

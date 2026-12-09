@@ -77,7 +77,7 @@ import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
 import { tooDeep } from '../v5/secrets';
 import { inputDetail, refuse, type Refused } from '../v5/tool-input';
-import { SUPERSEDED, badInput, lockedProject, moreWaits, nextDue, optionalText, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
+import { SUPERSEDED, badInput, lockedProject, moreWaits, nextDue, optionalText, servableFor, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
 import { EVENT_STATES, REVIEW_AFTER_MS, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, storedSource, type EventState, type GuardEvent, type Source } from './guards';
 import { ALREADY_RECORDED_PAYMENT, STRIPE_UNREACHABLE, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
 import { changedPageFields, offerLine, offerStatus, type OfferFields, type OfferStatus } from './offer';
@@ -131,6 +131,8 @@ const text = optionalText;
 /** A row id as a bot may send it: digits, as a string or a number. */
 const rowId = z.union([z.string().regex(/^[1-9][0-9]{0,17}$/), z.number().int().positive().max(Number.MAX_SAFE_INTEGER)]).transform(String);
 const optional = <T extends z.ZodType>(t: T) => t.nullish().transform((v) => v ?? undefined);
+/** An optional id or key: null, or text that is empty or only spaces, reads as not sent, as checkin reads its text fields. */
+const optionalId = <T extends z.ZodType>(t: T) => z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), t.nullish()).transform((v) => v ?? undefined);
 
 /** What a run cost, as the bot read it: one flat object of plain numbers and short strings. */
 export const CostInput = z
@@ -142,13 +144,13 @@ export const ReportInput = z
   .object({
     role: z.preprocess((v) => (typeof v === 'string' ? v.trim().toLowerCase() : v), z.enum(ROLES)),
     project: text,
-    run_id: optional(rowId),
-    step_id: optional(z.string().regex(STEP_ID, 'a step id as checkin returned it')),
+    run_id: optionalId(rowId),
+    step_id: optionalId(z.string().regex(STEP_ID, 'a step id as checkin returned it')),
     outcome: optional(z.enum(OUTCOMES)),
     note: optional(z.string().max(NOTE_MAX).refine((s) => !UNSTORABLE.test(s), 'holds text that cannot be stored')),
     events: optional(z.array(z.unknown()).max(EVENTS_MAX)),
     cost: optional(CostInput),
-    report_key: optional(z.string().min(1).max(KEY_MAX).refine((s) => !UNSTORABLE.test(s), 'holds text that cannot be stored')),
+    report_key: optionalId(z.string().min(1).max(KEY_MAX).refine((s) => !UNSTORABLE.test(s), 'holds text that cannot be stored')),
   })
   .strict();
 export type ReportInput = z.infer<typeof ReportInput>;
@@ -462,7 +464,7 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     else if (progress) due = { next_due: null, next_due_reason: PROGRESS_REASON };
     else {
       const more = await moreWaits(tx, scope.project, role, ctx.now, run && outcome === 'failed' ? run.step_id : null);
-      due = nextDue(scope.project.stage, role, ctx.now, more);
+      due = nextDue(scope.project.stage, role, ctx.now, more, more ? null : await servableFor(tx, scope.project, role, ctx.now));
       if (run) await tx`UPDATE brain_runs SET next_due = ${due.next_due} WHERE id = ${run.id}`;
     }
     const lines = scope.offerLine === undefined ? scope.lines : [...scope.lines, scope.offerLine];

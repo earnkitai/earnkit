@@ -130,7 +130,7 @@ type Found = { ok: true; charge: Charge; /** The project tags of the charge, its
  * and the project tags of what was read. A charge reported by its own id with no tag gets one more read, its payment
  * intent, for the tag. The checkout session cannot be found from a charge with these three reads.
  */
-async function chargeWith(stripeId: string, keyName: string, o: ReadOptions): Promise<Found | { ok: false; failure: ReadFailure } | { ok: false; reason: string }> {
+async function chargeWith(stripeId: string, keyName: string, tag: string, o: ReadOptions): Promise<Found | { ok: false; failure: ReadFailure } | { ok: false; reason: string }> {
   let id = stripeId;
   let sessionTag: string | null = null;
   let intentTag: string | null = null;
@@ -139,15 +139,19 @@ async function chargeWith(stripeId: string, keyName: string, o: ReadOptions): Pr
     const s = await readCheckoutSession(id, keyName, o);
     if (!s.ok) return { ok: false, failure: s };
     // A paid subscription checkout has no payment intent of its own: its money is on its invoices, which v1 does not read.
-    if (s.object.payment_intent === null) return { ok: false, reason: s.object.mode === 'subscription' && s.object.payment_status === 'paid' ? SUBSCRIPTION_CHECKOUT : NO_PAYMENT_YET };
     sessionTag = s.object.project_tag;
+    // The tag comes first: nothing is said about a session that is not tagged for this project, not even its state.
+    if (s.object.payment_intent === null) {
+      if (!taggedFor([sessionTag], tag)) return { ok: false, reason: notTagged(tag) };
+      return { ok: false, reason: s.object.mode === 'subscription' && s.object.payment_status === 'paid' ? SUBSCRIPTION_CHECKOUT : NO_PAYMENT_YET };
+    }
     id = s.object.payment_intent;
   }
   if (kindOf(id) === 'payment_intent') {
     const pi = await readPaymentIntent(id, keyName, o);
     if (!pi.ok) return { ok: false, failure: pi };
-    if (pi.object.latest_charge === null) return { ok: false, reason: NOT_SUCCEEDED };
     intentTag = pi.object.project_tag;
+    if (pi.object.latest_charge === null) return { ok: false, reason: taggedFor([intentTag, sessionTag], tag) ? NOT_SUCCEEDED : notTagged(tag) };
     intentRead = true;
     id = pi.object.latest_charge;
   }
@@ -178,7 +182,7 @@ export async function verifyPayment(stripeId: string, keys: KeyNames, tag: strin
   const order = stripeId.startsWith('cs_test_') ? [keys.test] : stripeId.startsWith('cs_live_') ? [keys.live] : [keys.test, keys.live];
   const failures: ReadFailure[] = [];
   for (const keyName of order) {
-    const found = await chargeWith(stripeId, keyName, o);
+    const found = await chargeWith(stripeId, keyName, tag, o);
     if (found.ok) return taggedFor(found.tags, tag) ? judgeCharge(found.charge) : { ok: false, reason: notTagged(tag) };
     if ('reason' in found) return found;
     failures.push(found.failure);

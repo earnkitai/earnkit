@@ -845,3 +845,29 @@ test('money: absent with the flag off; registered and callable with the flag on'
     else process.env.EARNKIT_FLAGS = saved;
   }
 });
+
+test("second review: nothing is said about another project's session or intent: the tag is checked before its state", { skip }, async () => {
+  const p = await seed();
+  const words = notTagged(p.tag);
+  for (const tag of [OTHER_TAG, null]) {
+    // The fixtures are served tagged for another project, or with no tag at all.
+    const stripe = fakeStripe({
+      respond: (url) => {
+        const body = FIXTURES.get(url.split('/').at(-1)!) as (Fixture & { metadata?: Record<string, string> }) | undefined;
+        if (!body) return undefined;
+        return new Response(JSON.stringify({ ...body, metadata: tag === null ? {} : { earnkit_project: tag } }), { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+    });
+    for (const stripe_id of ['cs_live_FAKE_subscription_0001', 'cs_test_FAKE_open_0001', 'pi_FAKE_test_unpaid_0002']) {
+      const r = await one(p, { stripe_id }, stripe);
+      assert.deepEqual(r, { index: 0, type: 'payment_reported', result: 'rejected', reason: words }, `${stripe_id} ${tag}`);
+      for (const said of [SUBSCRIPTION_CHECKOUT, NO_PAYMENT_YET, NOT_SUCCEEDED, 'subscription', 'no payment yet', 'not succeeded']) assert.equal(JSON.stringify(r).includes(said), false, `${stripe_id}: ${said}`);
+    }
+  }
+  assert.equal(await rowCount(p), 0);
+  // The project's own: its state is said, as before.
+  const own = fakeStripe();
+  assert.equal((await one(p, { stripe_id: 'cs_live_FAKE_subscription_0001' }, own)).reason, SUBSCRIPTION_CHECKOUT);
+  assert.equal((await one(p, { stripe_id: 'cs_test_FAKE_open_0001' }, own)).reason, NO_PAYMENT_YET);
+  assert.equal((await one(p, { stripe_id: 'pi_FAKE_test_unpaid_0002' }, own)).reason, NOT_SUCCEEDED);
+});

@@ -14,10 +14,8 @@ import { allowOf } from '../v5/route-methods';
 import { NOT_A_ROUTE, TERMS_DOWN, TERMS_SLUGS_TTL_MS, config, forgetTermsSlugs, okFor, proxy, termsGate } from '../../proxy';
 import ProjectTermsPage, { dynamic, generateMetadata } from '../../app/t/[slug]/page';
 import { TERMS_REQUIRED, mailto } from './offer';
-import { isSellerPage } from './seller-page';
-import { PathnameContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime';
-import HeaderSlot from '../../app/components/common/HeaderSlot';
-import Header from '../../app/components/common/Header';
+import HeaderDefault from '../../app/@header/default';
+import TermsHeader from '../../app/@header/t/[slug]/page';
 import type { Stage } from './playbook';
 import { newPaymentTag } from './projects';
 import { HOSTED_LINE, ITEM_TITLES, REFUND_TEXT, REFUND_TEXT_REPEATING, TERMS_UNAVAILABLE, deliveryLine, liveSlugs, refundText, dateText, priceText, readTermsRow, termsPage, termsPageBySlug, termsPageOrNull, termsText, type TermsRow } from './terms';
@@ -412,30 +410,40 @@ test('the page carries none of the site\'s chrome: no install button, no footer 
   assert.equal(textOf(markup.slice(markup.indexOf('<footer'))), HOSTED_LINE);
   assert.deepEqual(markup.match(/<a [^>]*>/g)?.length, 1);
   assert.ok(textOf(markup).includes('Sold by Ada Lovelace LLC, not by EarnKit.'));
-  // The page imports neither the site footer nor the install button; the layout leaves its header off this path.
+  // The page imports neither the site footer nor the install button, nor the header.
   const src = readFileSync(join(import.meta.dirname, '../../app/t/[slug]/page.tsx'), 'utf8');
   assert.equal(/import [^;]*(Footer|InstallButton|InstallLink|Header)\b/.test(src), false);
-  assert.match(src, /const load = cache\(async \(slug: string\)/);
-  const layout = readFileSync(join(import.meta.dirname, '../../app/layout.tsx'), 'utf8');
-  assert.match(layout, /<HeaderSlot>\s*<Header \/>\s*<\/HeaderSlot>/);
-  for (const path of ['/t/ledger-lint', '/t/ledger-lint/', '/t/x']) assert.equal(isSellerPage(path), true, path);
-  for (const path of ['/', '/t', '/t/', '/terms', '/terms-unavailable', '/t/a/b', '/docs', '/programs/t/x', null, undefined]) assert.equal(isSellerPage(path), false, String(path));
+  assert.match(src, /import \{ loadTerms as load \} from '\.\/load';/);
 });
 
-test('D2 review, rendered: every page but a terms page gets the site header and its install button; /t/<slug> gets neither', () => {
-  // The layout's slot and the real header, rendered at a path (Next's own pathname context, as the app router sets it).
+test('second review, rendered: the header slot is empty only where a terms page renders; a 404, a failed read and every other path keep the site header', { skip }, async () => {
   const h = React.createElement;
-  const under = (pathname: string | null, inside: React.ReactNode) => html(h(PathnameContext.Provider, { value: pathname }, h(HeaderSlot, null, inside)));
-  const at = (pathname: string | null) => under(pathname, h(Header));
-  // The header, its navigation and the install button. A null pathname is a prerender with none yet.
-  for (const path of ['/', '/terms', '/docs', '/programs', '/me', '/t', '/t/a/b', '/privacy', '/x/y', null]) {
-    const markup = at(path);
-    for (const words of ['<header', '<nav', 'data-install', 'Add EarnKit to your agent']) assert.equal(markup.includes(words), true, `${path}: ${words}`);
+  const SITE = ['<header', '<nav', 'data-install', 'Add EarnKit to your agent'];
+  const slot = async (slug: string) => {
+    const el = await TermsHeader(params(slug));
+    return el === null ? '' : html(el);
+  };
+  // Every other path: the slot's default, the real header with its navigation and install button.
+  const site = html(h(HeaderDefault));
+  for (const words of SITE) assert.equal(site.includes(words), true, words);
+  // A complete project's page: nothing at all, so nothing of the header is in the page or in its data.
+  assert.equal(await slot(await seed()), '');
+  // No such project, a killed one, one with a field missing, text that is no slug: EarnKit's own 404, with the header.
+  for (const slug of ['typo-no-such-project', await seed({}, 'killed'), await seed({ seller_contact: null }), 'Not A Slug']) {
+    const markup = await slot(slug);
+    for (const words of SITE) assert.equal(markup.includes(words), true, `${slug}: ${words}`);
   }
-  for (const path of ['/t/ledger-lint', '/t/ledger-lint/', '/t/p-0123456789']) assert.equal(at(path), '', path);
-  // The slot renders whatever the layout puts in it, and nothing of its own.
-  const slot = (pathname: string) => under(pathname, h('b', null, 'site header'));
-  assert.deepEqual([slot('/terms'), slot('/t/ledger-lint')], ['<b>site header</b>', '']);
+  // The slot and the page share one loader; the layout puts the slot where the header was, and holds no header itself.
+  const read = (p: string) => readFileSync(join(import.meta.dirname, p), 'utf8');
+  assert.match(read('../../app/@header/t/[slug]/page.tsx'), /page === null \|\| page === 'error' \? <Header \/> : null/);
+  const layout = read('../../app/layout.tsx');
+  // The 404 for a path no route serves is rendered with no slot, so the layout falls back to the header there.
+  assert.match(layout, /<div id="site-root">\s*\{header \?\? <NotFoundHeader \/>\}\s*<main id="content"/);
+  assert.equal(/HeaderSlot/.test(layout), false);
+  // The 404 page's footer is a client component: its install words are in no other page's data.
+  assert.match(read('../../app/not-found.tsx'), /<NotFoundFooter \/>/);
+  for (const file of ['NotFoundFooter', 'NotFoundHeader']) assert.match(read(`../../app/components/common/${file}.tsx`), /^'use client';/);
+  assert.equal(/import Header\b/.test(layout), false);
 });
 
 test('D2 review: a promise of more than one sentence stands on its own in the delivery line', () => {

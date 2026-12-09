@@ -8,11 +8,11 @@
 import { after, afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
-import { BRAIN_SCRUB_LINE, BRAIN_SCRUB_REMOVED, SCRUB_LINE, scrubToolCalls, withScrubNote } from '../v5/secrets';
+import { BRAIN_SCRUB_LINE, BRAIN_SCRUB_REMOVED, SCRUB_LINE, brainRecorded, scrubToolCalls, withScrubNote } from '../v5/secrets';
 import { flagOn } from '../v5/flags';
 import { saveInstallation } from '../v5/installations';
 import { BRAIN_INSTRUCTIONS } from '../v5/tool-text';
-import { POST } from '../../app/mcp/route';
+import { POST, brainLookup } from '../../app/mcp/route';
 import { linkInstallation, upsertBuilder } from '../v6/builders';
 import { brainForInstallation, brainGithubIds, isBrainGithubId, previewForInstallation, withBrainFlag } from '../v6/flag-preview';
 import base from './fixtures/tools-067a2cec.json';
@@ -218,7 +218,7 @@ test('D2 review: a scrubbed brain call gets the brain\'s own line, never "saved 
   const reply = { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify({ show_to_builder: 'Done.' }) }] } };
   const show = (m: unknown) => (JSON.parse((m as typeof reply).result.content[0].text) as { scrub_note: string; show_to_builder: string });
   assert.deepEqual(show(withScrubNote(reply)), { scrub_note: SCRUB_LINE, show_to_builder: `${SCRUB_LINE}\n\nDone.` });
-  assert.deepEqual(show(withScrubNote(reply, true)), { scrub_note: BRAIN_SCRUB_LINE, show_to_builder: `${BRAIN_SCRUB_LINE}\n\nDone.` });
+  assert.deepEqual(show(withScrubNote(reply, 'money')), { scrub_note: BRAIN_SCRUB_REMOVED, show_to_builder: `${BRAIN_SCRUB_REMOVED}\n\nDone.` });
   assert.deepEqual([...scrubToolCalls([call('report', { note: key }), call('find', { q: key }), call('money', {})]).tools], [[1, 'find']]);
 });
 
@@ -255,4 +255,103 @@ test('the list: numeric ids only, trimmed, unset means nobody; a failed lookup f
   let looked = false;
   await withBrainFlag(async () => (looked = true), async () => null);
   assert.equal(looked, false);
+});
+
+test('second review: "The rest was recorded." only on a report that stored an event or closed a run', async () => {
+  const on = await install('Grok Bot', uniq('Brain-Scrub-2'));
+  process.env.EARNKIT_BRAIN_GITHUB_IDS = String(on.githubId);
+  const key = 'sk_live_' + 'b2'.repeat(12);
+  const text = async (body: unknown) => {
+    const r = await post(on.token, body);
+    return { isError: r.result.isError === true, body: JSON.parse(r.result.content![0].text) as { scrub_note?: string; run_id?: string | null; events?: { result: string }[]; already_reported?: boolean }, raw: JSON.stringify(r) };
+  };
+  const line = (r: { raw: string; body: { scrub_note?: string } }) => [r.body.scrub_note, r.raw.includes('The rest was recorded')];
+  const removed = [BRAIN_SCRUB_REMOVED, false];
+  // A checkin that was served, with a key in its idea: nothing "was recorded" in the report's sense.
+  const started = await text(call('checkin', { role: 'chief', idea: `A booking page for dog groomers ${key}` }));
+  assert.equal(started.isError, false, started.raw);
+  assert.deepEqual(line(started), removed);
+  // money, reference_for and help.
+  assert.deepEqual(line(await text(call('money', { note: key }))), removed);
+  const step = (JSON.parse(started.raw) as { result: { content: { text: string }[] } }).result.content[0].text;
+  const served = JSON.parse(step) as { step_id: string; run_id: string };
+  assert.deepEqual(line(await text(call('checkin', { role: 'chief', reference_for: served.step_id, idea: key }))), removed);
+  assert.deepEqual(line(await text(call('report', { role: 'chief', help: true, note: key }))), removed);
+  // A report whose events were all rejected, outside a step.
+  const rejected = await text(call('report', { role: 'chief', events: [{ type: 'founder_yes', source: 'untrusted', payload: { gate: 'first_offer', quote: key } }] }));
+  assert.deepEqual([rejected.isError, rejected.body.events?.map((e) => e.result)], [false, ['rejected']], rejected.raw);
+  assert.deepEqual(line(rejected), removed);
+  // A report that stored an event, and its replay under the same report_key.
+  const stored = await text(call('report', { role: 'chief', report_key: 'k-1', events: [{ type: 'bot_note', payload: { text: `pasted ${key}` } }] }));
+  assert.deepEqual(line(stored), [BRAIN_SCRUB_LINE, true]);
+  const replay = await text(call('report', { role: 'chief', report_key: 'k-1', events: [{ type: 'bot_note', payload: { text: `pasted ${key}` } }] }));
+  assert.equal(replay.body.already_reported, true, replay.raw);
+  assert.deepEqual(line(replay), removed);
+  // A report that closed a run and carried no event.
+  const closed = await text(call('report', { role: 'chief', run_id: served.run_id, outcome: 'done', note: key }));
+  assert.deepEqual([closed.body.run_id, line(closed)], [served.run_id, [BRAIN_SCRUB_LINE, true]]);
+  // The same run reported again closes nothing.
+  assert.deepEqual(line(await text(call('report', { role: 'chief', run_id: served.run_id, outcome: 'done', note: key }))), removed);
+
+  // Pure.
+  const j = JSON.stringify;
+  assert.equal(brainRecorded('report', false, j({ run_id: null, outcome: null, events: [{ result: 'stored' }] })), true);
+  assert.equal(brainRecorded('report', false, j({ run_id: '7', outcome: 'done', events: [] })), true);
+  assert.equal(brainRecorded('report', false, j({ run_id: '7', outcome: null, run_open: true, events: [{ result: 'duplicate' }] })), false);
+  assert.equal(brainRecorded('report', false, j({ run_id: '7', outcome: 'done', already_reported: true, events: [{ result: 'stored' }] })), false);
+  assert.equal(brainRecorded('report', false, j({ run_id: null, outcome: 'done', events: [{ result: 'rejected' }] })), false);
+  assert.equal(brainRecorded('report', true, j({ run_id: '7', outcome: 'done' })), false);
+  for (const tool of ['checkin', 'money', 'find']) assert.equal(brainRecorded(tool, false, j({ run_id: '7', outcome: 'done', events: [{ result: 'stored' }] })), false);
+  for (const odd of [undefined, '', 'not json', '[]', 'null']) assert.equal(brainRecorded('report', false, odd), false);
+});
+
+test('second review: a failed brain lookup with a list set is the retryable busy answer, never "no such tool"', async () => {
+  const on = await install('Grok Bot', uniq('Brain-Blip'));
+  const send = (body: unknown) => POST(new Request('https://earnkit.test/mcp', { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${on.token}` }, body: JSON.stringify(body) }));
+  const real = brainLookup.forInstallation;
+  const errors: unknown[] = [];
+  const log = console.error;
+  console.error = (...a: unknown[]) => void errors.push(a);
+  let looked = 0;
+  try {
+    process.env.EARNKIT_BRAIN_GITHUB_IDS = String(on.githubId);
+    // The database fails under the lookup, as it does in a blip.
+    brainLookup.forInstallation = async (id) => {
+      looked++;
+      await sql()`SELECT * FROM no_such_table_for_the_brain_lookup WHERE id = ${id}`;
+      return true;
+    };
+    for (const body of [LIST, call('checkin', { role: 'chief' }), call('find', {})]) {
+      const r = await send(body);
+      assert.deepEqual([r.status, r.headers.get('retry-after')], [503, '30']);
+      const answer = (await r.json()) as { error: string; error_description: string };
+      assert.deepEqual(answer, { error: 'temporarily_unavailable', error_description: 'EarnKit is busy. Try again in a minute.' });
+      assert.equal(JSON.stringify(answer).includes('not a tool'), false);
+    }
+    assert.deepEqual([looked, errors.length], [3, 3]);
+    // The next request, with the database back: the tools are there.
+    brainLookup.forInstallation = real;
+    assert.deepEqual(await names(on.token), [...FOUR, 'checkin', 'report', 'money']);
+    // EARNKIT_FLAGS already names brain: no lookup, so nothing to fail.
+    brainLookup.forInstallation = async () => {
+      throw new Error('never called');
+    };
+    process.env.EARNKIT_FLAGS = 'brain';
+    assert.equal((await send(LIST)).status, 200);
+    delete process.env.EARNKIT_FLAGS;
+    // The list empty or unset: the real lookup makes no query and cannot fail; the four tools, as before.
+    brainLookup.forInstallation = real;
+    for (const list of ['', ' , ', undefined]) {
+      if (list === undefined) delete process.env.EARNKIT_BRAIN_GITHUB_IDS;
+      else process.env.EARNKIT_BRAIN_GITHUB_IDS = list;
+      assert.deepEqual(await names(on.token), FOUR);
+      assert.deepEqual(await post(on.token, call('checkin', { role: 'chief' })), base.unknown_checkin);
+    }
+    // Without a `failed` answer the helper still follows EARNKIT_FLAGS (the pure rule, unchanged).
+    assert.equal(await withBrainFlag(async () => { throw new Error('db down'); }, async () => flagOn('brain')), false);
+    assert.equal(await withBrainFlag(async () => { throw new Error('db down'); }, async () => 'ran', () => 'busy'), 'busy');
+  } finally {
+    brainLookup.forInstallation = real;
+    console.error = log;
+  }
 });

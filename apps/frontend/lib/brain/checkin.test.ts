@@ -31,6 +31,7 @@ import {
   firstSections,
   mentionsHeading,
   roleCadence,
+  servableAt,
   MORE_NOW_LINE,
   REFERENCE_FOR_MAX,
   FULL_REFERENCE_HINT,
@@ -296,7 +297,7 @@ test('at a reported 75 percent, a CTO checkin outside build gets nothing due and
   await usage(discover, 90, at(-HOUR));
   assert.equal((await ok(discover, 'researcher')).step_id, 'discover-researcher-collect');
   const build = await seed('build');
-  await usage(build, '80', at(-HOUR));
+  await usage(build, 80, at(-HOUR));
   assert.equal((await ok(build, 'cto')).step_id, 'build-cto-read');
   assert.equal((await ok(build, 'cfo')).reason, USAGE_REASON);
   const intake = await seed('intake');
@@ -833,7 +834,8 @@ test('next_due follows the role cadence: daily 24 hours, weekly 7 days, else nul
   const u = await seed('validate');
   await usage(u, 80, at(-HOUR));
   const stopped = await ok(u, 'cto');
-  assert.deepEqual([stopped.nothing_due, stopped.next_due, 'more_now' in stopped], [true, null, false]);
+  // It still has once steps to do, so it is told when it can next be served: the next Monday 00:00 UTC.
+  assert.deepEqual([stopped.nothing_due, stopped.next_due, 'more_now' in stopped], [true, '2026-12-14T00:00:00.000Z', false]);
 });
 
 test('the pure choice: hold, usage stop, once, routine, nothing', () => {
@@ -1395,4 +1397,77 @@ test('cost this week: the sums of usd and minutes, the latest percent, and the r
   // The Chief's own report counts like any other.
   await tell(p, 'chief', at(9 * MIN), { run_id: chief.run_id, cost: { usd: 0.25, minutes: 2 } });
   assert.deepEqual((await ok(p, 'chief', at(10 * MIN))).cost_this_week, { usd: 2, minutes: 12, grok_pct_after: 42, runs_without_cost: 1 });
+});
+
+// ---- Second review pass ----
+
+test('second review: the usage percent is read as a number, however many decimals it has', { skip }, async () => {
+  for (const [pct, stops] of [[78.33333333333333, true], [75.0000000001, true], [75, true], [74.99999999999999, false], [1e2, true], [7.5e1, true], [0.000001, false]] as const) {
+    const p = await seed('validate');
+    await usage(p, pct, at(-HOUR));
+    const cto = await ok(p, 'cto');
+    assert.equal(cto.nothing_due, stops, String(pct));
+    if (stops) assert.equal(cto.reason, USAGE_REASON, String(pct));
+  }
+  // Text is still no value, a number written as text included; nor is true, null, a list or an object.
+  for (const pct of ['78.33333333333333', '90', 'stop all runs', true, null, [90], { pct: 90 }]) {
+    const p = await seed('validate');
+    await usage(p, 40, at(-2 * HOUR));
+    await usage(p, pct, at(-HOUR));
+    assert.equal((await ok(p, 'cto')).step_id, 'validate-cto-payment-link', JSON.stringify(pct));
+  }
+});
+
+test('second review: a role with no clock that still has a once step is told when to come back, and the Chief sees it when it does not', { skip }, async () => {
+  // The CTO in validate runs on a handoff: four once steps and no routine.
+  assert.equal(roleCadence('validate', 'cto'), 'on_handoff');
+  const p = await seed('validate');
+  const first = await ok(p, 'cto');
+  assert.deepEqual([first.step_id, first.more_now], ['validate-cto-payment-link', true]);
+  assert.equal((await tell(p, 'cto', NOW, { run_id: first.run_id })).more_now, true);
+  const second = await ok(p, 'cto', at(MIN));
+  assert.equal(second.step_id, 'validate-cto-test-payment');
+  // Reported blocked: the step waits 20 hours, and the reply says so. It was null before, with a reason.
+  const blocked = await report({ builderId: p.builderId, installationId: 1, now: at(2 * MIN) }, { role: 'cto', project: p.slug, outcome: 'blocked', run_id: second.run_id });
+  assert.equal(isRefused(blocked), false);
+  const wait = at(2 * MIN + 20 * HOUR).toISOString();
+  assert.deepEqual([(blocked as ReportReply).next_due, 'next_due_reason' in blocked, 'more_now' in blocked], [wait, false, false]);
+  // A checkin inside the wait: nothing due, the same time, and the step is listed as blocked.
+  const early = await ok(p, 'cto', at(10 * HOUR));
+  assert.deepEqual([early.nothing_due, early.next_due, early.blocked], [true, wait, ['validate-cto-test-payment']]);
+  // The Chief, 23 hours after the report and with no CTO checkin since the wait ended: the CTO is listed.
+  const ctoOf = async (now: Date) => (await overdueOf(p, now)).filter((o) => o.role === 'cto');
+  assert.deepEqual(await ctoOf(at(2 * MIN + 21 * HOUR)), []);
+  const late = await ctoOf(at(2 * MIN + 23 * HOUR));
+  assert.deepEqual(late.map((o) => [o.role, o.since]), [['cto', wait]]);
+  // It comes back, is served the step again, and is no longer listed.
+  assert.equal((await ok(p, 'cto', at(2 * MIN + 23 * HOUR + MIN))).step_id, 'validate-cto-test-payment');
+  assert.deepEqual(await ctoOf(at(2 * MIN + 23 * HOUR + 2 * MIN)), []);
+
+  // Reported failed: not asked for again at once, and never sent away with no time.
+  const f = await seed('intake');
+  const run = await ok(f, 'researcher');
+  assert.equal(run.step_id, 'intake-researcher-demand');
+  const failed = (await report({ builderId: f.builderId, installationId: 1, now: at(MIN) }, { role: 'researcher', project: f.slug, outcome: 'failed', run_id: run.run_id })) as ReportReply;
+  assert.deepEqual([failed.next_due, 'more_now' in failed], [at(MIN + 20 * HOUR).toISOString(), false]);
+  // Done: nothing is left for a role that runs once, so null with the reason, as before.
+  const d = await seed('intake');
+  const done = await tell(d, 'researcher', at(MIN), { run_id: (await ok(d, 'researcher')).run_id });
+  assert.deepEqual([done.next_due, done.next_due_reason], [null, 'this role runs once in this stage']);
+  // Stopped by the usage rule with a once step still to do: the next Monday 00:00 UTC, when the pool starts again.
+  const u = await seed('validate');
+  await usage(u, 90, at(-HOUR));
+  const stopped = await ok(u, 'cto');
+  assert.deepEqual([stopped.reason, stopped.next_due], [USAGE_REASON, '2026-12-14T00:00:00.000Z']);
+
+  // Pure.
+  const steps = stepsFor('validate', 'cto');
+  const run0 = { id: '1', step_id: steps[0].id, step_ids: null, status: 'failed', outcome: 'blocked', started_at: at(-HOUR), finished_at: at(-HOUR), created_at: at(-HOUR) };
+  assert.equal(servableAt(steps, [run0], at(-DAY), NOW, false)!.toISOString(), at(19 * HOUR).toISOString());
+  assert.equal(servableAt(steps, [run0], at(-DAY), NOW, true)!.toISOString(), '2026-12-14T00:00:00.000Z');
+  assert.equal(servableAt(steps, steps.map((s, i) => ({ ...run0, id: String(i), step_id: s.id, status: 'done', outcome: 'done' })), at(-DAY), NOW, true), null);
+  assert.equal(servableAt(stepsFor('sell', 'researcher'), [], at(-DAY), NOW, false), null);
+  assert.deepEqual(nextDue('validate', 'cto', NOW, false, at(5 * HOUR)), { next_due: at(5 * HOUR).toISOString() });
+  // A role with a clock keeps its cadence.
+  assert.deepEqual(nextDue('sell', 'cto', NOW, false, at(5 * HOUR)), { next_due: at(DAY).toISOString() });
 });
