@@ -213,7 +213,7 @@ test('global playbook version is logged on checkin', { skip }, async () => {
   assert.equal(await count(), 3);
   const [came] = await sql()<{ run_id: string | null; state: string; source: string; payload: Record<string, unknown> }[]>`
     SELECT run_id, state, source, payload FROM brain_events WHERE project_id = ${p.id} ORDER BY id DESC LIMIT 1`;
-  assert.deepEqual(came, { run_id: null, state: 'done', source: 'trusted', payload: { role: 'researcher', nothing_due: true, reason: none.reason, playbook_version: playbookVersion() } });
+  assert.deepEqual(came, { run_id: null, state: 'done', source: 'trusted', payload: { role: 'researcher', nothing_due: true, reason: none.reason, next_due: none.next_due, playbook_version: playbookVersion() } });
   await ok(p, 'researcher', at(HOUR + 60_000));
   assert.equal(await count(), 4);
   // No run is opened for it.
@@ -1470,4 +1470,40 @@ test('second review: a role with no clock that still has a once step is told whe
   assert.deepEqual(nextDue('validate', 'cto', NOW, false, at(5 * HOUR)), { next_due: at(5 * HOUR).toISOString() });
   // A role with a clock keeps its cadence.
   assert.deepEqual(nextDue('sell', 'cto', NOW, false, at(5 * HOUR)), { next_due: at(DAY).toISOString() });
+});
+
+test('targeted review: a role told a later time by a nothing-due checkin is expected then, not at its run\'s older next_due', { skip }, async () => {
+  const fri = (h: number, m = 0) => new Date(Date.UTC(2026, 11, 11, h, m));
+  const mon = (h: number, m = 0) => new Date(Date.UTC(2026, 11, 14, h, m));
+  const p = await seed('validate');
+  const ctoOf = async (now: Date) => (await overdueOf(p, now)).filter((o) => o.role === 'cto');
+  // The CTO has no clock in validate. It blocks a once step on Friday 10:00: come back Saturday 06:00.
+  await tell(p, 'cto', fri(9, 50), { run_id: (await ok(p, 'cto', fri(9, 50))).run_id });
+  const run = await ok(p, 'cto', fri(9, 55));
+  const blocked = (await report({ builderId: p.builderId, installationId: 1, now: fri(10) }, { role: 'cto', project: p.slug, outcome: 'blocked', run_id: run.run_id })) as ReportReply;
+  assert.equal(blocked.next_due, '2026-12-12T06:00:00.000Z');
+  // The usage stop starts Friday 12:00. The CTO checks in Friday 20:00 and is told Monday 00:00.
+  await usage(p, 90, fri(12));
+  const told = await ok(p, 'cto', fri(20));
+  assert.deepEqual([told.nothing_due, told.reason, told.next_due], [true, USAGE_REASON, '2026-12-14T00:00:00.000Z']);
+  // Monday 00:10: the week began, the stop is over, and the CTO is inside its 2 hours. It was listed before this fix.
+  assert.deepEqual(await ctoOf(mon(0, 10)), []);
+  // Monday 03:00 with no checkin since: listed, from the time it was told.
+  assert.deepEqual((await ctoOf(mon(3))).map((o) => o.since), ['2026-12-14T00:00:00.000Z']);
+  // One marker for the gap, however often the Chief looks.
+  await ctoOf(mon(4));
+  assert.equal((await markersOf(p)).filter((m) => m.role === 'cto').length, 1);
+
+  // Pure: for a role with a clock and one without alike.
+  const last = { id: '1', step_id: 's', status: 'failed', outcome: 'blocked', started_at: fri(9, 55), finished_at: fri(10), next_due: new Date('2026-12-12T06:00:00Z'), created_at: fri(9, 55) };
+  for (const everyMs of [null, DAY]) {
+    const shown = { last: fri(20), everyMs, told: mon(0) };
+    assert.equal(missed([last], at(-10 * DAY), mon(0, 10), false, shown), null, String(everyMs));
+    assert.equal(missed([last], at(-10 * DAY), mon(2), false, shown), null, String(everyMs));
+    assert.deepEqual(missed([last], at(-10 * DAY), mon(3), false, shown), { since: mon(0), mark: [], marker: true }, String(everyMs));
+  }
+  // Told a time no later than the run's own: the run's time stands, as before.
+  assert.deepEqual(missed([last], at(-10 * DAY), mon(3), false, { last: fri(20), everyMs: null, told: fri(22) })?.since, last.next_due);
+  // No checkin after the run: the run alone decides.
+  assert.deepEqual(missed([last], at(-10 * DAY), mon(0, 10), false, { last: fri(9), everyMs: null, told: mon(0) })?.since, last.next_due);
 });

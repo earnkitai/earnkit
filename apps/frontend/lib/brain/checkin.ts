@@ -532,7 +532,7 @@ export type Missed = { since: Date; mark: string[]; marker: boolean };
  * When the role last checked in during this stage entry (the newest `checkin` event, served or nothing due), and
  * how long after a checkin it is expected again: its cadence, or null when the cadence has no clock.
  */
-export type Shown = { last: Date | null; everyMs: number | null };
+export type Shown = { last: Date | null; everyMs: number | null; /** The `next_due` that checkin told the role, when it was answered nothing due. */ told?: Date | null };
 /**
  * Whether a role has missed a run, from its runs of this stage entry (any order) and when it last checked in.
  * `mark`: ids of runs to mark `overdue`; `marker`: write one marker row. Null when it has missed nothing. Pure.
@@ -543,7 +543,14 @@ export function missed(runs: readonly RoleRun[], enteredAt: Date, now: Date, dai
   const came = shown.last === null ? null : shown.last.getTime();
   // No checkin after the point the miss is counted from: the runs alone decide.
   if (base === null || came === null || came > t || came <= base.from) return base && { since: base.since, mark: base.mark, marker: base.marker };
-  // The role came after that point, so it showed up. It is expected again one cadence later.
+  // The role came after that point, so it showed up. Told a later time than the run's own (the usage stop says the
+  // next Monday), it is expected then, whatever its cadence, with the usual 2 hours.
+  const told = shown.told ? shown.told.getTime() : null;
+  if (told !== null && told > base.since.getTime()) {
+    if (t - told <= OVERDUE_MS) return null;
+    return { since: new Date(told), mark: base.mark, marker: !base.markers.some((m) => m >= told) };
+  }
+  // Else it is expected again one cadence later.
   if (shown.everyMs === null) return base.since.getTime() > came ? { since: base.since, mark: base.mark, marker: base.marker } : null;
   const expected = came + shown.everyMs;
   if (expected <= base.since.getTime()) return { since: base.since, mark: base.mark, marker: base.marker };
@@ -578,13 +585,22 @@ function missedRun(runs: readonly RoleRun[], enteredAt: Date, now: Date, daily: 
   return daily && rows.length === 0 && t - enteredAt.getTime() > NO_RUN_MS ? { since: enteredAt, mark: [], marker: true, from: enteredAt.getTime() - 1, markers } : null;
 }
 
-/** When each role last checked in during this stage entry: its newest `checkin` event, served or nothing due. */
-async function lastCheckins(tx: postgres.TransactionSql, project: Project, now: Date): Promise<Map<string, Date>> {
-  const rows = await tx<{ role: string | null; at: Date }[]>`
-    SELECT payload->>'role' AS role, max(created_at) AS at FROM brain_events
+/** A time as checkin wrote it into an event: an ISO date and time, or nothing. */
+const toldAt = (v: string | null): Date | null => {
+  if (v === null || !/^\d{4}-\d{2}-\d{2}T/.test(v)) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+/**
+ * When each role last checked in during this stage entry: its newest `checkin` event, served or nothing due, and
+ * the `next_due` a nothing-due answer told it.
+ */
+async function lastCheckins(tx: postgres.TransactionSql, project: Project, now: Date): Promise<Map<string, { at: Date; told: Date | null }>> {
+  const rows = await tx<{ role: string | null; at: Date; told: string | null }[]>`
+    SELECT DISTINCT ON (payload->>'role') payload->>'role' AS role, created_at AS at, payload->>'next_due' AS told FROM brain_events
     WHERE project_id = ${project.id} AND type = 'checkin' AND created_at >= ${project.stage_entered_at} AND created_at <= ${now}
-    GROUP BY 1`;
-  return new Map(rows.flatMap((r) => (r.role === null ? [] : [[r.role, r.at] as [string, Date]])));
+    ORDER BY payload->>'role', created_at DESC, id DESC`;
+  return new Map(rows.flatMap((r) => (r.role === null ? [] : [[r.role, { at: r.at, told: toldAt(r.told) }] as [string, { at: Date; told: Date | null }]])));
 }
 
 /** The roles that missed a run, marked as found. Run on a Chief checkin, under the project's row lock. */
@@ -599,7 +615,7 @@ async function overdueRoles(tx: postgres.TransactionSql, project: Project, now: 
     // A role the usage rule stops has missed nothing.
     if (await usageStops(tx, project, role, now)) continue;
     const cadence = roleCadence(project.stage, role);
-    const m = missed(all.filter((r) => r.role === role), project.stage_entered_at, now, cadence === 'daily', { last: came.get(role) ?? null, everyMs: NEXT_DUE_MS[cadence] ?? null });
+    const m = missed(all.filter((r) => r.role === role), project.stage_entered_at, now, cadence === 'daily', { last: came.get(role)?.at ?? null, everyMs: NEXT_DUE_MS[cadence] ?? null, told: came.get(role)?.told ?? null });
     if (!m) continue;
     if (m.mark.length > 0) await tx`UPDATE brain_runs SET status = 'overdue' WHERE project_id = ${project.id} AND id IN ${tx(m.mark)} AND status = 'running'`;
     if (m.marker)
@@ -674,10 +690,11 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
       SELECT 1 FROM brain_events
       WHERE project_id = ${project.id} AND type = 'checkin' AND payload->>'role' = ${role} AND payload->'nothing_due' = 'true'::jsonb
         AND created_at > ${since} AND created_at <= ${now} LIMIT 1`;
+    const due = nextDue(project.stage, role, now, false, servableAt(steps, runs, project.stage_entered_at, now, stopped));
     if (recent.length === 0)
       await tx`
         INSERT INTO brain_events (project_id, run_id, type, state, source, payload, created_at)
-        VALUES (${project.id}, NULL, 'checkin', 'done', 'trusted', ${tx.json({ role, nothing_due: true, reason: choice.reason, playbook_version: version })}, ${now})`;
+        VALUES (${project.id}, NULL, 'checkin', 'done', 'trusted', ${tx.json({ role, nothing_due: true, reason: choice.reason, next_due: due.next_due, playbook_version: version })}, ${now})`;
     return {
       ...base,
       nothing_due: true,
@@ -692,7 +709,7 @@ async function serve(tx: postgres.TransactionSql, project: Project, role: Role, 
       already_running: false,
       playbook_version: version,
       limits: limitsFor(project),
-      ...nextDue(project.stage, role, now, false, servableAt(steps, runs, project.stage_entered_at, now, stopped)),
+      ...due,
       ...rest,
     };
   }

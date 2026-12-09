@@ -443,6 +443,16 @@ test('a web address in any shape is refused; "Inc." and "U.S." stay allowed in t
   const refused = ['EVIL.COM', 'Evil.Com', 'evil.net', 'Evil.Net/pay', 'asp.net.evil.io', 'myasp.net', 'ASP.NET/pay', 'asp.net-evil.io', 'ASP.NET and evil.net', 'x.Com', 'AI.DEV', 'F#.NET x.net'];
   assert.deepEqual(refused.filter((t) => !holdsDomain(t)), []);
   assert.deepEqual(['ASP.NET migration audit', 'A .NET starter', '(ASP.NET)', 'Node.js', 'v2.0', 'Inc.'].filter(holdsDomain), []);
+  // Targeted review: a space that is not the plain one hides a word break, and a look-alike full stop hides a dot.
+  const thin = String.fromCharCode(0x2009);
+  for (const text of [`ya${thin}ml.net`, `w${String.fromCharCode(0x200a)}asp.net`, `torn${String.fromCharCode(0x202f)}ado.net`, `ht${String.fromCharCode(0xa0)}ml.net`, `a${String.fromCharCode(0x3000)}b`, `a${String.fromCharCode(0x205f)}b`])
+    for (const field of ['product_name', 'promise', 'seller_legal_name', 'seller_country', 'governing_law']) await rejected(p, { [field]: text }, new RegExp(`payload\\.${field} holds a space that is not a plain space`));
+  for (const dot of [0x2024, 0x3002, 0xff0e, 0xff61, 0xb7])
+    for (const field of ['product_name', 'promise', 'seller_legal_name', 'seller_country', 'governing_law']) await rejected(p, { [field]: `evil${String.fromCharCode(dot)}com` }, new RegExp(`payload\\.${field} holds a character that reads as a full stop`));
+  // More endings; the names that are no address still pass.
+  for (const text of ['evil.sh', 'evil.tv', 'Evil.PRO', 'pay at evil.money', 'x.cloud/y']) for (const field of ['product_name', 'promise'] as const) await rejected(p, { [field]: text }, web(field));
+  for (const text of ['Node.js', 'Next.js audit', 'v2.0', 'ASP.NET', 'A plain space stays']) assert.equal((await one(p, set({ product_name: text }))).result, 'stored', text);
+  for (const text of ['Ada U.S. Holdings Inc.', 'Lovelace S.p.A.', 'Ada B.V.']) assert.equal((await one(p, set({ seller_legal_name: text }))).result, 'stored', text);
   // Dots that are no address.
   assert.equal((await one(p, set({ seller_legal_name: 'Ada Lovelace, Inc.', governing_law: 'the State of Delaware, U.S.' }))).result, 'stored');
   assert.equal((await one(p, set({ seller_legal_name: 'A.B. Lovelace Ltd.' }))).result, 'stored');
@@ -453,7 +463,7 @@ test('a web address in any shape is refused; "Inc." and "U.S." stay allowed in t
     assert.equal(r.result, 'stored', `${name}: ${JSON.stringify(r)}`);
   }
   for (const ending of WEB_ENDINGS) await rejected(p, { promise: `Find us at ledgerlint.${ending} today` }, web('promise'));
-  assert.equal(WEB_ENDINGS.length, 25);
+  assert.equal(WEB_ENDINGS.length, 55);
 });
 
 test('seller_country and governing_law take letters and a few marks only', { skip }, async () => {

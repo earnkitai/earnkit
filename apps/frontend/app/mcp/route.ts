@@ -147,7 +147,8 @@ async function handle(request: Request): Promise<Response> {
   // v3.8 owner/test preview: the rest of the request runs in the installation's flag context.
   const known = caller;
   // Brain v1: and `brain` is on only by EARNKIT_FLAGS or for a builder whose GitHub account id is on EARNKIT_BRAIN_GITHUB_IDS, never by the preview.
-  return withCallerFlags(() => previewForInstallation(known.id), () => withBrainFlag(() => brainLookup.forInstallation(known.id), () => serve(request, known), busy));
+  // An installation with no linked builder can never be on the list: no lookup, so no lookup failure to answer.
+  return withCallerFlags(() => previewForInstallation(known.id), () => withBrainFlag(() => (known.builderId === null ? Promise.resolve(false) : brainLookup.forInstallation(known.id)), () => serve(request, known), busy));
 }
 
 /** The request of a known installation: Accept, the scrub, then the transport. */

@@ -51,6 +51,7 @@ export const TEXT_BRAND_WORDS: readonly string[] = ['earnkit', 'stripe', 'paypal
 /** The last parts that make `word.tld` read as a web address. */
 export const WEB_ENDINGS: readonly string[] = [
   'com', 'net', 'org', 'io', 'co', 'app', 'dev', 'ai', 'xyz', 'me', 'info', 'biz', 'link', 'shop', 'site', 'online', 'store', 'page', 'gg', 'so', 'to', 'ly', 'us', 'uk', 'in',
+  'sh', 'cc', 'tv', 'eu', 'de', 'fr', 'es', 'nl', 'ca', 'au', 'ru', 'cn', 'jp', 'br', 'ch', 'se', 'pl', 'it', 'club', 'top', 'live', 'pro', 'cloud', 'tech', 'fun', 'vip', 'click', 'finance', 'money', 'pay',
 ];
 
 /** The fields an `offer_set` may carry, as they are stored on the project row. */
@@ -128,6 +129,10 @@ const BRACKET = /[<>[\]]/;
  * private-use, unassigned and surrogate code points, the Hangul fillers that render as blank, and pictographs.
  */
 const UNSEEN = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\u3164\u115F\u1160\p{Extended_Pictographic}]/u;
+/** A space that is not the plain one (a no-break, thin, hair or ideographic space and the like): it hides a word break, so "ya ml.net" reads as yaml.net. */
+const ODD_SPACE = /[^\S \t\n\r\f\v\ufeff]/u;
+/** Characters that read as a full stop and are not one: the one dot leader, the ideographic and half-width stops, the full-width stop, the middle dot. */
+const ODD_DOT = /[\u2024\u3002\uff0e\uff61\u00b7]/u;
 const LETTER = /\p{L}/gu;
 const LATIN = /^\p{Script=Latin}$/u;
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
@@ -186,6 +191,8 @@ function readText(field: TextField, v: unknown): Read<string> {
   const multi = field === 'promise';
   const s = (multi ? v.replace(/\r\n?/g, '\n') : v).trim();
   if (s.length < 1 || s.length > max) return bad(shape);
+  if (ODD_SPACE.test(s)) return bad(`payload.${field} holds a space that is not a plain space: send plain text with ordinary spaces`);
+  if (ODD_DOT.test(s)) return bad(`payload.${field} holds a character that reads as a full stop and is not one: use a plain full stop`);
   if (CONTROL.test(multi ? s.replace(/\n/g, '') : s)) return bad(`payload.${field} holds a control character${multi ? '' : ' or a line break'}: send plain text${multi ? '' : ' on one line'}`);
   if (BRACKET.test(s)) return bad(`payload.${field} holds < > [ or ]: send plain text without them`);
   // The trade mark, registered and copyright signs stay in what is stored; every check below reads the text without them.

@@ -329,6 +329,12 @@ test('second review: a failed brain lookup with a list set is the retryable busy
       assert.equal(JSON.stringify(answer).includes('not a tool'), false);
     }
     assert.deepEqual([looked, errors.length], [3, 3]);
+    // An unlinked caller can never be on the list: no lookup is made for it, so it is never told to try again.
+    const unlinked = await install('Grok Bot');
+    const before = looked;
+    const plain = await POST(new Request('https://earnkit.test/mcp', { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${unlinked.token}` }, body: JSON.stringify(LIST) }));
+    assert.deepEqual([plain.status, looked], [200, before]);
+    assert.deepEqual(((await plain.json()) as { result: { tools: { name: string }[] } }).result.tools.map((t) => t.name), FOUR);
     // The next request, with the database back: the tools are there.
     brainLookup.forInstallation = real;
     assert.deepEqual(await names(on.token), [...FOUR, 'checkin', 'report', 'money']);

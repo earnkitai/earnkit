@@ -953,22 +953,33 @@ test('a cost that arrives after the run was closed is stored once, and the usage
   assert.equal((await runsOf(q)).find((x) => x.id === g.run_id)!.cost, null);
 });
 
-test('second review: a blank or whitespace-only report_key, step_id or run_id reads as not sent', { skip }, async () => {
+test('second review: a blank report_key, step_id or run_id reads as not sent, but a closing report still names its run', { skip }, async () => {
   const p = await seed('validate');
-  // The reviewer's payload: a bot that fills every field, the empty ones with blank text.
-  const r = await ok(p, { role: 'chief', outcome: 'done', run_id: '', step_id: '  ', report_key: '', events: [{ type: 'bot_note', payload: { text: 'hello' } }] });
-  assert.deepEqual([r.run_id, r.events.map((e) => e.result)], [null, ['stored']]);
+  const run = await check(p, 'chief');
+  // The reviewer's payload: the run by its id, the fields the bot has nothing for sent blank.
+  const r = await ok(p, { role: 'chief', outcome: 'done', run_id: run.run_id, step_id: '', report_key: '', events: [{ type: 'bot_note', payload: { text: 'hello' } }] });
+  assert.deepEqual([r.run_id, r.events.map((e) => e.result), 'already_reported' in r], [run.run_id, ['stored'], false]);
+  // A blank run_id with a step_id: the step names the run.
+  const next = await check(p, 'chief');
+  assert.equal((await ok(p, { role: 'chief', outcome: 'done', run_id: '  ', step_id: next.step_id, report_key: ' ' })).run_id, next.run_id);
+  // A progress report (no outcome) with blank ids is outside a step, as with none.
   for (const blank of ['', '   ', '\n\t', null]) {
-    const again = await ok(p, { role: 'chief', outcome: 'done', run_id: blank, step_id: blank, report_key: blank });
+    const again = await progress(p, { role: 'chief', run_id: blank, step_id: blank, report_key: blank, events: [{ type: 'bot_note' }] });
     assert.deepEqual([again.run_id, 'already_reported' in again], [null, false], JSON.stringify(blank));
   }
   // No key was stored for any of them, so none can collide.
   const keys = await sql()`SELECT idempotency_key FROM brain_events WHERE project_id = ${p.id} AND type = 'report'`;
-  assert.deepEqual([keys.length, keys.every((k) => k.idempotency_key === null)], [5, true]);
-  // With a run open, blank ids still close nothing; the run's own id does.
-  const run = await check(p, 'chief');
-  assert.equal((await ok(p, { role: 'chief', outcome: 'done', run_id: ' ', step_id: '' })).run_id, null);
-  assert.equal((await ok(p, { role: 'chief', outcome: 'done', run_id: run.run_id, report_key: ' ' })).run_id, run.run_id);
+  assert.equal(keys.every((k) => k.idempotency_key === null), true);
+  // Targeted review: an outcome with a run_id sent blank and no step_id names no run, and is refused as it always was.
+  const n = await counts(p);
+  for (const bad of [{ run_id: '' }, { run_id: '   ' }, { run_id: '', step_id: '' }, { run_id: ' ', step_id: null, report_key: '' }]) {
+    const no = await refused(p, { role: 'chief', outcome: 'done', ...bad });
+    assert.equal(no.reason, 'bad_input', JSON.stringify(bad));
+  }
+  assert.deepEqual(await counts(p), n);
+  // Sending no run_id at all is still a report outside a step.
+  assert.equal((await ok(p, { role: 'chief', outcome: 'done' })).run_id, null);
+  assert.equal((await ok(p, { role: 'chief', outcome: 'done', run_id: null, step_id: '' })).run_id, null);
   // Text that is not blank and is no id is still refused.
   for (const bad of [{ run_id: 'abc' }, { step_id: 'Not A Step' }, { run_id: ' 0 ' }]) assert.equal((await refused(p, { role: 'chief', outcome: 'done', ...bad })).reason, 'bad_input', JSON.stringify(bad));
 });

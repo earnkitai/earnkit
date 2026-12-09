@@ -407,6 +407,11 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     if (pct !== undefined && !(typeof pct === 'number' && pct >= 0 && pct <= 100)) return badInput(`cost.${field}: a number from 0 to 100, like 80`, PERCENT_LINE);
   }
   const { role, outcome } = input;
+  // A closing report names its run: a run_id sent blank, with an outcome and no step_id, names nothing and is refused.
+  // (A report that sends no run_id at all is outside a step, as ever.)
+  const sentRunId = args !== null && typeof args === 'object' ? (args as { run_id?: unknown }).run_id : undefined;
+  if (outcome !== undefined && typeof sentRunId === 'string' && input.run_id === undefined && input.step_id === undefined)
+    return badInput('run_id: the run_id checkin returned, like 12; a report with an outcome names the run it ends');
   if (outcome === undefined && (input.events ?? []).length === 0) return badInput('outcome or events: a report carries an outcome, events, or both', NOTHING_TO_REPORT_LINE);
   // A progress report closes no run, so it has nowhere to keep a cost: refused, never dropped without a word.
   if (outcome === undefined && input.cost !== undefined) return badInput('cost: send it with outcome, in the report that ends the run', COST_NEEDS_OUTCOME_LINE);
