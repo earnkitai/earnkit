@@ -2929,3 +2929,258 @@ own form, and a link in a comment, script or hidden element never counts. find's
 first (`liveCap`: required fields last, `fields_complete: false` on a cut). An open catalog program always has fields (`ProgramFile` refuses one without), so catalog programs
 are never read live. Tests inject `readPage`/`readRedirect` through `McpContext`; `mcpCall` defaults them to a reader
 that refuses, so no test reaches DNS.
+
+## Brain v1: the record behind a bot team
+
+Design: `design-docs-and-implementation-plans/brain-v1-design.md` (plan `brain-v1-plan.md`, ledger
+`brain-v1-sdd-ledger.md`; the owner's build pack is `docs/earnkit-v1/`). Flag `brain`, off for the public.
+
+What it is and why. EarnKit matched builders to grants and had no revenue. The owner's bot team (Chief, Researcher,
+CTO, Growth, CFO) can do a founder's work, but the bots lost state, acted twice, skipped runs, sent things nobody
+approved, and nobody could prove what earned money. The brain is the shared record and the playbook server behind
+such a team: a bot calls `checkin` with its role, does the one step it gets, and calls `report`. The founder's own
+agent is the hands and pays for the work; the brain holds projects, runs, events and money, serves each role its
+step, records the founder's approvals, and counts only payments it looked up in Stripe itself. All of it is
+`apps/frontend/lib/brain/`, beside the product, on the same MCP server, database and deploy. `find`, `track`,
+`record` and `screen` are unchanged.
+
+What it does not do. The brain records, and refuses to record. It sees only what a bot reports, so it cannot stop
+an action: the founder's own tap on a send is the lock. No text in the code or the tools says "prevents" or
+"blocks". There is no webhook, no cron and no heartbeat. It never charges, refunds or moves money: the Stripe
+client has three GET reads and no write. It stores no client content beyond a 500 character excerpt.
+
+### Tools and who can call them
+
+Three tools, registered in `lib/v5/mcp.ts` through the same `run` wrapper as the four (rate limit, depth check,
+`isError` on a refusal) only when `flagOn('brain')` holds for the request: `checkin`, `report`, `money` (read-only).
+Their words are in `lib/brain/tool-text.ts`, built from the constants the code checks with; `report` with
+`help: true` returns the full event table and records nothing (a help call that also carries events, a run or a note
+is refused, so a report is never lost without a word). A brain reply keeps its own JSON: `reply_fields` adds nothing.
+
+`brain` is on for a request in two ways only: `EARNKIT_FLAGS` names it (everyone), or the caller's installation is
+linked to a builder whose numeric GitHub account id is on `EARNKIT_BRAIN_GITHUB_IDS` (`lib/v6/flag-preview.ts`
+`brainForInstallation`, `withBrainFlag`; `lib/v5/flags.ts` `withBrainCaller`, an AsyncLocalStorage for the request).
+It is never on by the owner/test preview (`brain` is not in `PREVIEW_FLAGS`), by a client name, by a login (a login
+can be renamed and taken by someone else) or by a test reason. An unlinked caller never gets it from the list. A
+lookup that throws is logged and follows `EARNKIT_FLAGS`. With it off the tools do not exist: the tool list, the
+instructions, llms.txt and the unknown-tool and old-tool answers are byte for byte what base 067a2cec served,
+pinned in `lib/brain/fixtures/tools-067a2cec.json` (captured by running that commit's code) and read by
+`lib/brain/mcp.test.ts` and `route.test.ts`. With it on the server instructions gain one sentence
+(`BRAIN_INSTRUCTIONS`).
+
+### Tables (`db/schema.sql`, additive)
+
+Four tables and five indexes, `CREATE TABLE IF NOT EXISTS`, no existing table touched. Foreign keys carry no ON
+DELETE action; every delete is explicit, children first.
+
+- `brain_projects`: one per founder idea, owned by `builder_id` (a founder, not a bot). `slug` is unique and a
+  lower-case DNS label (CHECK); `payment_tag` is unique, `ek_` and 16 hex characters (CHECK), made once and never
+  given to another project. `stage` is one of discover, intake, validate, build, sell, deliver, killed;
+  `stage_entered_at` is when it last entered it. Offer columns (`product_name`, `promise`, `price_cents`,
+  `currency` lower-case three letters, `period` once, month or year with default once, `delivery_days` default 7,
+  `payment_link_url`, `offer_set_at`), seller columns (`seller_legal_name`, `seller_country`, `seller_contact`,
+  `governing_law`), `sensitive_data`, `first_send_at`, `review_at`, `extensions_used` 0 to 2. The two Stripe
+  columns hold the NAME of an env var, never a key (`stripe_test_key_name`, `stripe_live_key_name`, CHECK
+  `^STRIPE_[A-Z0-9_]+$`, defaults `STRIPE_SECRET_KEY` and `STRIPE_LIVE_SECRET_KEY`); no tool can write them.
+- `brain_runs`: one row per step a role took. `role` (CHECK), `step_id` (a once step's id, or `routine`), `step_ids`
+  (a routine's steps), `status` due, running, done, failed or overdue, `outcome`, `next_due`, `started_at`,
+  `finished_at`, `playbook_version`, `cost` jsonb as the bot gave it.
+- `brain_events`: what the bots report. `type`, `state` intended, done or failed, `source` trusted or untrusted,
+  `channel`, `payload`, optional `run_id`, optional `idempotency_key` with UNIQUE (project_id, idempotency_key).
+- `brain_money`: `stripe_object_id` UNIQUE (the charge id; null on a stated row), `kind` payment, refund or
+  dispute, `amount` in the smallest unit, `currency`, `livemode`, `status` verified, verified_test or stated,
+  `counts_as_proof`. CHECKs: stated if and only if no Stripe id; verified is live and verified_test is test; only a
+  verified row may count as proof.
+
+### Projects (`projects.ts`)
+
+Every read and write is scoped to the founder's builder id: another founder's slug and an unknown slug give the same
+"not found", and text that could be no slug makes no query. A project starts when the Chief's `checkin` carries
+`idea` (the founder's words: stage `intake`) or the word `none` (stage `discover`); `openProject` runs under a lock
+on the founder's row, returns the project a retry already made, and caps a founder at 3 live projects (stage not
+`killed`) and 10 in all. A `stage_change` out of `killed` meets the same cap of 3 (`guards.ts`). A slug is also a
+path, and later a host, so a new one is refused when it is one of EarnKit's own names (`RESERVED_SLUGS`), holds a
+brand word (earnkit, stripe, paypal, tokenfi) or a trust word (login, secure, official, payment and the like) in any
+reading (hyphens dropped, look-alike digits as letters, i, l and 1 as one letter), or starts with an infrastructure
+label (www, api, mail, ns and the like); it is at least 3 characters and never `xn--`. A call that names no project
+means the founder's only live one; with several the refusal lists them (`which_project`).
+
+### The playbook copy and its loader (`playbook/`, `playbook.ts`)
+
+`lib/brain/playbook/` is the owner's playbook as v0.6 (the v0.5 original is unchanged in
+`docs/earnkit-v1/playbook/`); it ships with the code, so an edit takes effect at the next deploy. Steps are the
+numbered lines under `### <stage> · <Role>` headings; the same heading appears in several files and the loader
+merges them in the order of the README table "Which file answers which role in which stage". Every step ends with a
+tag holding a fixed id: `{#id}` is done once per entry into the stage, `{#id daily}` and `{#id weekly}` repeat. An
+id never changes when steps are added or moved, so an edit never makes a finished step look unfinished. There are
+94 steps (34 once, 54 daily, 6 weekly). The README "Cadence" table is read as data (`runCadence`: daily, weekly,
+once, on_handoff, on_payment, none). The `##` sections outside the steps ("Send math", "Legal minimum", "Price
+sheet", "Rules") are reference text (`referencesForStep`: the sections of a step's own file and of every file it
+names). `### all roles · every run` in defaults.md is the standing text returned with every step. The parser is
+strict: a step with no tag, a duplicate id or a heading the README table does not list is an error, never a step
+dropped. `playbook/TAGS.md` is not part of the playbook (the loader skips it): it lists, for the owner to review,
+every judgment call on a tag, every owner line reworded, every step added, and where the terms page's words differ
+from offer.md's starting text.
+
+### How `checkin` chooses (`checkin.ts`)
+
+One transaction that locks the founder's row, then the project's, so two checkins at once give one run. In order:
+1. Step hold: a run of this role still `running` and opened less than 2 hours ago is returned again with
+   `already_running: true`; no second run.
+2. Usage rule: a report's cost may carry `grok_pct_after`. When the latest value this week (from Monday 00:00 UTC)
+   is 75 or more, a non-essential caller gets nothing due. Essential: the Chief and Growth, the Researcher in
+   `discover`, the CTO in `build`, the CFO on a day with a new money row. The brain cannot read usage itself.
+3. The first once step with no done run since the project entered its stage, alone.
+4. Blocked wait: a once step reported `blocked` waits 20 hours, is listed in `blocked`, never counts as done, and
+   the routine is served instead; a routine reported `blocked` waits the same 20 hours.
+5. The routine: the role's due daily and weekly steps together as one run (`step_id` `routine`, their ids in
+   `step_ids`, one report). Daily steps are due when the last done routine started 20 or more hours ago and was
+   reported 4 or more hours ago; a weekly step when not done in a routine started in the last 6.5 days.
+6. Nothing due, with `reason`. No run is opened, but a `checkin` event with `nothing_due: true` is written (at most
+   one for a role in an hour), so the record shows the role came.
+
+The reply carries `instruction` (playbook text only), `standing`, `reference` (at most 12,000 characters, whole
+sections; the steps of a routine share the room and a last line names what was left out), `limits` (`limits.ts`,
+brain constants; the privacy minimum on a `sensitive_data` project), `run_id`, `step_id`, `playbook_version`,
+`project` with its `payment_tag`, `pending_gates` (each gate asked and not yet answered, the 10 asked longest ago)
+and `next_due`. `more_now: true` with `next_due` now means another once step or a due routine waits behind this
+one, so the bot checks in again as soon as it has reported. `reference_for` with a step id returns that step's text
+and full reference (30,000 cap) and opens nothing. A served step opens a run and writes a `checkin` event with the
+playbook version. The founder's idea and event payloads never reach `instruction`, `standing`, `reference` or
+`limits`.
+
+### How `report` works (`report.ts`, `guards.ts`)
+
+Same locks as `checkin`. `outcome` (done, blocked, failed) is optional, and it is what closes a run.
+- A progress report has no outcome: its events are stored, the run stays open, the step is not done, and it takes
+  no cost (a cost without an outcome is refused, never dropped).
+- A closing report has an outcome and names the run (`run_id`, or `step_id` for the role's newest run of that
+  step): it stores outcome, note and cost, sets `next_due`, and closes any second run of the same step as
+  superseded. With neither `run_id` nor `step_id` the report is outside a step and closes nothing. A report for a
+  run already closed still records its events and answers `already_reported: true`; a late cost is kept if the run
+  had none.
+- `report_key` names the report itself: a second report with the same key gets the first reply back and writes
+  nothing, events without a key included.
+- Idempotency states: a side effect (`send`, `post`, `refund_request`, `deploy`; `send_dm` reads as `send` on
+  `x_dm`) carries `idempotency_key` and `state`. `intended` with a new key is stored; a repeated key answers
+  `duplicate: true` and writes nothing, so the bot must not act again; `done` or `failed` moves the `intended` row
+  and is rejected without one. The loop: checkin, report `intended` with no outcome, act, report `done` with the
+  outcome and cost. A bot that dies after `intended` leaves the run open; after the hold the step is served again
+  and the same key answers duplicate.
+- One result per event, in order: `stored`, `duplicate` or `rejected` with one reason. One rejected event undoes
+  nothing else. At most 50 events, each payload at most 8,000 bytes and 8 levels deep.
+
+Guards, checked before a new event is stored (pure functions plus one loader that reads the facts under the lock):
+- Approvals are never untrusted: `founder_yes`, `gate_asked`, `list_mark`, `template_approved`,
+  `legal_review_logged`, `privacy_review_logged`, `offer_set`, `stage_change`, `payment_reported` and every side
+  effect are refused with `source: untrusted`.
+- Privacy: every plain event is data whoever sent it. After the secret scrub each text is cut to 500 characters
+  (`truncated: true`). A type that reads as inbound text (`inbound_`, `reply_`, `dm_`, `message_`, `email_`,
+  `comment_`, `mention_`, or ending `_received`) is stored `untrusted` whatever the bot said.
+- Basis: a `post`, `refund_request` or `deploy` about to happen names `basis`, the id of a trusted `founder_yes` of
+  the project whose gate is that action's own (`post`, `refund`, `deploy`), at most 7 days old. The standing OK
+  (`standing_ok`) covers a deploy only, at any age. A yes for a stage move is never a basis.
+- Gates and stage moves: the moves are discover>intake, intake>validate, validate>build, validate>killed,
+  build>sell, sell>deliver, deliver>sell, deliver>validate, deliver>killed, killed>validate. A move's gate is named
+  `<from>><to>`; a `stage_change` is stored only with a trusted `founder_yes` for that gate since the project
+  entered its stage. A `sensitive_data` project also needs `privacy_review_logged` before `build`. Stored, it moves
+  the project and closes the runs still open in the stage it left.
+- Send guard: a `send` about to happen needs a `channel` (x_dm, x_reply, email, whatsapp, linkedin, other), a
+  `legal_review_logged` event, a recipient whose latest `list_mark` is `go` (or, for a warm-intro note, `intro_for`
+  a person marked `warm_intro` whose `mutual` is the recipient), and a `template` and `version` matching a
+  `template_approved` event. At most 25 first messages a project a UTC day; a follow-up or reply to a person never
+  sent to counts as a first message. An optional field sent as null reads as absent. The first send that reaches
+  `done` sets `first_send_at` and `review_at` (30 days on).
+
+### Money (`stripe-read.ts`, `money.ts`)
+
+`stripe-read.ts` is the only door to Stripe: three GET reads (a charge, a payment intent, a checkout session)
+through one injectable `fetch`, no new dependency, no write and no way to pass a method or a path. A read takes the
+NAME of an env var, as the project row stores it, and reads the value at call time; the key, the Authorization
+header and Stripe's body never reach a result, an error or a log line. Tests serve hand-written fixtures
+(`fixtures/stripe/`) and never call the network.
+
+A bot reports a payment as a `payment_reported` event. With `stripe_id` the id is resolved to its charge (a session
+through its payment intent, an intent through its latest charge), with the project's test key then its live key,
+before the report's transaction, so no lock is held across the network (at most 5 lookups a report; after one
+"Stripe could not be reached" the rest get the same answer and no request). Then:
+- The payment tag: the first of the charge, its payment intent and the reported session that carries metadata
+  `earnkit_project` must hold the project's `payment_tag`. Every project's key names may point at one Stripe
+  account, so without the tag any project could claim any payment on it. A payment link's metadata reaches the
+  checkout session only, so the bot reports the session id.
+- Captured money only: paid, succeeded, captured above zero, not refunded and not disputed. The amount is what was
+  captured; it, the currency and the mode are Stripe's, whatever the bot sent.
+- `verified` (live; the only status that counts as proof), `verified_test` (test mode), or rejected with a reason
+  and no row. Without a Stripe id the row is `stated` and never counts.
+- One-time only: a subscription checkout has no payment of its own and the tag does not reach its invoices, so it
+  is rejected with "v1 verifies one-time payments only", and `offer_set` refuses a monthly or yearly price.
+- One payment is one row: the row holds the charge id, so the same id again, or the intent after its charge, is a
+  duplicate.
+
+`money` is the read-only tool: the caller's own project's rows newest first (at most 200, the last 4 characters of
+a Stripe id only), totals by status and currency, and `verified_payments`, the count of rows that count as proof.
+It counts payments, not buyers.
+
+### Missed runs and cost
+
+No cron. A Chief `checkin` looks at each other role with steps in the stage. A role has missed a run when its last
+reported run's `next_due` is more than 2 hours past with nothing after it, when a run it opened more than 2 hours
+ago was never reported (the run is marked `overdue`), or when it runs daily and has no run 26 hours into the stage.
+One marker row is written per gap, so a second Chief checkin writes nothing more. The Chief's reply lists them in
+`overdue` with a line for the daily brief. A role is present, and not listed, when it checked in after the point
+the miss is counted from, served or nothing due: it is then expected one cadence after that checkin. So a role the
+usage rule stops, or one whose late routine put the next morning's checkin inside the 20 hours, is not a false
+miss. An `overdue` row is not done, blocked or held, and a late report still closes it. The Chief's reply also
+carries `cost_this_week`: the sum of `usd` and `minutes` and the latest `grok_pct_after` the week's reports gave.
+If the Chief itself stops, nothing says so but the missing brief.
+
+### `offer_set` and the terms page (`offer.ts`, `terms.ts`, `app/t/[slug]/page.tsx`)
+
+`offer_set` is a trusted event that writes the offer and seller columns, any of them, so an offer is reported in
+parts. It needs a trusted `founder_yes` for the gate `first_offer` or `intake>validate`; a killed project takes
+none; after the first send a change to anything the page shows needs a fresh `founder_yes` for `offer_change` (7
+days). The result carries what the page still needs, its address once complete, and the payment tag.
+
+The page is public, on EarnKit's domain, with a third party's words, so the rules for text are narrow: plain text,
+one line except `promise`, no `< > [ ]`, no invisible character or emoji, Latin letters only, no web address
+(`://`, `//`, `@`, `www.`, or `name.` plus a common ending in the product, promise and country), no brand word
+(earnkit, stripe, paypal) anywhere, and no trust word as a whole word in `product_name`. The seller's legal name is
+a fact, so only the brand words are refused in it. The contact is an email address only; the payment link is https
+on `buy.stripe.com` only; ten currencies; delivery 1 to 30 days; period `once` only.
+
+`/t/<slug>` renders the seven legal items of offer.md from the row, with every placeholder filled (`termsPage` is
+pure and throws if a `[` or `]` is left), the label "Pre-sale: charge before building, deliver in N days", "Sold by
+<seller>, not by EarnKit." and the date the offer was last set. No pay button, one link (the contact, as a mailto
+built from encoded parts), never indexed, rendered per request. Seller chrome: the layout's `HeaderSlot` leaves the
+site header and install button off this path (`seller-page.ts`), and the footer is one line that says EarnKit hosts
+the page and is not the seller. The slug gate is in `proxy.ts` (`termsGate`): a slug with no page (no project,
+killed, a field missing) is rewritten to the path no route serves, a true 404; the set of live slugs is kept 30
+seconds so guessing slugs costs one read per 30 seconds; a failed read goes to `/terms-unavailable`, never a 404.
+The page and the gate do not read the `brain` flag: a buyer is not a caller. Only the path is served; no host is
+rewritten (a host per project would also answer /mcp and /oauth under a founder's name).
+
+### Account delete
+
+`deleteBuilder` (`lib/v6/builders.ts`) takes its locks before it touches any row, in the order every other writer
+takes them: the installation rows, the builder row, then the builder's brain project rows. `checkin` and `report`
+lock the builder row and then the project row, so a report in flight commits first and its rows are deleted too.
+Then money, events, runs and projects are deleted, children first.
+
+### The scrub line
+
+The /mcp route scrubs secret-shaped text from every tool call's arguments. For `checkin`, `report` and `money` the
+reply leads with "I removed something that looked like a secret key. The rest was recorded." (the first sentence
+alone on a refusal), not the record tool's "saved nothing", which is false for a report (`lib/v5/secrets.ts`
+`BRAIN_SCRUB_LINE`). The four tools' line is unchanged.
+
+### Env vars, tests, scripts
+
+Env: `EARNKIT_FLAGS` (may name `brain`), `EARNKIT_BRAIN_GITHUB_IDS` (comma list of numeric GitHub account ids;
+unset means nobody), `STRIPE_SECRET_KEY` and `STRIPE_LIVE_SECRET_KEY` (restricted, read-only; unset means a
+reported id is rejected with the variable's name). The three new names are on the pinned list in
+`lib/v5/no-v4.test.ts`.
+Tests: 11 files beside the code in `lib/brain/` (235 tests), run by `pnpm test` and `pnpm test:flags-on` (the
+flags-on suite turns `brain` on too); they need `DATABASE_URL` on a test database and never call the network.
+`pnpm brain:seed-check` (`scripts/brain-seed-check.mts`) runs the real `checkin` and `report` against a database
+whose name ends in `_test`, checks the first intake Chief and discover Researcher steps against the loader, and
+deletes what it made.
