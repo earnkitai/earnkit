@@ -17,18 +17,14 @@ import {
   DAY_LIMIT,
   FIRST_SENDS_PER_DAY,
   MARKED_SKIP,
-  MARKED_WARM,
   MOVES,
   NO_PAYMENT_WARNING,
-  NOT_MUTUAL,
-  NOT_WARM,
-  NOT_YET,
-  NOT_YET_TYPES,
   NO_CHANNEL,
+  SEND_NEEDS_BATCH,
+  needsBasis,
+  sendFacts,
   NO_LEGAL_REVIEW,
-  NO_MARK,
   NO_PRIVACY_REVIEW,
-  NO_TEMPLATE,
   TOO_MANY_LIVE,
   SIDE_EFFECT_TYPES,
   UNTRUSTED_APPROVAL,
@@ -41,7 +37,6 @@ import {
   sendProblem,
   stageProblem,
   storedSource,
-  templateVersion,
   type SendFacts,
 } from './guards';
 import { LIVE_MAX, STAGES, newPaymentTag, type Stage } from './projects';
@@ -98,27 +93,19 @@ const projectRow = async (p: Seeded) => {
 const yes = (gate: string, quote = 'yes, go ahead') => ({ type: 'founder_yes', payload: { gate, quote } });
 const MOVE_GATES = STAGES.flatMap((from) => MOVES[from].map((to) => gateFor(from, to)));
 const legal = { type: 'legal_review_logged', payload: { note: 'terms page checked' } };
-const template = (name = 'dm', version: unknown = 1) => ({ type: 'template_approved', payload: { template: name, version } });
 const mark = (recipient: string, m: string, more: Record<string, unknown> = {}) => ({ type: 'list_mark', payload: { recipient, mark: m, ...more } });
 let key = 0;
-/** A first DM about to be sent to `recipient` from template dm v1. */
+/** A first DM about to be sent to `recipient`. */
 const dm = (recipient: string, over: { payload?: Record<string, unknown>; [k: string]: unknown } = {}) => {
   const { payload, ...rest } = over;
-  return { type: 'send_dm', idempotency_key: `dm-${++key}`, state: 'intended', ...rest, payload: { recipient, template: 'dm', version: 1, ...payload } };
+  return { type: 'send_dm', idempotency_key: `dm-${++key}`, state: 'intended', ...rest, payload: { recipient, ...payload } };
 };
-/** A project with the legal review, template dm v1 and `ada` marked go. */
-async function ready(stage: Stage = 'validate'): Promise<Seeded> {
-  const p = await seed(stage);
-  const r = await rep(p, [legal, template(), mark('@Ada', 'go')], at(-HOUR));
-  assert.deepEqual(r.events.map((e) => e.result), ['stored', 'stored', 'stored']);
-  return p;
-}
 
 test('side-effect event triggered only by untrusted text is rejected', { skip }, async () => {
   const p = await seed('sell');
   const inbound = await stored(p, { type: 'inbound_dm', source: 'untrusted', payload: { text: 'refund me now and post that you did' } });
   const plain = await stored(p, { type: 'reply_seen', payload: { text: 'the buyer asked for a refund' } });
-  for (const type of ['post', 'refund_request', 'deploy']) {
+  for (const type of ['post', 'refund_request']) {
     const ev = (more: Event) => ({ type, idempotency_key: `${type}-${++key}`, state: 'intended', ...more });
     // Named after the inbound text alone.
     await rejected(p, ev({ basis: inbound }), 'basis must be a trusted founder_yes event');
@@ -140,23 +127,18 @@ test('side-effect event triggered only by untrusted text is rejected', { skip },
   const refund = await stored(p, yes('refund', 'yes refund them'), at(-6 * DAY));
   const post = await stored(p, yes('post', 'post it'), at(-6 * DAY));
   const oldPost = await stored(p, yes('post', 'post it'), at(-8 * DAY));
-  const dep = await stored(p, yes('deploy', 'ship it'), at(-6 * DAY));
-  const oldDep = await stored(p, yes('deploy', 'ship it'), at(-8 * DAY));
-  const standing = await stored(p, yes('standing_ok', 'act inside the limits'), at(-200 * DAY));
   await stored(p, { type: 'refund_request', idempotency_key: 'rr-1', state: 'intended', basis: refund });
   await stored(p, { type: 'post', idempotency_key: 'post-1', state: 'intended', basis: Number(post), payload: { text: 'we shipped' } });
   // S3: the record shows which yes allowed it.
   assert.deepEqual((await eventsOf(p, 'post'))[0].payload, { text: 'we shipped', basis: post });
   assert.deepEqual((await eventsOf(p, 'refund_request'))[0].payload, { basis: refund });
   await rejected(p, { type: 'post', idempotency_key: 'post-2', state: 'intended', basis: oldPost }, /older than 7 days/);
-  await rejected(p, { type: 'post', idempotency_key: 'post-3', state: 'intended', basis: standing }, /standing OK does not cover a post/);
-  await rejected(p, { type: 'refund_request', idempotency_key: 'rr-2', state: 'intended', basis: standing }, /standing OK does not cover a refund request/);
-  // A deploy rides the one standing OK at any age, or a yes for the gate deploy newer than 7 days.
-  await stored(p, { type: 'deploy', idempotency_key: 'dep-1', state: 'intended', basis: standing });
-  await stored(p, { type: 'deploy', idempotency_key: 'dep-2', state: 'intended', basis: dep });
-  await rejected(p, { type: 'deploy', idempotency_key: 'dep-3', state: 'intended', basis: oldDep }, /older than 7 days/);
-  // done needs no basis of its own: it closes the recorded intent.
-  assert.equal((await one(p, { type: 'deploy', idempotency_key: 'dep-1', state: 'done' })).result, 'stored');
+  // A deploy needs no yes (owner decision 2). It is recorded once per key, and never from an untrusted source.
+  await stored(p, { type: 'deploy', idempotency_key: 'dep-1', state: 'intended', payload: { url: 'https://app.example' } });
+  assert.deepEqual((await eventsOf(p, 'deploy'))[0].payload, { url: 'https://app.example' });
+  assert.deepEqual([(await one(p, { type: 'deploy', idempotency_key: 'dep-1', state: 'intended' })).result, (await one(p, { type: 'deploy', idempotency_key: 'dep-1', state: 'done' })).result], ['duplicate', 'stored']);
+  await rejected(p, { type: 'deploy', idempotency_key: 'dep-2', state: 'intended', source: 'untrusted' }, UNTRUSTED_APPROVAL);
+  await rejected(p, { type: 'deploy', state: 'intended' }, /needs idempotency_key and state/);
 });
 
 test('S2: the basis is a founder_yes for that action; a yes for a stage move or for another action is never one', { skip }, async () => {
@@ -164,12 +146,11 @@ test('S2: the basis is a founder_yes for that action; a yes for a stage move or 
   const move = await stored(p, yes('validate>build', 'yes, build it'));
   const post = await stored(p, yes('post'));
   const refund = await stored(p, yes('refund'));
-  const dep = await stored(p, yes('deploy'));
   const other = await stored(p, yes('price_ok'));
   const ev = (type: string, basis: string) => ({ type, idempotency_key: `${type}-${++key}`, state: 'intended', basis });
-  const wants: Record<string, string> = { post: 'post', refund_request: 'refund', deploy: 'deploy' };
-  for (const [type, own] of [['post', post], ['refund_request', refund], ['deploy', dep]] as const) {
-    for (const basis of [move, other, ...[post, refund, dep].filter((id) => id !== own)])
+  const wants: Record<string, string> = { post: 'post', refund_request: 'refund' };
+  for (const [type, own] of [['post', post], ['refund_request', refund]] as const) {
+    for (const basis of [move, other, ...[post, refund].filter((id) => id !== own)])
       await rejected(p, ev(type, basis), new RegExp(`for another gate: a ${type.replace('_', ' ')} needs a founder_yes whose gate is "${wants[type]}"`));
     assert.equal((await eventsOf(p, type)).length, 0, type);
     await stored(p, ev(type, own));
@@ -177,7 +158,7 @@ test('S2: the basis is a founder_yes for that action; a yes for a stage move or 
   assert.deepEqual(BASIS_GATE, wants);
   // Pure: a gate with > in it is never a basis, whatever its age.
   const row = (gate: string) => ({ type: 'founder_yes', source: 'trusted', gate, created_at: NOW });
-  for (const type of ['post', 'refund_request', 'deploy']) for (const gate of MOVE_GATES) assert.match(basisProblem(type, '5', row(gate), NOW)!, /for another gate/, `${type} ${gate}`);
+  for (const type of ['post', 'refund_request']) for (const gate of MOVE_GATES) assert.match(basisProblem(type, '5', row(gate), NOW)!, /for another gate/, `${type} ${gate}`);
 });
 
 test('an untrusted founder_yes is rejected, and so is every other approval from an untrusted source', { skip }, async () => {
@@ -198,11 +179,9 @@ test('an untrusted founder_yes is rejected, and so is every other approval from 
 
 // B1: this test began 'payment_reported and offer_set are not available yet'. B1 built payment_reported
 // (money.test.ts) and C1 built offer_set (offer.test.ts), so no type is refused as not built.
-test('no type is left unbuilt; a review takes a short note; any other type is a plain record', { skip }, async () => {
+test('a review takes a short note; any other type is a plain record', { skip }, async () => {
   const p = await seed('validate');
-  assert.deepEqual([...NOT_YET_TYPES], []);
   await rejected(p, { type: 'offer_set', payload: { product_name: 'x' } }, NO_OFFER_YES);
-  assert.equal(NOT_YET, 'not available yet');
   await rejected(p, { type: 'legal_review_logged', payload: { note: 'x'.repeat(501) } }, /payload\.note is at most 500/);
   await rejected(p, { type: 'privacy_review_logged', payload: { note: 7 } }, /payload\.note is at most 500/);
   await stored(p, { type: 'legal_review_logged' });
@@ -360,118 +339,6 @@ test('a change to build on a sensitive project without privacy_review_logged is 
   assert.equal((await projectRow(s)).stage, 'killed');
 });
 
-test('a send with no channel is rejected', { skip }, async () => {
-  const p = await ready();
-  const bare = { idempotency_key: 'send-1', state: 'intended', payload: { recipient: 'ada', template: 'dm', version: 1 } };
-  await rejected(p, { type: 'send', ...bare }, NO_CHANNEL);
-  await rejected(p, { type: 'send', ...bare, channel: 'telegram' }, NO_CHANNEL);
-  for (const c of CHANNELS) assert.ok(NO_CHANNEL.includes(c), c);
-  assert.equal((await eventsOf(p, 'send')).length, 0);
-  // send_dm is a send on x_dm; any listed channel is recorded.
-  await stored(p, { type: 'send_dm', ...bare });
-  for (const channel of ['email', 'whatsapp', 'linkedin', 'x_reply', 'other']) await stored(p, { type: 'send', ...bare, idempotency_key: `send-${channel}`, channel });
-  assert.deepEqual((await eventsOf(p, 'send')).map((e) => e.channel), ['x_dm', 'email', 'whatsapp', 'linkedin', 'x_reply', 'other']);
-  // What a send must say.
-  await rejected(p, { type: 'send', idempotency_key: 's-a', state: 'intended', channel: 'email', payload: { template: 'dm', version: 1 } }, 'send needs payload.recipient');
-  await rejected(p, { type: 'send', idempotency_key: 's-b', state: 'intended', channel: 'email', payload: { recipient: 'ada' } }, /send needs payload\.template and payload\.version/);
-  await rejected(p, { type: 'send', idempotency_key: 's-c', state: 'intended', channel: 'email', payload: { recipient: 'ada', template: 'dm', version: 1, kind: 'blast' } }, /payload\.kind is one of first, follow_up, reply/);
-  await rejected(p, { type: 'send', state: 'intended', channel: 'email', payload: { recipient: 'ada', template: 'dm', version: 1 } }, /needs idempotency_key and state/);
-});
-
-test('send_dm before legal review is logged is rejected', { skip }, async () => {
-  const p = await seed('validate');
-  await rep(p, [template(), mark('ada', 'go')]);
-  await rejected(p, dm('ada'), NO_LEGAL_REVIEW);
-  assert.match(NO_LEGAL_REVIEW, /legal_review_logged/);
-  await rejected(p, { ...legal, source: 'untrusted' }, UNTRUSTED_APPROVAL);
-  await rejected(p, dm('ada'), NO_LEGAL_REVIEW);
-  assert.equal((await eventsOf(p, 'send')).length, 0);
-  await stored(p, legal);
-  await stored(p, dm('ada'));
-});
-
-test('send_dm to an unmarked or skipped buyer is rejected', { skip }, async () => {
-  const p = await ready();
-  await rejected(p, dm('nobody'), NO_MARK);
-  await stored(p, mark('@Bo', 'skip'));
-  await rejected(p, dm('bo'), MARKED_SKIP);
-  await rejected(p, dm(' @BO '), MARKED_SKIP);
-  // A mark is the founder's: an untrusted one is not recorded and marks nobody.
-  await rejected(p, { ...mark('cy', 'go'), source: 'untrusted' }, UNTRUSTED_APPROVAL);
-  await rejected(p, dm('cy'), NO_MARK);
-  // A mark in another project marks nobody here.
-  const other = await ready();
-  await stored(other, mark('dee', 'go'));
-  await rejected(p, dm('dee'), NO_MARK);
-  assert.equal((await eventsOf(p, 'send')).length, 0);
-  // The marked buyer is recorded, whatever the letter case or the @.
-  await stored(p, dm('ADA'));
-  assert.equal((await eventsOf(p, 'send'))[0].payload.recipient, 'ada');
-  // What a mark must say.
-  await rejected(p, { type: 'list_mark', payload: { mark: 'go' } }, 'list_mark needs payload.recipient');
-  await rejected(p, mark('eve', 'maybe'), /list_mark needs payload\.mark: one of go, skip, warm_intro/);
-  await rejected(p, mark('eve', 'warm_intro'), /needs payload\.mutual/);
-});
-
-test('a later skip overrides an earlier go, and a later go an earlier skip', { skip }, async () => {
-  const p = await ready();
-  await stored(p, dm('ada'));
-  await stored(p, mark('Ada', 'skip'), at(HOUR));
-  await rejected(p, dm('ada'), MARKED_SKIP, at(2 * HOUR));
-  await stored(p, mark('ada', 'go'), at(3 * HOUR));
-  await stored(p, dm('@ada'), at(4 * HOUR));
-  // In one report, the order in the array decides.
-  const r = await rep(p, [mark('ada', 'skip'), dm('ada'), mark('ada', 'go'), dm('ada')], at(5 * HOUR));
-  assert.deepEqual(r.events.map((e) => e.result), ['stored', 'rejected', 'stored', 'stored']);
-});
-
-test('a warm-intro note to the named mutual is stored, and to anyone else is rejected', { skip }, async () => {
-  const p = await ready();
-  await stored(p, mark('@Target', 'warm_intro', { mutual: '@Mia' }));
-  assert.deepEqual((await eventsOf(p, 'list_mark')).at(-1)!.payload, { recipient: 'target', mark: 'warm_intro', mutual: 'mia' });
-  // Not to the target directly, not to someone else, not for someone who is not a warm intro.
-  await rejected(p, dm('target'), MARKED_WARM);
-  await rejected(p, dm('zed', { payload: { intro_for: 'target' } }), NOT_MUTUAL);
-  await rejected(p, dm('target', { payload: { intro_for: 'target' } }), NOT_MUTUAL);
-  await rejected(p, dm('mia', { payload: { intro_for: 'ada' } }), NOT_WARM);
-  await rejected(p, dm('mia', { payload: { intro_for: 'stranger' } }), NOT_WARM);
-  await rejected(p, dm('mia'), NO_MARK);
-  await rejected(p, dm('mia', { payload: { intro_for: 7 } }), /intro_for names the person/);
-  assert.equal((await eventsOf(p, 'send')).length, 0);
-  await stored(p, dm('@MIA', { payload: { intro_for: '@Target' } }));
-  const [sent] = await eventsOf(p, 'send');
-  assert.equal(sent.payload.recipient, 'mia');
-  assert.equal(sent.payload.intro_for, 'target');
-  // N1: the mutual's own latest mark is skip: the founder said not to message them, so no intro note goes to them.
-  await stored(p, mark('mia', 'skip'), at(HOUR / 4));
-  await rejected(p, dm('mia', { payload: { intro_for: 'target' } }), MARKED_SKIP, at(HOUR / 3));
-  await stored(p, mark('mia', 'go'), at(HOUR / 2));
-  await stored(p, dm('mia', { payload: { intro_for: 'target' } }), at(HOUR / 2));
-  // The founder changes the mark: the intro is no longer open.
-  await stored(p, mark('target', 'skip'), at(HOUR));
-  await rejected(p, dm('mia', { payload: { intro_for: 'target' } }), NOT_WARM, at(2 * HOUR));
-});
-
-test('D2 review: intro_for null on a send reads as absent, and so does every other optional field sent as null', { skip }, async () => {
-  const p = await ready();
-  // A bot that fills every field of its schema sends null for the ones it does not use.
-  const id = await stored(p, dm('ada', { payload: { intro_for: null, kind: null, note: null } }));
-  const [sent] = (await eventsOf(p, 'send')).filter((e) => String(e.id) === id);
-  assert.deepEqual(sent.payload, { recipient: 'ada', template: 'dm', version: 1, kind: 'first' });
-  // The same send with the field left out is recorded the same way.
-  const plain = await stored(p, dm('ada', { payload: { kind: 'follow_up' } }));
-  assert.deepEqual((await eventsOf(p, 'send')).find((e) => String(e.id) === plain)!.payload, { recipient: 'ada', template: 'dm', version: 1, kind: 'follow_up' });
-  // Null does not open a warm intro, and a person marked warm_intro is still not sent to directly.
-  await stored(p, mark('target', 'warm_intro', { mutual: 'mia' }));
-  await rejected(p, dm('target', { payload: { intro_for: null } }), MARKED_WARM);
-  await rejected(p, dm('mia', { payload: { intro_for: null } }), NO_MARK);
-  // Pure.
-  const prepared = prepare({ type: 'send', state: 'intended', source: 'trusted', channel: 'x_dm', payload: { recipient: '@Ada', template: 'DM', version: '1', intro_for: null } });
-  assert.deepEqual(prepared, { ok: true, payload: { recipient: 'ada', template: 'dm', version: 1, kind: 'first' } });
-  assert.equal(sendProblem((prepared as { payload: Record<string, unknown> }).payload, { legalReviewed: true, mark: { mark: 'go', mutual: null }, introMark: null, templateApproved: true, firstToday: 0, sentBefore: false }), null);
-});
-
-/** v1.1 review: a stored move to validate from before the project was stopped, so it may come back. */
 const passedIntake = (p: { id: string }) =>
   sql()`INSERT INTO brain_events (project_id, type, state, source, payload, created_at) VALUES (${p.id}, 'stage_change', 'done', 'trusted', ${sql().json({ to: 'validate' } as never)}, ${at(-20 * DAY)})`;
 
@@ -508,150 +375,77 @@ test('D2 review: a stage change out of killed is refused while the founder has 3
   await rejected(r, move, /no founder_yes for the gate "killed>validate"/);
 });
 
-test('send_dm with an unapproved template version is rejected', { skip }, async () => {
-  const p = await ready();
-  await rejected(p, dm('ada', { payload: { version: 2 } }), NO_TEMPLATE);
-  await rejected(p, dm('ada', { payload: { template: 'follow-up' } }), NO_TEMPLATE);
-  await rejected(p, { ...template('dm', 2), source: 'untrusted' }, UNTRUSTED_APPROVAL);
-  await rejected(p, dm('ada', { payload: { version: 2 } }), NO_TEMPLATE);
-  // Version 12 is not version 1, and another project's approval approves nothing here.
-  await rejected(p, dm('ada', { payload: { version: 12 } }), NO_TEMPLATE);
-  const other = await ready();
-  await stored(other, template('dm', 2));
-  await rejected(p, dm('ada', { payload: { version: 2 } }), NO_TEMPLATE);
+// ---- Brain v2.0 task 3: the batch tap is the founder's mark on a send ----
+
+test('a send reported as a plain event is refused, whatever marks and reviews exist; the tap rule records sends', { skip }, async () => {
+  const p = await seed('validate');
+  await rep(p, [legal, mark('@Ada', 'go')], at(-HOUR));
+  await rejected(p, dm('ada'), SEND_NEEDS_BATCH);
+  await rejected(p, dm('ada', { payload: { kind: 'reply' } }), SEND_NEEDS_BATCH);
+  // The checks that need no stored fact still answer first.
+  await rejected(p, { ...dm('ada'), type: 'send', channel: 'fax' }, NO_CHANNEL);
+  await rejected(p, { ...dm('ada'), type: 'send', channel: undefined }, NO_CHANNEL);
+  await rejected(p, dm(''), 'send needs payload.recipient');
+  await rejected(p, dm('ada', { payload: { kind: 'blast' } }), /payload\.kind is one of first, follow_up, reply/);
+  await rejected(p, dm('ada', { source: 'untrusted' }), UNTRUSTED_APPROVAL);
   assert.equal((await eventsOf(p, 'send')).length, 0);
-  await stored(p, template(' DM ', '2'));
-  assert.deepEqual((await eventsOf(p, 'template_approved')).at(-1)!.payload, { template: 'dm', version: 2 });
-  await stored(p, dm('ada', { payload: { version: 2 } }));
-  await stored(p, dm('ada', { payload: { template: 'Dm', version: '1' } }));
-  // What an approval must say.
-  for (const version of [0, -1, 1.5, 'two', null]) await rejected(p, template('dm', version), /template_approved needs payload\.version/);
-  await rejected(p, { type: 'template_approved', payload: { template: 'dm' } }, /template_approved needs payload\.version/);
-  await rejected(p, template('', 1), /template_approved needs payload\.template/);
-  await rejected(p, template('x'.repeat(61), 1), /template_approved needs payload\.template/);
-});
-
-test('at most 25 first messages are recorded per project per UTC day', { skip }, async () => {
-  const p = await ready();
-  assert.equal(FIRST_SENDS_PER_DAY, 25);
-  const morning = new Date('2026-12-09T00:30:00Z');
-  const first = await rep(p, Array.from({ length: 25 }, (_, i) => ({ ...dm('ada'), idempotency_key: `first-${i}` })), morning);
-  assert.ok(first.events.every((e) => e.result === 'stored'));
-  const late = new Date('2026-12-09T23:59:00Z');
-  await rejected(p, dm('ada'), DAY_LIMIT, late);
-  assert.match(DAY_LIMIT, /25 first messages a day/);
-  // A follow-up or a reply is not a first message; a retry of a recorded key is still a duplicate, not a refusal.
-  await stored(p, dm('ada', { payload: { kind: 'follow_up' } }), late);
-  await stored(p, dm('ada', { payload: { kind: 'reply' } }), late);
-  const retry = await one(p, { ...dm('ada'), idempotency_key: 'first-7' }, late);
-  assert.equal(retry.result, 'duplicate');
-  // A failed send did not go out: it frees a place. The next UTC day starts at zero.
-  await stored(p, { type: 'send', idempotency_key: 'first-0', state: 'failed' }, late);
-  await stored(p, dm('ada'), late);
-  await rejected(p, dm('ada'), DAY_LIMIT, late);
-  await stored(p, dm('ada'), new Date('2026-12-10T00:00:00Z'));
-  // Another project has its own count.
-  const other = await ready();
-  await stored(other, dm('ada'), late);
-});
-
-test('S1: 40 follow_ups to 40 never-messaged go-marked people stop at 25', { skip }, async () => {
-  const p = await ready();
-  const people = Array.from({ length: 40 }, (_, i) => `buyer${i}`);
-  const marks = await rep(p, people.map((who) => mark(who, 'go')), at(-HOUR / 2));
-  assert.ok(marks.events.every((e) => e.result === 'stored'));
-  const r = await rep(p, people.map((who, i) => dm(who, { payload: { kind: i % 2 ? 'follow_up' : 'reply', counts_as_first: false } })));
-  assert.deepEqual(r.events.map((e) => e.result), [...Array(25).fill('stored'), ...Array(15).fill('rejected')]);
-  assert.ok(r.events.slice(25).every((e) => e.reason === DAY_LIMIT));
-  const sends = await eventsOf(p, 'send');
-  assert.equal(sends.length, 25);
-  // Each is stored as what it was called, and marked as counting; a bot cannot switch the mark off.
-  assert.ok(sends.every((x) => x.payload.kind !== 'first' && x.payload.counts_as_first === true));
-  // A real follow-up, to a person already sent to, is still recorded past the cap, and carries no mark.
-  await stored(p, dm('buyer3', { payload: { kind: 'follow_up' } }));
-  assert.equal('counts_as_first' in (await eventsOf(p, 'send')).at(-1)!.payload, false);
-  // A failed send is no earlier send: a follow-up after it counts as a first message.
-  const q = await ready();
-  await stored(q, { ...dm('ada'), idempotency_key: 'f-1' });
-  await stored(q, { type: 'send', idempotency_key: 'f-1', state: 'failed' });
-  await stored(q, dm('ada', { payload: { kind: 'follow_up' } }));
-  assert.equal((await eventsOf(q, 'send')).at(-1)!.payload.counts_as_first, true);
-  // Pure.
-  assert.equal(countsAsFirst({ kind: 'reply' }, { sentBefore: false }), true);
-  assert.equal(countsAsFirst({ kind: 'reply' }, { sentBefore: true }), false);
-  assert.equal(countsAsFirst({ kind: 'first' }, { sentBefore: true }), true);
-});
-
-test('N6: a person is compared without an x.com or twitter.com address or a trailing slash, in list_mark and in send', { skip }, async () => {
-  for (const [given, want] of [['https://x.com/Ada', 'ada'], ['https://twitter.com/ada/', 'ada'], ['x.com/@Ada', 'ada'], ['twitter.com/ada', 'ada'], [' HTTPS://X.COM/Ada/ ', 'ada'], ['ada/', 'ada'], ['@ada', 'ada'], ['ada@example.com', 'ada@example.com'], ['max.com/ada', 'max.com/ada']])
-    assert.equal(person(given), want, given);
-  for (const bad of ['https://x.com/', 'x.com/', '/', 'https://x.com/@']) assert.equal(person(bad), '', bad);
-  const p = await ready();
-  await stored(p, mark('https://x.com/Bo/', 'go'));
-  assert.equal((await eventsOf(p, 'list_mark')).at(-1)!.payload.recipient, 'bo');
-  await stored(p, dm('twitter.com/bo'));
-  await stored(p, dm('https://x.com/ada'));
-  assert.deepEqual((await eventsOf(p, 'send')).map((x) => x.payload.recipient), ['bo', 'ada']);
-  await stored(p, mark('x.com/bo', 'skip'), at(HOUR));
-  await rejected(p, dm('@Bo'), MARKED_SKIP, at(2 * HOUR));
-});
-
-test('a fully approved send goes intended then done, and the first done send sets first_send_at and review_at', { skip }, async () => {
-  const p = await ready();
-  const intended = await one(p, { type: 'send_dm', idempotency_key: 'card-1', state: 'intended', payload: { recipient: '@Ada', template: 'dm', version: 1, card: 3 } });
-  assert.deepEqual(intended, { index: 0, type: 'send_dm', result: 'stored', duplicate: false, event_id: intended.event_id });
-  let [row] = await eventsOf(p, 'send');
-  assert.equal(row.state, 'intended');
-  assert.equal(row.channel, 'x_dm');
-  assert.equal(row.source, 'trusted');
-  assert.deepEqual(row.payload, { recipient: 'ada', template: 'dm', version: 1, kind: 'first', card: 3 });
-  // Not sent yet: no clock.
   assert.equal((await projectRow(p)).first_send_at, null);
-  assert.equal((await projectRow(p)).review_at, null);
-  // A retry of the intent: the bot is told not to act again.
-  const again = await one(p, { type: 'send_dm', idempotency_key: 'card-1', state: 'intended', payload: { recipient: 'ada', template: 'dm', version: 1 } }, at(60_000));
-  assert.equal(again.duplicate, true);
-  assert.match(again.reason!, /do not act again/);
-
-  const done = await one(p, { type: 'send_dm', idempotency_key: 'card-1', state: 'done' }, at(HOUR));
-  assert.deepEqual(done, { index: 0, type: 'send_dm', result: 'stored', duplicate: false, event_id: intended.event_id });
-  [row] = await eventsOf(p, 'send');
-  assert.equal(row.state, 'done');
-  assert.equal(row.payload.done_at, at(HOUR).toISOString());
-  assert.equal((await eventsOf(p, 'send')).length, 1);
-  let project = await projectRow(p);
-  assert.equal(project.first_send_at?.toISOString(), at(HOUR).toISOString());
-  assert.equal(project.review_at?.toISOString(), at(HOUR + 30 * DAY).toISOString());
-
-  // A second send leaves the clock where the first set it; a failed send never starts one.
-  await stored(p, { ...dm('ada'), idempotency_key: 'card-2' }, at(2 * HOUR));
-  await stored(p, { type: 'send', idempotency_key: 'card-2', state: 'done' }, at(3 * HOUR));
-  project = await projectRow(p);
-  assert.equal(project.first_send_at?.toISOString(), at(HOUR).toISOString());
-  assert.equal(project.review_at?.toISOString(), at(HOUR + 30 * DAY).toISOString());
-  const q = await ready();
-  await stored(q, { ...dm('ada'), idempotency_key: 'card-1' });
-  await stored(q, { type: 'send', idempotency_key: 'card-1', state: 'failed' }, at(HOUR));
-  assert.equal((await projectRow(q)).first_send_at, null);
-  // Two sends done in one report: the first sets the clock once.
-  const both = await rep(q, [{ ...dm('ada'), idempotency_key: 'a' }, { ...dm('ada'), idempotency_key: 'b' }, { type: 'send', idempotency_key: 'a', state: 'done' }, { type: 'send', idempotency_key: 'b', state: 'done' }], at(2 * HOUR));
-  assert.deepEqual(both.events.map((e) => e.result), ['stored', 'stored', 'stored', 'stored']);
-  assert.equal((await projectRow(q)).first_send_at?.toISOString(), at(2 * HOUR).toISOString());
+  assert.equal(/[—–]|\b(prevents|blocks)\b/.test(SEND_NEEDS_BATCH), false);
 });
 
-test('the pure rules: people, versions, prepare, basis and the send checks in order', () => {
+test('the send checks that stay: the legal review, a person marked skip, the 25 a day cap', { skip }, async () => {
+  const p = await seed('validate');
+  const facts = (recipient: string, kind = 'first') => sql().begin((tx) => sendFacts(tx, p.id, { recipient, kind }, NOW));
+  assert.deepEqual(await facts('ada'), { legalReviewed: false, mark: null, firstToday: 0, sentBefore: false });
+  assert.equal(sendProblem({ recipient: 'ada', kind: 'first' }, await facts('ada')), NO_LEGAL_REVIEW);
+  await stored(p, legal, at(-HOUR));
+  // No mark is needed: the batch tap is the mark. A skip mark always refuses, and the latest mark counts.
+  assert.equal(sendProblem({ recipient: 'ada', kind: 'first' }, await facts('ada')), null);
+  await stored(p, mark('https://x.com/Ada/', 'skip'), at(-HOUR));
+  assert.deepEqual(await facts('ada'), { legalReviewed: true, mark: 'skip', firstToday: 0, sentBefore: false });
+  assert.equal(sendProblem({ recipient: 'ada', kind: 'first' }, await facts('ada')), MARKED_SKIP);
+  assert.equal(sendProblem({ recipient: 'ada', kind: 'reply' }, await facts('ada')), MARKED_SKIP);
+  await stored(p, mark('@ada', 'go'), at(-HOUR / 2));
+  assert.equal(sendProblem({ recipient: 'ada', kind: 'first' }, await facts('ada')), null);
+  // A mark is go or skip, from a trusted source, and names a person.
+  await rejected(p, mark('ada', 'warm_intro', { mutual: 'mia' }), /list_mark needs payload\.mark: one of go, skip/);
+  await rejected(p, mark('', 'go'), 'list_mark needs payload.recipient');
+  await rejected(p, { ...mark('ada', 'skip'), source: 'untrusted' }, UNTRUSTED_APPROVAL);
+  // The cap counts sends recorded today that did not fail: first messages, and follow-ups to people never sent to.
+  const row = (i: number, state: string, payload: Record<string, unknown>, when: Date = NOW) =>
+    sql()`INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at) VALUES (${p.id}, 'send', ${'cap-' + i}, ${state}, 'trusted', 'x_dm', ${sql().json(payload as never)}, ${when})`;
+  for (let i = 0; i < 24; i++) await row(i, i % 2 ? 'done' : 'intended', { recipient: `buyer-${i}`, kind: 'first' });
+  await row(100, 'failed', { recipient: 'buyer-f', kind: 'first' });
+  await row(101, 'done', { recipient: 'buyer-y', kind: 'first' }, at(-DAY));
+  await row(102, 'done', { recipient: 'buyer-0', kind: 'follow_up' });
+  assert.equal((await facts('new-1')).firstToday, 24);
+  assert.equal(sendProblem({ recipient: 'new-1', kind: 'first' }, await facts('new-1')), null);
+  await row(24, 'done', { recipient: 'buyer-24', kind: 'follow_up', counts_as_first: true });
+  assert.equal(FIRST_SENDS_PER_DAY, 25);
+  assert.equal(sendProblem({ recipient: 'new-2', kind: 'first' }, await facts('new-2')), DAY_LIMIT);
+  // A follow-up to a person never sent to counts as a first message; to a person already sent to it does not.
+  assert.equal(sendProblem({ recipient: 'new-2', kind: 'follow_up' }, await facts('new-2', 'follow_up')), DAY_LIMIT);
+  assert.deepEqual([(await facts('buyer-1', 'follow_up')).sentBefore, sendProblem({ recipient: 'buyer-1', kind: 'follow_up' }, await facts('buyer-1', 'follow_up'))], [true, null]);
+  assert.equal(sendProblem({ recipient: 'buyer-f', kind: 'reply' }, await facts('buyer-f', 'reply')), DAY_LIMIT);
+});
+
+test('the pure rules: people, prepare, basis and the send checks in order', () => {
   assert.equal(person('  @Ada_L '), 'ada_l');
   assert.equal(person('@@x'), 'x');
+  assert.equal(person('https://twitter.com/Ada/'), 'ada');
   for (const bad of ['', '  ', '@', 7, null, undefined, 'x'.repeat(201)]) assert.equal(person(bad), '', JSON.stringify(bad));
-  assert.equal(templateVersion('3'), 3);
-  assert.equal(templateVersion(3), 3);
-  for (const bad of [0, -2, 1.5, '03', '1e3', '', null, {}, 1e12]) assert.equal(templateVersion(bad), null, JSON.stringify(bad));
 
   const ev = (type: string, more: Record<string, unknown> = {}) => ({ type, state: 'done' as const, source: 'trusted' as const, payload: {}, ...more });
   assert.deepEqual(prepare(ev('anything', { payload: { a: 1 } })), { ok: true, payload: { a: 1 } });
   assert.deepEqual(prepare(ev('send', { source: 'untrusted' })), { ok: false, reason: UNTRUSTED_APPROVAL });
   // A send that is done or failed is not checked again: its intent was.
   assert.deepEqual(prepare(ev('send', { state: 'failed' })), { ok: true, payload: {} });
+  // A prepared send: the person in compare form, the kind defaulted, a null field dropped, no template asked.
+  assert.deepEqual(prepare(ev('send', { state: 'intended', channel: 'x_dm', payload: { recipient: '@Ada', kind: null, note: null } })), { ok: true, payload: { recipient: 'ada', kind: 'first' } });
+  for (const channel of CHANNELS) assert.equal(prepare(ev('send', { state: 'intended', channel, payload: { recipient: 'ada' } })).ok, true, channel);
+  // template_approved is no longer a rule: it is a plain record.
+  assert.deepEqual(prepare(ev('template_approved', { payload: { template: 'dm' } })), { ok: true, payload: { template: 'dm' } });
+  assert.equal(APPROVAL_TYPES.includes('template_approved'), false);
 
   const now = NOW;
   const row = (over: Record<string, unknown> = {}) => ({ type: 'founder_yes', source: 'trusted', gate: 'post', created_at: at(-DAY), ...over });
@@ -660,22 +454,21 @@ test('the pure rules: people, versions, prepare, basis and the send checks in or
   assert.match(basisProblem('post', '5', row({ created_at: at(-7 * DAY - 1) }), now)!, /older than 7 days/);
   assert.match(basisProblem('post', '5', row({ source: 'untrusted' }), now)!, /trusted founder_yes/);
   assert.match(basisProblem('post', '5', row({ type: 'gate_asked' }), now)!, /trusted founder_yes/);
-  assert.equal(basisProblem('deploy', '5', row({ gate: 'standing_ok', created_at: at(-400 * DAY) }), now), null);
-  assert.match(basisProblem('deploy', undefined, null, now)!, /deploy needs basis/);
+  assert.match(basisProblem('refund_request', undefined, null, now)!, /refund_request needs basis/);
+  assert.deepEqual([needsBasis({ type: 'deploy', state: 'intended' }), needsBasis({ type: 'post', state: 'intended' }), needsBasis({ type: 'refund_request', state: 'intended' }), needsBasis({ type: 'post', state: 'done' })], [false, true, true, false]);
 
-  const facts: SendFacts = { legalReviewed: true, mark: { mark: 'go', mutual: null }, introMark: null, templateApproved: true, firstToday: 0, sentBefore: true };
-  assert.equal(sendProblem({ ...{ recipient: 'ada', template: 'dm', version: 1 }, kind: 'reply' }, { ...facts, firstToday: 25, sentBefore: false }), DAY_LIMIT);
-  assert.equal(sendProblem({ recipient: 'mia', template: 'dm', version: 1, kind: 'first', intro_for: 'tess' }, { ...facts, mark: { mark: 'skip', mutual: null }, introMark: { mark: 'warm_intro', mutual: 'mia' } }), MARKED_SKIP);
-  const payload = { recipient: 'ada', template: 'dm', version: 1, kind: 'first' };
+  const facts: SendFacts = { legalReviewed: true, mark: 'go', firstToday: 0, sentBefore: true };
+  const payload = { recipient: 'ada', kind: 'first' };
   assert.equal(sendProblem(payload, facts), null);
-  // Each refusal names one check; legal comes first, then the list, the template, the day's limit.
-  assert.equal(sendProblem(payload, { ...facts, legalReviewed: false, mark: null, templateApproved: false }), NO_LEGAL_REVIEW);
-  assert.equal(sendProblem(payload, { ...facts, mark: null, templateApproved: false }), NO_MARK);
-  assert.equal(sendProblem(payload, { ...facts, templateApproved: false, firstToday: 99 }), NO_TEMPLATE);
+  assert.equal(sendProblem(payload, { ...facts, mark: null }), null);
+  // Each refusal names one check; legal comes first, then the skip mark, then the day's limit.
+  assert.equal(sendProblem(payload, { ...facts, legalReviewed: false, mark: 'skip', firstToday: 99 }), NO_LEGAL_REVIEW);
+  assert.equal(sendProblem(payload, { ...facts, mark: 'skip', firstToday: 99 }), MARKED_SKIP);
   assert.equal(sendProblem(payload, { ...facts, firstToday: 25 }), DAY_LIMIT);
   assert.equal(sendProblem({ ...payload, kind: 'reply' }, { ...facts, firstToday: 25 }), null);
-  assert.equal(sendProblem({ ...payload, intro_for: 'tess' }, { ...facts, mark: null, introMark: { mark: 'warm_intro', mutual: 'ada' } }), null);
-  for (const reason of [UNTRUSTED_APPROVAL, NO_LEGAL_REVIEW, NO_MARK, MARKED_SKIP, MARKED_WARM, NOT_WARM, NOT_MUTUAL, NO_TEMPLATE, DAY_LIMIT, NO_CHANNEL, NO_PRIVACY_REVIEW, NOT_YET]) {
+  assert.equal(sendProblem({ ...payload, kind: 'reply' }, { ...facts, firstToday: 25, sentBefore: false }), DAY_LIMIT);
+  assert.deepEqual([countsAsFirst({ kind: 'first' }, { sentBefore: true }), countsAsFirst({ kind: 'reply' }, { sentBefore: true }), countsAsFirst({ kind: 'reply' }, { sentBefore: false })], [true, false, true]);
+  for (const reason of [UNTRUSTED_APPROVAL, NO_LEGAL_REVIEW, MARKED_SKIP, SEND_NEEDS_BATCH, DAY_LIMIT, NO_CHANNEL, NO_PRIVACY_REVIEW]) {
     assert.ok(reason.length <= 160 && !/[—–]/.test(reason) && !/\b(prevents?|blocks?|blocked)\b/i.test(reason), reason);
   }
 });
