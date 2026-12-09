@@ -49,8 +49,6 @@ const send = async (p: Seeded, args: Record<string, unknown>, now: Date = NOW): 
 };
 const one = async (p: Seeded, event: Record<string, unknown>, now: Date = NOW) => (await send(p, { events: [event] }, now)).events[0];
 const yes = (gate: string) => ({ type: 'founder_yes', payload: { gate, quote: 'yes' } });
-const doneRun = (p: Seeded, role: Role, id: string, when: Date = NOW) =>
-  sql()`INSERT INTO brain_runs (project_id, role, step_id, status, outcome, started_at, finished_at, created_at) VALUES (${p.id}, ${role}, ${id}, 'done', 'done', ${when}, ${when}, ${when})`;
 const row = async (p: Seeded) => (await sql()`SELECT * FROM brain_projects WHERE id = ${p.id}`)[0];
 
 // ---- A ----
@@ -263,37 +261,40 @@ test('v1.1 J: the exits stay the founder yes alone, with one warning line when t
 
 // ---- K ----
 
-test('v1.1 K: a reply to a person who wrote first needs no go mark; a skip mark and a first message keep their rules', { skip }, async () => {
-  const facts: SendFacts = { legalReviewed: true, mark: null, introMark: null, templateApproved: true, firstToday: 0, sentBefore: false, wroteFirst: true };
+test('v1.1 K: a reply goes to a person marked warm_intro who wrote in by an earlier report; nothing else changes', { skip }, async () => {
+  const facts: SendFacts = { legalReviewed: true, mark: { mark: 'warm_intro', mutual: 'bo' }, introMark: null, templateApproved: true, firstToday: 0, sentBefore: false, wroteFirst: true };
   const reply = { recipient: 'ana', kind: 'reply' };
   assert.equal(sendProblem(reply, facts), null);
-  assert.equal(sendProblem(reply, { ...facts, mark: { mark: 'warm_intro', mutual: 'bo' } }), null);
+  // An inbound event alone opens nothing: a bot reports it. No mark is refused as before, and skip always.
+  assert.equal(sendProblem(reply, { ...facts, mark: null }), NO_MARK);
   assert.equal(sendProblem(reply, { ...facts, mark: { mark: 'skip', mutual: null } }), MARKED_SKIP);
-  assert.equal(sendProblem(reply, { ...facts, wroteFirst: false }), NO_MARK);
-  assert.equal(sendProblem(reply, { ...facts, wroteFirst: false, mark: { mark: 'warm_intro', mutual: 'bo' } }), MARKED_WARM);
-  assert.equal(sendProblem({ recipient: 'ana', kind: 'first' }, facts), NO_MARK);
-  assert.equal(sendProblem({ recipient: 'ana', kind: 'follow_up' }, facts), NO_MARK);
+  assert.equal(sendProblem(reply, { ...facts, wroteFirst: false }), MARKED_WARM);
+  assert.equal(sendProblem({ recipient: 'ana', kind: 'first' }, facts), MARKED_WARM);
+  assert.equal(sendProblem({ recipient: 'ana', kind: 'follow_up' }, facts), MARKED_WARM);
   // The day's count rule is unchanged: a reply to a person never sent to still counts as a first message.
   assert.match(sendProblem(reply, { ...facts, firstToday: 25 }) ?? '', /25 first messages a day/);
 
   const p = await seed('validate');
-  await one(p, { type: 'legal_review_logged', payload: {} });
-  await one(p, { type: 'template_approved', payload: { template: 'reply', version: 1 } });
-  const sendTo = (recipient: string, key: string, kind = 'reply') =>
-    one(p, { type: 'send', idempotency_key: key, state: 'intended', channel: 'x_dm', payload: { recipient, template: 'reply', version: 1, kind } });
-  assert.equal((await sendTo('@Ana', 'k1')).reason, NO_MARK);
-  assert.equal((await one(p, { type: 'inbound_dm', payload: { from: 'https://x.com/Ana', text: 'what does it cost?' } })).result, 'stored');
-  assert.equal((await sendTo('@Ana', 'k2')).result, 'stored');
-  assert.equal((await sendTo('@Ana', 'k3', 'first')).reason, NO_MARK);
-  assert.equal((await sendTo('bo', 'k4')).reason, NO_MARK);
-  // Marked warm_intro and has replied: allowed. Marked skip: never.
-  await one(p, { type: 'list_mark', payload: { recipient: 'cy', mark: 'warm_intro', mutual: 'dee' } });
-  assert.equal((await sendTo('cy', 'k5')).reason, MARKED_WARM);
-  await one(p, { type: 'reply_received', payload: { sender: '@cy' } });
-  assert.equal((await sendTo('cy', 'k6')).result, 'stored');
-  await one(p, { type: 'list_mark', payload: { recipient: 'ana', mark: 'skip' } });
-  assert.equal((await sendTo('ana', 'k7')).reason, MARKED_SKIP);
+  await one(p, { type: 'legal_review_logged', payload: {} }, at(-10 * MIN));
+  await one(p, { type: 'template_approved', payload: { template: 'reply', version: 1 } }, at(-10 * MIN));
+  const sendEvent = (recipient: string, key: string, kind = 'reply') => ({ type: 'send', idempotency_key: key, state: 'intended', channel: 'x_dm', payload: { recipient, template: 'reply', version: 1, kind } });
+  const sendTo = (recipient: string, key: string, now: Date, kind = 'reply') => one(p, sendEvent(recipient, key, kind), now);
+  // Untrusted inbound and no mark: refused, as before.
+  assert.equal((await one(p, { type: 'inbound_dm', payload: { from: 'https://x.com/Ana', text: 'what does it cost?' } }, at(-5 * MIN))).result, 'stored');
+  assert.equal((await sendTo('@Ana', 'k1', NOW)).reason, NO_MARK);
+  // Marked warm_intro, nothing inbound: refused. Inbound in the same report as the send: refused.
+  await one(p, { type: 'list_mark', payload: { recipient: 'cy', mark: 'warm_intro', mutual: 'dee' } }, at(-5 * MIN));
+  assert.equal((await sendTo('cy', 'k2', NOW)).reason, MARKED_WARM);
+  const same = await send(p, { events: [{ type: 'reply_received', payload: { sender: '@cy' } }, sendEvent('cy', 'k3')] }, at(MIN));
+  assert.deepEqual(same.events.map((e) => [e.result, e.reason]), [['stored', undefined], ['rejected', MARKED_WARM]]);
+  // Marked warm_intro and the inbound event came in an earlier report: allowed. A first message is not.
+  assert.equal((await sendTo('cy', 'k4', at(2 * MIN))).result, 'stored');
+  assert.equal((await sendTo('cy', 'k5', at(2 * MIN), 'first')).reason, MARKED_WARM);
+  // Skip refuses, whatever came in.
+  await one(p, { type: 'list_mark', payload: { recipient: 'cy', mark: 'skip' } }, at(3 * MIN));
+  assert.equal((await sendTo('cy', 'k6', at(4 * MIN))).reason, MARKED_SKIP);
   // An event a bot calls trusted that only names a sender is not an inbound message.
-  await one(p, { type: 'note', payload: { from: 'eve' } });
-  assert.equal((await sendTo('eve', 'k8')).reason, NO_MARK);
+  await one(p, { type: 'list_mark', payload: { recipient: 'eve', mark: 'warm_intro', mutual: 'dee' } }, at(3 * MIN));
+  await one(p, { type: 'note', payload: { from: 'eve' } }, at(3 * MIN));
+  assert.equal((await sendTo('eve', 'k7', at(4 * MIN))).reason, MARKED_WARM);
 });

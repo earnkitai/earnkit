@@ -122,7 +122,7 @@ export const NO_PRIVACY_REVIEW = 'this project holds sensitive data: report priv
 export const NO_PICKED_IDEA = `stage_change to intake needs payload.idea: the idea the founder picked, in plain words, at most ${IDEA_MAX} characters`;
 /** v1.1 I: intake ends only when each helper role has done its step. */
 export const helpersMissingReason = (missing: string[]): string => `intake is not finished: no done run for ${missing.join(', ')}. Hand the step over, then report stage_change again`;
-/** v1.1 K: a reply to a person who wrote first needs no mark. The payload fields of an inbound event that name its sender. */
+/** v1.1 K: a reply to a person marked warm_intro who has written in is allowed. The payload fields of an inbound event that name its sender. */
 export const SENDER_FIELDS = ['from', 'sender', 'author'] as const;
 /** v1.1 J: the stage moved on the founder's yes alone; the reply says what the playbook's exit asked for. */
 export const NO_PAYMENT_WARNING = 'Warning: no verified payment yet. The playbook asks for proof before build.';
@@ -313,7 +313,7 @@ export type SendFacts = {
   firstToday: number;
   /** Whether the project already has a send to the recipient that did not fail. */
   sentBefore: boolean;
-  /** v1.1 K: whether an inbound event of the project names the recipient as its sender. */
+  /** v1.1 K: whether an inbound event of the project, recorded by an earlier report than this one, names the recipient as its sender. */
   wroteFirst?: boolean;
 };
 /** Whether a send counts toward the day's first messages: a first message, or a follow-up or reply to a person never sent to. Pure. */
@@ -325,9 +325,9 @@ export function sendProblem(payload: Payload, f: SendFacts): string | null {
     if (!f.introMark || f.introMark.mark !== 'warm_intro') return NOT_WARM;
     if (f.introMark.mutual !== payload.recipient) return NOT_MUTUAL;
     if (f.mark?.mark === 'skip') return MARKED_SKIP;
-  } else if (payload.kind === 'reply' && f.wroteFirst === true) {
-    // v1.1 K: a reply to a person who wrote in needs no go mark; a skip mark still stops it.
-    if (f.mark?.mark === 'skip') return MARKED_SKIP;
+  } else if (payload.kind === 'reply' && f.wroteFirst === true && f.mark?.mark === 'warm_intro') {
+    // v1.1 K: a person the founder marked warm_intro who has since written in may be replied to. The mark is the
+    // founder's; the inbound event alone opens nothing, since a bot reports it. No mark and skip refuse as before.
   } else {
     if (!f.mark) return NO_MARK;
     if (f.mark.mark === 'skip') return MARKED_SKIP;
@@ -369,7 +369,7 @@ async function sendFacts(tx: Tx, projectId: string, payload: Payload, now: Date)
   if (payload.kind === 'reply') {
     const inbound = await tx<{ type: string; who: (string | null)[] }[]>`
       SELECT type, ARRAY[payload->>'from', payload->>'sender', payload->>'author'] AS who FROM brain_events
-      WHERE project_id = ${projectId} AND source = 'untrusted' ORDER BY id DESC LIMIT 2000`;
+      WHERE project_id = ${projectId} AND source = 'untrusted' AND created_at < ${now} ORDER BY id DESC LIMIT 2000`;
     wroteFirst = inbound.some((r) => INBOUND_TYPE.test(r.type) && r.who.some((w) => w !== null && person(w) === payload.recipient));
   }
   return {

@@ -71,6 +71,13 @@
  * A refusal (`sign_in`, `no_project`, `which_project`, `too_many`, `not_found`, `no_step`, `bad_input`) is marked `refused`
  * (lib/v5/tool-input.ts) and carries `reason`, `show_to_builder` and `agent_note`.
  *
+ * v1.1 (loop fixes): the steps are the ones for the project's intake class (`stepsOf`; with no class the choice stops
+ * at the first step that applies to some classes only, reason NO_KIND_REASON). A run with an outcome is never held. A
+ * step reported `failed` waits 1 hour, doubled per failure in a row, up to the 20 hours of a blocked one (`waitAfter`),
+ * so rule 3's "blocked" wait covers both; only blocked steps are listed in `blocked`. A nothing-due reply's `next_due`
+ * is the real time the next step is served (`dueAt`), but for the usage stop. The reply may also carry `who` (the roles
+ * that do parts of the step), `not_done` (Chief only: roles with a once step not done) and `project.kind`.
+ *
  * `instruction`, `standing`, `reference` and `limits` are built from the playbook files and brain constants only.
  * The founder's idea and event payloads never reach them.
  */

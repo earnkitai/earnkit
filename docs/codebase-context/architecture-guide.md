@@ -3197,7 +3197,7 @@ report whose events were all rejected. The four tools' line is unchanged.
 
 ### Env vars, tests, scripts
 
-Env: `EARNKIT_FLAGS` (may name `brain`), `EARNKIT_BRAIN_GITHUB_IDS` (comma list of numeric GitHub account ids;
+Env: `EARNKIT_OWNER_GITHUB_IDS` (v1.1: the owner accounts, numeric GitHub ids), `EARNKIT_FLAGS` (may name `brain`), `EARNKIT_BRAIN_GITHUB_IDS` (comma list of numeric GitHub account ids;
 unset means nobody), `STRIPE_SECRET_KEY` and `STRIPE_LIVE_SECRET_KEY` (restricted, read-only; unset means a
 reported id is rejected with the variable's name). The three new names are on the pinned list in
 `lib/v5/no-v4.test.ts`.
@@ -3206,6 +3206,19 @@ flags-on suite turns `brain` on too); they need `DATABASE_URL` on a test databas
 `pnpm brain:seed-check` (`scripts/brain-seed-check.mts`) runs the real `checkin` and `report` against a database
 whose name ends in `_test`, checks the first intake Chief and discover Researcher steps against the loader, and
 deletes what it made.
+
+### v1.1: loop fixes
+
+Design: `brain-v1-design.md`, "v1.1: loop fixes"; rulings and owner items in the ledger. No table changes.
+
+- Owner accounts. `EARNKIT_OWNER_GITHUB_IDS` (numeric GitHub account ids; `projects.ts` `ownerGithubIds`, `isOwnerGithubId`) names the EarnKit owners. An owner may use `OWN_BRAND_WORDS` (earnkit, tokenfi) in a slug (`slugProblem(slug, { owner })`) and may name EarnKit in `offer_set` texts (`readOffer(payload, { owner })`, threaded through `prepare` and `guard` as `by`). It is not the brain list and not the login lists.
+- Intake class. `intake_classified` (payload `kind`, `playbook.ts` `KINDS`) is a never-untrusted event, recorded only in `intake`; `report` writes it to `brain_projects.flags.intake_kind` (`projects.ts` `intakeKind`). A step tag may carry `only=<classes>` (once steps only) and `who=<roles>`; the loader checks both. `checkin.ts` `stepsOf(project, role)` filters by class; `choose(..., noKind)` answers nothing with `NO_KIND_REASON` when the next once step has `only` and the class is unknown; `report` undoes itself (`Undo`) and refuses when a step ends done and `kindMissing` holds.
+- Runs. A run with an outcome or a finish time is never held. A held reply carries `HELD_NOTE`. A report with an outcome and no run named carries `openRunNote`. A `done` or `failed` report on a run whose outcome is `blocked` replaces it.
+- Waits and times. `waitAfter` gives a step's wait after its latest report: 20 hours after `blocked`; after `failed`, 1 hour doubled per failure in a row, at most 20. `dueAt` gives the real time `choose` next serves the role; nothing-due replies and `failed` or `blocked` reports use it (`nextDue(..., real)`); the usage stop does not.
+- Stages. `MOVES` lets every stage move to `killed`. `stageProblem` also wants `payload.idea` on discover to intake (stored as `idea_raw`) and, on intake to validate, a done run of every once step the other roles have in intake. `report` adds `NO_PAYMENT_WARNING` or `fewPaymentsWarning` to `show_to_builder`. The `killed` step is a once step. `resolveProject` answers `no_project` with `killed` slugs when every project is stopped. `isEssential` counts the Researcher and CTO as essential in `intake`.
+- Chief reply. `who` (roles that do parts of the step), `not_done` (roles with a once step not done), `project.kind`. `agent_note` may also carry `IDEA_NOT_STORED`.
+- Sends. `sendProblem` lets a `reply` through for a person whose latest mark is `warm_intro` when `wroteFirst` (an untrusted inbound-type event with an earlier `created_at` than the report names the recipient in `from`, `sender` or `author`). No mark and skip refuse as before: the inbound event is bot-reported and opens nothing alone.
+- Tests: `lib/brain/v11.test.ts` and `v11b.test.ts`.
 
 ## Site v1: Earn your first dollar (the home page, /grants, what crawlers and agents read)
 
