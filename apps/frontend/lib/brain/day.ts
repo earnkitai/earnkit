@@ -22,6 +22,8 @@
  * Sizing (usage.ts): lanes are kept while their cost fits today's allowance; a lane cut is listed in `held`. With the
  * week's share spent there are no orders, and `then` says so.
  *
+ * `read: "record"` returns the record read (read.ts) in place of the day, and writes nothing.
+ *
  * `idea` starts a project (or, for a project with no idea yet, becomes its idea). A call with no idea on a project
  * with none gets one order for ideas. A killed project named in the call gets no orders.
  *
@@ -47,6 +49,7 @@ import { recheckPayments } from './money';
 import { missingTermsFields, termsUrl } from './offer';
 import { FOLLOW_UP_AFTER_DAYS, NEXT_STAGE, OTHER_MAX, exitMet, moneyText, orderOf, ordersFor, type DayFacts, type Order } from './orders';
 import { IDEA_NOT_STORED, openProject, resolveProject, type Project, type Stage } from './projects';
+import { readRecord, type RecordReply } from './read';
 import type { ReadOptions } from './stripe-read';
 import { ASK_USAGE, readUsage, sizeDay, spentLine, type AnyLane } from './usage';
 
@@ -69,6 +72,7 @@ export const DayInput = z
   .object({
     project: optionalText,
     usage_pct: z.unknown().optional(),
+    read: z.literal('record', { message: 'the only read is "record"' }).nullish().transform((v) => v ?? undefined),
     idea: optionalText,
     name: optionalText,
     new_project: z.boolean().nullish().transform((v) => v ?? undefined),
@@ -370,7 +374,7 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
 }
 
 /** One `day` call. `args` is the tool's input as the caller sent it. */
-export async function day(ctx: DayContext, args: unknown, db: Db = sql()): Promise<DayReply | BrainRefusal> {
+export async function day(ctx: DayContext, args: unknown, db: Db = sql()): Promise<DayReply | RecordReply | BrainRefusal> {
   const builderId = ctx.builderId;
   if (builderId === null) return signInRefusal(ctx, 'day');
   const parsed = DayInput.safeParse(args ?? {});
@@ -379,6 +383,15 @@ export async function day(ctx: DayContext, args: unknown, db: Db = sql()): Promi
   const sent = parsed.data.usage_pct;
   const given = sent === undefined || sent === null ? null : readUsage(sent);
   if (sent !== undefined && sent !== null && given === null) return badInput('usage_pct: a number from 0 to 100, like 41', USAGE_LINE);
+  // The record read: EarnKit's side of the company and nothing else. Nothing is written and Stripe is not asked.
+  if (parsed.data.read !== undefined) {
+    const read = await inTx(db, async (tx): Promise<RecordReply | BrainRefusal | 'sign_in'> => {
+      const locked = await lockedProject(tx, builderId, 'day', (t) => resolveProject(builderId, named, t));
+      if (locked === 'sign_in' || 'refused' in locked) return locked;
+      return readRecord(tx, locked.project, clockOf(locked.project).zone, await streakOf(tx, locked.project.id));
+    });
+    return read === 'sign_in' ? signInRefusal(ctx, 'day') : read;
+  }
   // The Stripe reads, before the transaction: a slow answer never holds a row lock. Only for a project that exists.
   const starts = named === undefined && idea !== undefined;
   const known = await resolveProject(builderId, named, db);

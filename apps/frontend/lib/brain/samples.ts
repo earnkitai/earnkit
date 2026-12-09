@@ -89,6 +89,17 @@ export async function seedSetup(): Promise<Seeded> {
   void _country;
   return seedProject('validate', offer);
 }
+/** A long record: 200 sends done, 30 payments, 30 served days, 12 gates. */
+export async function seedRecord(): Promise<Seeded> {
+  const p = await seedProject('sell', { ...SAMPLE_OFFER, first_send_at: ago(40) });
+  await seedEvent(p, 'legal_review_logged', {}, { at: ago(41) });
+  for (let i = 0; i < 12; i++) await seedEvent(p, 'founder_yes', { gate: `gate_${i}`, quote: 'yes' });
+  await sql()`INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at)
+              SELECT ${p.id}, 'send', 'rec-' || i, 'done', 'trusted', 'x_dm', jsonb_build_object('recipient', 'person_' || i, 'kind', 'first'), ${ago(5)} FROM generate_series(1, 200) AS i`;
+  for (let i = 0; i < 30; i++) await seedMoney(p, 'verified', 4900, { at: ago(i + 1) });
+  for (let i = 1; i <= 30; i++) await seedDay(p, new Date(SAMPLE_NOW.getTime() - i * DAY_MS).toISOString().slice(0, 10), { drafts: 15, sent: true, usage: 40, orders: [{ id: 'sell-first', lane: 'sell', role: 'growth', max: 15 }] });
+  return p;
+}
 const ctx = (p: Seeded, now: Date = SAMPLE_NOW) => ({ builderId: p.builderId, installationId: 1, now });
 const text = (reply: unknown): string => JSON.stringify(reply);
 
@@ -100,4 +111,5 @@ export const SAMPLES: Partial<Record<BudgetName, Sample>> = {
     await seedDay(p, '2026-12-16', { orders: [{ id: 'build-ship', lane: 'build', role: 'cto' }] });
     return [text(await day(ctx(p), { usage_pct: 44 }))];
   },
+  record_read: async () => [text(await day(ctx(await seedRecord()), { read: 'record' }))],
 };
