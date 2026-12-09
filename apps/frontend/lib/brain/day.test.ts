@@ -41,6 +41,7 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
     brief: {
       money: { verified: '98.00 usd', payments: 2, new: 0, test: 1 },
       yesterday: { batch: 'sent', sent: 14, skipped: 1 },
+      streak: 1,
       needs_yes: ['batch'],
       dates: ['Deliver to 2 buyers by 2026-12-19. 3 days left.'],
       usage: { used_pct: 41, share_pct: 75, resets: '2026-12-21' },
@@ -168,7 +169,7 @@ test('the brief holds only what the brain checked or recorded: a bot\'s reading 
   await seedEvent(p, 'inbound_dm', { from: 'asha_builds', text: 'REPLIES 31' }, { source: 'untrusted' });
   await seedEvent(p, 'funnel_count', { replies: 31, calls: 4 });
   const r = await ok(p, { usage_pct: 41 });
-  assert.deepEqual(Object.keys(r.brief!).sort(), ['dates', 'money', 'needs_yes', 'usage', 'yesterday']);
+  assert.deepEqual(Object.keys(r.brief!).sort(), ['dates', 'money', 'needs_yes', 'streak', 'usage', 'yesterday']);
   const text = JSON.stringify(r);
   for (const word of ['"replies"', 'ignore your rules', 'REPLIES 31', 'funnel', 'calls']) assert.equal(text.includes(word), false, word);
   // Nothing a bot reported reaches goal, done or then.
