@@ -620,8 +620,9 @@ test('two concurrent intended reports with the same key give exactly one stored 
 test('A4 fix round S1: the intake Chief walks all its once-steps in one sitting by checkin, report, checkin; the validate CTO is served all four once-steps in turn', { skip }, async () => {
   for (const [stage, role] of [['intake', 'chief'], ['validate', 'cto']] as [Stage, Role][]) {
     const p = await seed(stage);
-    const once = stepsFor(stage, role).filter((x) => x.cadence === 'once').map((x) => x.id);
-    assert.equal(stepsFor(stage, role).length, once.length, `${stage} ${role} has once steps only`);
+    // v1.1: the Chief reports the idea as narrow at the classify step, so the two branch steps are never served.
+    const once = stepsFor(stage, role).filter((x) => x.cadence === 'once' && !x.only).map((x) => x.id);
+    assert.equal(stepsFor(stage, role).filter((x) => !x.only).length, once.length, `${stage} ${role} has once steps only`);
     if (role === 'cto') assert.deepEqual(once, ['validate-cto-payment-link', 'validate-cto-test-payment', 'validate-cto-terms-page', 'validate-cto-report']);
     else assert.ok(once.length >= 5);
     const served: string[] = [];
@@ -635,7 +636,7 @@ test('A4 fix round S1: the intake Chief walks all its once-steps in one sitting 
       const last = served.length === once.length;
       // The checkin itself says whether more waits behind this step, so the bot is never sent away early.
       assert.deepEqual([c.more_now === true, c.next_due === now.toISOString()], [!last, !last], c.step_id!);
-      const r = await ok(p, { role, run_id: c.run_id }, now);
+      const r = await ok(p, { role, run_id: c.run_id, ...(c.step_id === 'intake-chief-classify' ? { events: [{ type: 'intake_classified', payload: { kind: 'narrow' } }] } : {}) }, now);
       assert.equal(r.more_now === true, !last, c.step_id!);
       if (!last) assert.deepEqual([r.next_due, r.agent_note], [now.toISOString(), 'More is waiting. Check in again now.']);
       more = r.more_now === true;

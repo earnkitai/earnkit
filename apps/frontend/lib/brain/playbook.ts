@@ -20,6 +20,11 @@ export type Cadence = (typeof CADENCES)[number];
 export const RUN_CADENCES = ['daily', 'weekly', 'once', 'on_handoff', 'on_payment', 'none'] as const;
 export type RunCadence = (typeof RUN_CADENCES)[number];
 
+/** Brain v1.1: the class the Chief gives a founder's idea at intake. A step may apply to some classes only. */
+export const KINDS = ['master_plan', 'vague', 'narrow'] as const;
+export type Kind = (typeof KINDS)[number];
+export const isKind = (v: unknown): v is Kind => typeof v === 'string' && (KINDS as readonly string[]).includes(v);
+
 export type PlaybookStep = {
   /** Fixed for good and unique across the whole playbook. */
   id: string;
@@ -28,7 +33,14 @@ export type PlaybookStep = {
   text: string;
   /** The file it came from, for example `sell.md`. */
   file: string;
+  /** v1.1, tag word `only=`: the intake classes the step applies to. Absent: every project. */
+  only?: readonly Kind[];
+  /** v1.1, tag word `who=`: the other roles that do parts of the step. The role it is served to hands those over and waits. */
+  who?: readonly Role[];
 };
+
+/** Whether a step applies to a project of this intake class. A step with `only` never applies while the class is unknown. Pure. */
+export const appliesTo = (step: Pick<PlaybookStep, 'only'>, kind: Kind | null): boolean => !step.only || (kind !== null && step.only.includes(kind));
 
 /** One stretch of a playbook file outside its step sections: a `##` section such as "Send math" or "Rules". */
 export type ReferenceSection = {
@@ -87,7 +99,7 @@ const HEADING = /^(#{1,6})\s+(.*\S)\s*$/;
 const HYPHEN_HEADING = /^`?([A-Za-z]+)`?\s*[-–]\s*([A-Za-z]+)$/;
 const STANDING = /^all roles\s*[·–-]\s*every run$/i;
 const NUMBERED = /^\d+\.\s+(.*)$/;
-const TAG = /\s*\{#([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+(daily|weekly))?\}\s*$/;
+const TAG = /\s*\{#([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+(daily|weekly))?((?:\s+(?:only|who)=[a-z_]+(?:,[a-z_]+)*)*)\}\s*$/;
 
 type Section = { stage: Stage; role: Role; steps: PlaybookStep[] };
 type FileParse = { sections: Section[]; standing: string[] };
@@ -224,13 +236,29 @@ function parseStepLine(rest: string, file: string, where: string): PlaybookStep 
     if (/\{#[^}]*\}\s*\S/.test(rest))
       throw new PlaybookFormatError(`${where}: the tag is not at the end of the step's first line. Move it to the end.`);
     throw new PlaybookFormatError(
-      `${where}: the tag is not valid. Use {#id}, {#id daily} or {#id weekly}; an id is lower-case letters, digits and hyphens.`,
+      `${where}: the tag is not valid. Use {#id}, {#id daily} or {#id weekly}; an id is lower-case letters, digits and hyphens. After it may come only=<classes> and who=<roles>, comma lists.`,
     );
+  }
+  const more: { only?: Kind[]; who?: Role[] } = {};
+  for (const word of tag[3].trim().split(/\s+/).filter(Boolean)) {
+    const [key, list] = word.split('=') as ['only' | 'who', string];
+    const values = list.split(',');
+    if (more[key]) throw new PlaybookFormatError(`${where}: the tag has ${key}= twice.`);
+    if (key === 'only') {
+      const bad = values.find((v) => !isKind(v));
+      if (bad !== undefined) throw new PlaybookFormatError(`${where}: unknown class "${bad}" in only=. Use ${KINDS.join(', ')}.`);
+      more.only = values as Kind[];
+    } else {
+      const bad = values.find((v) => !isRole(v));
+      if (bad !== undefined) throw new PlaybookFormatError(`${where}: unknown role "${bad}" in who=. Use ${ROLES.join(', ')}.`);
+      more.who = values as Role[];
+    }
   }
   const body = rest.slice(0, tag.index).trim();
   if (!body) throw new PlaybookFormatError(`${where}: this step has a tag and no text.`);
   if (body.includes('{#')) throw new PlaybookFormatError(`${where}: this step has more than one tag.`);
-  return { id: tag[1], cadence: (tag[2] as Cadence | undefined) ?? 'once', text: body, file };
+  if (more.only && tag[2]) throw new PlaybookFormatError(`${where}: only= goes on a step done once, not a ${tag[2]} one.`);
+  return { id: tag[1], cadence: (tag[2] as Cadence | undefined) ?? 'once', text: body, file, ...more };
 }
 
 /**

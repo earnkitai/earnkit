@@ -77,13 +77,13 @@ import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
 import { tooDeep } from '../v5/secrets';
 import { inputDetail, refuse, type Refused } from '../v5/tool-input';
-import { SUPERSEDED, badInput, lockedProject, moreWaits, nextDue, optionalText, servableFor, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
-import { EVENT_STATES, REVIEW_AFTER_MS, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, storedSource, type EventState, type GuardEvent, type Source } from './guards';
+import { SUPERSEDED, badInput, kindMissing, lockedProject, moreWaits, nextDue, optionalText, servableFor, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
+import { EVENT_STATES, INTAKE_CLASSIFIED, REVIEW_AFTER_MS, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, storedSource, type EventState, type GuardEvent, type Source } from './guards';
 import { ALREADY_RECORDED_PAYMENT, STRIPE_UNREACHABLE, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
 import { changedPageFields, offerLine, offerStatus, type OfferFields, type OfferStatus } from './offer';
 import { ROLES, type Role, type Stage } from './playbook';
 import type { ReadOptions } from './stripe-read';
-import { resolveProject, type Project } from './projects';
+import { INTAKE_KIND_FLAG, resolveProject, type Project } from './projects';
 
 export const OUTCOMES = ['done', 'blocked', 'failed'] as const;
 export type Outcome = (typeof OUTCOMES)[number];
@@ -206,6 +206,18 @@ export type ReportReply = {
 export type ReportReason = CheckinReason | 'no_run';
 export type ReportRefusal = Refused & { reason: ReportReason; show_to_builder: string; agent_note: string; sign_in?: string; slugs?: string[] };
 
+/** v1.1: a step was reported done and the next step depends on the intake class, which nobody reported. */
+export const KIND_MISSING_LINE = 'The step is not closed: the idea has no class yet.';
+const KIND_MISSING_NOTE = 'Nothing was written. Send the report again with an event of type intake_classified, payload kind set to master_plan, vague or narrow.';
+/** Thrown inside the report's transaction to undo all of it and answer a refusal. */
+class Undo extends Error {
+  constructor(readonly refusal: ReportRefusal | CheckinRefusal) {
+    super('report undone');
+  }
+}
+/** v1.1: what a report outside a step is told when the role has a run open: it closed nothing. */
+export const openRunNote = (runId: string): string => `Run ${runId} is still open: this report named no run. Report again with run_id ${runId} to close it.`;
+
 const noRun = (): ReportRefusal => refuse({ reason: 'no_run' as const, show_to_builder: NO_RUN_LINE, agent_note: NO_RUN_NOTE });
 
 type RunRow = { id: string; role: string; step_id: string | null; status: string; outcome: string | null; next_due: Date | null; finished_at: Date | null; cost: unknown };
@@ -298,6 +310,11 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     INSERT INTO brain_events (project_id, run_id, type, idempotency_key, state, source, channel, payload, created_at)
     VALUES (${s.project.id}, ${s.runId}, ${e.type}, ${e.idempotency_key ?? null}, ${state}, ${source}, ${e.channel ?? null}, ${s.tx.json(stored.payload as never)}, ${s.now})
     RETURNING id`;
+  if (e.type === INTAKE_CLASSIFIED) {
+    const flags = { ...s.project.flags, [INTAKE_KIND_FLAG]: allowed.payload.kind };
+    await s.tx`UPDATE brain_projects SET flags = flags || ${s.tx.json({ [INTAKE_KIND_FLAG]: allowed.payload.kind } as never)} WHERE id = ${s.project.id}`;
+    s.project = { ...s.project, flags };
+  }
   if (e.type === 'stage_change') {
     const stage = allowed.payload.to as Stage;
     await s.tx`UPDATE brain_projects SET stage = ${stage}, stage_entered_at = ${s.now} WHERE id = ${s.project.id}`;
@@ -464,6 +481,9 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     const scope: Scope = { tx, project, runId: run ? String(run.id) : null, now: ctx.now, lines: [], payments };
     const events: EventResult[] = [];
     for (const [index, raw] of (input.events ?? []).entries()) events.push(await storeEvent(scope, index, raw));
+    // v1.1: a step closed as done whose next step waits on the intake class: all of this report is undone.
+    if (run && open && outcome === 'done' && (await kindMissing(tx, scope.project, role, ctx.now)))
+      throw new Undo(refuse({ reason: 'bad_input' as const, show_to_builder: KIND_MISSING_LINE, agent_note: KIND_MISSING_NOTE }));
     let due: NextDue;
     if (run && !open) due = { next_due: run.next_due ? run.next_due.toISOString() : null };
     else if (progress) due = { next_due: null, next_due_reason: PROGRESS_REASON };
@@ -471,6 +491,13 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
       const more = await moreWaits(tx, scope.project, role, ctx.now, run && outcome === 'failed' ? run.step_id : null);
       due = nextDue(scope.project.stage, role, ctx.now, more, more ? null : await servableFor(tx, scope.project, role, ctx.now));
       if (run) await tx`UPDATE brain_runs SET next_due = ${due.next_due} WHERE id = ${run.id}`;
+    }
+    // v1.1: an outcome that named no run closed none. Say which run of this role is still open.
+    if (!run && !progress) {
+      const [left] = await tx<{ id: string }[]>`
+        SELECT id FROM brain_runs WHERE project_id = ${scope.project.id} AND role = ${role} AND status = 'running' AND outcome IS NULL AND created_at >= ${scope.project.stage_entered_at}
+        ORDER BY created_at DESC, id DESC LIMIT 1`;
+      if (left) due = { ...due, agent_note: [due.agent_note, openRunNote(String(left.id))].filter(Boolean).join(' ') };
     }
     const lines = scope.offerLine === undefined ? scope.lines : [...scope.lines, scope.offerLine];
     const reply: ReportReply = {
@@ -487,6 +514,9 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     };
     if (input.report_key !== undefined && ownId !== null) await tx`UPDATE brain_events SET payload = payload || ${tx.json({ reply } as never)} WHERE id = ${ownId}`;
     return reply;
+  }).catch((err: unknown) => {
+    if (err instanceof Undo) return err.refusal;
+    throw err;
   });
   return result === 'sign_in' ? signInRefusal(ctx, 'report') : result;
 }

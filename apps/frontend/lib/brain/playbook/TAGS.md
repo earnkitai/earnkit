@@ -1,4 +1,4 @@
-# Tag decisions for the owner to review (playbook v0.6)
+# Tag decisions for the owner to review (playbook v0.7)
 
 Not part of the playbook; the loader skips this file. The owner's original (v0.5) is unchanged in `docs/earnkit-v1/playbook/`.
 
@@ -37,7 +37,8 @@ Clear cases are not listed: a one-time setup step is tagged once (`{#id}`), "Eac
 | money.md | CFO credits, once per project in `build`, then monthly | `build-cfo-credits` (once) | There is no monthly cadence. The monthly repeat is not served. |
 | intake.md | discover · Researcher 1 to 3 | once | The cadence table says "daily in discover", but the three steps are one pass done in order. |
 | intake.md | discover · Researcher 4, show the 3 cards and wait for the pick | `discover-researcher-show daily` | It waits on the founder's pick. Daily, the Researcher checks each day whether the founder has picked and reports "nothing yet" until then (changed after the A4 review). |
-| intake.md | intake · Chief 2 and 3, "Master plan" and "Vague" | once | Each applies to one kind of idea only. The Chief reports "does not apply" for the other. |
+| intake.md | intake · Chief 2 and 3, "Master plan" and "Vague" | once, `only=master_plan` and `only=vague` (v0.7) | Each applies to one class of idea only. The brain serves the one that matches the class the Chief reported and skips the other. A narrow idea gets neither. |
+| intake.md | intake · Chief 3 and 4, "Vague" and the five checks | `who=researcher` and `who=researcher,growth,cto` (v0.7) | The Chief may run where there is no X search. The checks that need X go to the Researcher (check 1) and Growth (check 3), and the Chief waits. |
 
 ## Structure decisions
 

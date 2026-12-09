@@ -17,6 +17,7 @@ import {
   STAGES,
   findPlaybookDir,
   loadPlaybook,
+  appliesTo,
   parsePlaybook,
   playbookVersion,
   readPlaybookFiles,
@@ -105,8 +106,8 @@ const formatError = (files: Record<string, string>, message: RegExp) =>
     (e) => e instanceof PlaybookFormatError && message.test(e.message),
   );
 
-test('the playbook version reads 0.6', () => {
-  assert.equal(playbookVersion(), '0.6');
+test('the playbook version reads 0.7', () => {
+  assert.equal(playbookVersion(), '0.7');
   assert.equal(parsePlaybook(FIXTURE).version, '9.4');
   formatError({ ...FIXTURE, 'README.md': README.replace('(v9.4, Jan 1, 2027)', '') }, /no version/);
 });
@@ -180,7 +181,7 @@ test('a numbered step with no tag fails', () => {
     let inSteps = false;
     for (const line of text.split(/\r?\n/)) {
       if (line.startsWith('#')) inSteps = /^### .+ · /.test(line) && !/all roles/.test(line);
-      else if (inSteps && /^\d+\. /.test(line)) assert.match(line, /\{#[a-z0-9-]+( daily| weekly)?\}$/, `${name}: ${line.slice(0, 50)}`);
+      else if (inSteps && /^\d+\. /.test(line)) assert.match(line, /\{#[a-z0-9-]+( daily| weekly)?( (only|who)=[a-z_,]+)*\}$/, `${name}: ${line.slice(0, 50)}`);
     }
   }
 });
@@ -253,7 +254,7 @@ test('sub-points belong to their step; lines around the steps and numbered lines
   assert.deepEqual(ids(p.steps.build.cto), ['one-build']);
   // The real intake · Chief "Vague" step keeps its three questions.
   const vague = stepsFor('intake', 'chief').find((s) => s.id === 'intake-chief-vague');
-  assert.match(vague?.text ?? '', /Who do you know who has a problem you understand\?[\s\S]*End with 3 candidates\./);
+  assert.match(vague?.text ?? '', /Who do you know who has a problem you understand\?[\s\S]*End with 3 candidates, each one buyer/);
   formatError({ ...FIXTURE, 'one.md': ONE.replace('   - a bullet', '   - a bullet {#one-bullet}') }, /sub-point carries no tag/);
 });
 
@@ -523,6 +524,13 @@ const NOT_THE_OWNERS_WORDS = [
   'sell-chief-exit',
   'deliver-chief-exit',
   'killed-chief-next-offer',
+  // v1.1 (playbook v0.7): the class is reported; each check names its role; the facts to find are named.
+  'intake-chief-classify',
+  'intake-chief-vague',
+  'intake-chief-checks',
+  'intake-chief-setup-find',
+  'intake-researcher-demand',
+  'intake-growth-count',
 ];
 
 test('every step is the owner\'s original line plus its tag, except the steps v0.6 changed on purpose', () => {
@@ -756,4 +764,47 @@ test('the run cadence of every role in every stage matches the README Cadence ta
   formatError({ ...FIXTURE, 'README.md': README.replace('| daily brief |', '| every day |') }, /cadence table cell for validate · chief names no cadence/);
   formatError({ ...FIXTURE, 'README.md': README.replace('| Growth | – | – | – | – | – | – | – |\n', '') }, /cadence table has no answer for discover · growth/);
   formatError({ ...FIXTURE, 'README.md': README.replace('## Cadence (`next_due`)', '## Rhythm') }, /no "Cadence" section/);
+});
+
+// ---- v1.1: tag words only= and who= ----
+
+test('v1.1: a tag may carry only= and who=, and a wrong one is an error', () => {
+  const two = (tag: string) => parsePlaybook({ ...FIXTURE, 'two.md': TWO.replace('{#two-first}', tag) }).steps.validate.chief.find((s) => s.id === 'two-first') as PlaybookStep;
+  assert.deepEqual([two('{#two-first}').only, two('{#two-first}').who], [undefined, undefined]);
+  assert.deepEqual(two('{#two-first only=master_plan,vague}').only, ['master_plan', 'vague']);
+  assert.deepEqual(two('{#two-first who=growth,cto}').who, ['growth', 'cto']);
+  const both = two('{#two-first only=narrow who=researcher}');
+  assert.deepEqual([both.only, both.who, both.cadence, both.text], [['narrow'], ['researcher'], 'once', 'First of two.']);
+  assert.deepEqual(two('{#two-first daily who=cfo}').who, ['cfo']);
+  const bad = (tag: string, message: RegExp) => formatError({ ...FIXTURE, 'two.md': TWO.replace('{#two-first}', tag) }, message);
+  bad('{#two-first only=huge}', /unknown class "huge"/);
+  bad('{#two-first who=ceo}', /unknown role "ceo"/);
+  bad('{#two-first only=vague only=narrow}', /only= twice/);
+  bad('{#two-first daily only=vague}', /only= goes on a step done once/);
+  bad('{#two-first if=vague}', /the tag is not valid/);
+  bad('{#two-first only=}', /the tag is not valid/);
+  // appliesTo: no only is every project; with only, the class must be known and listed.
+  assert.deepEqual([appliesTo({}, null), appliesTo({}, 'vague'), appliesTo({ only: ['vague'] }, null), appliesTo({ only: ['vague'] }, 'vague'), appliesTo({ only: ['vague'] }, 'narrow')], [true, true, false, true, false]);
+});
+
+test('v1.1: the real intake steps branch by class and name who does each check', () => {
+  const chief = stepsFor('intake', 'chief');
+  const by = (id: string) => chief.find((s) => s.id === id) as PlaybookStep;
+  assert.deepEqual(by('intake-chief-master-plan').only, ['master_plan']);
+  assert.deepEqual(by('intake-chief-vague').only, ['vague']);
+  assert.deepEqual(chief.filter((s) => s.only).map((s) => s.id), ['intake-chief-master-plan', 'intake-chief-vague']);
+  assert.deepEqual(by('intake-chief-checks').who, ['researcher', 'growth', 'cto']);
+  assert.deepEqual(by('intake-chief-vague').who, ['researcher']);
+  const checks = by('intake-chief-checks').text;
+  assert.match(checks, /\*Proven pain\* \(Researcher, X search\)/);
+  assert.match(checks, /buyers nameable on X\* `\[D\]` \(Growth, X search\)/);
+  assert.match(checks, /Do not search X yourself\./);
+  assert.match(checks, /"Unknown" is allowed only after the role tried, with its searches listed\./);
+  assert.match(by('intake-chief-classify').text, /intake_classified.*`master_plan`, `vague` or `narrow`/);
+  // The facts step names the facts, where to look and what done is.
+  const find = by('intake-chief-setup-find').text;
+  for (const words of [/three closest things people already pay for, and their prices/, /by job title/, /One place those buyers gather/, /on the web/, /Done means/]) assert.match(find, words);
+  // No step in any stage outside intake branches by class.
+  for (const s of allSteps()) if (s.only) assert.match(s.id, /^intake-/, s.id);
+  for (const s of allSteps()) assert.equal(/[\u2014]/.test(s.text), false, s.id);
 });

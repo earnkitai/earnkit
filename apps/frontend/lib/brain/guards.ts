@@ -56,7 +56,7 @@ import { GATE_NAME } from './checkin';
 import { FIRST_MESSAGES_RANGE } from './limits';
 import { UNTRUSTED_PAYMENT, readPayment } from './money';
 import { KILLED_OFFER, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, PAGE_FIELDS, SENSITIVE_STAYS, changedPageFields, readOffer, type OfferFields } from './offer';
-import { STAGES, isStage, type Stage } from './playbook';
+import { KINDS, STAGES, isKind, isStage, type Stage } from './playbook';
 import { LIVE_MAX, type Project } from './projects';
 
 export const EVENT_STATES = ['intended', 'done', 'failed'] as const;
@@ -69,7 +69,13 @@ export const isSideEffect = (type: string): boolean => (SIDE_EFFECT_TYPES as rea
 /** Events that record the founder's decision or a review: with the side effects, never accepted as untrusted. */
 export const APPROVAL_TYPES: readonly string[] = [
   'founder_yes', 'gate_asked', 'list_mark', 'template_approved', 'legal_review_logged', 'privacy_review_logged', 'offer_set', 'stage_change',
+  // v1.1: the Chief's own call, which decides the steps served: never taken from inbound text.
+  'intake_classified',
 ];
+/** v1.1: the event that records the intake class on the project (`flags.intake_kind`). */
+export const INTAKE_CLASSIFIED = 'intake_classified';
+export const KIND_NEEDED = `intake_classified needs payload.kind: one of ${KINDS.join(', ')}`;
+export const KIND_ONLY_IN_INTAKE = 'intake_classified is recorded only while the project is in intake';
 /** Types later tasks build: refused until then, so nothing stores an unchecked one. None are left after C1. */
 export const NOT_YET_TYPES: readonly string[] = [];
 export const CHANNELS = ['x_dm', 'x_reply', 'email', 'whatsapp', 'linkedin', 'other'] as const;
@@ -212,6 +218,8 @@ export function prepare(e: GuardEvent): Prepared {
     case 'legal_review_logged':
     case 'privacy_review_logged':
       return shortNoteProblem(p.note) ? no(`payload.note is at most ${NOTE_MAX} characters`) : { ok: true, payload: p };
+    case INTAKE_CLASSIFIED:
+      return isKind(p.kind) ? { ok: true, payload: excerpt(p).payload } : no(KIND_NEEDED);
     case 'stage_change':
       return isStage(p.to) ? { ok: true, payload: p } : no(`stage_change needs payload.to: one of ${STAGES.join(', ')}`);
     case 'send': {
@@ -380,6 +388,8 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
       const [live] = await tx<{ c: number }[]>`SELECT count(*)::int AS c FROM brain_projects WHERE builder_id = ${project.builder_id} AND stage <> 'killed'`;
       if (live.c >= LIVE_MAX) problem = TOO_MANY_LIVE;
     }
+  } else if (e.type === INTAKE_CLASSIFIED) {
+    if (project.stage !== 'intake') problem = KIND_ONLY_IN_INTAKE;
   } else if (e.type === 'offer_set') {
     const yes = await tx`
       SELECT 1 FROM brain_events
