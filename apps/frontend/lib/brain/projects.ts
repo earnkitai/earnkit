@@ -210,10 +210,16 @@ export const TOO_MANY_LIVE_LINE = `You have ${LIVE_MAX} projects running. Stop o
 export const TOO_MANY_TOTAL_LINE = `You have started ${TOTAL_MAX} projects, the most one account can have.`;
 export const BAD_NAME_LINE = 'That name cannot be used for a project. Pick another.';
 export const OFFICIAL_NAME_LINE = 'That name reads as official, or holds an EarnKit name. Pick another name.';
+export const IDEA_MAX = 4000;
+/** v1.1 B: an idea over the limit says the limit. */
+export const IDEA_TOO_LONG_LINE = `That idea is too long: at most ${IDEA_MAX} characters. Shorten it or send a summary.`;
+/** v1.1 E: a founder whose projects are all stopped. */
+export const noLiveLine = (slugs: string[]): string => `No project is running. Tell me your idea to start one, or name a stopped one: ${slugs.join(', ')}.`;
+/** v1.1 F: a checkin that carried an idea while a project was running. */
+export const IDEA_NOT_STORED = 'The idea was not stored: a project is already running. Send new_project true with the idea to start another.';
 export const NO_PROJECT_LINE = 'You have no project yet. Tell me your idea, or say none.';
 export const whichProjectLine = (slugs: string[]): string => `Which project? You have ${slugs.join(', ')}.`;
 
-export const IDEA_MAX = 4000;
 /** A C0 control character other than tab and newline (NUL among them: Postgres text cannot hold it), or DEL. */
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 /** Text with CR LF and a lone CR read as a newline, then refused when a control character is left. */
@@ -233,8 +239,14 @@ export type CreateInput = z.infer<typeof CreateInput>;
 export type CreateResult =
   | { ok: true; project: Project }
   | SignInFirst
-  | { ok: false; reason: 'bad_input' }
+  | { ok: false; reason: 'bad_input'; problem?: 'idea_too_long' }
   | { ok: false; reason: 'bad_name'; problem: 'malformed' | 'reserved' };
+/** Whether the input's idea is text over the limit: the one bad input that gets its own line. Pure. */
+const ideaTooLong = (input: unknown): boolean => {
+  const idea = input && typeof input === 'object' ? (input as { idea?: unknown }).idea : undefined;
+  return typeof idea === 'string' && idea.trim().length > IDEA_MAX;
+};
+const badInputOf = (input: unknown): { ok: false; reason: 'bad_input'; problem?: 'idea_too_long' } => (ideaTooLong(input) ? { ok: false, reason: 'bad_input', problem: 'idea_too_long' } : { ok: false, reason: 'bad_input' });
 
 /** A generated slug: "p-" and 10 hex digits, drawn again until it passes the slug rule. */
 export function generatedSlug(): string {
@@ -268,7 +280,7 @@ function candidates(base: string): string[] {
 export async function createProject(builderId: number | null, input: unknown, db: Db = sql(), now: Date = new Date()): Promise<CreateResult> {
   if (builderId === null) return SIGN_IN;
   const parsed = CreateInput.safeParse(input);
-  if (!parsed.success) return { ok: false, reason: 'bad_input' };
+  if (!parsed.success) return badInputOf(input);
   const { idea, name } = parsed.data;
   const none = idea.toLowerCase() === 'none';
   const base = name === undefined ? generatedSlug() : slugFromName(name);
@@ -316,9 +328,9 @@ export function intakeKind(project: Pick<Project, 'flags'>): Kind | null {
 
 export const OpenInput = CreateInput.extend({ new_project: z.boolean().optional() });
 export type OpenResult =
-  | { ok: true; project: Project; /** The marker: true when this call made the project, false when it already was. */ created: boolean }
+  | { ok: true; project: Project; /** The marker: true when this call made the project, false when it already was. */ created: boolean; /** v1.1 F: the call carried another idea than the project's, and it was not stored. */ idea_ignored?: true }
   | SignInFirst
-  | { ok: false; reason: 'bad_input' }
+  | { ok: false; reason: 'bad_input'; problem?: 'idea_too_long' }
   | { ok: false; reason: 'bad_name'; problem: 'malformed' | 'reserved' }
   | { ok: false; reason: 'which_project'; slugs: string[] }
   | { ok: false; reason: 'too_many'; limit: 'live' | 'total' };
@@ -335,7 +347,7 @@ export type OpenResult =
 export async function openProject(builderId: number | null, input: unknown, now: Date, db: Db = sql()): Promise<OpenResult> {
   if (builderId === null) return SIGN_IN;
   const parsed = OpenInput.safeParse(input);
-  if (!parsed.success) return { ok: false, reason: 'bad_input' };
+  if (!parsed.success) return badInputOf(input);
   const { idea, name, new_project } = parsed.data;
   const none = idea.toLowerCase() === 'none';
   return inTx(db, async (tx): Promise<OpenResult> => {
@@ -346,7 +358,7 @@ export async function openProject(builderId: number | null, input: unknown, now:
     const same = live.find((p) => (none ? p.idea_raw === null && p.stage === 'discover' : p.idea_raw === idea));
     if (same) return { ok: true, project: same, created: false };
     if (live.length > 0 && new_project !== true)
-      return live.length === 1 ? { ok: true, project: live[0], created: false } : { ok: false, reason: 'which_project', slugs: live.map((p) => p.slug) };
+      return live.length === 1 ? { ok: true, project: live[0], created: false, idea_ignored: true } : { ok: false, reason: 'which_project', slugs: live.map((p) => p.slug) };
     if (live.length >= LIVE_MAX) return { ok: false, reason: 'too_many', limit: 'live' };
     if (all.length >= TOTAL_MAX) return { ok: false, reason: 'too_many', limit: 'total' };
     const made = await createProject(builderId, name === undefined ? { idea } : { idea, name }, tx, now);
@@ -365,7 +377,7 @@ export type ResolveResult =
   | { ok: true; project: Project }
   | SignInFirst
   | NotFound
-  | { ok: false; reason: 'no_project' }
+  | { ok: false; reason: 'no_project'; /** v1.1 E: the founder's stopped projects, when they have some and none is running. */ killed?: string[] }
   | { ok: false; reason: 'which_project'; slugs: string[] };
 
 /**
@@ -380,7 +392,7 @@ export async function resolveProject(builderId: number | null, slug: string | nu
   const list = await listProjects(builderId, db);
   if (!list.ok) return list;
   const live = list.projects.filter(isLive);
-  if (live.length === 0) return list.projects.length === 0 ? { ok: false, reason: 'no_project' } : { ok: false, reason: 'which_project', slugs: list.projects.map((p) => p.slug) };
+  if (live.length === 0) return list.projects.length === 0 ? { ok: false, reason: 'no_project' } : { ok: false, reason: 'no_project', killed: list.projects.map((p) => p.slug) };
   if (live.length === 1) return { ok: true, project: live[0] };
   return { ok: false, reason: 'which_project', slugs: live.map((p) => p.slug) };
 }

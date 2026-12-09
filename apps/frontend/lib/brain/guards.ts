@@ -56,8 +56,8 @@ import { GATE_NAME } from './checkin';
 import { FIRST_MESSAGES_RANGE } from './limits';
 import { UNTRUSTED_PAYMENT, readPayment } from './money';
 import { KILLED_OFFER, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, PAGE_FIELDS, SENSITIVE_STAYS, changedPageFields, readOffer, type OfferFields } from './offer';
-import { KINDS, STAGES, isKind, isStage, type Stage } from './playbook';
-import { LIVE_MAX, type Project } from './projects';
+import { KINDS, ROLES, STAGES, appliesTo, isKind, isStage, stepsFor, type Stage } from './playbook';
+import { IDEA_MAX, LIVE_MAX, intakeKind, type Project } from './projects';
 
 export const EVENT_STATES = ['intended', 'done', 'failed'] as const;
 export type EventState = (typeof EVENT_STATES)[number];
@@ -95,11 +95,11 @@ export const REVIEW_AFTER_MS = 30 * 24 * 3_600_000;
 export const FIRST_SENDS_PER_DAY = FIRST_MESSAGES_RANGE[1];
 
 export const MOVES: Readonly<Record<Stage, readonly Stage[]>> = {
-  discover: ['intake'],
-  intake: ['validate'],
+  discover: ['intake', 'killed'],
+  intake: ['validate', 'killed'],
   validate: ['build', 'killed'],
-  build: ['sell'],
-  sell: ['deliver'],
+  build: ['sell', 'killed'],
+  sell: ['deliver', 'killed'],
   deliver: ['sell', 'validate', 'killed'],
   killed: ['validate'],
 };
@@ -118,11 +118,23 @@ export const NO_TEMPLATE = 'no template_approved event for this template and ver
 export const DAY_LIMIT = `the limit of ${FIRST_SENDS_PER_DAY} first messages a day for one project is reached`;
 export const NO_CHANNEL = `send needs channel: one of ${CHANNELS.join(', ')}`;
 export const NO_PRIVACY_REVIEW = 'this project holds sensitive data: report privacy_review_logged before the change to build';
+/** v1.1 F: the idea the founder picked in discover is stored on the project when it moves to intake. */
+export const NO_PICKED_IDEA = `stage_change to intake needs payload.idea: the idea the founder picked, in plain words, at most ${IDEA_MAX} characters`;
+/** v1.1 I: intake ends only when each helper role has done its step. */
+export const helpersMissingReason = (missing: string[]): string => `intake is not finished: no done run for ${missing.join(', ')}. Hand the step over, then report stage_change again`;
+/** v1.1 K: a reply to a person who wrote first needs no mark. The payload fields of an inbound event that name its sender. */
+export const SENDER_FIELDS = ['from', 'sender', 'author'] as const;
+/** v1.1 J: the stage moved on the founder's yes alone; the reply says what the playbook's exit asked for. */
+export const NO_PAYMENT_WARNING = 'Warning: no verified payment yet. The playbook asks for proof before build.';
+export const CUSTOMERS_FOR_DELIVER = 10;
+export const fewPaymentsWarning = (n: number): string => `Warning: ${n} verified payments. The playbook asks for ${CUSTOMERS_FOR_DELIVER} customers, or the day 70 review, before deliver.`;
 export const TOO_MANY_LIVE = `the founder already has ${LIVE_MAX} projects running, the most one account can run: stop one before this one starts again`;
 
 /** What the rules read of an event (report.ts has already checked its shape and size). */
 export type GuardEvent = { type: string; state: EventState; source: Source; channel?: string; basis?: string; payload: Record<string, unknown> };
 type Payload = Record<string, unknown>;
+/** Who reports the event. `owner`: an EarnKit owner account, which may name EarnKit in its offer (v1.1). */
+export type By = { owner?: boolean };
 export type Prepared = { ok: true; payload: Payload } | { ok: false; reason: string };
 const no = (reason: string): Prepared => ({ ok: false, reason });
 
@@ -184,7 +196,7 @@ export const storedSource = (type: string, source: Source): Source => (INBOUND_T
  * The checks that need no stored fact, and the payload as it will be stored (people, template names and versions
  * in their compare form; untrusted text as an excerpt). Pure.
  */
-export function prepare(e: GuardEvent): Prepared {
+export function prepare(e: GuardEvent, by: By = {}): Prepared {
   if (NOT_YET_TYPES.includes(e.type)) return no(NOT_YET);
   if (e.source === 'untrusted') {
     if (e.type === 'payment_reported') return no(UNTRUSTED_PAYMENT);
@@ -247,7 +259,7 @@ export function prepare(e: GuardEvent): Prepared {
       return read.ok ? { ok: true, payload: { ...read.claim } } : no(read.reason);
     }
     case 'offer_set': {
-      const read = readOffer(p);
+      const read = readOffer(p, by);
       return read.ok ? { ok: true, payload: { ...read.fields } } : no(read.reason);
     }
     default:
@@ -277,13 +289,15 @@ export function basisProblem(type: string, basis: string | undefined, row: Basis
  * Why a stage change is not recorded, or null. `yes`: a trusted `founder_yes` for the move's gate exists from the
  * time the project entered its stage. `privacyReviewed`: a `privacy_review_logged` event exists. Pure.
  */
-export function stageProblem(project: { stage: Stage; sensitive_data: boolean }, to: Stage, facts: { yes: boolean; privacyReviewed: boolean }): string | null {
+export function stageProblem(project: { stage: Stage; sensitive_data: boolean }, to: Stage, facts: { yes: boolean; privacyReviewed: boolean; /** v1.1 I: intake helper steps with no done run, as `id (Role)`. */ helpersMissing?: string[]; /** v1.1 F: discover to intake names the picked idea. */ idea?: unknown }): string | null {
   const from = project.stage;
   if (!MOVES[from].includes(to)) return `a project in ${from} can move to ${MOVES[from].join(' or ')} only`;
   const gate = gateFor(from, to);
   if (!facts.yes)
     return `no founder_yes for the gate "${gate}" since the project entered ${from}: ask the founder, report founder_yes with gate "${gate}" and their words, then report stage_change again`;
   if (to === 'build' && project.sensitive_data === true && !facts.privacyReviewed) return NO_PRIVACY_REVIEW;
+  if (from === 'discover' && to === 'intake' && !(typeof facts.idea === 'string' && facts.idea.trim() !== '' && facts.idea.trim().length <= IDEA_MAX)) return NO_PICKED_IDEA;
+  if (from === 'intake' && to === 'validate' && facts.helpersMissing && facts.helpersMissing.length > 0) return helpersMissingReason(facts.helpersMissing);
   return null;
 }
 
@@ -299,6 +313,8 @@ export type SendFacts = {
   firstToday: number;
   /** Whether the project already has a send to the recipient that did not fail. */
   sentBefore: boolean;
+  /** v1.1 K: whether an inbound event of the project names the recipient as its sender. */
+  wroteFirst?: boolean;
 };
 /** Whether a send counts toward the day's first messages: a first message, or a follow-up or reply to a person never sent to. Pure. */
 export const countsAsFirst = (payload: Payload, f: Pick<SendFacts, 'sentBefore'>): boolean => payload.kind === 'first' || !f.sentBefore;
@@ -308,6 +324,9 @@ export function sendProblem(payload: Payload, f: SendFacts): string | null {
   if (payload.intro_for !== undefined) {
     if (!f.introMark || f.introMark.mark !== 'warm_intro') return NOT_WARM;
     if (f.introMark.mutual !== payload.recipient) return NOT_MUTUAL;
+    if (f.mark?.mark === 'skip') return MARKED_SKIP;
+  } else if (payload.kind === 'reply' && f.wroteFirst === true) {
+    // v1.1 K: a reply to a person who wrote in needs no go mark; a skip mark still stops it.
     if (f.mark?.mark === 'skip') return MARKED_SKIP;
   } else {
     if (!f.mark) return NO_MARK;
@@ -346,7 +365,15 @@ async function sendFacts(tx: Tx, projectId: string, payload: Payload, now: Date)
   const before = await tx`
     SELECT 1 FROM brain_events
     WHERE project_id = ${projectId} AND type = 'send' AND state <> 'failed' AND payload->>'recipient' = ${String(payload.recipient)} LIMIT 1`;
+  let wroteFirst = false;
+  if (payload.kind === 'reply') {
+    const inbound = await tx<{ type: string; who: (string | null)[] }[]>`
+      SELECT type, ARRAY[payload->>'from', payload->>'sender', payload->>'author'] AS who FROM brain_events
+      WHERE project_id = ${projectId} AND source = 'untrusted' ORDER BY id DESC LIMIT 2000`;
+    wroteFirst = inbound.some((r) => INBOUND_TYPE.test(r.type) && r.who.some((w) => w !== null && person(w) === payload.recipient));
+  }
   return {
+    wroteFirst,
     legalReviewed: await exists(tx, projectId, 'legal_review_logged'),
     mark: await latestMark(tx, projectId, String(payload.recipient)),
     introMark: typeof payload.intro_for === 'string' ? await latestMark(tx, projectId, payload.intro_for) : null,
@@ -357,13 +384,13 @@ async function sendFacts(tx: Tx, projectId: string, payload: Payload, now: Date)
 }
 
 /** What the rules read of the project: its stage and marks, and (for `offer_set`) its first send and the page's fields as stored. */
-export type GuardProject = { id: string; builder_id: number; stage: Stage; stage_entered_at: Date; sensitive_data: boolean } & Pick<Project, 'first_send_at' | (typeof PAGE_FIELDS)[number]>;
+export type GuardProject = { id: string; builder_id: number; stage: Stage; stage_entered_at: Date; sensitive_data: boolean; flags?: Record<string, unknown> } & Pick<Project, 'first_send_at' | (typeof PAGE_FIELDS)[number]>;
 /**
  * Whether a new event may be recorded, and its payload as stored. Reads the facts the rules need on the report's
  * transaction; writes nothing. Call it for an event about to be inserted, not for a repeat of a recorded key.
  */
-export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: Date): Promise<Prepared> {
-  const prepared = prepare(e);
+export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: Date, by: By = {}): Promise<Prepared> {
+  const prepared = prepare(e, by);
   if (!prepared.ok) return prepared;
   let problem: string | null = null;
   if (needsBasis(e)) {
@@ -382,7 +409,17 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
           WHERE project_id = ${project.id} AND type = 'founder_yes' AND source = 'trusted'
             AND payload->>'gate' = ${gateFor(project.stage, to)} AND created_at >= ${project.stage_entered_at} LIMIT 1`
       : [];
-    problem = stageProblem(project, to, { yes: yes.length > 0, privacyReviewed: await exists(tx, project.id, 'privacy_review_logged') });
+    // v1.1 I: the once steps the other roles have in intake, for this project's class, each need a done run.
+    let helpersMissing: string[] = [];
+    if (project.stage === 'intake' && to === 'validate') {
+      const kind = intakeKind({ flags: project.flags ?? {} });
+      const need = ROLES.filter((r) => r !== 'chief').flatMap((role) => stepsFor('intake', role).filter((s) => s.cadence === 'once' && (kind === null ? !s.only : appliesTo(s, kind))).map((s) => ({ role, id: s.id })));
+      const done = await tx<{ role: string; step_id: string }[]>`
+        SELECT DISTINCT role, step_id FROM brain_runs
+        WHERE project_id = ${project.id} AND status = 'done' AND outcome IS DISTINCT FROM 'blocked' AND created_at >= ${project.stage_entered_at} AND step_id IN ${tx(need.length > 0 ? need.map((n) => n.id) : [''])}`;
+      helpersMissing = need.filter((n) => !done.some((d) => d.role === n.role && d.step_id === n.id)).map((n) => `${n.id} (${n.role})`);
+    }
+    problem = stageProblem(project, to, { yes: yes.length > 0, privacyReviewed: await exists(tx, project.id, 'privacy_review_logged'), helpersMissing, idea: prepared.payload.idea });
     // A project that leaves `killed` is live again: the cap a new project meets (the founder's row is locked).
     if (problem === null && project.stage === 'killed') {
       const [live] = await tx<{ c: number }[]>`SELECT count(*)::int AS c FROM brain_projects WHERE builder_id = ${project.builder_id} AND stage <> 'killed'`;

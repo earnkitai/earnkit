@@ -10,7 +10,7 @@
 import { z } from 'zod';
 import { refuse, type Refused } from '../v5/tool-input';
 import { HOLD_MS, PENDING_GATES_MAX, REFERENCE_FOR_MAX, REFERENCE_MAX, ROUTINE } from './checkin';
-import { BASIS_GATE, BASIS_MAX_AGE_MS, CHANNELS, EXCERPT_MAX, FIRST_SENDS_PER_DAY, MARKS, MOVES, NOTE_MAX, NOT_YET, NOT_YET_TYPES, QUOTE_MAX, SEND_KINDS, STANDING_OK, TEMPLATE_NAME_MAX, gateFor } from './guards';
+import { BASIS_GATE, BASIS_MAX_AGE_MS, CHANNELS, CUSTOMERS_FOR_DELIVER, SENDER_FIELDS, EXCERPT_MAX, FIRST_SENDS_PER_DAY, MARKS, MOVES, NOTE_MAX, NOT_YET, NOT_YET_TYPES, QUOTE_MAX, SEND_KINDS, STANDING_OK, TEMPLATE_NAME_MAX, gateFor } from './guards';
 import { MONEY_ROWS_MAX, NOT_CAPTURED, PAYMENT_NOTE_MAX, STRIPE_UNREACHABLE, SUBSCRIPTION_CHECKOUT } from './money';
 import { DELIVERY_DAYS_MAX, LATIN_ONLY, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, OFFICIAL_TEXT_LINE, ONE_TIME_ONLY, PAYMENT_LINK_HOST, PRICE_MAX_CENTS, PRICE_MIN_CENTS, TEXT_BRAND_WORDS, TEXT_MAX } from './offer';
 import { CURRENCIES, LIVE_MAX, TRUST_WORDS } from './projects';
@@ -38,7 +38,7 @@ export const CHECKIN_DESCRIPTION =
   'reference (the playbook text the step leans on), limits, pending_gates (remind the founder of each in the daily brief) and next_due (when to check in again). ' +
   'Do only that, then call report with the run_id and step_id you were given. ' +
   'Wait for report to return before you call checkin again: never send the two together. ' +
-  'who, when present, names the roles that do parts of the step: hand those parts over and wait for their answers. ' +
+  'who, when present, names the roles that do parts of the step: hand those parts over and wait for their answers. not_done (Chief only) names the roles with a step not done. ' +
   `project carries payment_tag: the value a Stripe payment link must hold as metadata ${PROJECT_TAG}. ` +
   'The Chief also gets overdue (each role that missed its run, with a line to put in the daily brief) and cost_this_week (what the reports since Monday said they cost). ' +
   'more_now true means more is waiting: check in again as soon as you have reported. nothing_due true means stop until next_due; the brain notes that you came, so it is not read as a missed run. ' +
@@ -157,7 +157,7 @@ export function reportHelp(): { agent_note: string; help: { summary: string; loo
     {
       type: 'send',
       fields: `idempotency_key, state, channel (${list(CHANNELS)}), payload.recipient, payload.template, payload.version, payload.kind (${list(SEND_KINDS)}; default first), payload.intro_for`,
-      checked: `intended: a legal_review_logged event exists; the recipient's latest list_mark is go, or with intro_for that person's latest mark is warm_intro and the recipient is its mutual; template and version match a template_approved event; a warm-intro note is refused when the mutual's own latest mark is skip; at most ${FIRST_SENDS_PER_DAY} first messages a day for one project, and a follow_up or reply to a person the project has no earlier send to counts as a first message. People are compared lower-case, without a leading x.com or twitter.com address, a trailing slash or a leading @. ${AFTER} ${APPROVAL}`,
+      checked: `intended: a legal_review_logged event exists; the recipient's latest list_mark is go, or with intro_for that person's latest mark is warm_intro and the recipient is its mutual; template and version match a template_approved event; a warm-intro note is refused when the mutual's own latest mark is skip; a reply (kind reply) to a person who wrote first needs no mark: an inbound event of the project names them in payload ${list(SENDER_FIELDS, 'or')}, and their latest mark is not skip; at most ${FIRST_SENDS_PER_DAY} first messages a day for one project, and a follow_up or reply to a person the project has no earlier send to counts as a first message. People are compared lower-case, without a leading x.com or twitter.com address, a trailing slash or a leading @. ${AFTER} ${APPROVAL}`,
     },
     { type: 'send_dm', fields: 'as send', checked: 'Read as send on channel x_dm.' },
     {
@@ -184,8 +184,8 @@ export function reportHelp(): { agent_note: string; help: { summary: string; loo
     },
     {
       type: 'stage_change',
-      fields: `payload.to (${list(STAGES)})`,
-      checked: `The move is one of the moves below; a trusted founder_yes whose gate is <from>><to> exists since the project entered its stage; a project with sensitive data moving to build also needs privacy_review_logged; a move out of killed is refused while the founder has ${LIVE_MAX} projects running. Recorded, it moves the project and closes the runs still open in the stage it left. ${APPROVAL}`,
+      fields: `payload.to (${list(STAGES)}); payload.idea on discover to intake`,
+      checked: `The move is one of the moves below (any stage may move to killed); a trusted founder_yes whose gate is <from>><to> exists since the project entered its stage; discover to intake carries payload.idea, the idea the founder picked, which is stored as the project's idea; intake to validate needs a done run of every once step the CTO, Researcher and Growth have in intake, and the reason names the missing ones; validate to build with no verified payment, and sell to deliver with fewer than ${CUSTOMERS_FOR_DELIVER} verified payments, are recorded with one warning line in show_to_builder; a project with sensitive data moving to build also needs privacy_review_logged; a move out of killed is refused while the founder has ${LIVE_MAX} projects running. Recorded, it moves the project and closes the runs still open in the stage it left. ${APPROVAL}`,
     },
     {
       type: 'payment_reported',

@@ -19,6 +19,7 @@ import {
   MARKED_SKIP,
   MARKED_WARM,
   MOVES,
+  NO_PAYMENT_WARNING,
   NOT_MUTUAL,
   NOT_WARM,
   NOT_YET,
@@ -340,10 +341,10 @@ test('stage change without founder_yes is rejected', { skip }, async () => {
 
 test('every gate name fits the form checkin repeats, and the moves are the ten the playbook has', () => {
   const moves = STAGES.flatMap((from) => MOVES[from].map((to) => gateFor(from, to)));
-  assert.deepEqual(moves, ['discover>intake', 'intake>validate', 'validate>build', 'validate>killed', 'build>sell', 'sell>deliver', 'deliver>sell', 'deliver>validate', 'deliver>killed', 'killed>validate']);
+  assert.deepEqual(moves, ['discover>intake', 'discover>killed', 'intake>validate', 'intake>killed', 'validate>build', 'validate>killed', 'build>sell', 'build>killed', 'sell>deliver', 'sell>killed', 'deliver>sell', 'deliver>validate', 'deliver>killed', 'killed>validate']);
   for (const g of moves) assert.match(g, GATE_NAME);
   assert.equal(stageProblem({ stage: 'build', sensitive_data: false }, 'sell', { yes: true, privacyReviewed: false }), null);
-  assert.match(stageProblem({ stage: 'build', sensitive_data: false }, 'deliver', { yes: true, privacyReviewed: true })!, /can move to sell only/);
+  assert.match(stageProblem({ stage: 'build', sensitive_data: false }, 'deliver', { yes: true, privacyReviewed: true })!, /can move to sell or killed only/);
   assert.equal(stageProblem({ stage: 'validate', sensitive_data: true }, 'build', { yes: true, privacyReviewed: false }), NO_PRIVACY_REVIEW);
   assert.equal(stageProblem({ stage: 'validate', sensitive_data: true }, 'killed', { yes: true, privacyReviewed: false }), null);
 });
@@ -354,7 +355,8 @@ test('a valid stage change updates stage and stage_entered_at, and the next chec
   const r = await rep(p, [{ type: 'stage_change', payload: { to: 'build' } }, { type: 'after_move' }], NOW, { role: 'cto' });
   assert.deepEqual(r.events.map((e) => e.result), ['stored', 'stored']);
   assert.deepEqual(r.project, { slug: p.slug, stage: 'build' });
-  assert.equal(r.show_to_builder, 'The project is now in build.');
+  // v1.1 J: the founder's yes is enough, and the reply says no payment is verified yet.
+  assert.equal(r.show_to_builder, `The project is now in build. ${NO_PAYMENT_WARNING}`);
   const row = await projectRow(p);
   assert.equal(row.stage, 'build');
   assert.equal(row.stage_entered_at.toISOString(), NOW.toISOString());
@@ -363,7 +365,7 @@ test('a valid stage change updates stage and stage_entered_at, and the next chec
   assert.deepEqual([next.project.slug, next.project.stage], [p.slug, 'build']);
   assert.equal(next.step_id, stepsFor('build', 'cto')[0].id);
   // The same yes does not open the same gate after the project comes round again, and build has its own moves.
-  await rejected(p, { type: 'stage_change', payload: { to: 'validate' } }, 'a project in build can move to sell only', at(120_000));
+  await rejected(p, { type: 'stage_change', payload: { to: 'validate' } }, 'a project in build can move to sell or killed only', at(120_000));
   // A yes and its stage change in one report, in order.
   const both = await rep(p, [yes('build>sell'), { type: 'stage_change', payload: { to: 'sell' } }], at(180_000));
   assert.deepEqual(both.events.map((e) => e.result), ['stored', 'stored']);

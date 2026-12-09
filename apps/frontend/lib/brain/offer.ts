@@ -36,7 +36,7 @@
  * once true, goes back to false only after a `privacy_review_logged` event; and once the project has its first send,
  * a change to a field the page shows needs a founder_yes for the gate `offer_change` from the last 7 days.
  */
-import { CURRENCIES, TRUST_WORDS, allowedCurrency, type Project } from './projects';
+import { CURRENCIES, OWN_BRAND_WORDS, TRUST_WORDS, allowedCurrency, type Project } from './projects';
 
 /** The periods the schema and the terms page know. Only `once` can be set through `offer_set` in v1 (ONE_TIME_ONLY). */
 export const PERIODS = ['once', 'month', 'year'] as const;
@@ -48,6 +48,10 @@ export const ONE_TIME_ONLY = 'v1 verifies one-time payments only. Set a one-time
  * a slug but is a real seller's name.
  */
 export const TEXT_BRAND_WORDS: readonly string[] = ['earnkit', 'stripe', 'paypal'];
+/** v1.1: an EarnKit owner account may name EarnKit itself in its offer; the payment brands stay refused for everyone. */
+const OWNER_TEXT_BRAND_WORDS = TEXT_BRAND_WORDS.filter((w) => !OWN_BRAND_WORDS.includes(w));
+/** Who sends the offer. `owner`: an EarnKit owner account (projects.ts `isOwnerGithubId`). */
+export type OfferBy = { owner?: boolean };
 /** The last parts that make `word.tld` read as a web address. */
 export const WEB_ENDINGS: readonly string[] = [
   'com', 'net', 'org', 'io', 'co', 'app', 'dev', 'ai', 'xyz', 'me', 'info', 'biz', 'link', 'shop', 'site', 'online', 'store', 'page', 'gg', 'so', 'to', 'ly', 'us', 'uk', 'in',
@@ -174,9 +178,9 @@ export const wordsOf = (s: string): string[] =>
  * Whether a text holds a brand word anywhere, however it is spaced or cased, or (in `product_name`) a trust word as a
  * whole word, with or without a final s. Pure.
  */
-export function readsAsOfficial(field: TextField, text: string): boolean {
+export function readsAsOfficial(field: TextField, text: string, by: OfferBy = {}): boolean {
   const folded = foldText(text);
-  if (TEXT_BRAND_WORDS.some((w) => folded.includes(w))) return true;
+  if ((by.owner === true ? OWNER_TEXT_BRAND_WORDS : TEXT_BRAND_WORDS).some((w) => folded.includes(w))) return true;
   return NO_TRUST_WORDS.includes(field) && wordsOf(text).some((word) => TRUST_WORDS.some((w) => word === w || word === `${w}s`));
 }
 
@@ -184,7 +188,7 @@ type Read<T> = { ok: true; value: T } | { ok: false; reason: string };
 const bad = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
 
 /** One text field as stored (trimmed; `promise` keeps its line breaks as \n), or why it is refused. Pure. */
-function readText(field: TextField, v: unknown): Read<string> {
+function readText(field: TextField, v: unknown, by: OfferBy = {}): Read<string> {
   const max = TEXT_MAX[field];
   const shape = `payload.${field} is plain text of 1 to ${max} characters`;
   if (typeof v !== 'string') return bad(shape);
@@ -203,7 +207,7 @@ function readText(field: TextField, v: unknown): Read<string> {
   if (LINK.test(read) || (NO_DOMAIN.includes(field) && holdsDomain(read))) return bad(`payload.${field} holds a web address: the terms page carries no link but the seller's contact`);
   const place = PLACE[field];
   if (place && !place.test(read)) return bad(`payload.${field} is ${PLACE_WORDS[field]}`);
-  if (readsAsOfficial(field, read)) return bad(`payload.${field}: ${OFFICIAL_TEXT_LINE}`);
+  if (readsAsOfficial(field, read, by)) return bad(`payload.${field}: ${OFFICIAL_TEXT_LINE}`);
   return { ok: true, value: s };
 }
 
@@ -258,7 +262,7 @@ const whole = (v: unknown, min: number, max: number): v is number => typeof v ==
  * The fields of an `offer_set` payload as they are stored, or the first reason it is refused. A key outside
  * OFFER_FIELDS is refused by name; so is a payload with no field. Pure.
  */
-export function readOffer(payload: Record<string, unknown>): { ok: true; fields: OfferFields } | { ok: false; reason: string } {
+export function readOffer(payload: Record<string, unknown>, by: OfferBy = {}): { ok: true; fields: OfferFields } | { ok: false; reason: string } {
   const unknown = Object.keys(payload).filter((k) => !(OFFER_FIELDS as readonly string[]).includes(k));
   if (unknown.length > 0) return bad(`offer_set does not take payload.${unknown.slice(0, 5).map((k) => k.slice(0, 40)).join(', payload.')}: the fields are ${OFFER_FIELDS.join(', ')}`);
   const sent = Object.entries(payload).filter(([, v]) => v !== undefined);
@@ -267,7 +271,7 @@ export function readOffer(payload: Record<string, unknown>): { ok: true; fields:
   const fields: OfferFields = {};
   for (const field of TEXT_FIELDS) {
     if (!(field in p)) continue;
-    const read = readText(field, p[field]);
+    const read = readText(field, p[field], by);
     if (!read.ok) return read;
     fields[field] = read.value;
   }

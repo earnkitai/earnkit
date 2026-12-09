@@ -32,7 +32,8 @@ Clear cases are not listed: a one-time setup step is tagged once (`{#id}`), "Eac
 | money.md | sell · Chief 1, flag every payment; cash summary at day 30, then every 4 weeks | `sell-chief-cash-summary daily` | Two parts. The payment flag is event-driven; the summary is written on the days it is due. There is no 4-week cadence. |
 | money.md | Chief refund procedure, one step with the six points as sub-points | `*-chief-refund daily` | One procedure for one event. It waits for a refund request, so it is daily. |
 | money.md | Chief dispute procedure, one step with the four points as sub-points | `*-chief-dispute daily` | Same as the refund procedure. |
-| measure.md | Chief stage exit in `build`, `sell`, `deliver` and the next offer in `killed` | `*-chief-exit daily`, `killed-chief-next-offer daily` | Event-driven, like `validate-chief-exit`. |
+| measure.md | Chief stage exit in `build`, `sell`, `deliver` | `*-chief-exit daily` | Event-driven, like `validate-chief-exit`. |
+| measure.md | The closing step in `killed` | `killed-chief-next-offer` (once, v0.7; it was daily) | A stopped project must not run a daily routine for good. The step is done once; the open gate still shows in `pending_gates` when the Chief checks in. |
 | money.md | CFO payment reporting | `*-cfo-payments daily` | "On days with a payment". |
 | money.md | CFO credits, once per project in `build`, then monthly | `build-cfo-credits` (once) | There is no monthly cadence. The monthly repeat is not served. |
 | intake.md | discover · Researcher 1 to 3 | once | The cadence table says "daily in discover", but the three steps are one pass done in order. |

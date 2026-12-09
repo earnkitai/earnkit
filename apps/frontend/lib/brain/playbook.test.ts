@@ -425,13 +425,15 @@ test('every stage after validate has a Chief exit step that waits for the founde
     'build-chief-exit': /delivered to the first buyers/,
     'sell-chief-exit': /10 verified customers, or the Chief review at day 70 from the first send/,
     'deliver-chief-exit': /the one decision within 1 day: continue \(`sell`\), repeat \(new offer\), or stop/,
-    'killed-chief-next-offer': /the next offer from the roadmap once, by the pick rule \(intake\.md\)\. It waits for the founder's yes\./,
+    'killed-chief-next-offer': /show it once, by the pick rule \(intake\.md\), and ask for a yes; the stage moves only after the yes/,
   };
   for (const [id, words] of Object.entries(exits)) {
     const s = stepById(id);
     assert.equal(s.file, 'measure.md');
-    assert.equal(s.cadence, 'daily');
+    // v1.1 E: the closing step in killed is done once, so a stopped project runs no daily routine.
+    assert.equal(s.cadence, id === 'killed-chief-next-offer' ? 'once' : 'daily');
     assert.match(s.text, words);
+    if (id === 'killed-chief-next-offer') continue;
     assert.match(s.text, ending, id);
   }
   assert.deepEqual(ids(stepsFor('killed', 'chief')), ['killed-chief-next-offer']);
@@ -531,6 +533,8 @@ const NOT_THE_OWNERS_WORDS = [
   'intake-chief-setup-find',
   'intake-researcher-demand',
   'intake-growth-count',
+  // v1.1 F: the move to intake carries the picked idea.
+  'discover-researcher-show',
 ];
 
 test('every step is the owner\'s original line plus its tag, except the steps v0.6 changed on purpose', () => {
