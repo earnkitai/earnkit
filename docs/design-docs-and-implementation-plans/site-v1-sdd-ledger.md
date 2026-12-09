@@ -268,3 +268,71 @@ Alliance.
 | `pnpm test` | 2620 tests, 2617 pass, 3 fail (the 3 known on main: L1g-4, official-reader items 3 and 5) |
 | `next build` | passes; `/` is static |
 | Served page | `/investors/alliance.svg` is 200, `/investors/defi-alliance.svg` is 404, the page names only the new file |
+
+## v1.3: the hero opens full screen and settles into its card
+
+Branch `site-v1-3-hero-scroll`, from main at af37527a (v1.2). Owner-approved. The reference is the mock's round 9
+rules (`site-v1-mock/mock.html`, copied again).
+
+| # | Item | State |
+|---|---|---|
+| 1 | One block at the end of `home.css`, inside `@supports (animation-timeline: scroll())` and `@media screen and (prefers-reduced-motion: no-preference)`. Outside it the hero is the v1 card. Print is the card. | done |
+| 2 | Hero: edge to edge, `100svh`, a `clip-path` from `inset(0 round 0)` to the card (16px, 48px corners; 12px, 36px on a phone) over scroll 0 to 420px. The page's top space is 0 in this mode. | done |
+| 3 | The nav and the words do not move: the hero's padding is the card's final inset. | done |
+| 4 | The painting drifts (`object-position` 30% to 38%) and the shade goes 0.86 to 1 on the same timeline. | done |
+| 5 | No sideways scroll. | done, by a different route than the mock (below) |
+| 6 | `HERO_SIZES` is `(max-width: 860px) 533px, 100vw`. The preload follows it (React writes it from the img). | done |
+| 7 | No script, no client component. Everything under the hero is unchanged. | done |
+
+### v1.3 rulings taken alone
+
+- No `100vw` and no `html { overflow-x: clip }`. `100vw` includes a classic scrollbar, which would cut the card's
+  right edge and shift the words. Instead, in the guarded block the page wrapper is full width and each block
+  under the hero takes the side margin. Widths are percentages of the wrapper, so a scrollbar cannot matter.
+- The hero also takes the card's top inset as top padding, so the nav sits exactly where it sits today (57px from
+  the top at 1440, 43px at 390), not 16px higher.
+- The hero has `background: none` in the guarded block. With its black fill, Chromium left a see-through wedge
+  outside the clip's bottom corners once the scroll passed 420px. Found in screenshots, fixed, checked again.
+- The media guard is `screen and (prefers-reduced-motion: no-preference)`, so print never takes the block.
+- A wide 1x screen (over 1600px) now takes the 3200 file, also where the browser shows the card only. `sizes`
+  cannot depend on `@supports`.
+
+### v1.3 checks
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit` | clean |
+| `pnpm test` | 2621 tests, 2617 pass, 4 fail. None in this work: the 3 known (L1g-4, official-reader items 3 and 5) and `lib/brain/offer.test.ts` "sensitive_data goes from false to true", which fails the same way on origin/main here |
+| `home.test.ts` | 23 tests, all pass |
+| `next build` | passes; `/` is static |
+| Chromium 158 (headless, through Playwright) at 1440, 1920, 390, 360, 320 and scroll 0, 200, 420, 900 | logo, nav button, `h1` and hero button keep the same x at every scroll position, and match the card's positions (120 and 1344 at 1440; 360 and 1584 at 1920; 36 and 354 at 390). The clip reads `inset(0px)` at 0 and `inset(16px side 0px round 48px)` at 420. `scrollWidth` equals the screen width at every size |
+| Reduced motion (emulated) at 1440, 1920, 390 | the v1 card: hero at 56,16 to 1384,736 at 1440 |
+| Brave 158 (headless), every screenshot at scroll 0 to 600 and back | no see-through pixel |
+| Not checked | Safari and a phone in hand. A browser with a classic scrollbar (the headless browsers use overlay scrollbars); the layout uses no `100vw`, so it does not depend on one. Firefox (takes the card) |
+
+### v1.3 PR text
+
+**Title:** Site v1.3: the hero opens full screen and settles into its card
+
+#### Summary
+
+- The hero opens edge to edge and one screen tall. Over the first 420px of scroll it settles into today's rounded card.
+- CSS only: a `clip-path` on a scroll timeline. No script and no client component.
+- The nav, the words and the buttons do not move while it settles.
+- The painting drifts a little and its shade deepens as it settles.
+- Browsers without scroll timelines, reduced motion and print get today's card, unchanged.
+- The hero image now asks for the full screen width, so a 1440 screen at 2x takes the 3200 file. A phone still takes 1600 at most.
+
+#### Tests and checks
+
+- `home.test.ts`: 23 tests. New: the scroll rules exist only inside both guards, the card rules outside are unchanged, no script, no `vw` in the styles, the image maths.
+- Full suite: 2621 tests, 2617 pass. The 4 failures are on main already.
+- `tsc` clean, `next build` passes.
+- Measured in headless Chromium at five widths and four scroll positions: same x for the nav and the words, no sideways scroll.
+
+#### Owner steps
+
+1. Deploy. No migration and no new environment variable.
+2. Open the page in Safari and on the iPhone, and scroll the first screen slowly.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)

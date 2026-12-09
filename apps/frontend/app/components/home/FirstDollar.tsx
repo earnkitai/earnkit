@@ -8,11 +8,12 @@ import {
 /** The hero painting's files (public/art) and the width each is asked at: the scene is at most 1328px wide. */
 export const HERO_SRCSET = '/art/hero-eckersberg-800.jpg 800w, /art/hero-eckersberg-1600.jpg 1600w, /art/hero-eckersberg-3200.jpg 3200w';
 /**
- * At 860px and under the hero asks for 533px, so a phone takes the 1600 file at most: 533 x 3 = 1599 (3x) and
- * 533 x 2 = 1066 (2x) both pick 1600w, 1x picks 800w. The 3200 file (1.6 MB) is for wide 2x screens only
- * (1328 x 2 = 2656). The painting is drawn about 930px wide on a phone, so 1600 is still 1.7 pixels per point.
+ * The width the hero painting is asked at. At 860px and under it asks for 533px, so a phone takes the 1600 file at
+ * most: 533 x 3 = 1599 (3x) and 533 x 2 = 1066 (2x) both pick 1600w, 1x picks 800w. Wider, it asks for the full
+ * screen width (v1.3: the hero opens edge to edge where the browser can tie it to scroll), so the 3200 file (1.6 MB)
+ * goes to screens that need more than 1600 pixels across: a 1440 screen at 2x, or one wider than 1600 at 1x.
  */
-export const HERO_SIZES = '(max-width: 860px) 533px, (max-width: 1360px) calc(100vw - 32px), 1328px';
+export const HERO_SIZES = '(max-width: 860px) 533px, 100vw';
 const HERO_SRC = '/art/hero-eckersberg-1600.jpg';
 
 /** The white pill, three times on the page (the nav, the hero, the closing scene), all to `START_URL` (another site, so rel="noopener"). */
