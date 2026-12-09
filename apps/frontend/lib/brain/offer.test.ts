@@ -7,9 +7,12 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
 import { UNTRUSTED_APPROVAL } from './guards';
-import { EMPTY_OFFER, KILLED_OFFER, SENSITIVE_STAYS, NO_OFFER_YES, OFFER_FIELDS, TERMS_REQUIRED, missingTermsFields, readContact, readOffer, readPaymentLink, termsUrl } from './offer';
+import {
+  EMPTY_OFFER, KILLED_OFFER, LATIN_ONLY, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_FIELDS, OFFICIAL_TEXT_LINE, PAGE_FIELDS, SENSITIVE_STAYS, TERMS_REQUIRED,
+  changedPageFields, foldText, isEmail, mailto, missingTermsFields, readContact, readOffer, readPaymentLink, readsAsOfficial, termsUrl,
+} from './offer';
 import type { Stage } from './playbook';
-import { newPaymentTag } from './projects';
+import { BRAND_WORDS, CURRENCIES, TRUST_WORDS, allowedCurrency, newPaymentTag } from './projects';
 import { report, type EventResult, type ReportReply } from './report';
 import { reportHelp } from './tool-text';
 
@@ -35,6 +38,8 @@ async function send(p: Seeded, events: Event[], now: Date = NOW): Promise<Report
 const one = async (p: Seeded, event: Event, now: Date = NOW): Promise<EventResult> => (await send(p, [event], now)).events[0];
 const yes = (gate = 'first_offer') => ({ type: 'founder_yes', payload: { gate, quote: 'yes, sell that' } });
 const set = (payload: Record<string, unknown>, more: Partial<Event> = {}): Event => ({ type: 'offer_set', payload, ...more });
+/** A character by its code point: the tests never hold an invisible or look-alike character as itself. */
+const dot = (...cp: number[]): string => String.fromCodePoint(...cp);
 const row = async (p: Seeded) => (await sql()`SELECT * FROM brain_projects WHERE id = ${p.id}`)[0];
 async function rejected(p: Seeded, payload: Record<string, unknown>, reason: string | RegExp): Promise<void> {
   const r = await one(p, set(payload));
@@ -153,17 +158,19 @@ test('each offer field is checked: a bad value is rejected with a reason that na
     [{ price_cents: 10_000_001 }, /payload\.price_cents/],
     [{ price_cents: 49.5 }, /payload\.price_cents/],
     [{ price_cents: '4900' }, /payload\.price_cents/],
-    [{ currency: 'dollars' }, /payload\.currency is three letters/],
+    [{ currency: 'dollars' }, /payload\.currency is one of usd, eur, gbp, cad, aud, nzd, sgd, chf, inr, jpy/],
     [{ currency: 'u$' }, /payload\.currency/],
     [{ currency: 840 }, /payload\.currency/],
     [{ period: 'week' }, /payload\.period is one of once, month, year/],
-    [{ delivery_days: 0 }, /payload\.delivery_days is a whole number from 1 to 60/],
-    [{ delivery_days: 61 }, /payload\.delivery_days/],
+    [{ delivery_days: 0 }, /payload\.delivery_days is a whole number from 1 to 30/],
+    [{ delivery_days: 31 }, /payload\.delivery_days/],
+    [{ delivery_days: 60 }, /payload\.delivery_days/],
     [{ delivery_days: 2.5 }, /payload\.delivery_days/],
     [{ seller_legal_name: 'x'.repeat(121) }, /payload\.seller_legal_name is plain text of 1 to 120/],
     [{ seller_country: 'x'.repeat(61) }, /payload\.seller_country is plain text of 1 to 60/],
     [{ governing_law: 'x'.repeat(81) }, /payload\.governing_law is plain text of 1 to 80/],
-    [{ seller_contact: 'not an address' }, /payload\.seller_contact is an email address or an https address/],
+    [{ seller_contact: 'not an address' }, /payload\.seller_contact is an email address, like ada@example\.com/],
+    [{ seller_contact: 'https://example.com/contact' }, /payload\.seller_contact/],
     [{ seller_contact: 'http://example.com/contact' }, /payload\.seller_contact/],
     [{ seller_contact: 'javascript:alert(1)' }, /payload\.seller_contact/],
     [{ seller_contact: 'mailto:ada@example.com' }, /payload\.seller_contact/],
@@ -180,7 +187,7 @@ test('each offer field is checked: a bad value is rejected with a reason that na
   const r = await row(p);
   assert.deepEqual([r.product_name, r.promise, r.price_cents, r.currency, r.period, r.delivery_days, r.seller_contact, r.offer_set_at], [null, null, null, null, 'once', 7, null, null]);
   // The edges that pass.
-  const ok = await one(p, set({ product_name: 'x'.repeat(80), promise: 'y'.repeat(500), price_cents: 50, currency: 'eur', period: 'year', delivery_days: 60, seller_legal_name: 'z'.repeat(120), seller_contact: 'https://example.com/contact' }));
+  const ok = await one(p, set({ product_name: 'x'.repeat(80), promise: 'y'.repeat(500), price_cents: 50, currency: 'eur', period: 'year', delivery_days: 30, seller_legal_name: 'z'.repeat(120), seller_contact: 'ada.l+terms@mail.example.co' }));
   assert.equal(ok.result, 'stored', JSON.stringify(ok));
   assert.equal((await one(p, set({ price_cents: 10_000_000, delivery_days: 1 }))).result, 'stored');
 });
@@ -207,6 +214,17 @@ test('a non-Stripe payment link is refused', { skip }, async () => {
     'https://buy.stripe.com@evil.example/test_abc',
     'https://evil.example/?next=https://buy.stripe.com/x',
     'https://buy.stripe.com:8443/test_abc',
+    // Phase C fix round: buy.stripe.com exactly, no other stripe.com host, and no host spelled with another full stop.
+    'https://book.stripe.com/abc',
+    'https://checkout.stripe.com/c/pay/cs_test_1',
+    'https://stripe.com/pay',
+    'https://xbuy.stripe.com/abc',
+    'https://buy.stripe.com',
+    `https://buy${dot(0x3002)}stripe${dot(0x3002)}com/abc`,
+    `https://buy${dot(0xff0e)}stripe.com/abc`,
+    `https://buy.stripe.com${dot(0x3002)}evil.example/abc`,
+    'https://buy.stripe.com\\@evil.example/abc',
+    'https://buy.stripe.com/abc"onclick="x',
     'javascript:alert(1)//buy.stripe.com',
     'buy.stripe.com/test_abc',
     'https://buy.stripe.com/test abc',
@@ -215,11 +233,11 @@ test('a non-Stripe payment link is refused', { skip }, async () => {
   ])
     await rejected(p, { payment_link_url: url }, reason);
   assert.equal((await row(p)).payment_link_url, null);
-  for (const url of ['https://buy.stripe.com/test_abc123', 'https://BUY.STRIPE.COM/abc', 'https://book.stripe.com/abc', 'https://checkout.stripe.com/c/pay/cs_test_1']) {
+  for (const url of ['https://buy.stripe.com/test_abc123', 'https://BUY.STRIPE.COM/abc', ' https://buy.stripe.com/b/9AQ5kq?locale=en ']) {
     const r = await one(p, set({ payment_link_url: url }));
     assert.equal(r.result, 'stored', url);
   }
-  assert.equal((await row(p)).payment_link_url, 'https://checkout.stripe.com/c/pay/cs_test_1');
+  assert.equal((await row(p)).payment_link_url, 'https://buy.stripe.com/b/9AQ5kq?locale=en');
 });
 
 test('an unknown offer key is rejected by name, and no caller can write the Stripe key names', { skip }, async () => {
@@ -239,7 +257,7 @@ test('readOffer, readPaymentLink and readContact are pure and return the stored 
   assert.deepEqual(readOffer({ currency: ' EUR ', period: 'year', sensitive_data: true, product_name: undefined }), { ok: true, fields: { currency: 'eur', period: 'year', sensitive_data: true } });
   assert.deepEqual(readPaymentLink(' https://buy.stripe.com/abc '), { ok: true, value: 'https://buy.stripe.com/abc' });
   assert.deepEqual(readContact(' ada@example.com '), { ok: true, value: 'ada@example.com' });
-  assert.deepEqual(readContact('https://example.com/contact'), { ok: true, value: 'https://example.com/contact' });
+  assert.equal(readContact('https://example.com/contact').ok, false);
   assert.equal(readContact('ada@localhost').ok, false);
   assert.equal(readContact(`${'a'.repeat(190)}@example.com`).ok, false);
   assert.deepEqual(missingTermsFields({}), [...TERMS_REQUIRED]);
@@ -251,6 +269,9 @@ test('the report help table has a row for offer_set that names every field', () 
   assert.ok(help);
   for (const f of OFFER_FIELDS) assert.ok(help.fields.includes(f), f);
   assert.match(help.checked, /first_offer or intake>validate/);
+  // Phase C fix round: the row states the page's rules.
+  for (const words of ['Latin letters only for now', 'gate is offer_change, at most 7 days old', 'earnkit, stripe, paypal or tokenfi', OFFICIAL_TEXT_LINE, 'no ://, //, @ or www.']) assert.ok(help.checked.includes(words), words);
+  for (const words of ['currency (usd, eur, gbp, cad, aud, nzd, sgd, chf, inr or jpy)', 'delivery_days (1 to 30', 'https on buy.stripe.com only', 'seller_contact (an email address)', 'like England and Wales', '"The law of England and Wales applies."']) assert.ok(help.fields.includes(words), words);
   assert.match(help.checked, /Never accepted with source untrusted\./);
   assert.equal(/[—–]/.test(JSON.stringify(help)), false);
 });
@@ -308,4 +329,196 @@ test('the offer_set result carries the payment tag, which is not the slug and ne
   // No offer field can write it.
   await rejected(p, { payment_tag: 'ek_0000000000000000' }, /offer_set does not take payload\.payment_tag/);
   assert.equal((await row(p)).payment_tag, p.tag);
+});
+
+// Phase C fix round: the terms page is public and on EarnKit's domain, so each field is read as a phishing page would write it.
+
+const TEXTS = ['product_name', 'promise', 'seller_legal_name', 'seller_country', 'governing_law'] as const;
+
+test('a brand word is refused in every text field, and an official-sounding word in the two names', { skip }, async () => {
+  const p = await seed();
+  await one(p, yes());
+  const official = new RegExp(`: ${OFFICIAL_TEXT_LINE.replace(/[.']/g, '\\$&')}$`);
+  assert.equal(OFFICIAL_TEXT_LINE, "That text reads like an official or payment page. Use the product's and seller's own names.");
+  // The reviewer's examples.
+  for (const name of ['EarnKit Official Refund Portal', 'EarnKit Payments (verified)']) for (const field of ['product_name', 'seller_legal_name']) await rejected(p, { [field]: name }, official);
+  // A brand word, however it is cased, spaced or dressed, in any of the five.
+  for (const text of ['EarnKit', 'earn kit', 'E a r n - K i t', 'EARN.KIT team', 'Stripe', 'S.t.r.i.p.e', 'Pay Pal', 'tokenfi', 'Not earnkit at all', dot(0xff25) + 'arnKit', 'Earn' + dot(0x212a) + 'it'])
+    for (const field of TEXTS) {
+      const r = await one(p, set({ [field]: text }));
+      assert.equal(r.result, 'rejected', `${field}: ${text}`);
+    }
+  for (const field of TEXTS) await rejected(p, { [field]: 'Powered by Stripe' }, official);
+  // A trust word names the page: refused in the product and the seller's name only.
+  for (const word of ['Official', 'Verified', 'verify', 'Secure', 'Security', 'Login', 'Sign-in', 'Checkout', 'Billing', 'Payment', 'Payments', 'Account', 'Admin', 'Support', 'S e c u r e', 'OFFICIAL'])
+    for (const field of ['product_name', 'seller_legal_name']) await rejected(p, { [field]: `Ledger ${word} Desk` }, official);
+  assert.equal((await one(p, set({ promise: 'A weekly report, with support by email and a secure login to your account.' }))).result, 'stored');
+  assert.equal((await one(p, set({ product_name: 'Ledger Lint', seller_legal_name: 'Ada Lovelace LLC' }))).result, 'stored');
+  // Pure, on the folded text.
+  assert.equal(foldText(' E-a.r n\tKit\u00ae 2 '), 'earnkit2');
+  assert.deepEqual([readsAsOfficial('promise', 'support by email'), readsAsOfficial('product_name', 'Support Desk'), readsAsOfficial('governing_law', 'the law of PayPal')], [false, true, true]);
+  for (const w of ['earnkit', 'stripe', 'paypal', 'tokenfi']) assert.ok(BRAND_WORDS.includes(w), w);
+  for (const w of ['official', 'verified', 'verify', 'secure', 'security', 'login', 'checkout', 'billing', 'payment', 'account', 'admin', 'support']) assert.ok(TRUST_WORDS.includes(w), w);
+});
+
+test('invisible characters, emoji, other scripts and text with no letter or digit are refused', { skip }, async () => {
+  const p = await seed();
+  await one(p, yes());
+  const unseen = [0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, 0x00ad, 0x061c, 0xe000, 0xf8ff, 0xe0041, 0x3164, 0x115f, 0x1160, 0x0378];
+  for (const cp of unseen) for (const field of TEXTS) await rejected(p, { [field]: `Ledger${dot(cp)}Lint` }, new RegExp(`payload\\.${field} holds an invisible character or an emoji`));
+  // "Earn" + zero-width space + "Kit": refused, whichever rule sees it first.
+  for (const field of TEXTS) assert.equal((await one(p, set({ [field]: `Earn${dot(0x200b)}Kit` }))).result, 'rejected', field);
+  for (const cp of [0x1f4b8, 0x1f512, 0x2705, 0x2764, 0x1f600]) await rejected(p, { product_name: `Ledger Lint ${dot(cp)}` }, /payload\.product_name holds an invisible character or an emoji/);
+  // A lone surrogate is refused before the field is read (it cannot be stored); readOffer refuses it too.
+  assert.equal((await one(p, set({ product_name: 'Ledger\ud83dLint' }))).result, 'rejected');
+  assert.deepEqual(readOffer({ product_name: 'Ledger\ud83dLint' }), { ok: false, reason: 'payload.product_name holds an invisible character or an emoji: send plain text' });
+  // One script: every letter is Latin. Cyrillic "Е" then "arnKit Inc" reads as the brand and is no Latin text.
+  const latin = /Latin letters only for now/;
+  assert.equal(LATIN_ONLY, 'Latin letters only for now');
+  for (const field of ['product_name', 'promise', 'seller_legal_name']) await rejected(p, { [field]: `${dot(0x0415)}arnKit Inc` }, latin);
+  for (const text of [`Ledger ${dot(0x041b, 0x0438, 0x043d, 0x0442)}`, dot(0x5e33, 0x7c3f), `L${dot(0x03b5)}dger`, dot(0x0644, 0x064a, 0x062f, 0x062c, 0x0631)]) for (const field of TEXTS) assert.equal((await one(p, set({ [field]: text }))).result, 'rejected', `${field}: ${text}`);
+  await rejected(p, { product_name: dot(0x5e33, 0x7c3f) }, latin);
+  // At least one letter or digit.
+  for (const text of ['...', '---', "' '", '!?', '(*)']) for (const field of ['product_name', 'promise', 'seller_legal_name']) await rejected(p, { [field]: text }, new RegExp(`payload\\.${field} needs at least one letter or digit`));
+  for (const field of ['seller_country', 'governing_law']) assert.equal((await one(p, set({ [field]: '. - .' }))).result, 'rejected', field);
+  // Latin with accents is Latin; digits and common punctuation pass.
+  const ok = await one(p, set({ product_name: 'Café Ledger 2: the “books” checker', promise: 'Señor-grade reports; 100% yours & £5 off.\nEvery Monday!', seller_legal_name: 'Müller & Søn GmbH', seller_country: "Côte d'Ivoire", governing_law: 'São Paulo, Brazil' }));
+  assert.equal(ok.result, 'stored', JSON.stringify(ok));
+  // The old refusals still hold.
+  await rejected(p, { product_name: 'Ledger\nLint' }, /control character or a line break/);
+  await rejected(p, { seller_legal_name: 'Ada [LLC]' }, /holds < > \[ or \]/);
+});
+
+test('a web address in any shape is refused; "Inc." and "U.S." stay allowed in the legal name and the law', { skip }, async () => {
+  const p = await seed();
+  await one(p, yes());
+  const web = (field: string) => new RegExp(`payload\\.${field} holds a web address`);
+  await rejected(p, { promise: 'Pay now at stripe-secure.io/pay' }, web('promise'));
+  for (const text of ['Pay now at refunds.io/pay', 'see evil.example', 'Ledger.app', 'go to bit.ly/x', 'ftp://files here', '//evil here', 'mail ada@home', 'a.co']) {
+    const expectWeb = true;
+    for (const field of ['product_name', 'promise', 'seller_country'] as const) {
+      const r = await one(p, set({ [field]: text }));
+      assert.equal(r.result, expectWeb || field === 'seller_country' ? 'rejected' : 'stored', `${field}: ${text}: ${JSON.stringify(r)}`);
+      if (expectWeb && field !== 'seller_country') assert.match(r.reason!, web(field), text);
+    }
+  }
+  for (const text of ['see https://x', 'x://y', '//evil', 'ada@home', 'www.evil']) for (const field of ['seller_legal_name', 'governing_law']) await rejected(p, { [field]: text }, web(field));
+  // Dots that are no address.
+  assert.equal((await one(p, set({ seller_legal_name: 'Ada Lovelace, Inc.', governing_law: 'the State of Delaware, U.S.' }))).result, 'stored');
+  assert.equal((await one(p, set({ seller_legal_name: 'A.B. Lovelace Ltd.' }))).result, 'stored');
+  assert.equal((await one(p, set({ promise: 'Version 2.0 of the report. Sent by 9 a.m. each Monday.', product_name: 'Ledger Lint v1.5' }))).result, 'stored');
+});
+
+test('seller_country and governing_law take letters and a few marks only', { skip }, async () => {
+  const p = await seed();
+  await one(p, yes());
+  for (const bad of ['United States (USA)', 'Country 1', 'UK; and more', 'UK/US', 'UK: here', 'France, EU', 'Go to "here"', 'A & B'])
+    await rejected(p, { seller_country: bad }, /payload\.seller_country is letters, spaces, hyphens, apostrophes and full stops only/);
+  for (const bad of ['Law (see site)', 'Title 18', 'UK; US', 'the law of "here"', 'A & B', 'England/Wales'])
+    await rejected(p, { governing_law: bad }, /payload\.governing_law is letters, spaces, hyphens, apostrophes, full stops and commas only, like England and Wales/);
+  await rejected(p, { seller_country: 'x'.repeat(61) }, /1 to 60/);
+  for (const country of ['United Kingdom', "Côte d'Ivoire", 'Guinea-Bissau', 'U.S.', 'x'.repeat(60)]) assert.equal((await one(p, set({ seller_country: country }))).result, 'stored', country);
+  for (const law of ['England and Wales', 'the State of Delaware, USA', 'New South Wales, Australia', "Hawai'i, U.S."]) assert.equal((await one(p, set({ governing_law: law }))).result, 'stored', law);
+});
+
+test('the contact is an email address only, with nothing that could add a mailto header', { skip }, async () => {
+  const p = await seed();
+  await one(p, yes());
+  const bad = [
+    'https://evil.io/earnkit-login', 'https://example.com/contact', 'a%0Abcc@b.co', 'a%0D%0Abcc:x@b.co', 'ada@example.com?subject=hi', 'ada@example.com?bcc=x@y.co', 'ada@example.com&cc=x@y.co',
+    '"ada"@example.com', "ada'x@example.com", 'ada lovelace@example.com', 'ada@exa mple.com', 'ada@example', 'ada@.example.com', 'ada@example..com', 'ada..l@example.com', '.ada@example.com', 'ada@-example.com',
+    'ada@example.com.', 'ada@@example.com', 'a,b@example.com', 'ada@example.com,bob@example.com', 'ada<x>@example.com', 'ada@example.com/path', 'ada:pw@example.com', 'ada#x@example.com', 'ada=x@example.com',
+    `ad${dot(0x0430)}@example.com`, `ada@ex${dot(0x0430)}mple.com`, `ada${dot(0x200b)}@example.com`, 'ada@example.com\nbcc: x@y.co', 'tel:+15551234567', '@example.com', 'ada@', 'a'.repeat(65) + '@example.com',
+  ];
+  for (const contact of bad) {
+    await rejected(p, { seller_contact: contact }, /payload\.seller_contact is an email address, like ada@example\.com/);
+    assert.equal(isEmail(contact), false, contact);
+  }
+  assert.equal((await row(p)).seller_contact, null);
+  for (const good of ['ada@example.com', 'Ada.L+terms@mail.example.co', 'a_b-c@x1.io', '  ada@example.com  ']) assert.equal((await one(p, set({ seller_contact: good }))).result, 'stored', good);
+  assert.equal((await row(p)).seller_contact, 'ada@example.com');
+  assert.equal(mailto('ada+x@example.com'), 'mailto:ada%2Bx@example.com');
+});
+
+test('the currency is one of ten, for an offer and for a stated payment', { skip }, async () => {
+  const p = await seed();
+  await one(p, yes());
+  assert.deepEqual([...CURRENCIES], ['usd', 'eur', 'gbp', 'cad', 'aud', 'nzd', 'sgd', 'chf', 'inr', 'jpy']);
+  const list = /payload\.currency is one of usd, eur, gbp, cad, aud, nzd, sgd, chf, inr, jpy/;
+  for (const c of ['isk', 'ISK', 'btc', 'xxx', 'krw', 'usdc', 'us']) await rejected(p, { currency: c }, list);
+  for (const c of CURRENCIES) assert.equal((await one(p, set({ currency: c.toUpperCase() }))).result, 'stored', c);
+  assert.equal((await row(p)).currency, 'jpy');
+  assert.deepEqual([allowedCurrency(' EUR '), allowedCurrency('isk'), allowedCurrency('')], ['eur', null, null]);
+  // A stated payment names its currency the same way.
+  const stated = await one(p, { type: 'payment_reported', payload: { amount: 100, currency: 'isk', note: 'bank transfer' } });
+  assert.equal(stated.result, 'rejected');
+  assert.match(stated.reason!, /payload\.currency \(one of usd, eur, gbp, cad, aud, nzd, sgd, chf, inr, jpy\)/);
+  assert.equal((await one(p, { type: 'payment_reported', payload: { amount: 100, currency: 'INR', note: 'bank transfer' } })).result, 'stored');
+});
+
+test('after the first send, a change to what the page shows needs a founder_yes for offer_change from the last 7 days', { skip }, async () => {
+  const p = await seed();
+  await one(p, yes());
+  assert.equal((await one(p, set(FULL))).result, 'stored');
+  // Before the first send the first-offer yes is enough, for any change.
+  assert.equal((await one(p, set({ price_cents: 5900, product_name: 'Ledger Lint Two' }))).result, 'stored');
+  await sql()`UPDATE brain_projects SET first_send_at = ${NOW} WHERE id = ${p.id}`;
+  assert.deepEqual([OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS], ['offer_change', 7 * 86_400_000]);
+  const changes: Record<string, unknown>[] = [
+    { product_name: 'Ledger Lint Three' }, { promise: 'Something else entirely.' }, { price_cents: 99900 }, { currency: 'eur' }, { period: 'year' }, { delivery_days: 30 },
+    { seller_legal_name: 'Someone Else LLC' }, { seller_country: 'Canada' }, { seller_contact: 'other@example.com' }, { governing_law: 'Ontario, Canada' },
+  ];
+  for (const change of changes) await rejected(p, change, NO_OFFER_CHANGE_YES);
+  // A change beside a free field refuses the whole event.
+  await rejected(p, { payment_link_url: 'https://buy.stripe.com/other', price_cents: 99900 }, NO_OFFER_CHANGE_YES);
+  let r = await row(p);
+  assert.deepEqual([r.product_name, r.price_cents, r.currency, r.seller_contact, r.payment_link_url], ['Ledger Lint Two', 5900, 'usd', 'ada@example.com', FULL.payment_link_url]);
+  // The link and sensitive_data (false to true) never need it; nor does a report that repeats the stored values.
+  assert.equal((await one(p, set({ payment_link_url: 'https://buy.stripe.com/other' }))).result, 'stored');
+  assert.equal((await one(p, set({ sensitive_data: true }))).result, 'stored');
+  assert.equal((await one(p, set({ product_name: ' Ledger Lint Two ', price_cents: 5900, currency: 'USD', period: 'month', delivery_days: 5 }))).result, 'stored');
+  // The first-offer yes does not open it, and neither does an offer_change yes that no founder gave (untrusted).
+  await one(p, yes('intake>validate'));
+  await rejected(p, { price_cents: 99900 }, NO_OFFER_CHANGE_YES);
+  await send(p, [{ ...yes('offer_change'), source: 'untrusted' }]);
+  await rejected(p, { price_cents: 99900 }, NO_OFFER_CHANGE_YES);
+  // The yes, then the change, in one report or a later one.
+  const both = await send(p, [yes('offer_change'), set({ price_cents: 6900 })]);
+  assert.deepEqual(both.events.map((e) => e.result), ['stored', 'stored']);
+  const day = 86_400_000;
+  assert.equal((await one(p, set({ promise: 'A weekly report, and a call.' }), new Date(NOW.getTime() + 7 * day))).result, 'stored');
+  // Eight days on the yes is too old: a new one is needed.
+  const late = new Date(NOW.getTime() + 7 * day + 1000);
+  assert.equal((await one(p, set({ price_cents: 7900 }), late)).reason, NO_OFFER_CHANGE_YES);
+  assert.equal((await one(p, yes('offer_change'), late)).result, 'stored');
+  assert.equal((await one(p, set({ price_cents: 7900 }), late)).result, 'stored');
+  r = await row(p);
+  assert.deepEqual([r.price_cents, r.promise], [7900, 'A weekly report, and a call.']);
+});
+
+test('offer_set_at moves only when a field the page shows changes', { skip }, async () => {
+  const p = await seed();
+  await one(p, yes());
+  await one(p, set(FULL));
+  const at = async () => ((await row(p)).offer_set_at as Date).toISOString();
+  assert.equal(await at(), NOW.toISOString());
+  const later = new Date(NOW.getTime() + 3_600_000);
+  // The link, sensitive_data, and a repeat of what is stored: the page's date stays.
+  for (const same of [{ payment_link_url: 'https://buy.stripe.com/other' }, { sensitive_data: true }, { product_name: 'Ledger Lint', currency: 'usd', price_cents: 4900 }, { ...FULL, sensitive_data: true, payment_link_url: 'https://buy.stripe.com/third' }]) {
+    assert.equal((await one(p, set(same), later)).result, 'stored', JSON.stringify(same));
+    assert.equal(await at(), NOW.toISOString(), JSON.stringify(same));
+  }
+  assert.equal((await row(p)).payment_link_url, 'https://buy.stripe.com/third');
+  // A shown field: it moves.
+  assert.equal((await one(p, set({ delivery_days: 6 }), later)).result, 'stored');
+  assert.equal(await at(), later.toISOString());
+  // Pure.
+  const stored = await row(p);
+  assert.deepEqual(changedPageFields({ price_cents: 1, payment_link_url: 'https://buy.stripe.com/x', sensitive_data: false, product_name: stored.product_name }, stored as never), ['price_cents']);
+  assert.deepEqual([...PAGE_FIELDS], ['product_name', 'promise', 'price_cents', 'currency', 'period', 'delivery_days', 'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law']);
+  // A project whose only offer_set named the link has no page date from it.
+  const q = await seed();
+  await one(q, yes());
+  await one(q, set({ payment_link_url: 'https://buy.stripe.com/x' }));
+  assert.equal((await row(q)).offer_set_at, null);
 });

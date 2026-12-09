@@ -4,16 +4,31 @@
  * project row under its lock.
  *
  * Every field is optional in one event, so an offer can be reported in parts. A key outside the list is refused by
- * name. Text is plain text: no control characters, no angle or square brackets, one line except `promise`, and no
- * web address in any text field, because the terms page (/t/<slug>) shows these words to a buyer and must carry no
- * founder-supplied link but the checked contact. The payment link is a Stripe address or nothing. The two Stripe
- * key-name columns are not fields here: no tool caller can write them.
+ * name. The two Stripe key-name columns are not fields here: no tool caller can write them.
  *
- * Two rules need the project and are checked in guards.ts: a project in stage `killed` takes no offer, and
- * `sensitive_data`, once true, goes back to false only after a `privacy_review_logged` event, so the privacy review
- * before `build` cannot be stepped round by clearing the mark.
+ * The terms page (/t/<slug>) is public, on EarnKit's own domain, and shows a third party's words, so every field is
+ * read as something a phishing page would try (Phase C fix round):
+ * - Text (`product_name`, `promise`, `seller_legal_name`, `seller_country`, `governing_law`) is plain text: no control
+ *   character, one line except `promise`, no < > [ ], no invisible or private-use character (Unicode Cf, Co, Cn,
+ *   Cs, and the Hangul fillers), no emoji or other pictograph, at least one letter or digit, and Latin letters only
+ *   for now (one script, so no look-alike letter of another script can spell a name).
+ * - No web address: `://`, `//`, `@` and `www.` are refused in every text field, and in `product_name`, `promise`
+ *   and `seller_country` so is any `word.tld` shape (letters, a full stop, two or more letters).
+ * - No official-sounding words: the slug rule's lists (projects.ts) are run over the text folded to letters and
+ *   digits (NFKC, lower-case). A brand word (earnkit, stripe, paypal, tokenfi) is refused anywhere in any text field;
+ *   a trust word (official, verified, secure, login, payment and the rest) in `product_name` and
+ *   `seller_legal_name`, where it would name the page.
+ * - `seller_country` is letters, spaces, hyphens, apostrophes and full stops; `governing_law` the same and commas.
+ * - `seller_contact` is an email address and nothing else, with no character that could add a header to a mailto
+ *   link. The page shows it as text beside a mailto link built from its encoded parts.
+ * - `payment_link_url` is https on the host buy.stripe.com exactly, written in plain ASCII.
+ * - `currency` is one of CURRENCIES (projects.ts); `delivery_days` is 1 to 30.
+ *
+ * Rules that need the project are checked in guards.ts: a project in stage `killed` takes no offer; `sensitive_data`,
+ * once true, goes back to false only after a `privacy_review_logged` event; and once the project has its first send,
+ * a change to a field the page shows needs a founder_yes for the gate `offer_change` from the last 7 days.
  */
-import { normalizeCurrency, type Project } from './projects';
+import { BRAND_WORDS, CURRENCIES, TRUST_WORDS, allowedCurrency, type Project } from './projects';
 
 export const PERIODS = ['once', 'month', 'year'] as const;
 export type Period = (typeof PERIODS)[number];
@@ -42,14 +57,26 @@ export const TERMS_REQUIRED = [
   'product_name', 'promise', 'price_cents', 'currency', 'delivery_days', 'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law',
 ] as const satisfies readonly (keyof OfferFields)[];
 
+/**
+ * The fields the terms page shows. A change to one of them moves `offer_set_at` (the page's date), and after the
+ * project's first send needs the founder's yes for the gate OFFER_CHANGE_GATE.
+ */
+export const PAGE_FIELDS = [
+  'product_name', 'promise', 'price_cents', 'currency', 'period', 'delivery_days', 'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law',
+] as const satisfies readonly (keyof OfferFields)[];
+/** The page fields of `fields` whose value differs from the project's. Pure. */
+export function changedPageFields(fields: OfferFields, project: Pick<Project, (typeof PAGE_FIELDS)[number]>): string[] {
+  return PAGE_FIELDS.filter((f) => f in fields && fields[f] !== undefined && fields[f] !== project[f]);
+}
+
 export const PRICE_MIN_CENTS = 50;
 export const PRICE_MAX_CENTS = 10_000_000;
-export const DELIVERY_DAYS_MAX = 60;
+export const DELIVERY_DAYS_MAX = 30;
 export const URL_MAX = 500;
 export const CONTACT_MAX = 200;
 /** The longest each text field may be. */
 export const TEXT_MAX = { product_name: 80, promise: 500, seller_legal_name: 120, seller_country: 60, governing_law: 80 } as const;
-type TextField = keyof typeof TEXT_MAX;
+export type TextField = keyof typeof TEXT_MAX;
 const TEXT_FIELDS = Object.keys(TEXT_MAX) as TextField[];
 
 /** The gates whose trusted `founder_yes` allows an offer: the first-offer card, by its own name or as the move it opens. */
@@ -57,6 +84,13 @@ export const OFFER_GATES: readonly string[] = ['first_offer', 'intake>validate']
 export const NO_OFFER_YES = `no founder_yes for the first-offer card: report founder_yes with gate "${OFFER_GATES[0]}" and the founder's words, then report offer_set again`;
 export const KILLED_OFFER = 'this project is stopped and takes no offer: move it to validate first (founder_yes with gate "killed>validate", then stage_change)';
 export const SENSITIVE_STAYS = 'sensitive_data can be set back to false only after a privacy_review_logged event: report the privacy review first';
+/** The gate whose founder_yes, at most OFFER_CHANGE_MAX_AGE_MS old, allows a change to the page after the first send. */
+export const OFFER_CHANGE_GATE = 'offer_change';
+export const OFFER_CHANGE_MAX_AGE_MS = 7 * 24 * 3_600_000;
+export const NO_OFFER_CHANGE_YES = `the offer changes after the first send: ask the founder, report founder_yes with gate "${OFFER_CHANGE_GATE}" and their words (it counts for 7 days), then report offer_set again`;
+/** What a text that reads as EarnKit's, Stripe's or any official page is refused with. */
+export const OFFICIAL_TEXT_LINE = "That text reads like an official or payment page. Use the product's and seller's own names.";
+export const LATIN_ONLY = 'Latin letters only for now';
 export const EMPTY_OFFER = `offer_set needs at least one field in payload: ${OFFER_FIELDS.join(', ')}`;
 
 /** Where a project's terms page is. v1 serves the path only; a host per project is deferred. */
@@ -67,10 +101,39 @@ export const termsUrl = (slug: string): string => `https://earnkit.com/t/${slug}
  * (a seller name must read on the page the way it was written). Tab and newline are in it: `promise` has its
  * newlines taken out before the check.
  */
-const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
 const BRACKET = /[<>[\]]/;
-/** A web address, or the start of one. */
-const LINK = /https?:\/\/|www\./i;
+/**
+ * Characters that do not show, or show as a picture: format characters (zero-width space and joiners, soft hyphen),
+ * private-use, unassigned and surrogate code points, the Hangul fillers that render as blank, and pictographs.
+ */
+const UNSEEN = /[\p{Cf}\p{Co}\p{Cn}\p{Cs}\u3164\u115F\u1160\p{Extended_Pictographic}]/u;
+const LETTER = /\p{L}/gu;
+const LATIN = /^\p{Script=Latin}$/u;
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+/** A web address, or the start of one, in any text field. */
+const LINK = /https?:\/\/|:\/\/|\/\/|@|www\./i;
+/** A `word.tld` shape: letters, a full stop, two or more letters. "Inc." and "U.S." are not one. */
+const DOMAIN = /\p{L}\.\p{L}{2,}/u;
+/** The fields where a `word.tld` shape is refused too; a legal name and a governing law may hold "Inc." or "U.S.". */
+const NO_DOMAIN: readonly TextField[] = ['product_name', 'promise', 'seller_country'];
+/** The fields that name the page: a trust word is refused there. A promise may say "support by email". */
+const NAMES_THE_PAGE: readonly TextField[] = ['product_name', 'seller_legal_name'];
+/** The whole of `seller_country`: Latin letters, spaces, hyphens, apostrophes and full stops; `governing_law` adds commas. */
+const PLACE: Partial<Record<TextField, RegExp>> = { seller_country: /^[\p{Script=Latin} .'-]+$/u, governing_law: /^[\p{Script=Latin} .,'-]+$/u };
+const PLACE_WORDS: Partial<Record<TextField, string>> = {
+  seller_country: 'letters, spaces, hyphens, apostrophes and full stops only, like United Kingdom',
+  governing_law: 'letters, spaces, hyphens, apostrophes, full stops and commas only, like England and Wales',
+};
+
+/** Text as the word lists read it: NFKC, lower-case, everything that is not a letter or a digit dropped. Pure. */
+export const foldText = (s: string): string => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+/** Whether a text holds a brand word, or (for a field that names the page) a trust word, however it is spaced or cased. Pure. */
+export function readsAsOfficial(field: TextField, text: string): boolean {
+  const folded = foldText(text);
+  if (BRAND_WORDS.some((w) => folded.includes(w))) return true;
+  return NAMES_THE_PAGE.includes(field) && TRUST_WORDS.some((w) => folded.includes(w));
+}
 
 type Read<T> = { ok: true; value: T } | { ok: false; reason: string };
 const bad = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
@@ -85,44 +148,59 @@ function readText(field: TextField, v: unknown): Read<string> {
   if (s.length < 1 || s.length > max) return bad(shape);
   if (CONTROL.test(multi ? s.replace(/\n/g, '') : s)) return bad(`payload.${field} holds a control character${multi ? '' : ' or a line break'}: send plain text${multi ? '' : ' on one line'}`);
   if (BRACKET.test(s)) return bad(`payload.${field} holds < > [ or ]: send plain text without them`);
-  if (LINK.test(s)) return bad(`payload.${field} holds a web address: the terms page carries no link but the seller's contact`);
+  if (UNSEEN.test(s)) return bad(`payload.${field} holds an invisible character or an emoji: send plain text`);
+  if (!LETTER_OR_DIGIT.test(s)) return bad(`payload.${field} needs at least one letter or digit`);
+  if ((s.match(LETTER) ?? []).some((c) => !LATIN.test(c))) return bad(`payload.${field}: ${LATIN_ONLY}`);
+  if (LINK.test(s) || (NO_DOMAIN.includes(field) && DOMAIN.test(s))) return bad(`payload.${field} holds a web address: the terms page carries no link but the seller's contact`);
+  const place = PLACE[field];
+  if (place && !place.test(s)) return bad(`payload.${field} is ${PLACE_WORDS[field]}`);
+  if (readsAsOfficial(field, s)) return bad(`payload.${field}: ${OFFICIAL_TEXT_LINE}`);
   return { ok: true, value: s };
 }
 
-/** An https address with no user name, password or port and nothing a page could not show as plain text, or null. Pure. */
-function httpsUrl(v: string, max: number): URL | null {
-  if (v.length > max || CONTROL.test(v) || BRACKET.test(v) || /[\s"'`\\]/.test(v) || !/^https:\/\//i.test(v)) return null;
-  let url: URL;
-  try {
-    url = new URL(v);
-  } catch {
-    return null;
-  }
-  return url.protocol === 'https:' && url.username === '' && url.password === '' && url.port === '' && url.hostname.includes('.') ? url : null;
-}
-
-const PAYMENT_LINK_SHAPE = 'payload.payment_link_url is a Stripe payment link: an https address on buy.stripe.com or another stripe.com host';
-/** A Stripe payment link as stored, or why it is refused: https, and the host is buy.stripe.com or ends in .stripe.com. Pure. */
+/** The one host a payment link may be on. */
+export const PAYMENT_LINK_HOST = 'buy.stripe.com';
+const PAYMENT_LINK_SHAPE = `payload.payment_link_url is a Stripe payment link: an https address on ${PAYMENT_LINK_HOST}`;
+/**
+ * A Stripe payment link as stored, or why it is refused. The text itself must be plain ASCII and start
+ * `https://buy.stripe.com/` (so a host written with another script's full stop, which a URL parser would read as
+ * the same host, is refused), and the parsed address must agree: https, that host exactly, no user name, password
+ * or port. Pure.
+ */
 export function readPaymentLink(v: unknown): Read<string> {
   if (typeof v !== 'string') return bad(PAYMENT_LINK_SHAPE);
-  const url = httpsUrl(v.trim(), URL_MAX);
-  if (!url) return bad(PAYMENT_LINK_SHAPE);
-  const host = url.hostname.toLowerCase();
-  return host === 'buy.stripe.com' || host.endsWith('.stripe.com') ? { ok: true, value: url.href } : bad(PAYMENT_LINK_SHAPE);
+  const s = v.trim();
+  if (s.length > URL_MAX || !/^[\x21-\x7e]+$/.test(s) || /[<>[\]"'`\\]/.test(s) || !s.toLowerCase().startsWith(`https://${PAYMENT_LINK_HOST}/`)) return bad(PAYMENT_LINK_SHAPE);
+  let url: URL;
+  try {
+    url = new URL(s);
+  } catch {
+    return bad(PAYMENT_LINK_SHAPE);
+  }
+  const plain = url.protocol === 'https:' && url.hostname === PAYMENT_LINK_HOST && url.username === '' && url.password === '' && url.port === '';
+  return plain ? { ok: true, value: url.href } : bad(PAYMENT_LINK_SHAPE);
 }
 
-const EMAIL = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
-/** Whether a stored contact is an email address (else it is an https address). Pure. */
-export const isEmail = (contact: string): boolean => EMAIL.test(contact);
-const CONTACT_SHAPE = `payload.seller_contact is an email address or an https address, at most ${CONTACT_MAX} characters`;
-/** The seller's contact as stored: an email address, or an https address. Pure. */
+/**
+ * An email address the page will link: letters, digits and . _ + - before the @ (starting with a letter or digit),
+ * then a host of dotted labels. No %, quote, space, ?, & or any other character that could add a header to a mailto
+ * link or end the address early.
+ */
+const EMAIL = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
+/** Whether a stored contact is an email address the page may link. Pure. */
+export const isEmail = (contact: string): boolean => EMAIL.test(contact) && !contact.includes('..');
+const CONTACT_SHAPE = `payload.seller_contact is an email address, like ada@example.com, at most ${CONTACT_MAX} characters`;
+/** The seller's contact as stored: an email address. A web address is not a contact. Pure. */
 export function readContact(v: unknown): Read<string> {
   if (typeof v !== 'string') return bad(CONTACT_SHAPE);
   const s = v.trim();
-  if (s.length < 1 || s.length > CONTACT_MAX) return bad(CONTACT_SHAPE);
-  if (isEmail(s)) return { ok: true, value: s };
-  const url = httpsUrl(s, CONTACT_MAX);
-  return url ? { ok: true, value: url.href } : bad(CONTACT_SHAPE);
+  if (s.length < 1 || s.length > CONTACT_MAX || !isEmail(s)) return bad(CONTACT_SHAPE);
+  return { ok: true, value: s };
+}
+/** The mailto address of a checked contact, each part encoded, so nothing in it can add a header. Pure. */
+export function mailto(contact: string): string {
+  const at = contact.lastIndexOf('@');
+  return `mailto:${encodeURIComponent(contact.slice(0, at))}@${encodeURIComponent(contact.slice(at + 1))}`;
 }
 
 const whole = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
@@ -149,8 +227,8 @@ export function readOffer(payload: Record<string, unknown>): { ok: true; fields:
     fields.price_cents = p.price_cents;
   }
   if ('currency' in p) {
-    const currency = typeof p.currency === 'string' ? normalizeCurrency(p.currency) : null;
-    if (currency === null) return bad('payload.currency is three letters, like usd');
+    const currency = typeof p.currency === 'string' ? allowedCurrency(p.currency) : null;
+    if (currency === null) return bad(`payload.currency is one of ${CURRENCIES.join(', ')}`);
     fields.currency = currency;
   }
   if ('period' in p) {

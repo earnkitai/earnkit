@@ -2,20 +2,27 @@
  * Brain v1 C2: the terms page of a project (/t/<slug>). `termsPage` is pure: from a project row it builds the seven
  * legal items of the playbook's offer.md ("Legal minimum", "Legal starting text", "Refund policy text") with every
  * `[...]` filled from the row, or null when the project is killed, a needed field is missing, or the stored contact
- * is not an email or https address. `readTermsRow` is
- * the one read behind the page and the proxy's gate; it is not scoped to a founder, because the reader is a buyer.
+ * is not an email address. `readTermsRow` is the one read behind the page and the proxy's gate; it is not scoped to
+ * a founder, because the reader is a buyer. `liveSlugs` is the set the proxy keeps for 30 seconds, so a request for a
+ * slug nobody has costs no read of its own.
  *
  * The page holds the legal items only: no pay button, no sales copy, and no link a founder supplied but the
- * seller's contact, which offer.ts checked when it was reported (an email address or an https address).
+ * seller's contact, an email address checked when it was reported (offer.ts) and again here, linked as a mailto
+ * address built from its encoded parts.
  *
- * Two places where the page's words differ from the playbook's starting text, both listed in playbook/TAGS.md:
- * - Delivery. The playbook says "by [date]". The page is read before any payment exists, so there is no date to
- *   print: it says "within N days of your payment", N being the project's delivery days.
+ * Where the page's words differ from the playbook's starting text (each is listed in playbook/TAGS.md):
+ * - Delivery. The playbook says "You get [deliverable] by [date]. If we will miss that date, we tell you before it
+ *   and offer a full refund." The page is read before any payment exists, so there is no date to print: it says
+ *   "You get <promise> within N days of your payment. If we will miss that, we tell you before then and offer a
+ *   full refund.", N being the project's delivery days; "of your first payment" when the price repeats.
+ * - Price. The playbook's "$[price]" is the amount in the project's own currency.
  * - Privacy. The playbook says each message "was written from a template you approved". On a page a buyer reads,
  *   "you" is the buyer, who approved nothing: the page says "a template we approved".
+ * - Refund, only when the price repeats (period month or year): "within 30 days of your most recent payment" and
+ *   "the full amount of that payment". For a single payment the playbook's text is unchanged.
  */
 import { sql, type Db } from '../v5/db';
-import { isEmail, missingTermsFields, readContact, type Period } from './offer';
+import { mailto, missingTermsFields, readContact, type Period } from './offer';
 import { normalSlug, type Project } from './projects';
 import type { Stage } from './playbook';
 
@@ -56,7 +63,7 @@ export type TermsPage = {
   sold_by: string;
   /** "Terms last set on 9 December 2026." */
   dated: string;
-  /** The seller's contact: the words shown and where the link goes (mailto: or https:). */
+  /** The seller's contact, an email address: the words shown and the mailto address the link goes to. */
   contact: { text: string; href: string };
   /** The seven legal items, in the playbook's order. */
   items: TermsItem[];
@@ -65,13 +72,24 @@ export type TermsPage = {
 /** The playbook's refund policy text, unchanged (offer.md, "Refund policy text"). */
 export const REFUND_TEXT =
   "Try it for 30 days. If it is not right for you, reply 'refund' within 30 days of your payment and we will return the full amount to the card you paid with. No form, no questions asked.";
+/** The same policy for a price that repeats: the refund covers the most recent payment. */
+export const REFUND_TEXT_REPEATING =
+  "Try it for 30 days. If it is not right for you, reply 'refund' within 30 days of your most recent payment and we will return the full amount of that payment to the card you paid with. No form, no questions asked.";
+/** The refund policy for a period. Pure. */
+export const refundText = (period: Period): string => (period === 'month' || period === 'year' ? REFUND_TEXT_REPEATING : REFUND_TEXT);
+/** The one line under the page, in place of the site's footer. */
+export const HOSTED_LINE = 'This page is hosted by EarnKit for the seller. EarnKit is not the seller and does not take the payment.';
 export const ITEM_TITLES = ['Seller', 'What is sold', 'Price', 'Delivery', 'Terms', 'Privacy', 'Refund policy'] as const;
 const PERIOD_WORDS: Readonly<Record<Period, string>> = { once: 'once', month: 'each month', year: 'each year' };
 
 /** Text as the end of a sentence: with a full stop unless it already ends one. Pure. */
 const sentence = (s: string): string => (/[.!?]$/.test(s) ? s : `${s}.`);
-/** Text for the middle of a sentence: on one line, with no full stop of its own at the end. Pure. */
-const inline = (s: string): string => s.replace(/\s*\n\s*/g, ' ').replace(/\.+$/, '');
+/** Text on one line. Pure. */
+const oneLine = (s: string): string => s.replace(/\s*\n\s*/g, ' ').trim();
+/** Text for the middle of a sentence: on one line, with no sentence end of its own. Pure. */
+const inline = (s: string): string => oneLine(s).replace(/[.!?\s]+$/, '');
+/** Text that ends a sentence: on one line, keeping its own "!" or "?" and never getting a second full stop. Pure. */
+const closing = (s: string): string => sentence(oneLine(s).replace(/\.+$/, ''));
 const days = (n: number): string => (n === 1 ? '1 day' : `${n} days`);
 
 /**
@@ -107,8 +125,8 @@ export function termsText(page: TermsPage): string {
  */
 export function termsPage(row: TermsRow): TermsPage | null {
   if (row.stage === 'killed' || missingTermsFields(row).length > 0) return null;
-  // The contact becomes the page's one link: a stored value that is not an email or https address (a row written
-  // some other way than offer_set) is read as missing, so no other scheme can reach an href.
+  // The contact becomes the page's one link: a stored value that is not an email address (a row written some other
+  // way than offer_set) is read as missing, so nothing but a mailto address can reach an href.
   const checked = readContact(row.seller_contact);
   if (!checked.ok) return null;
   const product = row.product_name!;
@@ -118,6 +136,7 @@ export function termsPage(row: TermsRow): TermsPage | null {
   const contact = checked.value;
   const n = row.delivery_days!;
   const price = priceText(row.price_cents!, row.currency!, row.period);
+  const repeats = row.period === 'month' || row.period === 'year';
   const date = dateText(row.offer_set_at ?? row.created_at);
   const page: TermsPage = {
     slug: row.slug,
@@ -125,18 +144,18 @@ export function termsPage(row: TermsRow): TermsPage | null {
     label: `Pre-sale: charge before building, deliver in ${days(n)}`,
     sold_by: `Sold by ${seller}, not by EarnKit.`,
     dated: `Terms last set on ${date}.`,
-    contact: { text: contact, href: isEmail(contact) ? `mailto:${contact}` : contact },
+    contact: { text: contact, href: mailto(contact) },
     items: [
       { title: ITEM_TITLES[0], lines: [sentence(`${seller}, ${country}`)], contact: true },
       { title: ITEM_TITLES[1], lines: [sentence(product), ...promise.split('\n').map((l) => l.trim()).filter((l) => l !== '')] },
       { title: ITEM_TITLES[2], lines: [`${price}, charged through Stripe.`] },
       // Days from payment, not a date: the page is shown before a payment exists (see the note at the top).
-      { title: ITEM_TITLES[3], lines: [`You get ${inline(product)} within ${days(n)} of your payment. If we will miss that date, we tell you before it and offer a full refund.`] },
+      { title: ITEM_TITLES[3], lines: [`You get ${inline(promise)} within ${days(n)} of your ${repeats ? 'first payment' : 'payment'}. If we will miss that, we tell you before then and offer a full refund.`] },
       {
         title: ITEM_TITLES[4],
         lines: [
           `${inline(product)} is sold by ${seller}, ${inline(country)}. Contact: ${contact}.`,
-          `By paying you agree to these terms. You get: ${inline(promise)}. Price: ${price}, charged through Stripe.`,
+          `By paying you agree to these terms. You get: ${closing(promise)} Price: ${price}, charged through Stripe.`,
           'It is for your own use; do not resell or misuse it. It is provided as is. As far as the law allows, our liability is limited to the amount you paid.',
           `The law of ${inline(row.governing_law!)} applies. Dated ${date}.`,
         ],
@@ -149,7 +168,7 @@ export function termsPage(row: TermsRow): TermsPage | null {
           `Write to ${contact} to see or delete it; we answer within 30 days.`,
         ],
       },
-      { title: ITEM_TITLES[6], lines: [REFUND_TEXT] },
+      { title: ITEM_TITLES[6], lines: [refundText(row.period)] },
     ],
   };
   if (/[[\]]/.test(termsText(page))) throw new Error('terms page: a placeholder is left in the text');
@@ -174,6 +193,15 @@ export async function readTermsRow(slug: string, db: Db = sql()): Promise<TermsR
   if (normalSlug(slug) !== slug) return null;
   const rows = await db<TermsRow[]>`SELECT ${db([...TERMS_COLUMNS])} FROM brain_projects WHERE slug = ${slug}`;
   return rows[0] ?? null;
+}
+
+/**
+ * The slugs of every project that is not killed: what the proxy keeps for 30 seconds, so a request for any other
+ * slug is a 404 with no read of its own. A failed read throws.
+ */
+export async function liveSlugs(db: Db = sql()): Promise<ReadonlySet<string>> {
+  const rows = await db<{ slug: string }[]>`SELECT slug FROM brain_projects WHERE stage <> 'killed'`;
+  return new Set(rows.map((r) => r.slug));
 }
 
 /** The page at a slug, or null (a 404). A failed read throws: the caller shows the unavailable page, never a 404. */

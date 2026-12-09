@@ -42,15 +42,20 @@
  *    list is refused by name. It is recorded only when a trusted `founder_yes` exists for the gate `first_offer` or
  *    `intake>validate` (the founder's yes on the first-offer card), at any time in the project's life. A project in
  *    stage `killed` takes no offer. `sensitive_data` may go from false to true at any time; from true back to false
- *    only after a `privacy_review_logged` event exists for the project.
+ *    only after a `privacy_review_logged` event exists for the project. Once the project has its first send
+ *    (`first_send_at`), an `offer_set` that changes a field the terms page shows (offer.ts PAGE_FIELDS: the product,
+ *    promise, price, currency, period, delivery days and the seller fields) is recorded only when a trusted
+ *    `founder_yes` for the gate `offer_change` exists from the last 7 days; `payment_link_url` and `sensitive_data`
+ *    never need it, and neither does a report that repeats the stored values.
  */
 import type postgres from 'postgres';
 import { scrubSecrets } from '../v5/secrets';
 import { GATE_NAME } from './checkin';
 import { FIRST_MESSAGES_RANGE } from './limits';
 import { UNTRUSTED_PAYMENT, readPayment } from './money';
-import { KILLED_OFFER, NO_OFFER_YES, OFFER_GATES, SENSITIVE_STAYS, readOffer } from './offer';
+import { KILLED_OFFER, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, PAGE_FIELDS, SENSITIVE_STAYS, changedPageFields, readOffer, type OfferFields } from './offer';
 import { STAGES, isStage, type Stage } from './playbook';
+import type { Project } from './projects';
 
 export const EVENT_STATES = ['intended', 'done', 'failed'] as const;
 export type EventState = (typeof EVENT_STATES)[number];
@@ -338,7 +343,8 @@ async function sendFacts(tx: Tx, projectId: string, payload: Payload, now: Date)
   };
 }
 
-export type GuardProject = { id: string; stage: Stage; stage_entered_at: Date; sensitive_data: boolean };
+/** What the rules read of the project: its stage and marks, and (for `offer_set`) its first send and the page's fields as stored. */
+export type GuardProject = { id: string; stage: Stage; stage_entered_at: Date; sensitive_data: boolean } & Pick<Project, 'first_send_at' | (typeof PAGE_FIELDS)[number]>;
 /**
  * Whether a new event may be recorded, and its payload as stored. Reads the facts the rules need on the report's
  * transaction; writes nothing. Call it for an event about to be inserted, not for a repeat of a recorded key.
@@ -372,6 +378,14 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
     else if (yes.length === 0) problem = NO_OFFER_YES;
     // Once a project holds sensitive data, the mark comes off only after the privacy review is logged.
     else if (project.sensitive_data === true && prepared.payload.sensitive_data === false && !(await exists(tx, project.id, 'privacy_review_logged'))) problem = SENSITIVE_STAYS;
+    // After the first send a buyer may have read the page: what it says changes only with a fresh yes of its own.
+    else if (project.first_send_at !== null && changedPageFields(prepared.payload as OfferFields, project).length > 0) {
+      const fresh = await tx`
+        SELECT 1 FROM brain_events
+        WHERE project_id = ${project.id} AND type = 'founder_yes' AND source = 'trusted' AND payload->>'gate' = ${OFFER_CHANGE_GATE}
+          AND created_at >= ${new Date(now.getTime() - OFFER_CHANGE_MAX_AGE_MS)} AND created_at <= ${now} LIMIT 1`;
+      if (fresh.length === 0) problem = NO_OFFER_CHANGE_YES;
+    }
   } else if (e.type === 'send' && e.state === 'intended') {
     const facts = await sendFacts(tx, project.id, prepared.payload, now);
     problem = sendProblem(prepared.payload, facts);

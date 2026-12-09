@@ -102,11 +102,18 @@ The loader keeps the text outside the step sections (the `##` sections such as "
 
 ## The terms page's words (C2: what `/t/<slug>` prints, against offer.md's starting text)
 
-The page fills every `[...]` of offer.md's "Legal starting text" from the fields a role reports with `offer_set`. Two lines differ from the starting text. offer.md itself is unchanged; strike either if you want the original words.
+The page fills every `[...]` of offer.md's "Legal starting text" from the fields a role reports with `offer_set`. These lines differ from the starting text. offer.md itself is unchanged; strike any of them if you want the original words.
 
 | Item | Starting text | The page says | Reason |
 |---|---|---|---|
-| 4. Delivery | "You get [deliverable] by [date]." | "You get [product] within N days of your payment." N is the project's delivery days (7 unless set). | A buyer reads the page before paying, so there is no payment date to count a delivery date from. |
+| 4. Delivery | "You get [deliverable] by [date]." | "You get [deliverable] within N days of your payment." N is the project's delivery days (7 unless set, 30 at most; "1 day" for 1). | A buyer reads the page before paying, so there is no payment date to count a delivery date from. |
+| 4. Delivery | "If we will miss that date, we tell you before it and offer a full refund." | "If we will miss that, we tell you before then and offer a full refund." | The line above no longer names a date. |
+| 4. Delivery, price each month or year | (no words for a repeating price) | "... within N days of your first payment." | Later payments start no new delivery clock. |
+| 3. Price and 5. Terms | "Price: $[price], [once / each period]" | The amount in the project's own currency (usd, eur, gbp, cad, aud, nzd, sgd, chf, inr or jpy), then "once", "each month" or "each year". | Not every seller charges in dollars. |
+| 5. Terms | "You get: [deliverable]." | The deliverable keeps its own "!" or "?" and gets no second full stop. | "You get: A faster site!." read as a mistake. |
 | 6. Privacy | "every message we send you was written from a template you approved" | "... from a template we approved" | On a page a buyer reads, "you" is the buyer, who approved no template. The seller did. |
+| 7. Refund, price each month or year | "within 30 days of your payment and we will return the full amount to the card you paid with" | "within 30 days of your most recent payment and we will return the full amount of that payment to the card you paid with" | With a repeating price "your payment" could mean any of them, or all. For a single payment the text is unchanged. |
 
-Also: the page prints "Pre-sale: charge before building, deliver in N days" with the project's own N, the line "Sold by [seller legal name], not by EarnKit.", and the date the offer was last set. It has no pay button and one link, the seller's contact.
+Also: the page prints "Pre-sale: charge before building, deliver in N days" with the project's own N, the line "Sold by [seller legal name], not by EarnKit.", and the date the page's words were last changed. In place of the site's header and footer it has one line: "This page is hosted by EarnKit for the seller. EarnKit is not the seller and does not take the payment." It has no pay button and one link, the seller's contact, which is an email address.
+
+What a seller may put on the page is narrow on purpose, because the page is public and on earnkit.com: Latin letters only for now, no web address, no emoji, no brand word (earnkit, stripe, paypal, tokenfi) anywhere, and no official-sounding word (official, verified, secure, login, checkout, billing, payment, account, admin, support and the like) in the product name or the seller's name. A real product called "Checkout Helper" is refused; strike a word from TRUST_WORDS in projects.ts if that costs more than it saves.

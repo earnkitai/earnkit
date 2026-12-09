@@ -152,6 +152,14 @@ export function normalizeCurrency(currency: string): string | null {
   return /^[a-z]{3}$/.test(c) ? c : null;
 }
 
+/** The currencies an offer, and a stated payment, may be in. A payment the brain reads in Stripe keeps Stripe's own. */
+export const CURRENCIES = ['usd', 'eur', 'gbp', 'cad', 'aud', 'nzd', 'sgd', 'chf', 'inr', 'jpy'] as const;
+/** A currency code in the stored form when it is one of CURRENCIES, else null. Pure. */
+export function allowedCurrency(currency: string): string | null {
+  const c = normalizeCurrency(currency);
+  return c !== null && (CURRENCIES as readonly string[]).includes(c) ? c : null;
+}
+
 /** The caller has no linked builder: the same result from every function here. */
 export type SignInFirst = { ok: false; reason: 'sign_in' };
 /** No such project for this founder: an unknown slug, a malformed one and another founder's slug, all alike. */

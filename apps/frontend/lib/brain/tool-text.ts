@@ -12,7 +12,8 @@ import { refuse, type Refused } from '../v5/tool-input';
 import { HOLD_MS, PENDING_GATES_MAX, REFERENCE_FOR_MAX, REFERENCE_MAX, ROUTINE } from './checkin';
 import { BASIS_GATE, BASIS_MAX_AGE_MS, CHANNELS, EXCERPT_MAX, FIRST_SENDS_PER_DAY, MARKS, MOVES, NOTE_MAX, NOT_YET, NOT_YET_TYPES, QUOTE_MAX, SEND_KINDS, STANDING_OK, TEMPLATE_NAME_MAX, gateFor } from './guards';
 import { MONEY_ROWS_MAX, NOT_CAPTURED, PAYMENT_NOTE_MAX, STRIPE_UNREACHABLE, SUBSCRIPTION_CHECKOUT } from './money';
-import { DELIVERY_DAYS_MAX, OFFER_GATES, PERIODS, PRICE_MAX_CENTS, PRICE_MIN_CENTS, TEXT_MAX } from './offer';
+import { DELIVERY_DAYS_MAX, LATIN_ONLY, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, OFFICIAL_TEXT_LINE, PAYMENT_LINK_HOST, PERIODS, PRICE_MAX_CENTS, PRICE_MIN_CENTS, TEXT_MAX } from './offer';
+import { BRAND_WORDS, CURRENCIES, TRUST_WORDS } from './projects';
 import { ROLES, STAGES, type Stage } from './playbook';
 import { PROJECT_TAG } from './stripe-read';
 import { EVENTS_MAX, KEY_MAX, OUTCOMES, PAYLOAD_MAX_BYTES, PAYLOAD_MAX_DEPTH, PAYMENT_LOOKUPS_MAX, PERCENT_FIELDS } from './report';
@@ -27,6 +28,7 @@ export const MOVE_NAMES: readonly string[] = STAGES.flatMap((from) => MOVES[from
 const HOLD_HOURS = HOLD_MS / 3_600_000;
 const BASIS_DAYS = BASIS_MAX_AGE_MS / (24 * 3_600_000);
 const PAYMENT_TAG_FORM = 'ek_ and 16 hex characters';
+const OFFER_CHANGE_DAYS = OFFER_CHANGE_MAX_AGE_MS / (24 * 3_600_000);
 /** The form of a gate name (checkin's GATE_NAME), in words. */
 export const GATE_FORM = 'a short lower-case name of at most 64 characters: letters, digits and _ . : > -, starting with a letter or digit';
 
@@ -180,13 +182,20 @@ export function reportHelp(): { agent_note: string; help: { summary: string; loo
     },
     {
       type: 'payment_reported',
-      fields: `payload.stripe_id (a Stripe charge, payment intent or checkout session id), or payload.amount (a whole number in the currency's smallest unit) and payload.currency (three letters); payload.note (optional, at most ${PAYMENT_NOTE_MAX} characters)`,
+      fields: `payload.stripe_id (a Stripe charge, payment intent or checkout session id), or payload.amount (a whole number in the currency's smallest unit) and payload.currency (${list(CURRENCIES)}); payload.note (optional, at most ${PAYMENT_NOTE_MAX} characters)`,
       checked: `With stripe_id the brain reads the payment in Stripe itself, with the project's test key then its live key. The payment must be tagged for the project: metadata ${PROJECT_TAG} set to the project's payment_tag (${PAYMENT_TAG_FORM}; checkin gives it in project, and an offer_set result in offer) on the charge, its payment intent or the reported checkout session. Put it on the payment link and report the checkout session id (a payment link's metadata reaches the session only). The tag is the project's alone and is never the slug. A payment with no tag, or with another project's tag, is rejected with the same words and nothing is stored. A subscription checkout is rejected: "${SUBSCRIPTION_CHECKOUT}" Then: paid, succeeded, captured, not refunded and not disputed is recorded as verified_test (test mode) or verified (live mode; it counts as proof). An authorisation that was never captured is rejected: "${NOT_CAPTURED}". The amount is what was captured, and it, the currency and the mode are Stripe's, whatever the payload says. Anything else is rejected with the reason, and "${STRIPE_UNREACHABLE}" means try again: once Stripe does not answer, every payment left in that report gets that answer. One payment is one row: the same id again, or the payment intent after its charge, is a duplicate. Without stripe_id the row is stated and never counts as proof. At most ${PAYMENT_LOOKUPS_MAX} lookups in one report. The result carries money: status, amount, currency, livemode, counts_as_proof. Never accepted with source untrusted. The brain only reads Stripe: it never charges or refunds.`,
     },
     {
       type: 'offer_set',
-      fields: `payload, any of: product_name (1 to ${TEXT_MAX.product_name} characters), promise (what the buyer gets, 1 to ${TEXT_MAX.promise}), price_cents (a whole number from ${PRICE_MIN_CENTS} to ${PRICE_MAX_CENTS}), currency (three letters), period (${list(PERIODS)}; once when never sent), delivery_days (1 to ${DELIVERY_DAYS_MAX}; 7 when never sent), payment_link_url (https on buy.stripe.com or another stripe.com host), seller_legal_name (1 to ${TEXT_MAX.seller_legal_name}), seller_country (1 to ${TEXT_MAX.seller_country}), seller_contact (an email address or an https address), governing_law (1 to ${TEXT_MAX.governing_law}), sensitive_data (true or false)`,
-      checked: `A trusted founder_yes whose gate is ${OFFER_GATES.join(' or ')} exists (the founder's yes on the first-offer card). Each field is plain text or a number as listed: no line break (but in promise), no < > [ ], and no web address in any text; any other key is rejected by name. Recorded, the fields are written to the project and the rest keep their value, so the offer can be reported in parts. A project in stage killed takes no offer. sensitive_data goes from false to true at any time, and from true back to false only after a privacy_review_logged event. The result carries offer: missing (the fields the terms page still needs), once none is missing terms_url, and payment_tag (the metadata ${PROJECT_TAG} value for the payment link). The page at earnkit.com/t/<slug> renders from these fields alone. ${APPROVAL}`,
+      fields: `payload, any of: product_name (1 to ${TEXT_MAX.product_name} characters), promise (what the buyer gets, 1 to ${TEXT_MAX.promise}), price_cents (a whole number from ${PRICE_MIN_CENTS} to ${PRICE_MAX_CENTS}), currency (${list(CURRENCIES)}), period (${list(PERIODS)}; once when never sent), delivery_days (1 to ${DELIVERY_DAYS_MAX}; 7 when never sent), payment_link_url (https on ${PAYMENT_LINK_HOST} only), seller_legal_name (1 to ${TEXT_MAX.seller_legal_name}), seller_country (1 to ${TEXT_MAX.seller_country}; letters, spaces, hyphens, apostrophes and full stops), seller_contact (an email address), governing_law (1 to ${TEXT_MAX.governing_law}; letters, spaces, hyphens, apostrophes, full stops and commas, like England and Wales: the page says "The law of England and Wales applies."), sensitive_data (true or false)`,
+      checked:
+        `A trusted founder_yes whose gate is ${OFFER_GATES.join(' or ')} exists (the founder's yes on the first-offer card). ` +
+        `After the project's first send, a change to anything the terms page shows (every field but payment_link_url and sensitive_data) also needs a founder_yes whose gate is ${OFFER_CHANGE_GATE}, at most ${OFFER_CHANGE_DAYS} days old. ` +
+        `The page is public, so each text is plain text: no line break (but in promise), no < > [ ], no invisible character or emoji, at least one letter or digit, and ${LATIN_ONLY}. ` +
+        'No web address in any text: no ://, //, @ or www., and in product_name, promise and seller_country no name.tld shape either. ' +
+        `No brand word (${list(BRAND_WORDS)}) in any text, and no official-sounding word (${list(TRUST_WORDS)}) in product_name or seller_legal_name: "${OFFICIAL_TEXT_LINE}" ` +
+        'Any other key is rejected by name. Recorded, the fields are written to the project and the rest keep their value, so the offer can be reported in parts; the date on the page moves only when something the page shows changed. ' +
+        `A project in stage killed takes no offer. sensitive_data goes from false to true at any time, and from true back to false only after a privacy_review_logged event. The result carries offer: missing (the fields the terms page still needs), once none is missing terms_url, and payment_tag (the metadata ${PROJECT_TAG} value for the payment link). The page at earnkit.com/t/<slug> renders from these fields alone. ${APPROVAL}`,
     },
     ...NOT_YET_TYPES.map((type) => ({ type, fields: 'none yet', checked: `Rejected: ${NOT_YET}.` })),
     { type: 'checkin, report', fields: 'none', checked: "Rejected: the brain's own event types." },

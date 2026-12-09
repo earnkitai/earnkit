@@ -24,7 +24,7 @@
  *   charge, is `duplicate: true` and writes nothing. A charge already recorded under another project is rejected with
  *   a reason that names no project.
  * - Without `stripe_id`: a `stated` row with the bot's amount (a whole number in the currency's smallest unit) and
- *   currency. It never counts as proof. Only the event's `idempotency_key` keeps it from being recorded twice.
+ *   currency, one of CURRENCIES (projects.ts). It never counts as proof. Only the event's `idempotency_key` keeps it from being recorded twice.
  * - From an untrusted source it is refused like every typed event; but a verified row does not lean on trust at all.
  *
  * B2: `money` is the read-only tool: a project's money rows, newest first (at most 200), the totals by status and
@@ -43,7 +43,7 @@ import { sql, type Db } from '../v5/db';
 import { inputDetail } from '../v5/tool-input';
 import { badInput, optionalText, projectRefusal, signInRefusal, type CheckinContext, type CheckinRefusal } from './checkin';
 import type { Stage } from './playbook';
-import { normalizeCurrency, resolveProject } from './projects';
+import { CURRENCIES, allowedCurrency, normalizeCurrency, resolveProject } from './projects';
 import { PROJECT_TAG, kindOf, readCharge, readCheckoutSession, readPaymentIntent, type Charge, type ReadFailure, type ReadOptions } from './stripe-read';
 
 export const MONEY_STATUSES = ['verified', 'verified_test', 'stated'] as const;
@@ -67,7 +67,7 @@ export const BAD_STRIPE_ID = 'payload.stripe_id is not a Stripe charge, payment 
 export const notTagged = (tag: string): string =>
   `That payment is not tagged for this project. Add metadata ${PROJECT_TAG}=${tag} to the payment link in Stripe, then report the checkout session id.`;
 export const UNTRUSTED_PAYMENT = 'payment_reported cannot come from an untrusted source';
-export const STATED_NEEDS = 'payment_reported needs payload.stripe_id, or payload.amount (a whole number in the smallest unit, like 4900 for 49.00) and payload.currency (three letters, like usd)';
+export const STATED_NEEDS = 'payment_reported needs payload.stripe_id, or payload.amount (a whole number in the smallest unit, like 4900 for 49.00) and payload.currency (one of ' + CURRENCIES.join(', ') + ')';
 const noKey = (name: string): string => `the env var ${name} is not set`;
 const KEY_REFUSED = 'Stripe refused the key';
 
@@ -87,7 +87,7 @@ export function readPayment(p: Payload): { ok: true; claim: PaymentClaim } | { o
     if (kindOf(p.stripe_id) === null) return no(BAD_STRIPE_ID);
     return { ok: true, claim: { stripe_id: p.stripe_id as string, ...note } };
   }
-  const currency = typeof p.currency === 'string' ? normalizeCurrency(p.currency) : null;
+  const currency = typeof p.currency === 'string' ? allowedCurrency(p.currency) : null;
   if (typeof p.amount !== 'number' || !Number.isSafeInteger(p.amount) || p.amount < 0 || p.amount > AMOUNT_MAX || currency === null) return no(STATED_NEEDS);
   return { ok: true, claim: { amount: p.amount, currency, ...note } };
 }

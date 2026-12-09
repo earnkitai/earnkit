@@ -11,12 +11,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import * as React from 'react';
 import { sql } from '../v5/db';
 import { allowOf } from '../v5/route-methods';
-import { NOT_A_ROUTE, TERMS_DOWN, config, proxy, termsGate } from '../../proxy';
+import { NOT_A_ROUTE, TERMS_DOWN, TERMS_SLUGS_TTL_MS, config, forgetTermsSlugs, okFor, proxy, termsGate } from '../../proxy';
 import ProjectTermsPage, { dynamic, generateMetadata } from '../../app/t/[slug]/page';
-import { TERMS_REQUIRED } from './offer';
+import { TERMS_REQUIRED, mailto } from './offer';
+import { isSellerPage } from './seller-page';
 import type { Stage } from './playbook';
 import { newPaymentTag } from './projects';
-import { ITEM_TITLES, REFUND_TEXT, TERMS_UNAVAILABLE, dateText, priceText, readTermsRow, termsPage, termsPageBySlug, termsPageOrNull, termsText, type TermsRow } from './terms';
+import { HOSTED_LINE, ITEM_TITLES, REFUND_TEXT, REFUND_TEXT_REPEATING, TERMS_UNAVAILABLE, liveSlugs, refundText, dateText, priceText, readTermsRow, termsPage, termsPageBySlug, termsPageOrNull, termsText, type TermsRow } from './terms';
 
 // tsx compiles the components without the automatic JSX runtime, so they need React in scope.
 (globalThis as { React?: typeof React }).React = React;
@@ -35,7 +36,11 @@ const textOf = (markup: string) =>
 const params = (slug: string) => ({ params: Promise.resolve({ slug }) });
 /** The page's notFound(): Next's 404 signal, thrown. */
 const throws404 = async (p: Promise<unknown>) => assert.rejects(p, (e: { digest?: string }) => e.digest === 'NEXT_HTTP_ERROR_FALLBACK;404');
-const get = (path: string) => proxy(new Request(`https://earnkit.com${path}`) as never);
+/** A GET through the proxy. The kept set of slugs is dropped first: these tests make a project and ask for its page at once. */
+const get = (path: string) => {
+  forgetTermsSlugs();
+  return proxy(new Request(`https://earnkit.com${path}`) as never);
+};
 /** Where the proxy rewrote a request to, or null when it let it through. */
 const rewriteOf = (r: Response): string | null => {
   const to = r.headers.get('x-middleware-rewrite');
@@ -89,7 +94,7 @@ test('terms page renders all seven items and no placeholder', { skip }, async ()
     '1. Seller Ada Lovelace LLC, United States. Contact: ada@example.com',
     '2. What is sold Ledger Lint. A weekly report of the mistakes in your books. Sent every Monday.',
     '3. Price $49.00, once, charged through Stripe.',
-    '4. Delivery You get Ledger Lint within 7 days of your payment. If we will miss that date, we tell you before it and offer a full refund.',
+    '4. Delivery You get A weekly report of the mistakes in your books. Sent every Monday within 7 days of your payment. If we will miss that, we tell you before then and offer a full refund.',
     '5. Terms Ledger Lint is sold by Ada Lovelace LLC, United States. Contact: ada@example.com. By paying you agree to these terms. You get: A weekly report of the mistakes in your books. Sent every Monday. Price: $49.00, once, charged through Stripe.',
     'It is for your own use; do not resell or misuse it. It is provided as is. As far as the law allows, our liability is limited to the amount you paid.',
     'The law of the State of Delaware, USA applies. Dated 9 December 2026.',
@@ -107,13 +112,16 @@ test('terms page renders all seven items and no placeholder', { skip }, async ()
   assert.equal(markup.includes('buy.stripe.com'), false);
   assert.equal(/<(button|form|input)\b/.test(main), false);
   assert.deepEqual(main.match(/<a [^>]*>/g), ['<a href="mailto:ada@example.com" rel="nofollow noopener" class="underline underline-offset-4 hover:text-s-text">']);
-  // An https contact is linked as it was stored.
-  const web = html(await ProjectTermsPage(params(await seed({ seller_contact: 'https://example.com/contact' }))));
-  assert.match(web, /<a href="https:\/\/example\.com\/contact" rel="nofollow noopener"[^>]*>https:\/\/example\.com\/contact<\/a>/);
+  // The contact is an email address only: a stored https address is no contact, so the project has no page.
+  await throws404(ProjectTermsPage(params(await seed({ seller_contact: 'https://example.com/contact' }))));
+  // The mailto address is built from the encoded parts; the words shown are the address as stored.
+  const plus = html(await ProjectTermsPage(params(await seed({ seller_contact: 'ada+terms@example.com' }))));
+  assert.match(plus, /<a href="mailto:ada%2Bterms@example\.com" rel="nofollow noopener"[^>]*>ada\+terms@example\.com<\/a>/);
   // The label takes N from the project; one day reads as one day.
   const fast = textOf(html(await ProjectTermsPage(params(await seed({ delivery_days: 1, period: 'month', currency: 'eur' })))));
   assert.ok(fast.includes('Pre-sale: charge before building, deliver in 1 day Sold by'), fast);
-  assert.ok(fast.includes('within 1 day of your payment'));
+  assert.ok(fast.includes('within 1 day of your first payment.'), fast);
+  assert.ok(fast.includes(`7. Refund policy ${REFUND_TEXT_REPEATING}`), fast);
   assert.ok(fast.includes('3. Price €49.00, each month, charged through Stripe.'), fast);
   // The proxy lets a slug with a page through, on GET and HEAD.
   assert.equal(rewriteOf(await get(`/t/${slug}`)), null);
@@ -250,8 +258,8 @@ test('founder text with HTML characters is rendered escaped', { skip }, async ()
     assert.ok(main.includes(escaped), escaped);
   // Still one link, the contact.
   assert.deepEqual((main.match(/<a [^>]*>/g) ?? []).map((l) => l.slice(0, 35)), ['<a href="mailto:ada@example.com" re']);
-  // A stored contact that is not an email or https address never becomes a link: the project has no page.
-  for (const contact of ['javascript:alert(1)', 'http://example.com/contact', 'ada+"x"@example.com', 'data:text/html,x', '//evil.example', 'https://example.com/"onclick="x']) {
+  // A stored contact that is not a plain email address never becomes a link: the project has no page.
+  for (const contact of ['https://evil.io/earnkit-login', 'a%0Abcc@b.co', 'ada@example.com?bcc=x@y.co', 'ada@example.com&subject=x', 'ada @example.com', 'ada@exa mple.com', 'javascript:alert(1)', 'http://example.com/contact', 'ada+"x"@example.com', 'data:text/html,x', '//evil.example', 'https://example.com/"onclick="x']) {
     assert.equal(termsPage({ ...FULL, seller_contact: contact }), null, contact);
     await throws404(ProjectTermsPage(params(await seed({ seller_contact: contact }))));
   }
@@ -267,6 +275,9 @@ test('the price formats for usd once, eur month, and the rest', () => {
   assert.equal(priceText(50, 'usd', 'once'), '$0.50, once');
   // A currency with no minor unit is counted in whole units, as Stripe counts it.
   assert.equal(priceText(4900, 'jpy', 'once'), '¥4,900, once');
+  assert.equal(priceText(4900, 'jpy', 'year'), '¥4,900, each year');
+  assert.equal(priceText(499900, 'inr', 'month'), '₹4,999.00, each month');
+  assert.equal(priceText(4900, 'eur', 'once'), '€49.00, once');
   // A code Intl has no sign for still prints, with the code.
   assert.match(priceText(4900, 'zzz', 'once'), /^ZZZ\s?49\.00, once$/);
 });
@@ -279,6 +290,10 @@ test('the page metadata is noindex, and the card is the seller\'s, not EarnKit\'
   assert.equal(meta.description, 'Sold by Ada Lovelace LLC, not by EarnKit.');
   assert.equal(meta.alternates, undefined);
   assert.equal(JSON.stringify(meta).includes('Get funded'), false);
+  // None of the site's marketing: the layout's author and keywords are taken off (null removes an inherited value).
+  assert.deepEqual([meta.authors, meta.keywords], [null, null]);
+  assert.deepEqual(meta.openGraph, { type: 'website', title: 'Ledger Lint: terms', description: 'Sold by Ada Lovelace LLC, not by EarnKit.' });
+  assert.equal(JSON.stringify(meta).includes('og.png'), false);
   // Not in the sitemap: no /t path is listed.
   const sitemap = readFileSync(join(import.meta.dirname, '../../app/sitemap.ts'), 'utf8');
   assert.equal(/['"`/]t\//.test(sitemap), false);
@@ -295,6 +310,7 @@ test('the proxy answers a POST to /t/<slug> with 405', { skip }, async () => {
   assert.equal(allowOf(`/t/${slug}`), 'GET, HEAD');
   // An unknown slug's POST is 405 too: the method is answered before the project is read.
   assert.equal((await proxy(new Request('https://earnkit.com/t/no-such-project', { method: 'POST' }) as never)).status, 405);
+  forgetTermsSlugs();
   assert.equal((await proxy(new Request(`https://earnkit.com/t/${slug}`, { method: 'HEAD' }) as never)).status, 200);
   // The page entry of the matcher takes /t/<slug>, so the proxy sees it; no host is rewritten (path only in v1).
   const pages = config.matcher[5];
@@ -313,7 +329,8 @@ test('the fixed sentences of the page are the playbook\'s own (offer.md), and th
     'we keep your name, your contact and what you send us. Stripe handles your card; we never see the full number.',
     'We do not sell your data.',
     'we answer within 30 days.',
-    'If we will miss that date, we tell you before it and offer a full refund.',
+    'we tell you before',
+    'and offer a full refund.',
   ]) {
     assert.ok(offer.includes(words), `offer.md: ${words}`);
     assert.ok(text.includes(words), `page: ${words}`);
@@ -325,5 +342,111 @@ test('the fixed sentences of the page are the playbook\'s own (offer.md), and th
   assert.ok(offer.includes('a minimal hosted page at `earnkit.com/t/<slug>`'));
   const tags = readFileSync(join(import.meta.dirname, 'playbook/TAGS.md'), 'utf8');
   assert.match(tags, /within N days of your payment/);
+  // Every difference from the starting text is listed for the owner.
+  for (const words of ['If we will miss that, we tell you before then and offer a full refund.', 'within N days of your first payment', 'from a template we approved', 'within 30 days of your most recent payment and we will return the full amount of that payment', HOSTED_LINE]) assert.ok(tags.includes(words), `TAGS.md: ${words}`);
+  assert.ok(text.includes('If we will miss that, we tell you before then and offer a full refund.'));
   assert.match(tags, /v1 serves the terms page at the path only/);
+});
+
+test('the proxy keeps the set of live slugs for 30 seconds: an unknown slug makes no read of its own, and a new project shows once the set is read again', { skip }, async () => {
+  assert.equal(TERMS_SLUGS_TTL_MS, 30_000);
+  const url = (slug: string) => new URL(`https://earnkit.com/t/${slug}`);
+  let now = 1_000_000;
+  let setReads = 0;
+  let live = new Set(['ledger-lint']);
+  const known = okFor(async () => {
+    setReads++;
+    return live as ReadonlySet<string>;
+  }, TERMS_SLUGS_TTL_MS, () => now);
+  const asked: string[] = [];
+  const hasPage = async (slug: string) => {
+    asked.push(slug);
+    return true;
+  };
+  // Guessing slugs: each is a 404, none is read, and the set is read once.
+  for (const guess of ['aaa', 'bbb', 'ccc', 'no-such-project']) assert.equal((await termsGate(url(guess), hasPage, known))?.pathname, NOT_A_ROUTE, guess);
+  assert.deepEqual([asked, setReads], [[], 1]);
+  // A slug in the set is still read on every request, so a change or a kill shows at once.
+  assert.equal(await termsGate(url('ledger-lint'), hasPage, known), null);
+  assert.equal((await termsGate(url('ledger-lint'), async () => false, known))?.pathname, NOT_A_ROUTE);
+  assert.deepEqual([asked, setReads], [['ledger-lint'], 1]);
+  // A project made now is not in the kept set; it shows once the 30 seconds are over.
+  live = new Set(['ledger-lint', 'new-one']);
+  now += TERMS_SLUGS_TTL_MS - 1;
+  assert.equal((await termsGate(url('new-one'), hasPage, known))?.pathname, NOT_A_ROUTE);
+  assert.equal(setReads, 1);
+  now += 1;
+  assert.equal(await termsGate(url('new-one'), hasPage, known), null);
+  assert.deepEqual([asked, setReads], [['ledger-lint', 'new-one'], 2]);
+  // A failed read of the set is the unavailable page, never a 404, and the project is not read.
+  const down = async (): Promise<ReadonlySet<string>> => {
+    throw new Error('db down');
+  };
+  const before = asked.length;
+  assert.equal((await termsGate(url('ledger-lint'), hasPage, down))?.pathname, TERMS_DOWN);
+  assert.equal(asked.length, before);
+  // The real set: every project that is not killed, and no killed one.
+  const alive = await seed();
+  const killed = await seed({}, 'killed');
+  const set = await liveSlugs();
+  assert.deepEqual([set.has(alive), set.has(killed), set.has('no-such-project')], [true, false, false]);
+  // Through the proxy itself: a project made after the set was read is a 404 until the set is read again.
+  forgetTermsSlugs();
+  assert.equal(rewriteOf(await proxy(new Request(`https://earnkit.com/t/${alive}`) as never)), null);
+  const late = await seed();
+  assert.equal(rewriteOf(await proxy(new Request(`https://earnkit.com/t/${late}`) as never)), NOT_A_ROUTE);
+  assert.equal(rewriteOf(await get(`/t/${late}`)), null);
+});
+
+test('the page carries none of the site\'s chrome: no install button, no footer links, one plain line', { skip }, async () => {
+  const slug = await seed();
+  const markup = html(await ProjectTermsPage(params(slug)));
+  for (const words of ['Get funded', 'Install', 'Add EarnKit', 'data-install', '/docs', '/programs', 'href="/"', '<nav', 'name="author"', 'og.png']) assert.equal(markup.includes(words), false, words);
+  assert.equal(/<(button|form|input|img|svg|script|iframe)\b/.test(markup), false);
+  // The whole footer is the one line.
+  assert.equal(HOSTED_LINE, 'This page is hosted by EarnKit for the seller. EarnKit is not the seller and does not take the payment.');
+  assert.equal(textOf(markup.slice(markup.indexOf('<footer'))), HOSTED_LINE);
+  assert.deepEqual(markup.match(/<a [^>]*>/g)?.length, 1);
+  assert.ok(textOf(markup).includes('Sold by Ada Lovelace LLC, not by EarnKit.'));
+  // The page imports neither the site footer nor the install button; the layout leaves its header off this path.
+  const src = readFileSync(join(import.meta.dirname, '../../app/t/[slug]/page.tsx'), 'utf8');
+  assert.equal(/import [^;]*(Footer|InstallButton|InstallLink|Header)\b/.test(src), false);
+  assert.match(src, /const load = cache\(async \(slug: string\)/);
+  const layout = readFileSync(join(import.meta.dirname, '../../app/layout.tsx'), 'utf8');
+  assert.match(layout, /<HeaderSlot>\s*<Header \/>\s*<\/HeaderSlot>/);
+  for (const path of ['/t/ledger-lint', '/t/ledger-lint/', '/t/x']) assert.equal(isSellerPage(path), true, path);
+  for (const path of ['/', '/t', '/t/', '/terms', '/terms-unavailable', '/t/a/b', '/docs', '/programs/t/x', null, undefined]) assert.equal(isSellerPage(path), false, String(path));
+});
+
+test('the page\'s sentences: no second full stop, one day, and a repeating price', () => {
+  const textFor = (over: Partial<TermsRow>) => termsText(termsPage({ ...FULL, ...over })!);
+  // A promise that ends "!" or "?" keeps it and gets no full stop after it.
+  const loud = textFor({ promise: 'A faster site in a week!' });
+  assert.ok(loud.includes('You get: A faster site in a week! Price: $49.00, once, charged through Stripe.'), loud);
+  assert.equal(/[!?]\./.test(loud), false, loud);
+  assert.ok(loud.includes('You get A faster site in a week within 7 days of your payment. If we will miss that, we tell you before then and offer a full refund.'), loud);
+  const asks = textFor({ promise: 'Is your site slow? We fix it' });
+  assert.ok(asks.includes('You get: Is your site slow? We fix it. Price:'), asks);
+  assert.ok(textFor({ promise: 'Done yet?' }).includes('You get: Done yet? Price:'));
+  assert.ok(textFor({ promise: 'A report...' }).includes('You get: A report. Price:'));
+  assert.equal(/\.\./.test(textFor({ promise: 'A report.' })), false);
+  // One day.
+  const fast = textFor({ delivery_days: 1 });
+  assert.ok(fast.includes('deliver in 1 day') && fast.includes('within 1 day of your payment.'), fast);
+  assert.equal(/1 days/.test(fast), false);
+  assert.ok(textFor({ delivery_days: 30 }).includes('within 30 days of your payment.'));
+  // A single payment: the playbook's refund text, unchanged.
+  assert.equal(refundText('once'), REFUND_TEXT);
+  assert.ok(textFor({}).includes(REFUND_TEXT));
+  // A repeating price: each month or year, the first payment starts delivery, the refund covers the most recent one.
+  for (const [period, each] of [['month', 'each month'], ['year', 'each year']] as const) {
+    const t = textFor({ period });
+    assert.ok(t.includes(`$49.00, ${each}, charged through Stripe.`), t);
+    assert.ok(t.includes('within 7 days of your first payment.'), t);
+    assert.ok(t.includes("reply 'refund' within 30 days of your most recent payment and we will return the full amount of that payment to the card you paid with."), t);
+    assert.equal(t.includes(REFUND_TEXT), false);
+    assert.equal(refundText(period), REFUND_TEXT_REPEATING);
+  }
+  assert.ok(textFor({ governing_law: 'England and Wales' }).includes('The law of England and Wales applies. Dated 9 December 2026.'));
+  assert.equal(mailto('ada.l+terms@mail.example.co'), 'mailto:ada.l%2Bterms@mail.example.co');
 });

@@ -3,6 +3,7 @@ import localFont from 'next/font/local';
 import './globals.css';
 import SchemaOrg from '@/app/components/ui/SchemaOrg';
 import Header from '@/app/components/common/Header';
+import HeaderSlot from '@/app/components/common/HeaderSlot';
 import { SITE } from '@/lib/v5/site-theme';
 import { SITE_METADATA } from '@/app/lib/meta';
 import { SKIP_LINK } from '@/lib/v5/site-copy';
@@ -37,7 +38,8 @@ export const metadata: Metadata = SITE_METADATA;
  * Pages for everyone (L27-8, L27-2, L27-16, v6.1.16): the skip link is the first thing in `body` and lands on
  * `main#content`; `#site-root` wraps everything but the install modal's portal, so the modal makes it `inert`. The
  * layout reads no cookie (v6.1.17 Task 4), so every page but /me is static (ISR): the header asks /api/me/signed-in
- * after load for `Your record`, and the footer always links /me.
+ * after load for `Your record`, and the footer always links /me. HeaderSlot leaves the header off a project's terms
+ * page (/t/<slug>), which is a seller's page.
  */
 export default function RootLayout({
   children,
@@ -70,7 +72,9 @@ export default function RootLayout({
           {SKIP_LINK}
         </a>
         <div id="site-root">
-          <Header />
+          <HeaderSlot>
+            <Header />
+          </HeaderSlot>
           <main id="content" tabIndex={-1}>
             {children}
           </main>

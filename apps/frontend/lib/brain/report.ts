@@ -61,7 +61,8 @@
  *   cap, the basis rule, gates, the send guard). A stored `stage_change` moves the project to its new stage at the
  *   report's time and closes every `running` run of the stage it left (status `failed`, outcome `superseded`); the
  *   first `send` that reaches `done` sets `first_send_at` and `review_at` (30 days on).
- * - C1: a stored `offer_set` writes its fields to the project row and sets `offer_set_at`; fields it does not name
+ * - C1: a stored `offer_set` writes its fields to the project row and, when a field the terms page shows changed,
+ *   sets `offer_set_at` (the page's date); fields it does not name
  *   keep their value, so an offer is reported in parts. Its result carries `offer`: the fields the terms page still
  *   needs (`missing`), once it needs none `terms_url`, and the project's `payment_tag` for the payment link. The
  *   stored payload is the fields that were set.
@@ -79,7 +80,7 @@ import { inputDetail, refuse, type Refused } from '../v5/tool-input';
 import { SUPERSEDED, badInput, lockedProject, moreWaits, nextDue, optionalText, signInRefusal, type CheckinContext, type CheckinReason, type CheckinRefusal, type NextDue } from './checkin';
 import { EVENT_STATES, REVIEW_AFTER_MS, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, prepare, storedSource, type EventState, type GuardEvent, type Source } from './guards';
 import { ALREADY_RECORDED_PAYMENT, STRIPE_UNREACHABLE, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
-import { offerLine, offerStatus, type OfferFields, type OfferStatus } from './offer';
+import { changedPageFields, offerLine, offerStatus, type OfferFields, type OfferStatus } from './offer';
 import { ROLES, type Role, type Stage } from './playbook';
 import type { ReadOptions } from './stripe-read';
 import { resolveProject, type Project } from './projects';
@@ -307,8 +308,10 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
   if (e.type === 'offer_set') {
     // Only the fields readOffer returned: its keys are the offer columns, never a Stripe key-name column.
     const fields = allowed.payload as OfferFields;
-    await s.tx`UPDATE brain_projects SET ${s.tx(fields as Record<string, unknown>)}, offer_set_at = ${s.now} WHERE id = ${s.project.id}`;
-    s.project = { ...s.project, ...fields, offer_set_at: s.now };
+    // The page's date moves only when something the page shows changed.
+    const offer_set_at = changedPageFields(fields, s.project).length > 0 ? s.now : s.project.offer_set_at;
+    await s.tx`UPDATE brain_projects SET ${s.tx(fields as Record<string, unknown>)}, offer_set_at = ${offer_set_at} WHERE id = ${s.project.id}`;
+    s.project = { ...s.project, ...fields, offer_set_at };
     offer = offerStatus(s.project);
     // One line however many parts one report carries: the last says where the page stands.
     s.offerLine = offerLine(offer);
