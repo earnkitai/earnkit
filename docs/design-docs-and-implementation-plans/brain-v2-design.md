@@ -96,6 +96,20 @@ If nothing is due, the check-in says so in one line with the time to come back, 
 
 The founder still sees a card from Growth or Researcher only when he opens one from the brief.
 
+## Keeping the founder selling (owner, 2026-12-09)
+
+The founder likes building and avoids selling and posting. The system is built to pull him out of that.
+
+- The brief opens with what he did not do: yesterday's unsent messages and unposted post, carried over, before
+  anything new.
+- Selling comes before building in the day's order. While a day's batch sits unsent, the brain gives the team no
+  new build orders for that project. Sell, Grants and Content orders continue.
+- The brief shows the streak: days in a row with the batch sent and the post made.
+- A missed day costs nothing extra. The batch carries over once; older drafts are dropped, not piled up.
+
+Chief does the pushing in its own words. The brain supplies the facts: what was prepared, what was sent, the
+streak.
+
 ## Usage budget
 
 - The founder sets how much of the week's usage EarnKit may spend. Chief reports the usage figure with each
