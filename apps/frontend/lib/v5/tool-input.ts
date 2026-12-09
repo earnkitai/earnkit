@@ -205,8 +205,8 @@ export const TOOL_NAMES = ['find', 'track', 'record', 'screen'] as const;
 /** L45-17 (v6.1.19): the reply to a tool EarnKit has not. */
 export const NO_TOOL = (name: string, scope: McpScope = 'grants'): string =>
   name ? `No tool ${name}${name.endsWith('...') ? '' : '.'} ${TOOLS_LINE[scope]}` : `No tool by that name. ${TOOLS_LINE[scope]}`;
-/** Brain v2.0: the brain tools. None is served at /mcp; the brain address fills this list when it registers its tools. */
-export const BRAIN_TOOL_NAMES: readonly string[] = [];
+/** Brain v2.0: the brain tools. None is served at /mcp; /mcp/brain serves these two and nothing else. */
+export const BRAIN_TOOL_NAMES: readonly string[] = ['day', 'report'];
 /** The two MCP addresses: `/mcp` (the grant tools) and `/mcp/brain` (the brain tools). */
 export type McpScope = 'grants' | 'brain';
 const TOOLS_LINE: Record<McpScope, string> = { grants: 'The tools are find, track, record and screen.', brain: 'The tools are day and report.' };

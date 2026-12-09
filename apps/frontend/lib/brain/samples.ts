@@ -5,6 +5,7 @@
  */
 import { randomInt } from 'node:crypto';
 import { sql } from '../v5/db';
+import { mcpInstructions, mcpListTools } from '../v5/fixtures/mcp-call';
 import type { BudgetName } from './budget';
 import { day } from './day';
 import { newPaymentTag, type Stage } from './projects';
@@ -110,6 +111,10 @@ export const SAMPLES: Partial<Record<BudgetName, Sample>> = {
     const p = await seedSteady();
     await seedDay(p, '2026-12-16', { orders: [{ id: 'build-ship', lane: 'build', role: 'cto' }] });
     return [text(await day(ctx(p), { usage_pct: 44 }))];
+  },
+  tool_list: async () => {
+    const c = { installationId: 1, builderId: null, scope: 'brain' as const };
+    return [text({ instructions: await mcpInstructions(c), tools: await mcpListTools(c) })];
   },
   record_read: async () => [text(await day(ctx(await seedRecord()), { read: 'record' }))],
 };

@@ -160,6 +160,12 @@ test('the scrub lines: the brain line only for a call the route marks as a brain
   assert.equal(SCRUB_LINE, 'That looked like a secret key, so I removed it and saved nothing. If it was a live key, roll it now in that dashboard. Never paste keys in chat.');
   assert.deepEqual([...scrubToolCalls([call('find', { q: key })]).tools], [[1, 'find']]);
   for (const odd of [undefined, '', 'not json', '[]', 'null']) assert.equal(brainRecorded('report', false, odd), false);
+  // The brain line says "the rest was recorded" only for a report that stored something.
+  const stored = JSON.stringify({ project: {}, day: '2026-12-16', stored: { drafts: 2 } });
+  const event = JSON.stringify({ project: {}, events: [{ index: 0, type: 'note', result: 'stored' }] });
+  const nothing = JSON.stringify({ project: {}, day: '2026-12-16', rejected: [{ in: 'drafts', at: [0], reason: 'x' }], events: [{ result: 'rejected' }] });
+  assert.deepEqual([stored, event, nothing, JSON.stringify({ ...JSON.parse(stored), already_reported: true })].map((t) => brainRecorded('report', false, t)), [true, true, false, false]);
+  assert.deepEqual([brainRecorded('day', false, stored), brainRecorded('report', true, stored)], [false, false]);
 });
 
 const BRAIN = 'https://earnkit.test/mcp/brain';
@@ -213,4 +219,26 @@ test('the brain address: 404 for a caller with brain off, and a failed lookup is
     brainLookup.forInstallation = real;
     console.error = log;
   }
+});
+
+test('the brain address for a caller with brain on: day and report only, find is unknown, a scrubbed call gets the brain line', async () => {
+  const on = await install('Grok Bot', uniq('Brain-Chief'), BRAIN);
+  process.env.EARNKIT_BRAIN_GITHUB_IDS = String(on.githubId);
+  const send = async (body: unknown) => (await (await brainSend(on.token, body)).json()) as { result: { tools?: { name: string }[]; isError?: boolean; content?: { text: string }[]; instructions?: string } };
+  assert.deepEqual((await send(LIST)).result.tools!.map((t) => t.name), ['day', 'report']);
+  assert.match((await send(INIT)).result.instructions!, /^EarnKit runs one founder's company day\./);
+  for (const name of ['find', 'track', 'checkin', 'money', 'score']) {
+    const r = await send(call(name, {}));
+    assert.deepEqual([r.result.isError, r.result.content![0].text.includes('The tools are day and report.')], [true, true], name);
+  }
+  // A day call starts the project; a key in a report is removed before the brain sees it, and the brain's line says so.
+  const started = JSON.parse((await send(call('day', { idea: 'A bot team for solo founders', usage_pct: 10 }))).result.content![0].text) as { created?: boolean; orders?: unknown[] };
+  assert.deepEqual([started.created, started.orders!.length], [true, 4]);
+  const key = 'sk_live_' + 'b2'.repeat(12);
+  const reply = (await send(call('report', { events: [{ type: 'note', payload: { text: key } }] }))).result.content![0].text;
+  assert.equal(reply.includes(key), false);
+  assert.equal((JSON.parse(reply) as { scrub_note: string }).scrub_note, BRAIN_SCRUB_LINE);
+  assert.equal(JSON.stringify(await sql()`SELECT payload FROM brain_events WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${on.builderId})`).includes(key), false);
+  // The same token at /mcp is no token there.
+  assert.equal((await POST(new Request('https://earnkit.test/mcp', { method: 'POST', headers: { ...HEADERS, authorization: `Bearer ${on.token}` }, body: JSON.stringify(LIST) }))).status, 401);
 });

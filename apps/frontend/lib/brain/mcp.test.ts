@@ -18,6 +18,13 @@ import { LLMS_TEXT, llmsText } from '../v5/llms';
 import { answerOldTools } from '../v5/old-tools';
 import { NO_TOOL, TOOL_NAMES, answerParams } from '../v5/tool-input';
 import base from './fixtures/tools-067a2cec.json';
+import { BUDGETS } from './budget';
+import { CHANNELS, FIRST_SENDS_PER_DAY, SETTINGS_FIELDS } from './guards';
+import { OFFER_FIELDS } from './offer';
+import { FIRST_MAX, OTHER_MAX } from './orders';
+import { BRAIN_INSTRUCTIONS, DAY_DESCRIPTION, REPORT_DESCRIPTION } from './tool-text';
+import { BRAIN_TOOL_NAMES } from '../v5/tool-input';
+import { copyProblem } from './budget';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -134,4 +141,42 @@ test('checkin, report and money at /mcp get the unknown-tool answer, brain on or
   assert.ok((FLAGS as readonly string[]).includes('brain'));
   assert.equal(PREVIEW_FLAGS.includes('brain'), false);
   await withFlags('', () => withFlagPreview(true, async () => assert.equal(flagOn('brain'), false)));
+});
+
+// Brain v2.0 task 15: the server at the brain address.
+test('the brain server lists exactly day and report, inside the tool list budget, and none of the grant tools', { skip }, async () => {
+  const c = { ...(await ctx()), scope: 'brain' as const };
+  const tools = await mcpListTools(c);
+  assert.deepEqual(tools.map((t) => t.name), ['day', 'report']);
+  assert.deepEqual([...BRAIN_TOOL_NAMES], ['day', 'report']);
+  assert.deepEqual(tools.map((t) => Object.keys((t.inputSchema as { properties: object }).properties)), [
+    ['project', 'usage_pct', 'read', 'idea', 'name', 'new_project'],
+    ['project', 'day', 'key', 'usage_pct', 'results', 'drafts', 'taps', 'events'],
+  ]);
+  const instructions = (await mcpInstructions(c)) ?? '';
+  assert.equal(instructions, BRAIN_INSTRUCTIONS);
+  const size = JSON.stringify({ instructions, tools }).length;
+  assert.ok(size <= BUDGETS.tool_list.chars, String(size));
+  for (const t of [instructions, ...tools.map((x) => x.description ?? '')]) assert.equal(copyProblem(t), null);
+  // The grant tools are unknown here, at the server and at the route's own check.
+  for (const name of ['find', 'track', 'record', 'screen', 'checkin', 'money']) {
+    assert.equal((await mcpCall(c, name, {})).isError, true, name);
+    const a = answerParams(call(name), [], 'brain');
+    assert.equal(a.rest, null);
+    assert.equal(JSON.stringify(a.answers[0]).includes(`No tool ${name}. The tools are day and report.`), true, name);
+  }
+  assert.equal(answerParams(call('day'), [], 'brain').answers.length, 0);
+  assert.equal(NO_TOOL('', 'brain'), 'No tool by that name. The tools are day and report.');
+  // A real call goes through: a founder with no project is told how one starts.
+  const r = await mcpCall(c, 'day', {});
+  assert.deepEqual([r.isError, r.reply!.reason], [true, 'no_project']);
+  assert.match((await mcpCall(c, 'report', {})).reply!.agent_note as string, /results, drafts, taps or events/);
+});
+
+test('every number in the brain tools\' text is built from the constant the code checks', () => {
+  const allowed = new Set([FIRST_MAX, OTHER_MAX, FIRST_SENDS_PER_DAY, 24].map(String));
+  for (const t of [BRAIN_INSTRUCTIONS, DAY_DESCRIPTION, REPORT_DESCRIPTION]) for (const n of t.match(/\d+/g) ?? []) assert.ok(allowed.has(n), `${n} in: ${t.slice(0, 40)}`);
+  assert.ok(REPORT_DESCRIPTION.includes(`at most ${FIRST_MAX} first messages and ${OTHER_MAX} others`));
+  assert.ok(REPORT_DESCRIPTION.includes(`At most ${FIRST_SENDS_PER_DAY} first messages`));
+  for (const word of [...CHANNELS, ...SETTINGS_FIELDS, ...OFFER_FIELDS]) assert.ok(REPORT_DESCRIPTION.includes(word), word);
 });

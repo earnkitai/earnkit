@@ -1,6 +1,7 @@
 /**
- * The MCP server: four tools, find, track, record and screen, and the server instructions. The brain tools are not served here (Brain v2.0:
- * they get their own address). Built per request
+ * The MCP server: four tools, find, track, record and screen, and the server instructions. With `scope: 'brain'`
+ * (Brain v2.0, the address /mcp/brain) it is the brain's server instead: `day` and `report` and their own
+ * instructions, and none of the four. Built per request
  * (the route is stateless). Each tool call counts against the installation's hourly limit, and only when that allows
  * it, the IP's; over either it is that limit's line, with the minutes the window has left and retry_after_seconds. A tool's reply is its JSON;
  * arguments nested past MAX_ARG_DEPTH are an input error; a refusal (L29-9, v6.1.16) is isError true with its usual JSON; an unexpected error (a database blip) is one plain
@@ -19,6 +20,9 @@ import { recordAdvertised, recordTool } from '../v6/record-tool';
 import { ScreenInput, screenTool } from '../v6/screen-tool';
 import { recordDescription, serverInstructions } from './tool-text';
 import { findDescription, screenDescription } from './proof-copy';
+import { day } from '../brain/day';
+import { report } from '../brain/report';
+import { BRAIN_INSTRUCTIONS, DAY_DESCRIPTION, DAY_TITLE, DayAdvertised, REPORT_DESCRIPTION, REPORT_TITLE, ReportAdvertised } from '../brain/tool-text';
 import { errorReply, replyFieldsOn, withReplyFields, type BrainToolName, type ToolName } from './reply-fields';
 
 /** `builderId`: the installation's linked builder, or null. `ip`: the caller's address as a rate-limit key, when the route knows it. */
@@ -92,8 +96,8 @@ const errorLine = (line: string, note: string) =>
   ({ content: [{ type: 'text' as const, text: replyFieldsOn() ? JSON.stringify(errorReply(line, note, 'error')) : line }], isError: true });
 
 async function run(ctx: McpContext, name: ToolName | BrainToolName, args: unknown, fn: () => Promise<unknown>) {
-  // v3.8 E13: `status` and `state` on every reply with `reply_fields` on; off, the reply is unchanged. Brain v1: a
-  // brain tool's reply carries its own fields (nothing_due, more_now, each event's result) and is never changed.
+  // v3.8 E13: `status` and `state` on every reply with `reply_fields` on; off, the reply is unchanged. A brain
+  // tool's reply (`day`, `report`) carries its own fields and is never changed.
   const isBrain = (n: ToolName | BrainToolName): n is BrainToolName => (BRAIN_TOOL_NAMES as readonly string[]).includes(n);
   const fields = (value: unknown) => (replyFieldsOn() && !isBrain(name) ? withReplyFields(name, value, args) : value);
   try {
@@ -147,7 +151,11 @@ export function createMcpServer(ctx: McpContext): McpServer {
   return server;
 }
 
-/** Brain v2.0: the server at /mcp/brain. It lists the brain tools and none of the grant tools. */
-function createBrainServer(_ctx: McpContext): McpServer {
-  return new McpServer({ name: 'earnkit-brain', version: pkg.version });
+/** Brain v2.0: the server at /mcp/brain. It lists `day` and `report` and none of the grant tools. */
+function createBrainServer(ctx: McpContext): McpServer {
+  const server = new McpServer({ name: 'earnkit-brain', version: pkg.version }, { instructions: BRAIN_INSTRUCTIONS });
+  const brain = () => ({ installationId: ctx.installationId, builderId: ctx.builderId, now: ctx.now ?? new Date() });
+  server.registerTool('day', { title: DAY_TITLE, description: DAY_DESCRIPTION, inputSchema: lenient(DayAdvertised) }, (args) => run(ctx, 'day', args, () => day(brain(), args)));
+  server.registerTool('report', { title: REPORT_TITLE, description: REPORT_DESCRIPTION, inputSchema: lenient(ReportAdvertised) }, (args) => run(ctx, 'report', args, () => report(brain(), args)));
+  return server;
 }
