@@ -72,8 +72,6 @@ export const FOLLOW_UP_UNTIL_DAYS = 14;
 export const REVIEW_NOTICE_DAYS = 7;
 /** An order is stuck after this many served days in a row with no done result. */
 export const STUCK_AFTER_DAYS = 3;
-export const THEN_FULL = 'Report once with a result for each order and the drafts. Send the founder one brief: money, then what needs a yes. Report his taps.';
-export const THEN_NO_BATCH = 'Report once with a result for each order. Send the founder one brief: money, then what needs a yes.';
 export const THEN_TAPS = 'The results are in. Send the founder the brief and report his taps.';
 export const HOLD_LINE = "Yesterday's batch is not sent.";
 export const THEN_STOPPED = 'This project is stopped. Nothing is due.';
@@ -385,7 +383,8 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
     usage: used === null ? { share_pct: project.usage_share_pct, resets, ask: ASK_USAGE } : { used_pct: used, share_pct: project.usage_share_pct, resets },
     stuck,
   });
-  const then = spent ? spentLine(resets) : orders.length === 0 ? (owed ? THEN_TAPS : undefined) : batch ? THEN_FULL : THEN_NO_BATCH;
+  // What to do with a day's orders is said once, in the server instructions: no reply repeats it.
+  const then = spent ? spentLine(resets) : orders.length === 0 && owed ? THEN_TAPS : undefined;
   // Nothing is owed on a day made with no orders: the reply says when to come back.
   const over = orders.length === 0 && !owed;
   // The founder's words, on the project's first day only, cut, in a field of their own: no order repeats them.

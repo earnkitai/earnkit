@@ -54,7 +54,8 @@ export const APPROVAL_TYPES: readonly string[] = [
 ];
 /** A project stopped in intake has no checked offer to come back to. */
 export const NEVER_VALIDATED = 'this project was stopped before it passed intake: start a new project with the idea';
-export const CHANNELS = ['x_dm', 'x_reply', 'email', 'whatsapp', 'linkedin', 'other'] as const;
+/** Where a message reaches one person. */
+export const CHANNELS = ['x_dm', 'linkedin', 'email', 'whatsapp'] as const;
 export const SEND_KINDS = ['first', 'follow_up', 'reply'] as const;
 /** Brain v2.1: the statuses a bot reports for a person with `person_status`. replied and call are its claims; paid needs a checked payment. */
 export const REPORTED_STATUSES = ['replied', 'call', 'paid'] as const;
