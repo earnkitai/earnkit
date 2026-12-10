@@ -19,6 +19,8 @@ type Tx = postgres.TransactionSql;
 export const RECORD_MONEY_ROWS = 10;
 export const RECORD_DAYS = 7;
 export const RECORD_GATES = 20;
+/** Programs named in the record read, newest first, at most. */
+export const RECORD_APPLICATIONS = 20;
 
 export type RecordReply = {
   project: { slug: string; stage: Stage; since: string; idea?: string };
@@ -33,6 +35,8 @@ export type RecordReply = {
   people?: RecordPeople;
   /** Brain v2.2: posts the founder's tap recorded as posted or skipped, comments posted, and the post streak. */
   posts?: { posted: number; skipped: number; comments?: number; streak?: number };
+  /** Brain v2.2: grant applications the founder's tap recorded as submitted or skipped, those waiting, and the programs submitted to (catalog ids). Results stay with the grant tools. */
+  applications?: { submitted?: number; skipped?: number; waiting?: number; programs?: string[] };
   /** Brain v2.2: the links bots reported, by kind, with the date. Claims: EarnKit never opened one. */
   materials?: Record<string, { link: string; on: string }>;
   streak?: number;
@@ -73,6 +77,9 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
     FROM brain_events WHERE project_id = ${project.id} AND type = 'send' AND payload->>'kind' IN ${tx([...PREPARED_KINDS])} GROUP BY 1`;
   const of = (kind: string) => prepared.find((r) => r.kind === kind);
   const postStreak = await postStreakOf(tx, project.id);
+  const submitted = await tx<{ program: string }[]>`
+    SELECT payload->>'program' AS program FROM brain_events WHERE project_id = ${project.id} AND type = 'send' AND state = 'done' AND payload->>'kind' = 'application' ORDER BY id DESC LIMIT ${RECORD_APPLICATIONS}`;
+  const positive = <T extends Record<string, unknown>>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== 0 && !(Array.isArray(v) && v.length === 0))) as T;
   const days = await tx<{ day: string; orders: number; done: number; drafts: number; sent: boolean; tapped: boolean; usage_start: string | null; usage_end: string | null }[]>`
     SELECT d.day::text AS day, jsonb_array_length(d.orders) AS orders, d.drafts, d.batch_sent_at IS NOT NULL AS sent, d.batch_tapped_at IS NOT NULL AS tapped, d.usage_start, d.usage_end,
       (SELECT count(*)::int FROM brain_runs r WHERE r.project_id = d.project_id AND r.day = d.day AND r.status = 'done' AND COALESCE(r.outcome, 'done') <> 'blocked') AS done
@@ -103,6 +110,7 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
     sends: lean({ ...sends, first_on: project.first_send_at === null ? undefined : on(project.first_send_at) }),
     people: await peopleRecord(tx, project, on(now)),
     posts: of('post') || of('comment') ? lean({ posted: of('post')?.done ?? 0, skipped: of('post')?.skipped ?? 0, comments: of('comment')?.done || undefined, streak: postStreak }) : undefined,
+    applications: of('application') ? positive({ submitted: of('application')!.done, skipped: of('application')!.skipped, waiting: of('application')!.waiting, programs: submitted.map((r) => r.program) }) : undefined,
     materials: Object.fromEntries(MATERIALS.filter((k) => project.materials?.[k]).map((k) => [k, { link: project.materials[k]!.url, on: project.materials[k]!.on }])),
     streak,
     days: days.map((d) => lean({

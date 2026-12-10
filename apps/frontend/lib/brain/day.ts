@@ -52,10 +52,11 @@ import { inTx, sql, type Db } from '../v5/db';
 import { inputDetail } from '../v5/tool-input';
 import { badInput, lockedProject, optionalText, signInRefusal, type BrainContext, type BrainRefusal } from './access';
 import { addDays, comeBackAt, dayOf, daysBetween, daysUntilReset, isBriefTime, isZone, nextReset, weekStart, DEFAULT_BRIEF_TIME, DEFAULT_ZONE } from './calendar';
+import { GRANTS_DUE_DAYS, GRANTS_OFF_LINE, grantFacts, refreshGrants, type GrantDeps } from './grants';
 import { MATERIALS, linksOf, materialDue, newOn, type MaterialKind } from './materials';
 import { recheckPayments } from './money';
 import { missingTermsFields, termsUrl } from './offer';
-import { COMMENTS_MAX, INVISIBLE, LEGAL_GATE, POSTS_MAX, SEND_KINDS, person, skippedPeople } from './guards';
+import { APPLICATIONS_MAX, COMMENTS_MAX, INVISIBLE, LEGAL_GATE, POSTS_MAX, SEND_KINDS, person, skippedPeople } from './guards';
 import { FOLLOW_UP_AFTER_DAYS, NEXT_STAGE, OTHER_MAX, PEOPLE_ORDER, exitMet, moneyText, orderOf, ordersFor, type ContentFacts, type DayFacts, type Order } from './orders';
 import { BUDGETS } from './budget';
 import { BRIEF_PEOPLE_OVERHEAD, PEOPLE_GATE, peopleBrief, peopleFacts, type BriefPeople } from './people';
@@ -92,7 +93,7 @@ export const DayInput = z
   .strict();
 export type DayInput = z.infer<typeof DayInput>;
 /** `day`'s context: the call's, and (tests) how the Stripe reads are made. */
-export type DayContext = BrainContext & { stripe?: ReadOptions };
+export type DayContext = BrainContext & { stripe?: ReadOptions; /** Brain v2.2 (tests): how the program search is made. */ grants?: GrantDeps };
 
 export type MoneyLine = { verified?: string; payments: number; new: number; test: number; reversed?: number };
 export type Brief = {
@@ -108,6 +109,8 @@ export type Brief = {
   people?: BriefPeople;
   /** Brain v2.2: materials a bot reported since the last brief: its claim, named once. The links are in the reply's `materials`. */
   materials_new?: { kind: MaterialKind; host: string }[];
+  /** Brain v2.2: why no grant programs are matched, said once. */
+  grants_off?: string;
   needs_yes?: string[];
   dates?: string[];
   usage: { used_pct?: number; share_pct: number; resets: string; ask?: string };
@@ -261,6 +264,7 @@ export async function loadFacts(tx: Tx, project: Project, zone: string, today: s
     carriedOther: carried.other,
     people: await peopleFacts(tx, project, now, carried.first),
     content: await contentFacts(tx, project, money, sent.c, carried),
+    grants: { ...(await grantFacts(tx, project, today, now)), room: Math.max(0, APPLICATIONS_MAX - (carried.application ?? 0)) },
     materialDue: await materialToday(tx, project, today, offerSet, money.payments),
     lines: {
       customer: customerOf(project.first_offer),
@@ -408,10 +412,12 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
   let spent = false;
   if (!row) {
     const all = ordersFor(project.stage, facts);
-    const sized = sizeDay({ usedPct: used, sharePct: project.usage_share_pct, daysLeft: daysUntilReset(today, project.usage_reset_dow), lanes: [...new Set(all.map((o) => o.lane))] });
+    // A grant that closes this week is sized as `grants_due`: kept longer than Build when usage is tight.
+    const sizing = (o: Order): AnyLane => (o.lane === 'grants' && facts.grants.programs.some((g) => g.closes !== undefined && daysBetween(today, g.closes) <= GRANTS_DUE_DAYS) ? 'grants_due' : o.lane);
+    const sized = sizeDay({ usedPct: used, sharePct: project.usage_share_pct, daysLeft: daysUntilReset(today, project.usage_reset_dow), lanes: [...new Set(all.map(sizing))] });
     spent = sized.spent;
-    orders = all.filter((o) => sized.kept.includes(o.lane));
-    held = sized.held;
+    orders = all.filter((o) => sized.kept.includes(sizing(o)));
+    held = sized.held.map((h) => (h.lane === 'grants_due' ? { ...h, lane: 'grants' as const } : h));
     // The build hold: no Build orders while the last batch prepared has no tap and is carried into today.
     const [last] = await tx<{ tapped: boolean }[]>`SELECT batch_tapped_at IS NOT NULL AS tapped FROM brain_days WHERE project_id = ${project.id} AND day < ${today}::date AND drafts > 0 ORDER BY day DESC LIMIT 1`;
     // A batch whose drafts were all dropped today is gone: nothing is owed for it, so it holds nothing.
@@ -447,6 +453,10 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
     const said = Object.fromEntries(Object.entries(project.materials).map(([k, m]) => [k, m.said === '' ? { ...m, said: today } : m]));
     await tx`UPDATE brain_projects SET materials = ${tx.json(said as never)} WHERE id = ${project.id}`;
   }
+  // Brain v2.2: the Grants lane is skipped for want of a project in the grant record: said in one day's brief, never asked.
+  const g = project.grants ?? {};
+  const grantsOff = g.off !== undefined && (g.said === '' || g.said === undefined || g.said === today) ? GRANTS_OFF_LINE : undefined;
+  if (grantsOff !== undefined && g.said !== today) await tx`UPDATE brain_projects SET grants = ${tx.json({ ...g, said: today } as never)} WHERE id = ${project.id}`;
   const briefWith = (people: BriefPeople | undefined): Brief => lean({
     money: money.line,
     yesterday,
@@ -456,6 +466,7 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
     post_streak: facts.content.checked.post_streak,
     people,
     materials_new: fresh,
+    grants_off: grantsOff,
     needs_yes: [
       ...(facts.offerSet && !facts.legalReviewed && project.stage !== 'intake' ? [LEGAL_GATE] : []),
       ...(next && exitMet(project.stage, facts) ? [`${project.stage}>${next}`] : []),
@@ -502,7 +513,12 @@ export async function day(ctx: DayContext, args: unknown, db: Db = sql()): Promi
   // The Stripe reads, before the transaction: a slow answer never holds a row lock. Only for a project that exists.
   const starts = named === undefined && idea !== undefined;
   const known = await resolveProject(builderId, named, db);
-  if (known.ok && known.project.stage !== 'killed') await recheckPayments(known.project.id, dayOf(ctx.now, clockOf(known.project).zone), ctx.now, ctx.stripe, db);
+  if (known.ok && known.project.stage !== 'killed') {
+    const today = dayOf(ctx.now, clockOf(known.project).zone);
+    await recheckPayments(known.project.id, today, ctx.now, ctx.stripe, db);
+    // Brain v2.2: the program search, at most once in 7 days, kept on the project. Never inside the transaction.
+    await refreshGrants(known.project, { installationId: ctx.installationId, builderId, now: ctx.now, grants: ctx.grants }, today, db);
+  }
   const result = await inTx(db, async (tx): Promise<DayReply | BrainRefusal | 'sign_in'> => {
     const locked = await lockedProject(tx, builderId, 'day', (t) =>
       starts ? openProject(builderId, { idea, ...(name === undefined ? {} : { name }), ...(new_project === undefined ? {} : { new_project }) }, ctx.now, t) : resolveProject(builderId, named, t),

@@ -103,6 +103,8 @@ export const seedYes = (p: Seeded, gate: string, at: Date = ago(1)) => seedEvent
  */
 export async function seedSteady(): Promise<Seeded> {
   const p = await seedProject('build', { ...SAMPLE_OFFER, first_send_at: ago(12), review_at: ago(-18) });
+  // The grant record has no project, and the brief said so on an earlier day: the Grants lane is quiet here.
+  await sql()`UPDATE brain_projects SET grants = ${sql().json({ off: 'no_project', said: '2026-12-01' } as never)} WHERE id = ${p.id}`;
   await seedEvent(p, 'legal_review_logged', {}, { at: ago(13) });
   await seedMoney(p, 'verified_test', 4900, { at: ago(14) });
   await seedMoney(p, 'verified', 4900, { at: ago(4) });

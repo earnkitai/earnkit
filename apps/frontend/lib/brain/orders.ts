@@ -92,6 +92,8 @@ export type DayFacts = {
   carriedOther: number;
   people: PeopleFacts;
   content: ContentFacts;
+  /** Brain v2.2: the programs to apply to (grants.ts `grantFacts`) and the room for applications in today's batch. */
+  grants: { programs: readonly { id: string; name: string; money: string; closes?: string; gap?: string }[]; asOf?: string; done: boolean; room: number };
   /** Brain v2.2: the material today's order asks for, or null (materials.ts `materialDue`). */
   materialDue: MaterialKind | null;
   /** The lines an order shows. Each is the founder's own text as stored, or a value the brain made. */
@@ -219,6 +221,13 @@ export const ORDERS: readonly OrderDef[] = [
     done: 'Each is a draft in the batch, kind post or comment, with no person. The founder posts them.',
     due: (f) => f.offerSet && f.content.post + f.content.comment > 0,
     facts: (f) => filled({ max: positive({ post: f.content.post, comment: f.content.comment }), checked: positive(f.content.checked), reported: positive(f.content.reported) }),
+  },
+  {
+    id: GRANTS_ORDER, stages: SELL_STAGES, lane: 'grants', role: 'researcher',
+    goal: 'Draft an application to each program below. Use the materials.',
+    done: 'One draft per program in the batch, kind application, program its id. The founder submits.',
+    due: (f) => !f.grants.done && f.grants.room > 0 && f.grants.programs.length > 0,
+    facts: (f) => filled({ max: Math.min(f.grants.room, f.grants.programs.length), as_of: f.grants.asOf, programs: f.grants.programs.slice(0, f.grants.room) }),
   },
   // Brain v2.2: one material order a day at most, the first kind that is missing and needed.
   {
