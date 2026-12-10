@@ -2933,7 +2933,7 @@ first (`liveCap`: required fields last, `fields_complete: false` on a cut). An o
 are never read live. Tests inject `readPage`/`readRedirect` through `McpContext`; `mcpCall` defaults them to a reader
 that refuses, so no test reaches DNS.
 
-## Brain v2.0: one day, one report (v2.1 adds people)
+## Brain v2.0: one day, one report (v2.1 adds people; v2.2 adds materials, grants, content)
 
 Design: `design-docs-and-implementation-plans/brain-v2-design.md` (plan `brain-v2-0-plan.md`, ledger
 `brain-v2-0-sdd-ledger.md`). Brain v1 and v1.1 (`brain-v1-design.md`; the owner's build pack `docs/earnkit-v1/`) are
@@ -2973,6 +2973,7 @@ Two MCP addresses on one server (`lib/v5/mcp-http.ts`, `mcpRoute(scope)`; `app/m
 ### Tables (`db/schema.sql`, additive)
 
 `brain_projects`, `brain_runs`, `brain_events`, `brain_money` (v1), `brain_days` (v2) and `brain_people` (v2.1).
+Brain v2.2 adds no table: `brain_projects.materials`, `brain_projects.grants` and `brain_days.extras`.
 Nothing is dropped.
 Foreign keys carry no ON DELETE action; every delete is explicit, children first.
 
@@ -3076,6 +3077,49 @@ results, events, people, drafts, in one transaction under the project's lock. On
   while the batch waits, the streak, and `come_back_at` once nothing more is owed. Events answer one result each,
   only when the report carried events.
 
+
+### Materials, grants, content (Brain v2.2)
+
+Design: `brain-v2-design.md` ("Changed during the build (v2.2)"), plan `brain-v2-2-plan.md`, ledger
+`brain-v2-2-sdd-ledger.md`. Three lanes beside Sell, Start and Build. One concept: a thing prepared for the founder
+with a key, and his tap.
+
+- Kinds (`guards.ts`). A draft's `kind` is a sales message (`first`, `follow_up`, `reply`: person and channel), a
+  `post` or a `comment` (channel `x` or `linkedin`, no person, no other field), or an `application` (`program`, a
+  catalog id, no person). All are `brain_events` rows of type `send`, state `intended`, with `payload.day`.
+  `report.ts` `storePrepared` takes the non-sales kinds: the day must have issued `content-post` or `grants-apply`.
+- Caps (`guards.ts` `preparedOn`). 1 post and 3 comments a date for the founder over all his projects; 3
+  applications a date per project. Counted: what is prepared for today (waiting, done or skipped by him) plus what
+  still waits from the carried day. The order's room (`day.ts`) and the draft check read the same count.
+- The batch. `brain_days.drafts` counts messages to people; `extras` counts the posts, comments and applications
+  that still wait. `batch_tapped_at` is the tap on messages: set by a tap that recorded a message, or by a tap on
+  other drafts when no message waits and every Sell order of the day has a result. `batch_sent_at` only by a sales
+  send. The reply counts `posted` and `submitted`. `brief.carried` has `messages` and `prepared` apart.
+- Content (`orders.ts` `content-post`, `day.ts` `contentFacts`, `postStreakOf`). Facts: `max`, `checked`,
+  `reported`, `links`. The brief gains `post_streak` (dates in a row, ending today or yesterday) and
+  `yesterday.post` (`posted`, `skipped`, `not_posted`).
+- Materials (`materials.ts`). `brain_projects.materials`: kind to `{ url, host, on, said }`. `linkOf` is the only
+  check of a link: https, a public host name, then only `A-Z a-z 0-9 / . _ ~ % -`, no query, no fragment, nothing
+  `scrubSecrets` would change, 150 characters. Nothing fetches it. The event `material` stores it. `materialDue`
+  picks the one kind to order today. The brief names a new link once (`materials_new`: kind, host, link). After that
+  a link travels only in `facts.links` of an order that uses it (`MATERIALS_FOR`: Sell the one-pager, Content the
+  website and demo, Grants all) and in the record read.
+- Grants (`grants.ts`). `refreshGrants` runs before the day's transaction when the kept result is 7 days old. It
+  claims the try in one UPDATE (parallel calls run one search), reads the builder's record and runs
+  `searchPrograms` under one 4 second timeout and one catch. `searchPrograms` is read only: `listOpenPrograms`,
+  `repoFacts`, `evaluate`, `rankReady`, `rankGaps`. It does not call `find`, stamps no installation, saves no
+  report and touches no claim. It writes only `brain_projects.grants` (`on`, `tried`, `programs`, or
+  `off: no_project` when the record has no project under the brain project's slug or name). `grantFacts` reads the
+  kept programs that are open and have no application of the founder's. `applicationProblem` (draft) and
+  `closedProblem` (tap) ask the catalog. `find` and `track` are not changed and not called.
+- Sizing (`usage.ts`). `LANE_CUT_ORDER`: materials, content, grants, build, start, grants_due, sell. `grants_due`
+  is the grants order when a kept program closes within 7 days.
+- Room (`day.ts`). A day made now whose reply would pass `BUDGETS.day` leaves a lane of `ROOM_ORDER` (materials,
+  content, grants) and lists it in `held` with `NO_ROOM_LINE`. With nobody waiting the reply is measured whole;
+  with people waiting, room for some of them (`PEOPLE_RESERVE`) is kept.
+- The record read gains `materials`, `posts` (posted, skipped, comments, streak) and `applications` (submitted,
+  skipped, waiting, the last 5 programs). `sends` counts messages to people only.
+- Tests: `materials.test.ts`, `content.test.ts`, `grants.test.ts`, `room.test.ts`, `hostile.test.ts`.
 
 ### People (Brain v2.1: `people.ts`)
 

@@ -85,7 +85,7 @@ test('some types are never events: a send, a yes, and what v2.0 does not record;
   const p = await seed('sell');
   for (const type of ['send', 'send_dm']) for (const state of ['intended', 'done', 'failed']) await rejected(p, { type, idempotency_key: `k-${type}`, state, channel: 'x_dm', payload: { recipient: 'ada' } }, SEND_NEEDS_BATCH);
   await rejected(p, { type: 'founder_yes', payload: { gate: 'sell>deliver', quote: 'yes' } }, YES_IS_A_TAP);
-  for (const type of ['post', 'refund_request', 'settings', 'gate_asked']) await rejected(p, { type, idempotency_key: `k-${type}`, state: 'intended', payload: { time_zone: 'UTC', gate: 'post' } }, NOT_IN_V2);
+  for (const type of ['refund_request', 'settings', 'gate_asked']) await rejected(p, { type, idempotency_key: `k-${type}`, state: 'intended', payload: { time_zone: 'UTC', gate: 'post' } }, NOT_IN_V2);
   for (const type of ['report', 'day']) await rejected(p, { type }, NOT_EVENTS[type]);
   const [{ c }] = await sql()`SELECT count(*)::int AS c FROM brain_events WHERE project_id = ${p.id}`;
   assert.equal(c, 0);
@@ -382,8 +382,22 @@ test('the pure rules: people in one form, prepare, and the send checks in order'
   const refused = ['\u0430da', 'nitter.net/ada', 'fxtwitter.com/ada', 'vxtwitter.com/ada', 'x.com/intent/user?screen_name=ada', 'ada%20', 'twitter.com/#!/ada', 'ada@x.com', 'ada@twitter.com', 'x.com/', 'twitter.com', 'x.com/i/ada',
     'x.com/home', 'x.com/search?q=ada', 'x.com/hashtag/ada', 'x.com/share', 'ada!', 'ad*a', 'ada;x', '<ada>x'];
   for (const v of refused) assert.equal(person(v), '', JSON.stringify(v));
+  // Security: a host prefix comes off a URL or host form only, never off an email or a bare handle.
+  assert.equal(person('m.smith@gmail.com'), 'm.smith@gmail.com');
+  assert.notEqual(person('m.smith@gmail.com'), person('smith@gmail.com'));
+  assert.equal(person('mailto:M.Smith@gmail.com'), 'm.smith@gmail.com');
+  assert.equal(person('www.jones@example.com'), 'www.jones@example.com');
+  assert.equal(person('mobile.dev@example.com'), 'mobile.dev@example.com');
+  assert.equal(person('https://m.smith@gmail.com'), 'm.smith@gmail.com');
+  assert.equal(person('m.ada'), 'm.ada');
+  for (const v of ['www.x.com/ada', 'm.twitter.com/ada', 'https://mobile.x.com/ada', 'https://www.x.com/ada', 'https://m.x.com/@ada']) assert.equal(person(v), 'ada', v);
+  assert.equal(person('https://www.linkedin.com/in/gina/'), 'linkedin.com/in/gina');
+  assert.equal(person('www.linkedin.com/in/gina'), 'linkedin.com/in/gina');
   // Another site is another address.
   assert.equal(person('instagram.com/ada'), 'instagram.com/ada');
+  // Brain v2.2 review: an email followed by a path and a one-slash scheme are refused.
+  for (const v of ['a@b.com/x', 'https://a@b.com/x', 'a:/b', 'http:/x.com/ada', 'mailto:a@b.com/x']) assert.equal(person(v), '', v);
+  assert.equal(person('a@b.com/'), 'a@b.com');
 
   const ev = (type: string, more: Record<string, unknown> = {}) => ({ type, state: 'done' as const, source: 'trusted' as const, payload: {}, ...more });
   assert.deepEqual(prepare(ev('anything', { payload: { a: 1 } })), { ok: true, payload: { a: 1 } });

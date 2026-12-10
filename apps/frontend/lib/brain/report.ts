@@ -60,12 +60,14 @@ import { inTx, sql, type Db } from '../v5/db';
 import { tooDeep } from '../v5/secrets';
 import { comeBackAt, dayOf } from './calendar';
 import { DAY_COLUMNS, USAGE_LINE, clockOf, loadFacts, readMoney, streakOf, type DayRow } from './day';
-import { FIRST_MAX, NEXT_STAGE, OTHER_MAX, PEOPLE_ORDER, SUGGEST_PER_DAY, exitMet, exitWarning } from './orders';
+import { CONTENT_ORDER, FIRST_MAX, GRANTS_ORDER, NEXT_STAGE, OTHER_MAX, PEOPLE_ORDER, SUGGEST_PER_DAY, exitMet, exitWarning } from './orders';
 import { ONE_SOURCE, PEOPLE_GATE, draftProblem, markDrafted, markSent, personRow, sentProblem, setStatus, sourceOff, suggest, suggestedHeld, tapPeople } from './people';
+import { KILLED_MATERIAL, type MaterialKind, type Materials } from './materials';
+import { ONE_APPLICATION, appliedPrograms, applicationProblem, closedProblem } from './grants';
 import { readUsage } from './usage';
 import { inputDetail } from '../v5/tool-input';
 import { badInput, lockedProject, optionalText, signInRefusal, type BrainContext, type BrainRefusal } from './access';
-import { EVENT_STATES, MARKED_SKIP, REPLIES_PER_DAY, REPLY_LIMIT, NO_LEGAL_REVIEW, ONE_FOLLOW_UP, ONE_MOVE, REVIEW_AFTER_MS, SEND_NEEDS_BATCH, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, person, prepare, sendFacts, sendProblem, storedSource, type EventState, type GuardEvent, type Source } from './guards';
+import { APPLICATION, APPLICATIONS_MAX, COMMENTS_MAX, POSTS_MAX, isSalesKind, preparedOn, EVENT_STATES, MARKED_SKIP, REPLIES_PER_DAY, REPLY_LIMIT, NO_LEGAL_REVIEW, ONE_FOLLOW_UP, ONE_MOVE, REVIEW_AFTER_MS, SEND_KINDS, SEND_NEEDS_BATCH, BAD_PERSON, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, person, prepare, sendFacts, sendProblem, storedSource, type EventState, type GuardEvent, type Source } from './guards';
 import { ALREADY_RECORDED_PAYMENT, STRIPE_UNREACHABLE, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
 import { changedPageFields, offerLine, offerStatus, type OfferFields, type OfferStatus } from './offer';
 import type { ReadOptions } from './stripe-read';
@@ -75,11 +77,12 @@ export { EVENT_STATES, SIDE_EFFECT_TYPES, SOURCES, isSideEffect, type EventState
 export const YES_IS_A_TAP = "the founder's yes is reported in taps, with gate and quote";
 export const NOT_IN_V2 = 'this is not recorded in v2.0';
 const OWN = "this is the brain's own event type";
+export const POST_IS_A_DRAFT = 'a post, a comment and an application are drafts: report each with its kind, then the founder\'s tap on the batch';
 export const SKIP_IS_A_TAP = 'a skip is a tap for the gate people, with skipped';
 /** Types that are never an event, and the one line each gets. */
 export const NOT_EVENTS: Readonly<Record<string, string>> = {
   send: SEND_NEEDS_BATCH, send_dm: SEND_NEEDS_BATCH, founder_yes: YES_IS_A_TAP,
-  list_mark: SKIP_IS_A_TAP, post: NOT_IN_V2, refund_request: NOT_IN_V2, settings: NOT_IN_V2, gate_asked: NOT_IN_V2, report: OWN, day: OWN,
+  list_mark: SKIP_IS_A_TAP, post: POST_IS_A_DRAFT, comment: POST_IS_A_DRAFT, application: POST_IS_A_DRAFT, refund_request: NOT_IN_V2, settings: NOT_IN_V2, gate_asked: NOT_IN_V2, report: OWN, day: OWN,
 };
 export const EVENT_TYPE = /^[a-z][a-z0-9_]{1,39}$/;
 export const EVENTS_MAX = 50;
@@ -109,6 +112,12 @@ export const KEYS_NEED_BATCH = 'sent goes with the gate batch, approved with the
 export const PEOPLE_NEED_NAMES = 'the gate people needs approved or skipped: the people, by name';
 export const firstMaxLine = `the batch already holds ${FIRST_MAX} first messages`;
 export const otherMaxLine = `the batch already holds ${OTHER_MAX} follow-ups and replies`;
+export const postMaxLine = `the batch already holds ${POSTS_MAX} post`;
+export const commentMaxLine = `the batch already holds ${COMMENTS_MAX} comments`;
+export const applicationMaxLine = `the batch already holds ${APPLICATIONS_MAX} applications`;
+const PREPARED_CAPS: Record<string, { max: number; line: string }> = {
+  post: { max: POSTS_MAX, line: postMaxLine }, comment: { max: COMMENTS_MAX, line: commentMaxLine }, [APPLICATION]: { max: APPLICATIONS_MAX, line: applicationMaxLine },
+};
 
 /** NUL, or half of a surrogate pair on its own: text Postgres jsonb refuses. */
 const UNSTORABLE = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
@@ -142,7 +151,7 @@ export type ReportInput = z.infer<typeof ReportInput>;
 const ResultInput = z.object({ order: z.string().min(1).max(60), outcome: z.enum(OUTCOMES), note: optional(z.string().max(4000)) }).strict();
 const keyList = optional(z.array(keyText).max(DRAFTS_MAX));
 const TapInput = z.object({ gate: z.string().max(64), quote: z.string().max(4000), sent: keyList, skipped: keyList, approved: keyList, source: optional(z.enum(SOURCES)) }).strict();
-const DraftInput = z.object({ key: keyText, person: z.string().min(1).max(400), channel: z.string().min(1).max(40), kind: optional(z.string().max(40)) }).strict();
+const DraftInput = z.object({ key: keyText, person: optional(z.string().max(400)), program: optional(z.string().max(120)), channel: optional(z.string().max(40)), kind: optional(z.string().max(40)) }).strict();
 
 export const EventInput = z
   .object({
@@ -182,7 +191,7 @@ export type ReportReply = {
   /** The served day the results, drafts and taps were for. */
   day?: string;
   already_reported?: true;
-  stored?: { results?: number; drafts?: number; taps?: number; sent?: number; skipped?: number; people?: number; approved?: number; people_skipped?: number; drafts_dropped?: number };
+  stored?: { results?: number; drafts?: number; taps?: number; sent?: number; skipped?: number; posted?: number; submitted?: number; people?: number; approved?: number; people_skipped?: number; drafts_dropped?: number };
   duplicates?: number;
   rejected?: Rejected[];
   /** Only when the report carried events. */
@@ -266,7 +275,7 @@ async function storeTap(d: DayScope, at: number, raw: unknown): Promise<void> {
   const shape = prepare({ type: 'founder_yes', state: 'done', source: parsed.data.source ?? 'trusted', payload: { gate, quote } });
   if (!shape.ok) return no(shape.reason);
   const approved = parsed.data.approved ?? [];
-  const batch: { sent?: number; skipped?: number; approved?: number } = {};
+  const batch: { sent?: number; skipped?: number; approved?: number; posted?: number; submitted?: number } = {};
   if ((gate !== 'batch' && sent.length > 0) || (gate !== 'batch' && gate !== PEOPLE_GATE && skipped.length > 0) || (gate !== PEOPLE_GATE && approved.length > 0)) return no(KEYS_NEED_BATCH);
   if (gate === PEOPLE_GATE && approved.length === 0 && skipped.length === 0) return no(PEOPLE_NEED_NAMES);
   // A yes counts only when the founder could have seen a day of this stage: one served since the stage began.
@@ -278,13 +287,30 @@ async function storeTap(d: DayScope, at: number, raw: unknown): Promise<void> {
       SELECT id, idempotency_key AS key, state, channel, payload FROM brain_events
       WHERE project_id = ${d.project.id} AND type = 'send' AND idempotency_key IN ${d.tx(keys)} AND payload->>'day' IN ${d.tx(days)}`;
     const drafts = new Map(rows.map((r) => [r.key, r]));
-    let taken = false;
+    // What the tap recorded: `sales` when it touched a message to a person, `any` when it touched any draft.
+    const touched = { sales: false, any: false };
+    // Posts, comments and applications this tap answered: they no longer wait, so `extras` goes down by them.
+    let settled = 0;
+    const touch = (row: { payload: Record<string, unknown> }) => {
+      touched.any = true;
+      if (isSalesKind(row.payload.kind)) touched.sales = true;
+    };
     for (const key of new Set(sent)) {
       const row = drafts.get(key);
       if (!row) no(NO_DRAFT, key);
-      else if (row.state === 'done') { d.duplicates++; taken = true; }
+      else if (row.state === 'done') { d.duplicates++; touch(row); }
       else if (row.state === 'failed') no('already recorded as not sent', key);
-      else {
+      else if (!isSalesKind(row.payload.kind)) {
+        // Brain v2.2: a post or a comment the founder posted, an application he submitted. No person, no sales limit.
+        const problem = row.payload.kind === APPLICATION ? await closedProblem(String(row.payload.program), d.now) : null;
+        if (problem !== null) { no(problem, key); continue; }
+        await d.tx`UPDATE brain_events SET state = 'done', payload = payload || ${d.tx.json({ done_at: d.now.toISOString() } as never)} WHERE id = ${row.id}`;
+        row.state = 'done';
+        touch(row);
+        settled++;
+        const what = row.payload.kind === APPLICATION ? 'submitted' : 'posted';
+        batch[what] = (batch[what] ?? 0) + 1;
+      } else {
         const facts = await sendFacts(d.tx, d.project, row.payload, d.now, row.id);
         // A first message counts as sent only for a person the founder approved in an earlier report.
         const problem = sendProblem(row.payload, facts) ?? ((row.payload.kind ?? 'first') === 'first' ? sentProblem(await personRow(d.tx, d.project.id, person(row.payload.recipient)), d.call) : null);
@@ -292,6 +318,7 @@ async function storeTap(d: DayScope, at: number, raw: unknown): Promise<void> {
         const stamp = { done_at: d.now.toISOString() };
         await d.tx`UPDATE brain_events SET state = 'done', payload = payload || ${d.tx.json(stamp as never)} WHERE id = ${row.id}`;
         row.state = 'done';
+        touch(row);
         // The person's row on the list: sent is recorded here and nowhere else.
         await markSent(d.tx, d.project, person(row.payload.recipient), d.now);
         batch.sent = (batch.sent ?? 0) + 1;
@@ -305,22 +332,44 @@ async function storeTap(d: DayScope, at: number, raw: unknown): Promise<void> {
     for (const key of new Set(skipped)) {
       const row = drafts.get(key);
       if (!row) no(NO_DRAFT, key);
-      else if (row.state === 'failed') { d.duplicates++; taken = true; }
+      else if (row.state === 'failed') { d.duplicates++; touch(row); }
       else if (row.state === 'done') no('already recorded as sent', key);
       else {
         await d.tx`UPDATE brain_events SET state = 'failed', payload = payload || ${d.tx.json({ failed_at: d.now.toISOString(), skipped: true } as never)} WHERE id = ${row.id}`;
         row.state = 'failed';
+        touch(row);
+        if (!isSalesKind(row.payload.kind)) settled++;
         batch.skipped = (batch.skipped ?? 0) + 1;
       }
     }
-    // A tap that records a draft of the batch as sent or skipped closes it; one whose every key is refused does not.
-    // The streak needs one sent.
-    if (taken || batch.sent || batch.skipped) {
-      await d.tx`UPDATE brain_days SET batch_tapped_at = COALESCE(batch_tapped_at, ${d.now}), batch_sent_at = COALESCE(batch_sent_at, ${batch.sent ? d.now : null}) WHERE id = ${d.row.id}`;
-      d.row = { ...d.row, batch_tapped_at: d.row.batch_tapped_at ?? d.now };
+    // `batch_tapped_at` is the tap on the day's messages to people. A tap that recorded one of them as sent or skipped
+    // sets it; one whose every key is refused does not. Brain v2.2: a tap that names only a post, a comment or an
+    // application sets it only when no message waits and no Sell order of the day still awaits its drafts, so
+    // messages drafted later the same day are still taken. `extras` counts the posts, comments and applications that
+    // still wait. The streak needs one message sent.
+    if (settled > 0) {
+      await d.tx`UPDATE brain_days SET extras = GREATEST(extras - ${settled}, 0) WHERE id = ${d.row.id}`;
+      d.row = { ...d.row, extras: Math.max(0, d.row.extras - settled) };
+    }
+    if (touched.any) {
+      let close = touched.sales;
+      if (!close) {
+        const [left] = await d.tx<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM brain_events WHERE project_id = ${d.project.id} AND type = 'send' AND state = 'intended' AND payload->>'day' IN ${d.tx(days)}
+            AND COALESCE(payload->>'kind', 'first') IN ${d.tx([...SEND_KINDS])}`;
+        const selling = d.row.orders.filter((o) => o.lane === 'sell' && o.id !== PEOPLE_ORDER).map((o) => o.id);
+        const answered = selling.length === 0 ? [] : await d.tx<{ step_id: string }[]>`SELECT DISTINCT step_id FROM brain_runs WHERE project_id = ${d.project.id} AND day = ${d.row.day}::date AND step_id IN ${d.tx(selling)}`;
+        close = left.n === 0 && answered.length === selling.length;
+      }
+      if (close) {
+        await d.tx`UPDATE brain_days SET batch_tapped_at = COALESCE(batch_tapped_at, ${d.now}), batch_sent_at = COALESCE(batch_sent_at, ${batch.sent ? d.now : null}) WHERE id = ${d.row.id}`;
+        d.row = { ...d.row, batch_tapped_at: d.row.batch_tapped_at ?? d.now };
+      }
     }
     if (batch.sent) count(d, 'sent', batch.sent);
     if (batch.skipped) count(d, 'skipped', batch.skipped);
+    if (batch.posted) count(d, 'posted', batch.posted);
+    if (batch.submitted) count(d, 'submitted', batch.submitted);
   }
   if (gate === PEOPLE_GATE) {
     // The founder's answer on the people: a skip is final, an approval counts from the next report.
@@ -334,7 +383,7 @@ async function storeTap(d: DayScope, at: number, raw: unknown): Promise<void> {
       // A batch whose every draft the skip dropped has nothing left to tap: it is closed.
       const days = [d.row.day, ...(d.row.carried_from === null ? [] : [d.row.carried_from])];
       const [left] = await d.tx<{ n: number }[]>`SELECT count(*)::int AS n FROM brain_events WHERE project_id = ${d.project.id} AND type = 'send' AND state = 'intended' AND payload->>'day' IN ${d.tx(days)}`;
-      if (left.n === 0 && d.row.drafts > 0 && d.row.batch_tapped_at === null) {
+      if (left.n === 0 && d.row.drafts + d.row.extras > 0 && d.row.batch_tapped_at === null) {
         await d.tx`UPDATE brain_days SET batch_tapped_at = ${d.now} WHERE id = ${d.row.id}`;
         d.row = { ...d.row, batch_tapped_at: d.now };
       }
@@ -355,6 +404,38 @@ async function storePerson(d: DayScope, at: number, raw: unknown): Promise<void>
   else count(d, 'people');
 }
 
+/**
+ * Brain v2.2: a post, a comment or an application, prepared for the founder's tap in the day's batch. `payload` is
+ * the prepared one: the kind, and for an application the program. Taken only when the day issued the order for it
+ * and inside the day's cap for its kind, carried drafts counted in. It names no person and is no sales message: the
+ * people list, the legal review and the limits of messages are not read.
+ */
+async function storePrepared(d: DayScope, key: string, kind: string, channel: string | undefined, payload: Record<string, unknown>, no: (reason: string) => void): Promise<void> {
+  const order = kind === APPLICATION ? GRANTS_ORDER : CONTENT_ORDER;
+  if (!d.row.orders.some((o) => o.id === order)) return no(NO_SELL_ORDER);
+  // The cap: what is prepared for today (the founder's, for a post or a comment) and what still waits from the carried
+  // day. A carried draft that was posted, submitted or skipped takes no room.
+  const [waits] = d.row.carried_from === null ? [{ n: 0 }] : await d.tx<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM brain_events WHERE project_id = ${d.project.id} AND type = 'send' AND payload->>'kind' = ${kind} AND payload->>'day' = ${d.row.carried_from} AND state = 'intended'`;
+  const cap = PREPARED_CAPS[kind];
+  if (waits.n + (await preparedOn(d.tx, d.project, kind, d.row.day)) >= cap.max) return no(cap.line);
+  if (kind === APPLICATION) {
+    // One application per program per founder, ever, across his projects: drafted, submitted or skipped by him.
+    // A dropped one may be drafted again.
+    const program = String(payload.program);
+    const prior = (await appliedPrograms(d.tx, d.project.builder_id)).has(program);
+    if (prior) return no(ONE_APPLICATION);
+    const problem = await applicationProblem(d.project, program, d.now);
+    if (problem !== null) return no(problem);
+  }
+  await d.tx`
+    INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at)
+    VALUES (${d.project.id}, 'send', ${key}, 'intended', 'trusted', ${kind === APPLICATION ? null : (channel ?? null)}, ${d.tx.json({ ...payload, day: d.row.day } as never)}, ${d.now})`;
+  await d.tx`UPDATE brain_days SET extras = extras + 1 WHERE id = ${d.row.id}`;
+  d.row = { ...d.row, extras: d.row.extras + 1 };
+  count(d, 'drafts');
+}
+
 /** One draft: a send in state `intended` that carries the day's date. The day's batch is its drafts. */
 async function storeDraft(d: DayScope, at: number, raw: unknown): Promise<void> {
   const no = (reason: string) => reject(d, 'drafts', at, reason);
@@ -362,12 +443,14 @@ async function storeDraft(d: DayScope, at: number, raw: unknown): Promise<void> 
   if (!parsed.success) return no(inputDetail(parsed.error));
   const { key, person, channel } = parsed.data;
   const kind = parsed.data.kind ?? 'first';
-  const shape = prepare({ type: 'send', state: 'intended', source: 'trusted', channel, payload: { recipient: person, kind } });
+  const shape = prepare({ type: 'send', state: 'intended', source: 'trusted', channel, payload: { recipient: person, program: parsed.data.program, kind } });
   if (!shape.ok) return no(shape.reason);
   const [prior] = await d.tx<{ type: string }[]>`SELECT type FROM brain_events WHERE project_id = ${d.project.id} AND idempotency_key = ${key}`;
   if (prior) return prior.type === 'send' ? void d.duplicates++ : no(`this key is already used by a ${prior.type} event`);
   if (d.row.batch_tapped_at !== null) return no(BATCH_CLOSED);
+  if (!isSalesKind(kind)) return storePrepared(d, key, kind, channel, shape.payload, no);
   if (!d.row.orders.some((o) => (kind === 'first' ? o.id === 'sell-first' : o.lane === 'sell' && o.id !== PEOPLE_ORDER))) return no(NO_SELL_ORDER);
+  if (person === undefined) return no(BAD_PERSON);
   const facts = await sendFacts(d.tx, d.project, shape.payload, d.now);
   if (!facts.legalReviewed) return no(NO_LEGAL_REVIEW);
   if (facts.skipped) return no(MARKED_SKIP);
@@ -379,12 +462,12 @@ async function storeDraft(d: DayScope, at: number, raw: unknown): Promise<void> 
   if (kind === 'follow_up' && facts.followedUp) return no(ONE_FOLLOW_UP);
   const days = [d.row.day, ...(d.row.carried_from === null ? [] : [d.row.carried_from])];
   const [held] = await d.tx<{ first: number; other: number }[]>`
-    SELECT (count(*) FILTER (WHERE payload->>'kind' = 'first'))::int AS first, (count(*) FILTER (WHERE payload->>'kind' <> 'first'))::int AS other FROM brain_events
+    SELECT (count(*) FILTER (WHERE payload->>'kind' = 'first'))::int AS first, (count(*) FILTER (WHERE payload->>'kind' IN ('follow_up', 'reply')))::int AS other FROM brain_events
     WHERE project_id = ${d.project.id} AND type = 'send' AND payload->>'day' IN ${d.tx(days)} AND state <> 'failed'`;
   if (kind === 'first' ? held.first >= FIRST_MAX : held.other >= OTHER_MAX) return no(kind === 'first' ? firstMaxLine : otherMaxLine);
   await d.tx`
     INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at)
-    VALUES (${d.project.id}, 'send', ${key}, 'intended', 'trusted', ${channel}, ${d.tx.json({ ...shape.payload, day: d.row.day } as never)}, ${d.now})`;
+    VALUES (${d.project.id}, 'send', ${key}, 'intended', 'trusted', ${channel ?? null}, ${d.tx.json({ ...shape.payload, day: d.row.day } as never)}, ${d.now})`;
   if (kind === 'first') await markDrafted(d.tx, d.project.id, who, d.now);
   await d.tx`UPDATE brain_days SET drafts = drafts + 1 WHERE id = ${d.row.id}`;
   d.row = { ...d.row, drafts: d.row.drafts + 1 };
@@ -458,6 +541,12 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
   }
   const allowed = await guard(s.tx, s.project, guarded, s.now, by, { call: s.call, exitMet: met });
   if (!allowed.ok) return rejected(allowed.reason);
+  if (e.type === 'material') {
+    if (s.project.stage === 'killed') return rejected(KILLED_MATERIAL);
+    // The same link again changes nothing and is not named to the founder again.
+    const kept = s.project.materials?.[allowed.payload.kind as MaterialKind];
+    if (kept && kept.url === allowed.payload.url) return { index, type, result: 'duplicate', duplicate: true, reason: ALREADY_RECORDED };
+  }
   if (e.type === 'source_unreadable') {
     if (s.sourceMarked) return rejected(ONE_SOURCE);
     s.sourceMarked = true;
@@ -491,6 +580,12 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     s.project = { ...s.project, stage, stage_entered_at: s.now };
     s.moved = true;
     s.lines.push(`The project is now in ${stage}.`);
+  }
+  if (e.type === 'material') {
+    const { kind, url, host } = allowed.payload as { kind: MaterialKind; url: string; host: string };
+    const materials: Materials = { ...s.project.materials, [kind]: { url, host, on: dayOf(s.now, clockOf(s.project).zone), said: '' } };
+    await s.tx`UPDATE brain_projects SET materials = ${s.tx.json(materials as never)} WHERE id = ${s.project.id}`;
+    s.project = { ...s.project, materials };
   }
   if (e.type === 'source_unreadable') s.project = { ...s.project, people_off: await sourceOff(s.tx, s.project, String(allowed.payload.source), s.now) };
   let offer: OfferStatus | undefined;
@@ -614,7 +709,7 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     if (stale) reply.note = USAGE_NOT_STORED;
     if (dayParts) {
       const [now_] = await tx<DayRow[]>`SELECT ${DAY_COLUMNS(tx)} FROM brain_days WHERE id = ${d.row.id}`;
-      const owed = now_.drafts > 0 && now_.batch_tapped_at === null;
+      const owed = now_.drafts + now_.extras > 0 && now_.batch_tapped_at === null;
       const done = await tx<{ step_id: string }[]>`SELECT step_id FROM brain_runs WHERE project_id = ${project.id} AND day = ${now_.day}::date AND status IN ('done', 'failed')`;
       const over = !owed && now_.orders.every((o) => done.some((r) => r.step_id === o.id));
       const streak = await streakOf(tx, project.id);

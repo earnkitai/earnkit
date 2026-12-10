@@ -14,7 +14,7 @@ import { BUDGETS } from './budget';
 import { IDEA_NOT_USED, day as dayCall, type DayReply } from './day';
 import { NOT_SENT } from './people';
 import { BAD_PERSON, DAY_LIMIT, INTAKE_NOT_DONE, MARKED_SKIP, NO_CHANNEL, NO_LEGAL_REVIEW, ONE_FOLLOW_UP, SEND_NEEDS_BATCH, UNTRUSTED_APPROVAL, noYes } from './guards';
-import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedApproved, seedMoney, seedPerson, seedProject, seedResult, seedSend, seedSteady, type Seeded as Sample } from './samples';
+import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedApproved, seedMoney, seedPerson, seedProject, seedResult, seedSend, seedSteady, coreOrders, type Seeded as Sample } from './samples';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -328,7 +328,7 @@ test('a result is stored in brain_runs with its day; one the day did not issue i
   assert.deepEqual([again.stored, again.duplicates, again.rejected], [{ results: 1 }, 1, [{ in: 'results', at: [1], reason: DONE_STAYS }]]);
   assert.deepEqual((await runsOf(p)).map((x) => [x.step_id, x.outcome]), [['sell-first', 'done'], ['build-ship', 'done']]);
   // The day shows only the orders with no result yet.
-  assert.deepEqual(((await serve(p)).orders ?? []).map((o) => o.id), ['sell-replies', 'sell-follow', 'sell-people']);
+  assert.deepEqual(coreOrders((await serve(p)).orders).map((o) => o.id), ['sell-replies', 'sell-follow', 'sell-people']);
 });
 
 test('a draft becomes an intended send with the day on it and adds to the batch; each bad one is rejected with one reason', { skip }, async () => {
@@ -337,11 +337,11 @@ test('a draft becomes an intended send with the day on it and adds to the batch;
   await seedPerson(p, 'skipped_one', { skipped: true });
   const r = await tell(p, {
     usage_pct: 47,
-    drafts: [draft(1), draft(2, { kind: 'reply', channel: 'email', person: 'Buyer_2' }), draft(3, { channel: 'pigeon' }), draft(4, { person: 'https://www.X.com/Skipped_One/?s=20' }), draft(5, { kind: 'post' }), draft(1), { key: 'd-6' }],
+    drafts: [draft(1), draft(2, { kind: 'reply', channel: 'email', person: 'Buyer_2' }), draft(3, { channel: 'pigeon' }), draft(4, { person: 'https://www.X.com/Skipped_One/?s=20' }), draft(5, { kind: 'dance' }), draft(1), { key: 'd-6' }],
   });
   assert.deepEqual(r, {
     project: { slug: p.slug, stage: 'build' }, day: '2026-12-16', stored: { drafts: 2 }, duplicates: 1,
-    rejected: [{ in: 'drafts', at: [2], reason: NO_CHANNEL }, { in: 'drafts', at: [3], reason: MARKED_SKIP }, { in: 'drafts', at: [4], reason: 'kind is one of first, follow_up, reply' }, { in: 'drafts', at: [6], reason: r.rejected![3].reason }],
+    rejected: [{ in: 'drafts', at: [2, 6], reason: NO_CHANNEL }, { in: 'drafts', at: [3], reason: MARKED_SKIP }, { in: 'drafts', at: [4], reason: 'kind is one of first, follow_up, reply, post, comment, application' }],
     needs_yes: ['batch'], streak: 1,
   });
   const sends = await sql()`SELECT idempotency_key AS key, state, channel, payload FROM brain_events WHERE project_id = ${p.id} AND type = 'send' AND payload->>'day' = '2026-12-16' ORDER BY id`;
@@ -406,7 +406,7 @@ test('key replays the first reply and writes nothing; the reply with 25 drafts i
   const d = await serve(p);
   const args = { key: 'r-1', usage_pct: 44, results: d.orders!.map((o) => ({ order: o.id, outcome: 'done', note: 'ok' })), drafts: [...Array.from({ length: 15 }, (_, i) => draft(i)), ...Array.from({ length: 10 }, (_, i) => draft(50 + i, { kind: 'reply', person: `buyer_${i}` }))] };
   const first = await tell(p, args);
-  assert.deepEqual(first, { project: { slug: p.slug, stage: 'build' }, day: '2026-12-16', stored: { results: 5, drafts: 25 }, needs_yes: ['batch'], streak: 1 });
+  assert.deepEqual(first, { project: { slug: p.slug, stage: 'build' }, day: '2026-12-16', stored: { results: d.orders!.length, drafts: 25 }, needs_yes: ['batch'], streak: 1 });
   assert.ok(JSON.stringify(first).length <= BUDGETS.report.chars);
   const before = await counts(p);
   assert.deepEqual(await tell(p, args), { ...first, already_reported: true });

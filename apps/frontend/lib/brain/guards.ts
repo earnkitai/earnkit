@@ -34,6 +34,7 @@
 import type postgres from 'postgres';
 import { scrubSecrets } from '../v5/secrets';
 import { GATE_NAME } from './access';
+import { BAD_KIND, BAD_LINK, MATERIALS, linkOf } from './materials';
 import { UNTRUSTED_PAYMENT, readPayment } from './money';
 import { KILLED_OFFER, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, SENSITIVE_STAYS, readOffer } from './offer';
 import { PEOPLE_SOURCES } from './orders';
@@ -51,11 +52,36 @@ export const APPROVAL_TYPES: readonly string[] = [
   'founder_yes', 'send', 'legal_review_logged', 'privacy_review_logged', 'offer_set', 'stage_change',
   // Brain v2.1: what changes the people list or the people order is never taken from untrusted text.
   'source_unreadable', 'person_status',
+  // Brain v2.2: a link the founder is shown is never taken from untrusted text.
+  'material',
 ];
 /** A project stopped in intake has no checked offer to come back to. */
 export const NEVER_VALIDATED = 'this project was stopped before it passed intake: start a new project with the idea';
-export const CHANNELS = ['x_dm', 'x_reply', 'email', 'whatsapp', 'linkedin', 'other'] as const;
+/** Where a message reaches one person. */
+export const CHANNELS = ['x_dm', 'linkedin', 'email', 'whatsapp'] as const;
+/** The kinds of a message to a person: the sales messages. */
 export const SEND_KINDS = ['first', 'follow_up', 'reply'] as const;
+/**
+ * Brain v2.2: the other things prepared for the founder's tap, in the same batch. A post and a comment (on another
+ * person's post) name no person and go on a public channel. An application names a catalog program. None is a sales
+ * message: a comment is never a `reply`.
+ */
+export const CONTENT_KINDS = ['post', 'comment'] as const;
+export const APPLICATION = 'application';
+export const PREPARED_KINDS = [...CONTENT_KINDS, APPLICATION] as const;
+export const isSalesKind = (kind: unknown): boolean => (SEND_KINDS as readonly unknown[]).includes(kind ?? 'first');
+/** Where a post or a comment goes. */
+export const PUBLIC_CHANNELS = ['x', 'linkedin'] as const;
+/** Posts and comments in one day's batch, at most. Carried ones count in. */
+export const POSTS_MAX = 1;
+export const COMMENTS_MAX = 3;
+/** Applications in one day's batch, at most. */
+export const APPLICATIONS_MAX = 3;
+export const NO_PERSON_HERE = 'a post, a comment and an application name no person: a message to a person is first, follow_up or reply';
+export const PUBLIC_ONLY = `a post or a comment needs channel: ${PUBLIC_CHANNELS.join(' or ')}`;
+export const BAD_PROGRAM = 'an application needs program: the id of a program in the grants order';
+/** A catalog program id. A private row (`private-`) is never one. */
+export const PROGRAM_ID = /^(?!private-)[a-z0-9][a-z0-9-]{0,99}$/;
 /** Brain v2.1: the statuses a bot reports for a person with `person_status`. replied and call are its claims; paid needs a checked payment. */
 export const REPORTED_STATUSES = ['replied', 'call', 'paid'] as const;
 export const EXCERPT_MAX = 500;
@@ -117,7 +143,7 @@ const X_MIRRORS = /^(nitter\.net|fxtwitter\.com|vxtwitter\.com)(\/|$)/;
 const X_RESERVED = new Set(['', 'intent', 'i', 'home', 'search', 'hashtag', 'share', 'explore', 'messages', 'notifications', 'settings']);
 /**
  * A person in the one form they are compared and stored in. NFKC, invisible characters out, lower-case; the address
- * out of `Name <address>`; without `mailto:`, a scheme, `www.`, `mobile.` or `m.`, a query string or fragment, doubled
+ * out of `Name <address>`; without `mailto:`, a scheme, `www.`, `mobile.` or `m.` on a URL or a host with a path (never on an email or a bare handle), a query string or fragment, doubled
  * or trailing slashes, a trailing `.` or `,`, a leading @. An X or Twitter address is its first path segment alone.
  * '' (refused) for anything else: no string, a character outside `a-z 0-9 . _ @ / : + ~ -`, a mirror host of X, a
  * reserved X path, an email at x.com, or more than PERSON_MAX characters. A look-alike is the same person or refused. Pure.
@@ -126,9 +152,16 @@ export function person(v: unknown): string {
   if (typeof v !== 'string') return '';
   const flat = v.normalize('NFKC').replace(INVISIBLE, '').trim();
   const inner = /<([^<>]+)>$/.exec(flat);
-  let s = (inner ? inner[1].trim() : flat).toLowerCase()
-    .replace(/^mailto:/, '').replace(/^[a-z][a-z0-9+.-]*:\/\/+/, '').replace(/^(www|mobile|m)\./, '')
-    .replace(/[?#].*$/, '').replace(/\/{2,}/g, '/').replace(/[.,/]+$/, '');
+  let s = (inner ? inner[1].trim() : flat).toLowerCase().replace(/^mailto:/, '');
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\/+/.exec(s);
+  if (scheme) s = s.slice(scheme[0].length);
+  // A host prefix comes off a URL or a host with a path only: never off an email's local part or a bare handle.
+  if (!s.split('/')[0].includes('@') && (scheme !== null || s.includes('/'))) s = s.replace(/^(www|mobile|m)\./, '');
+  // A scheme with one slash (`a:/b`) is no address: refused, here and in the SQL copy.
+  if (/^[a-z][a-z0-9+.-]*:\//.test(s)) return '';
+  s = s.replace(/[?#].*$/, '').replace(/\/{2,}/g, '/').replace(/[.,/]+$/, '');
+  // An email followed by a path (`a@b.com/x`) is neither an email nor a profile address: refused.
+  if (s.split('/')[0].includes('@') && s.includes('/')) return '';
   if (X_MIRRORS.test(s) || /@(x|twitter)\.com$/.test(s)) return '';
   const x = /^(x|twitter)\.com(?:\/(.*))?$/.exec(s);
   if (x) {
@@ -195,10 +228,20 @@ export function prepare(e: GuardEvent, by: By = {}): Prepared {
       return isStage(p.to) ? { ok: true, payload: p } : no(`stage_change needs payload.to: one of ${STAGES.join(', ')}`);
     case 'send': {
       // A draft: report.ts stores it as a send in state `intended`.
+      const blank = (v: unknown): boolean => v === undefined || v === null || v === '';
+      if ((CONTENT_KINDS as readonly unknown[]).includes(p.kind)) {
+        if (!blank(p.recipient) || !blank(p.program)) return no(NO_PERSON_HERE);
+        return (PUBLIC_CHANNELS as readonly unknown[]).includes(e.channel) ? { ok: true, payload: { kind: p.kind } } : no(PUBLIC_ONLY);
+      }
+      if (p.kind === APPLICATION) {
+        if (!blank(p.recipient)) return no(NO_PERSON_HERE);
+        return typeof p.program === 'string' && PROGRAM_ID.test(p.program) ? { ok: true, payload: { kind: p.kind, program: p.program } } : no(BAD_PROGRAM);
+      }
+      if (!blank(p.program)) return no(BAD_PROGRAM);
       if (!(CHANNELS as readonly unknown[]).includes(e.channel)) return no(NO_CHANNEL);
       const recipient = person(p.recipient);
       if (recipient === '') return no(BAD_PERSON);
-      if (!(SEND_KINDS as readonly unknown[]).includes(p.kind)) return no(`kind is one of ${SEND_KINDS.join(', ')}`);
+      if (!(SEND_KINDS as readonly unknown[]).includes(p.kind)) return no(`kind is one of ${[...SEND_KINDS, ...PREPARED_KINDS].join(', ')}`);
       return { ok: true, payload: { recipient, kind: p.kind } };
     }
     case 'person_status': {
@@ -210,6 +253,12 @@ export function prepare(e: GuardEvent, by: By = {}): Prepared {
     }
     case 'source_unreadable':
       return (PEOPLE_SOURCES as readonly unknown[]).includes(p.source) ? { ok: true, payload: { source: p.source } } : no(`source_unreadable needs payload.source: one of ${PEOPLE_SOURCES.join(', ')}`);
+    case 'material': {
+      // A bot's claim: the kind and a link checked for its form only. Nothing else of the payload is kept.
+      if (!(MATERIALS as readonly unknown[]).includes(p.kind)) return no(BAD_KIND);
+      const link = linkOf(p.url);
+      return link ? { ok: true, payload: { kind: p.kind, url: link.url, host: link.host } } : no(BAD_LINK);
+    }
     case 'deploy':
       return { ok: true, payload: p };
     case 'payment_reported': {
@@ -281,6 +330,20 @@ const exists = async (tx: Tx, projectId: string, type: string): Promise<boolean>
 export async function skippedPeople(tx: Tx, builderId: number): Promise<Set<string>> {
   const rows = await tx<{ who: string | null }[]>`SELECT DISTINCT person AS who FROM brain_people WHERE builder_id = ${builderId} AND skipped_at IS NOT NULL`;
   return new Set(rows.map((r) => person(r.who)).filter((w) => w !== ''));
+}
+
+/**
+ * Brain v2.2: how many of `kind` are already prepared for `day`: drafted and waiting, done, or skipped by the founder.
+ * A post and a comment are counted over every project of the founder (one post a date is the founder's, like the
+ * limits of messages); an application over this project. The order's room (day.ts) and the draft check (report.ts)
+ * both read this, so an order never asks for what the report then refuses. Reads only.
+ */
+export async function preparedOn(tx: Tx, project: { id: string; builder_id: number }, kind: string, day: string): Promise<number> {
+  const [c] = await tx<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM brain_events e JOIN brain_projects p ON p.id = e.project_id
+    WHERE ${kind === APPLICATION ? tx`e.project_id = ${project.id}` : tx`p.builder_id = ${project.builder_id}`} AND e.type = 'send' AND e.payload->>'kind' = ${kind} AND e.payload->>'day' = ${day}
+      AND (e.state <> 'failed' OR e.payload->'skipped' = 'true'::jsonb)`;
+  return c.n;
 }
 
 /** First messages and follow-ups done in the last 24 hours, over every project of the founder, on the time the brain stamped. Reads only. */

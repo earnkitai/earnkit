@@ -973,9 +973,21 @@ CREATE TABLE IF NOT EXISTS brain_people (
   UNIQUE (project_id, person)
 );
 CREATE INDEX IF NOT EXISTS brain_people_builder_skipped ON brain_people (builder_id) WHERE skipped_at IS NOT NULL;
+-- Brain v2.2: materials and grants, both kept on the project. `materials`: one key per kind (one_pager, deck,
+-- website, demo_video, founder_video), each a link a bot reported, its host, the date, and the date the brief named
+-- it ('' until then). EarnKit never fetches a link. `grants`: the latest in-process program search for the project:
+-- the date, at most 3 programs from the catalog (id, name, money, closing date, the gap), or why the lane is off.
+-- Additive: two columns. Nothing is copied.
+ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS materials jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS grants jsonb NOT NULL DEFAULT '{}'::jsonb;
+-- Brain v2.2: posts, comments and applications are drafts in the day's batch beside the messages. `drafts` stays the
+-- count of messages to people (the streak and the Build hold read it); `extras` counts the rest, carried ones included.
+ALTER TABLE brain_days ADD COLUMN IF NOT EXISTS extras int NOT NULL DEFAULT 0 CHECK (extras >= 0);
+
 -- Brain v2.1: the skip marks and the sent first messages recorded before the list existed become rows of it, in the
 -- person form (guards.ts `person`): NFKC, invisible characters and outer whitespace of any kind out, lower-case, the
--- address out of `Name <address>`, no scheme, `www.`, `mobile.` or `m.`, no query or fragment, an X address as its
+-- address out of `Name <address>`, no scheme, no `www.`, `mobile.` or `m.` on a URL or a host with a path (an email
+-- and a bare handle keep theirs), no query or fragment, an X address as its
 -- handle alone. A mirror host of X is read as the handle too, so a skip matches more rather than less. A value that
 -- is no person in that form can no longer be reported at all and is left out. A v2.0 reply stamped counts_as_first
 -- was a first message. A no-op once the rows exist.
@@ -987,7 +999,7 @@ FROM (
       lower(regexp_replace(regexp_replace(regexp_replace(
         regexp_replace(normalize(e.payload->>'recipient', NFKC), '[­͏؜᠎​-‏‪-‮⁠-⁩﻿]', '', 'g'),
         '^\s+|\s+$', '', 'g'), '^.*<([^<>]+)>$', '\1'), '^\s+|\s+$', '', 'g')),
-      '^(mailto:)?([a-z][a-z0-9+.-]*:/+)?((www|mobile|m)\.)?', ''), '[?#].*$', ''), '/{2,}', '/', 'g'), '[.,/]+$', ''),
+      '^(mailto:)?(?:[a-z][a-z0-9+.-]*://+(?:(?:www|mobile|m)\.(?=[^@/]*(?:/|$)))?|(?:www|mobile|m)\.(?=[^@/]*/))?', ''), '[?#].*$', ''), '/{2,}', '/', 'g'), '[.,/]+$', ''),
       '^(x\.com|twitter\.com|nitter\.net|fxtwitter\.com|vxtwitter\.com)(/@*([^/]*).*)?$', '\3'), '^@+', ''), '[.,]+$', '') AS person,
     min(e.created_at) FILTER (WHERE e.type = 'send') AS sent_at,
     min(e.created_at) FILTER (WHERE e.type = 'list_mark') AS skipped_at,
@@ -1000,4 +1012,6 @@ FROM (
   GROUP BY 1, 2, 3
 ) old
 WHERE person ~ '^[a-z0-9._@/:+~-]+$' AND length(person) <= 60
+  -- A one-slash scheme (`a:/b`) and an email followed by a path (`a@b.com/x`) are no person, as in `person`.
+  AND person !~ '^[a-z][a-z0-9+.-]*:/' AND person !~ '^[^/]*@[^/]*/'
 ON CONFLICT (project_id, person) DO NOTHING;

@@ -26,6 +26,9 @@ test('the budgets are the plan\'s', () => {
     record_read: { chars: 7000 },
     people_day: { chars: 3500 },
     people_record: { chars: 7000 },
+    lanes_day: { chars: 3500 },
+    lanes_day_worst: { chars: 3500 },
+    lanes_record: { chars: 7000 },
     idea_to_first_payment: { chars: 28000, calls: 15 },
   });
 });

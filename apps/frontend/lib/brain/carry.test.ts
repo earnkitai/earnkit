@@ -8,13 +8,13 @@ import { sql } from '../v5/db';
 import { day, type DayReply } from './day';
 import { CARRY_DRY_RUN, CARRY_STATEMENTS, V1_STAGES, seedV1, type V1Stage, PEOPLE_COPY } from './fixtures/v1-project';
 import { report, type ReportReply } from './report';
-import { SAMPLE_NOW, type Seeded } from './samples';
+import { SAMPLE_NOW, type Seeded, coreOrders } from './samples';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
 
 const serve = async (p: Seeded): Promise<DayReply> => (await day({ builderId: p.builderId, installationId: 1, now: SAMPLE_NOW }, { project: p.slug, usage_pct: 10 })) as DayReply;
-const ids = (r: DayReply): string[] => (r.orders ?? []).map((o) => o.id);
+const ids = (r: DayReply): string[] => coreOrders(r.orders).map((o) => o.id);
 const open = async (p: Seeded): Promise<number> => (await sql()`SELECT count(*)::int AS c FROM brain_runs WHERE project_id = ${p.id} AND status IN ('due', 'running', 'overdue')`)[0].c as number;
 /** What the dry run says, for the seeded projects only. */
 const dryRun = async (mine: readonly Seeded[]) => {

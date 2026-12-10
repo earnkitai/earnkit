@@ -4,6 +4,7 @@
  * `goal` and `done` of an order are fixed text written here; nothing a founder, a buyer or a web page wrote is ever
  * in them. The offer and the customer line travel in `facts`; the idea travels once, in the day reply's own field.
  */
+import { MATERIALS_FOR, linksFor, materialOrder, type MaterialKind } from './materials';
 import type { Role, Stage } from './projects';
 import type { Lane } from './usage';
 
@@ -49,6 +50,20 @@ export type PeopleFacts = {
   room: number;
 };
 
+/** Brain v2.2: the order for the day's post and comments, and the order for grant applications. */
+export const CONTENT_ORDER = 'content-post';
+export const GRANTS_ORDER = 'grants-apply';
+/**
+ * What the content order reads. `post` and `comment`: how many today's batch has room for. `checked`: numbers the
+ * brain checked or recorded. `reported`: bots' claims, labelled as such. Zeros are left out.
+ */
+export type ContentFacts = {
+  post: number;
+  comment: number;
+  checked: { payments?: number; verified?: string; sent?: number; streak?: number; post_streak?: number };
+  reported: { replied?: number; calls?: number; shipped?: string };
+};
+
 /** What `ordersFor` and `exitMet` read. day.ts fills it from rows the brain wrote or checked. */
 export type DayFacts = {
   /** The founder's idea in his words, or null when none is picked. */
@@ -76,6 +91,13 @@ export type DayFacts = {
   carriedFirst: number;
   carriedOther: number;
   people: PeopleFacts;
+  content: ContentFacts;
+  /** Brain v2.2: the material links kept, kind to link. Bots' claims. An order carries only the ones it uses. */
+  links?: Partial<Record<MaterialKind, string>>;
+  /** Brain v2.2: the programs to apply to (grants.ts `grantFacts`) and the room for applications in today's batch. */
+  grants: { programs: readonly { id: string; name: string; money: string; closes?: string; gap?: string }[]; asOf?: string; done: boolean; room: number };
+  /** Brain v2.2: the material today's order asks for, or null (materials.ts `materialDue`). */
+  materialDue: MaterialKind | null;
   /** The lines an order shows. Each is the founder's own text as stored, or a value the brain made. */
   lines: {
     customer?: string;
@@ -110,6 +132,8 @@ const once = (id: string) => (f: DayFacts): boolean => !f.done.has(id);
 /** Drops keys with nothing in them, so a reply never carries null or an empty list. */
 const filled = (o: Record<string, unknown>): Record<string, unknown> =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '' && !(typeof v === 'object' && Object.keys(v).length === 0)));
+/** Drops zeros and keys with nothing in them: a true zero is not a number to post about. */
+const positive = (o: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== 0 && v !== ''));
 const SELL_STAGES = ['validate', 'build', 'sell', 'deliver'] as const;
 
 export const ORDERS: readonly OrderDef[] = [
@@ -170,7 +194,7 @@ export const ORDERS: readonly OrderDef[] = [
     done: 'One draft per person, in the batch. The founder approves the person and sends in one answer.',
     due: (f) => readyToSell(f) && f.people.room > 0 && (Object.keys(f.people.draftFor).length > 0 || f.people.waiting > 0),
     // The customer line travels once a day: in the people order when it is issued, else here.
-    facts: (f) => filled({ max: f.people.room, people: f.people.draftFor, customer: f.people.wanted > 0 && f.people.sources.length > 0 ? undefined : f.lines.customer, offer: f.lines.promise, price: f.lines.price, pay: f.lines.pay, terms: f.lines.terms, sent_so_far: f.lines.sent_so_far }),
+    facts: (f) => filled({ max: f.people.room, people: f.people.draftFor, customer: f.people.wanted > 0 && f.people.sources.length > 0 ? undefined : f.lines.customer, offer: f.lines.promise, price: f.lines.price, pay: f.lines.pay, terms: f.lines.terms, sent_so_far: f.lines.sent_so_far, links: linksFor(f.links, MATERIALS_FOR.sell) }),
   },
   {
     id: 'sell-follow', stages: SELL_STAGES, lane: 'sell', role: 'growth',
@@ -192,6 +216,56 @@ export const ORDERS: readonly OrderDef[] = [
     done: 'The people are in the report. A source that cannot be read is sent as source_unreadable.',
     due: (f) => f.lines.customer !== undefined && f.people.wanted > 0 && f.people.sources.length > 0,
     facts: (f) => filled({ max: f.people.wanted, sources: [...f.people.sources], customer: f.lines.customer }),
+  },
+  {
+    id: CONTENT_ORDER, stages: SELL_STAGES, lane: 'content', role: 'growth',
+    goal: "Draft today's post and up to 3 comments on other people's posts.",
+    done: 'Drafts in the batch, kind post or comment, no person.',
+    due: (f) => f.offerSet && f.content.post + f.content.comment > 0,
+    facts: (f) => filled({ max: positive({ post: f.content.post, comment: f.content.comment }), checked: positive(f.content.checked), reported: positive(f.content.reported), links: linksFor(f.links, MATERIALS_FOR.content) }),
+  },
+  {
+    id: GRANTS_ORDER, stages: SELL_STAGES, lane: 'grants', role: 'researcher',
+    goal: 'Draft an application to each program below. Use the materials.',
+    done: 'One draft per program, kind application, program its id.',
+    due: (f) => !f.grants.done && f.grants.room > 0 && f.grants.programs.length > 0,
+    facts: (f) => filled({ programs: f.grants.programs.slice(0, f.grants.room), links: linksFor(f.links, MATERIALS_FOR.grants) }),
+  },
+  // Brain v2.2: one material order a day at most, the first kind that is missing and needed.
+  {
+    id: materialOrder('one_pager'), stages: SELL_STAGES, lane: 'materials', role: 'growth',
+    goal: 'Make the one-pager: one page a buyer or a grant reviewer reads in a minute.',
+    done: 'Report its link as the event material, kind one_pager.',
+    due: (f) => f.materialDue === 'one_pager',
+    facts: (f) => filled({ offer: f.lines.promise, price: f.lines.price, customer: f.lines.customer }),
+  },
+  {
+    id: materialOrder('website'), stages: SELL_STAGES, lane: 'materials', role: 'cto',
+    goal: 'Make the website: one page that says the offer and links to the payment page.',
+    done: 'Report its link as the event material, kind website.',
+    due: (f) => f.materialDue === 'website',
+    facts: (f) => filled({ offer: f.lines.promise, price: f.lines.price, pay: f.lines.pay, terms: f.lines.terms }),
+  },
+  {
+    id: materialOrder('deck'), stages: SELL_STAGES, lane: 'materials', role: 'growth',
+    goal: 'Make the deck: at most 10 slides for a grant reviewer.',
+    done: 'Report its link as the event material, kind deck.',
+    due: (f) => f.materialDue === 'deck',
+    facts: (f) => filled({ offer: f.lines.promise, customer: f.lines.customer, payments: f.payments }),
+  },
+  {
+    id: materialOrder('demo_video'), stages: SELL_STAGES, lane: 'materials', role: 'cto',
+    goal: 'Record a demo video of the product, 2 minutes at most.',
+    done: 'Report its link as the event material, kind demo_video.',
+    due: (f) => f.materialDue === 'demo_video',
+    facts: (f) => filled({ offer: f.lines.promise }),
+  },
+  {
+    id: materialOrder('founder_video'), stages: SELL_STAGES, lane: 'materials', role: 'chief',
+    goal: "Write a 60 second script and a shot list for the founder's video. He records it.",
+    done: 'The founder has the script. When he has recorded it, its link is reported as the event material, with kind founder_video.',
+    due: (f) => f.materialDue === 'founder_video',
+    facts: (f) => filled({ offer: f.lines.promise, customer: f.lines.customer }),
   },
   {
     id: 'build-cto-plan', stages: ['build'], lane: 'build', role: 'cto',

@@ -10,9 +10,9 @@ import { sql } from '../v5/db';
 import { isRefused } from '../v5/tool-input';
 import type { BrainRefusal } from './access';
 import { copyProblem } from './budget';
-import { THEN_FULL, THEN_NO_BATCH, THEN_STOPPED, THEN_TAPS, USAGE_LINE, day, type DayReply } from './day';
+import { THEN_STOPPED, THEN_TAPS, USAGE_LINE, day, type DayReply } from './day';
 import { RECHECK_DAYS, recheckPayments } from './money';
-import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedPerson, seedProject, seedResult, seedSend, seedSetup, seedSteady, type Seeded } from './samples';
+import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedPerson, seedProject, seedResult, seedSend, seedSetup, seedSteady, type Seeded, coreOrders } from './samples';
 import type { ReadOptions } from './stripe-read';
 
 const skip = !process.env.DATABASE_URL;
@@ -27,14 +27,15 @@ async function ok(p: Seeded, args: Record<string, unknown> = {}, now: Date = NOW
   assert.equal(isRefused(r), false, JSON.stringify(r));
   return r as DayReply;
 }
-const ids = (r: DayReply): string[] => (r.orders ?? []).map((o) => o.id);
+const ids = (r: DayReply): string[] => coreOrders(r.orders).map((o) => o.id);
 type Row = { day: string; closed_at: Date | null; orders: { id: string; lane: string; role: string; max?: number }[]; held: unknown; usage_start: string | null; drafts: number };
 const dayRows = (p: Seeded) => sql()<Row[]>`SELECT day::text AS day, closed_at, orders, held, usage_start, drafts FROM brain_days WHERE project_id = ${p.id} ORDER BY day`;
 const founder = async (): Promise<number> => (await sql()`INSERT INTO builders (github_id, login) VALUES (${Math.floor(Math.random() * 2e9)}, ${'brain-day-' + Math.random()}) RETURNING id`)[0].id as number;
 
 test('the reply for a build-stage project on a normal sell day is the plan\'s example', { skip }, async () => {
   const p = await seedSteady();
-  const r = await ok(p, { usage_pct: 41 });
+  const full = await ok(p, { usage_pct: 41 });
+  const r = { ...full, orders: coreOrders(full.orders) };
   assert.deepEqual(r, {
     day: '2026-12-16',
     project: { slug: p.slug, stage: 'build' },
@@ -78,7 +79,6 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
         facts: { promise: 'A bot team set up on your idea in 7 days, with your first 15 messages a day drafted.', buyers: 2, deliver_by: '2026-12-19' },
       },
     ],
-    then: THEN_FULL,
   });
   // While results and taps are owed there is no come_back_at.
   assert.equal('come_back_at' in r, false);
@@ -86,11 +86,10 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
   const text = JSON.stringify(r);
   assert.equal(/null|\[\]|\{\}/.test(text), false);
   assert.equal(copyProblem(text), null);
-  assert.equal(THEN_FULL, 'Report once with a result for each order and the drafts. Send the founder one brief: money, then what needs a yes. Report his taps.');
   // The day row keeps what was issued: id, lane, role and max.
   const rows = await dayRows(p);
   assert.deepEqual(rows.map((d) => d.day), ['2026-12-15', '2026-12-16']);
-  assert.deepEqual(rows[1].orders, [
+  assert.deepEqual(coreOrders(rows[1].orders as { lane: string }[]), [
     { id: 'sell-replies', lane: 'sell', role: 'chief', max: 10 },
     { id: 'sell-first', lane: 'sell', role: 'growth', max: 15 },
     { id: 'sell-follow', lane: 'sell', role: 'growth' },
@@ -113,7 +112,7 @@ test('the first call on a date makes one row; later calls and two calls at once 
   await seedResult(p, 'sell-replies', { day: '2026-12-16', at: NOW, role: 'chief' });
   await seedResult(p, 'build-ship', { day: '2026-12-16', status: 'failed', outcome: 'blocked', at: NOW });
   const left = await ok(p, {}, at(0.3));
-  assert.deepEqual([ids(left), left.then], [['sell-first', 'sell-follow', 'sell-people'], THEN_FULL]);
+  assert.deepEqual([ids(left), left.then], [['sell-first', 'sell-follow', 'sell-people'], undefined]);
   // The next date in the founder's zone is a new day: 18:30 UTC is midnight in Asia/Kolkata.
   const before = await ok(p, {}, new Date('2026-12-16T18:29:00Z'));
   assert.equal(before.day, '2026-12-16');
@@ -128,7 +127,7 @@ test('the first call on a date makes one row; later calls and two calls at once 
 test('a closed day answers nothing due with come_back_at, in one short reply', { skip }, async () => {
   const p = await seedSteady();
   const first = await ok(p, { usage_pct: 41 });
-  for (const id of ids(first)) await seedResult(p, id, { day: '2026-12-16', at: NOW });
+  for (const o of first.orders!) await seedResult(p, o.id, { day: '2026-12-16', at: NOW });
   // Every order has a result and no draft was stored: nothing is owed.
   const done = await ok(p, { usage_pct: 44 }, at(0.2));
   assert.deepEqual(done, { day: '2026-12-16', project: { slug: p.slug, stage: 'build' }, nothing_due: true, come_back_at: '2026-12-17T08:45:00+05:30' });
@@ -186,8 +185,8 @@ test('lanes cut by the usage sizing appear in held; with the share spent there a
   // 61 of 75 on a Wednesday with 5 days left: 2.8 a day. Sell takes 2, Build needs 3.
   const tight = await seedSteady();
   const cut = await ok(tight, { usage_pct: 61 });
-  assert.deepEqual([ids(cut), cut.held], [['sell-replies', 'sell-first', 'sell-follow', 'sell-people'], [{ lane: 'build', why: 'The usage budget is tight today.' }]]);
-  assert.deepEqual((await dayRows(tight))[1].held, [{ lane: 'build', why: 'The usage budget is tight today.' }]);
+  assert.deepEqual([ids(cut), coreOrders(cut.held)], [['sell-replies', 'sell-first', 'sell-follow', 'sell-people'], [{ lane: 'build', why: 'The usage budget is tight today.' }]]);
+  assert.deepEqual(coreOrders(((await dayRows(tight))[1].held ?? []) as { lane: string }[]), [{ lane: 'build', why: 'The usage budget is tight today.' }]);
   // The same day again keeps the cut.
   assert.deepEqual((await ok(tight, { usage_pct: 10 }, at(0.2))).held, cut.held);
   // Spent: the brief's facts still come, so the founder can send what is prepared.
@@ -233,7 +232,7 @@ test('idea starts a project; with no idea the project gets one order for ideas, 
   // The idea is in the reply once, in its own field; no order carries it.
   for (const o of started.orders!) assert.deepEqual([o.lane, o.facts], ['start', undefined]);
   assert.deepEqual([started.founder_says, JSON.stringify(started).split('Invoices for small vet clinics').length - 1], [{ idea: 'Invoices for small vet clinics' }, 1]);
-  assert.deepEqual([started.then, started.brief!.needs_yes, started.brief!.money], [THEN_NO_BATCH, undefined, { payments: 0, new: 0, test: 0 }]);
+  assert.deepEqual([started.then, started.brief!.needs_yes, started.brief!.money], [undefined, undefined, { payments: 0, new: 0, test: 0 }]);
   // A retry, and a plain call, return the same project and day. Another idea is not stored, and the reply says so.
   const retry = (await call(ada, { idea: 'Invoices for small vet clinics' })) as DayReply;
   assert.deepEqual([retry.project.slug, retry.created, ids(retry).length], ['vet-invoices', undefined, 4]);
@@ -269,8 +268,9 @@ test('intake to validate to ready: each setup order goes when its fact is true, 
   const setup = await ok(v, { usage_pct: 5 });
   // Brain v2.1: the people order starts with the customer line, before the project can sell. It asks for no batch.
   assert.deepEqual(ids(setup), ['validate-cto-payment-link', 'validate-cto-terms-page', 'sell-people']);
-  assert.deepEqual(setup.orders!.map((o) => o.facts), [{ price: '49.00 usd, once', payment_tag: v.tag, pay: SAMPLE_OFFER.payment_link_url }, { missing: ['seller_country', 'governing_law'] }, { max: 20, sources: ['x', 'linkedin', 'email'], customer: SAMPLE_OFFER.first_offer.customer }]);
-  assert.deepEqual([setup.brief!.needs_yes, setup.then], [['legal_review'], THEN_NO_BATCH]);
+  assert.deepEqual(coreOrders(setup.orders).map((o) => o.facts), [{ price: '49.00 usd, once', payment_tag: v.tag, pay: SAMPLE_OFFER.payment_link_url }, { missing: ['seller_country', 'governing_law'] }, { max: 20, sources: ['x', 'linkedin', 'email'], customer: SAMPLE_OFFER.first_offer.customer }]);
+  // Brain v2.2: the day's post waits for the founder's tap like a message, so the batch is named.
+  assert.deepEqual([setup.brief!.needs_yes, setup.then], [['legal_review', 'batch'], undefined]);
   // Ready to sell on the next date: the Sell orders start inside validate.
   await sql()`UPDATE brain_projects SET seller_country = 'India', governing_law = 'India' WHERE id = ${v.id}`;
   await seedMoney(v, 'verified_test', 4900);
