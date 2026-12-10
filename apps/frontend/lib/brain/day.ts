@@ -537,7 +537,7 @@ export async function day(ctx: DayContext, args: unknown, db: Db = sql()): Promi
     const today = dayOf(ctx.now, clockOf(known.project).zone);
     await recheckPayments(known.project.id, today, ctx.now, ctx.stripe, db);
     // Brain v2.2: the program search, at most once in 7 days, kept on the project. Never inside the transaction.
-    await refreshGrants(known.project, { installationId: ctx.installationId, builderId, now: ctx.now, grants: ctx.grants }, today, db);
+    await refreshGrants(known.project, { builderId, now: ctx.now, grants: ctx.grants }, today, db);
   }
   const result = await inTx(db, async (tx): Promise<DayReply | BrainRefusal | 'sign_in'> => {
     const locked = await lockedProject(tx, builderId, 'day', (t) =>

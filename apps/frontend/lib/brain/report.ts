@@ -63,7 +63,7 @@ import { DAY_COLUMNS, USAGE_LINE, clockOf, loadFacts, readMoney, streakOf, type 
 import { CONTENT_ORDER, FIRST_MAX, GRANTS_ORDER, NEXT_STAGE, OTHER_MAX, PEOPLE_ORDER, SUGGEST_PER_DAY, exitMet, exitWarning } from './orders';
 import { ONE_SOURCE, PEOPLE_GATE, draftProblem, markDrafted, markSent, personRow, sentProblem, setStatus, sourceOff, suggest, suggestedHeld, tapPeople } from './people';
 import { KILLED_MATERIAL, type MaterialKind, type Materials } from './materials';
-import { ONE_APPLICATION, applicationProblem, closedProblem } from './grants';
+import { ONE_APPLICATION, appliedPrograms, applicationProblem, closedProblem } from './grants';
 import { readUsage } from './usage';
 import { inputDetail } from '../v5/tool-input';
 import { badInput, lockedProject, optionalText, signInRefusal, type BrainContext, type BrainRefusal } from './access';
@@ -404,11 +404,10 @@ async function storePrepared(d: DayScope, key: string, kind: string, channel: st
   const cap = PREPARED_CAPS[kind];
   if (held.n >= cap.max) return no(cap.line);
   if (kind === APPLICATION) {
-    // One application per program, ever: drafted, submitted or skipped by the founder. A dropped one may be drafted again.
+    // One application per program per founder, ever, across his projects: drafted, submitted or skipped by him.
+    // A dropped one may be drafted again.
     const program = String(payload.program);
-    const [prior] = await d.tx`
-      SELECT 1 FROM brain_events WHERE project_id = ${d.project.id} AND type = 'send' AND payload->>'kind' = ${APPLICATION} AND payload->>'program' = ${program}
-        AND (state <> 'failed' OR payload->'skipped' = 'true'::jsonb) LIMIT 1`;
+    const prior = (await appliedPrograms(d.tx, d.project.builder_id)).has(program);
     if (prior) return no(ONE_APPLICATION);
     const problem = await applicationProblem(d.project, program, d.now);
     if (problem !== null) return no(problem);

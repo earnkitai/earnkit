@@ -12,7 +12,7 @@ import { isRefused } from '../v5/tool-input';
 import { saveRecord } from '../v6/builders';
 import { BuilderRecord } from '../v6/record';
 import { day, type DayContext, type DayReply } from './day';
-import { GRANTS_EVERY_DAYS, GRANTS_MAX, GRANTS_OFF_LINE, NOT_IN_ORDER, ONE_APPLICATION, PROGRAM_CLOSED, type GrantSearch } from './grants';
+import { GRANTS_EVERY_DAYS, GRANTS_MAX, GRANTS_OFF_LINE, NOT_IN_ORDER, ONE_APPLICATION, PROGRAM_CLOSED, SEARCH_TIMEOUT_MS, type GrantSearch } from './grants';
 import { APPLICATIONS_MAX, BAD_PROGRAM, NO_PERSON_HERE } from './guards';
 import { GRANTS_ORDER } from './orders';
 import { NO_DRAFT, NO_SELL_ORDER, applicationMaxLine, report, type ReportReply } from './report';
@@ -68,13 +68,17 @@ test('with no project in the grant record the lane is skipped: one line in one b
   const d1 = await serve(p, on(1), { grants: s });
   assert.deepEqual([d1.brief!.grants_off, order(d1), s.calls.length], [undefined, undefined, 0]);
   assert.deepEqual(await kept(p), { off: 'no_project', tried: '2026-12-17', said: '2026-12-16' });
-  // The day he has a project there, the search runs and the lane starts.
+  // A project there under another name is no clear match: the lane stays off, with no second line.
   await saveRecord(p.builderId, BuilderRecord.parse({ projects: [{ id: 'other-name', name: 'Only one', description: 'The only project.' }] }), on(1));
+  const d2 = await serve(p, on(2), { grants: s });
+  assert.deepEqual([s.calls.length, order(d2), d2.brief!.grants_off], [0, undefined, undefined]);
+  // The day he has the project there, under the brain project's name, the search runs and the lane starts.
+  await saveRecord(p.builderId, BuilderRecord.parse({ projects: [{ id: 'other-name', name: 'Only one', description: 'The only project.' }, { id: 'x1', name: p.slug.toUpperCase(), description: 'The same project.' }] }), on(2));
   const ids = await catalog(`off-${p.id}`);
   const s2 = fakeFind(() => ({ ready: [row(ids.b, 'Beta Fund')], gaps: [] }));
-  const d2 = await serve(p, on(2), { grants: s2 });
-  assert.deepEqual([s2.calls.length, order(d2)!.facts!.programs], [1, [{ id: ids.b, name: 'Beta Fund', money: 'Up to $5,000' }]]);
-  assert.deepEqual(s2.calls[0], { project: { name: 'Only one', description: 'The only project.' }, project_id: 'other-name' });
+  const d3 = await serve(p, on(3), { grants: s2 });
+  assert.deepEqual([s2.calls.length, order(d3)!.facts!.programs], [1, [{ id: ids.b, name: 'Beta Fund', money: 'Up to $5,000' }]]);
+  assert.deepEqual(s2.calls[0], { project: { name: p.slug.toUpperCase(), description: 'The same project.' }, project_id: 'x1' });
 });
 
 test('the search runs once in 7 days, keeps at most 3 programs with catalog facts only, and the order carries them', { skip }, async () => {
@@ -85,8 +89,7 @@ test('the search runs once in 7 days, keeps at most 3 programs with catalog fact
     if (fail) throw new Error('down');
     return {
       ready: [row(ids.a, 'Alpha​ Grants\n' + 'x'.repeat(200), { closes_at: '2026-12-20T00:00:00.000Z', money: `Up to $5,000 ${'y'.repeat(200)}` }), row('in-person-one', 'Meetup', { in_person: true }), row('Not A Slug', 'Bad id')],
-      you_send: [row(ids.b, 'Beta Fund')],
-      gaps: [row(ids.c, 'Gamma Credits', { gap: { what: 'a public demo link', kind: 'field', item: 'demo', effort: 'small', agent_can: true } }), row(`brain-d-${p.id}`, 'Delta')],
+      gaps: [row(ids.b, 'Beta Fund'), row(ids.c, 'Gamma Credits', { gap: { what: 'a public demo link', kind: 'field', item: 'demo', effort: 'small', agent_can: true } }), row(`brain-d-${p.id}`, 'Delta')],
     };
   });
   const d = await serve(p, SAMPLE_NOW, { grants: s });
@@ -197,22 +200,79 @@ test('the order is issued until it has a done result, and not again until the ne
   assert.deepEqual([late.stored, late.rejected], [{ taps: 1, submitted: 1 }, undefined]);
 });
 
-test('the real search in process: only open catalog programs are kept, each under its catalog title, and the day does not search twice', { skip }, async () => {
+/** Every row of the tables the grant product keeps its own state in, as text. */
+async function grantState(): Promise<Record<string, string[]>> {
+  const out: Record<string, string[]> = {};
+  for (const t of ['installations', 'project_reports', 'applications', 'builders', 'programs']) out[t] = (await sql().unsafe(`SELECT x::text AS v FROM "${t}" x ORDER BY 1`)).map((r) => r.v as string);
+  return out;
+}
+
+test('the real search writes nothing to the grant product: installations, saved reports, claims, builders and programs are unchanged', { skip }, async () => {
   const p = await ready();
-  const ids = await catalog(`r-${p.id}`);
-  let reads = 0;
-  const evidence = (async () => { reads++; throw new Error('no network in tests'); }) as never;
-  const d = await serve(p, SAMPLE_NOW, { grants: { evidence } });
+  await catalog(`r-${p.id}`);
+  const [inst] = await sql()`INSERT INTO installations (token_hash, builder_id, linked_at) VALUES (${'brain-grants-' + p.id}, ${p.builderId}, ${on(-9)}) RETURNING id`;
+  const before = await grantState();
+  const gh = (async () => { throw new Error('no network in tests'); }) as unknown as typeof fetch;
+  const d = (await day({ builderId: p.builderId, installationId: inst.id as number, now: SAMPLE_NOW, grants: { gh } }, { project: p.slug, usage_pct: 10 })) as DayReply;
+  assert.deepEqual(await grantState(), before);
   const g = await kept(p);
   assert.equal(g.on, '2026-12-16');
   assert.ok(g.programs.length >= 1 && g.programs.length <= GRANTS_MAX, JSON.stringify(g));
+  // Only open catalog programs, each under its catalog title, and nothing but id, name, money, closing date and gap.
   const open = new Map((await listOpenPrograms(SAMPLE_NOW)).map((r) => [r.id, r.file.title]));
-  for (const x of g.programs as { id: string; name: string }[]) assert.equal(open.get(x.id), x.name, x.id);
+  for (const x of g.programs as Record<string, string>[]) {
+    assert.equal(open.get(x.id)!.replace(/\s+/g, ' ').trim().slice(0, 60).trim(), x.name, x.id);
+    assert.deepEqual(Object.keys(x).filter((k) => !['id', 'name', 'money', 'closes', 'gap'].includes(k)), []);
+  }
   assert.deepEqual(order(d)!.facts!.programs, g.programs);
   // A second day call reads the kept result.
-  const before = JSON.stringify(g);
-  await serve(p, on(0, 2), { grants: { evidence } });
-  assert.equal(JSON.stringify(await kept(p)), before);
-  void ids;
-  void reads;
+  await serve(p, on(0, 2), { grants: { gh } });
+  assert.deepEqual([await kept(p), await grantState()], [g, before]);
+});
+
+test('parallel day calls run one search; a slow search and a record that cannot be read never fail the day and are tried again on the next date', { skip }, async () => {
+  const p = await ready();
+  const ids = await catalog(`q-${p.id}`);
+  let calls = 0;
+  const slowly: GrantSearch = async () => { calls++; await new Promise((r) => setTimeout(r, 60)); return { ready: [row(ids.b, 'Beta Fund')], gaps: [] }; };
+  const both = await Promise.all([serve(p, SAMPLE_NOW, { grants: { find: slowly } }), serve(p, on(0, 0.01), { grants: { find: slowly } })]);
+  assert.equal(calls, 1);
+  assert.equal(both.every((d) => !isRefused(d)), true);
+  assert.equal((await kept(p)).on, '2026-12-16');
+  // A search past its time: the day answers without it, nothing is said, and the next date tries again.
+  assert.equal(SEARCH_TIMEOUT_MS, 4000);
+  const q = await ready();
+  let slow = 0;
+  const never: GrantSearch = () => { slow++; return new Promise(() => undefined); };
+  const t0 = Date.now();
+  const d0 = await serve(q, SAMPLE_NOW, { grants: { find: never, timeoutMs: 40 } });
+  assert.ok(Date.now() - t0 < 3000);
+  assert.deepEqual([order(d0), d0.brief!.grants_off, await kept(q)], [undefined, undefined, { tried: '2026-12-16' }]);
+  await serve(q, on(0, 2), { grants: { find: never, timeoutMs: 40 } });
+  assert.equal(slow, 1);
+  // The founder's record cannot be read: the same.
+  const broken = async () => { throw new Error('record unreadable'); };
+  const d1 = await serve(q, on(1), { grants: { find: slowly, record: broken } });
+  assert.deepEqual([order(d1), d1.brief!.grants_off, await kept(q)], [undefined, undefined, { tried: '2026-12-17' }]);
+  const d2 = await serve(q, on(2), { grants: { find: slowly } });
+  assert.deepEqual([(await kept(q)).on, order(d2) !== undefined], ['2026-12-18', true]);
+});
+
+test('one application per program per founder, across his projects', { skip }, async () => {
+  const p = await ready();
+  const made = await ready(false);
+  await sql()`UPDATE brain_projects SET builder_id = ${p.builderId} WHERE id = ${made.id}`;
+  const second: Seeded = { ...made, builderId: p.builderId };
+  const ids = await catalog(`b-${p.id}`);
+  const s = fakeFind(() => ({ ready: [row(ids.b, 'Beta Fund')], gaps: [] }));
+  for (const x of [p, second]) await sql()`UPDATE brain_projects SET grants = ${sql().json({ on: '2026-12-16', tried: '2026-12-16', programs: [{ id: ids.b, name: 'Beta Fund', money: 'Up to $5,000' }] } as never)} WHERE id = ${x.id}`;
+  await serve(p, SAMPLE_NOW, { grants: s });
+  await tell(p, { drafts: [application('g-b', ids.b)] });
+  // The other project of the same founder: the order no longer lists the program, and a draft for it is refused.
+  const d = await day({ builderId: p.builderId, installationId: 1, now: on(0, 2), grants: s }, { project: second.slug, usage_pct: 10 });
+  assert.equal(isRefused(d), false, JSON.stringify(d));
+  assert.equal(order(d as DayReply), undefined);
+  await sql()`UPDATE brain_days SET orders = orders || '[{"id":"grants-apply","lane":"grants","role":"researcher"}]'::jsonb WHERE project_id = ${second.id}`;
+  const r = await report({ builderId: p.builderId, installationId: 1, now: on(0, 3) }, { project: second.slug, drafts: [application('g-b', ids.b)] });
+  assert.deepEqual((r as ReportReply).rejected, [{ in: 'drafts', at: [0], reason: ONE_APPLICATION }]);
 });

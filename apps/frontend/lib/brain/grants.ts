@@ -5,8 +5,12 @@
  * title, the money line, the closing date and the gap `find` names. Nothing here changes `find` or `track`.
  */
 import { sql, type Db } from '../v5/db';
-import { find, type FindContext, type FindReply, type ProgramReply } from '../v5/find';
+import { evaluate } from '../v5/eligibility';
+import { parseProject } from '../v5/project-input';
 import { listOpenPrograms } from '../v5/programs';
+import { moneyAt, moneyOf as tileMoney } from '../v5/programs-read';
+import { rankGaps, rankReady } from '../v5/rank';
+import { repoFacts } from '../v5/repo-facts';
 import { getRecord } from '../v6/builders';
 import type { BuilderRecord } from '../v6/record';
 import { addDays, daysBetween } from './calendar';
@@ -55,10 +59,41 @@ export const GAP_MAX = 80;
 /** The stages the lane runs in. */
 const GRANT_STAGES: readonly string[] = ['validate', 'build', 'sell', 'deliver'];
 
-/** The search as the lane calls it: `find` by default. */
-export type GrantSearch = (ctx: FindContext, input: unknown) => Promise<FindReply | ProgramReply>;
-/** How the search is made (tests): the search itself, or the readers `find` uses. */
-export type GrantDeps = { find?: GrantSearch; gh?: typeof fetch; evidence?: FindContext['evidence'] };
+/** What a search answers with: the programs that fit, ready ones first, each with the catalog's own fields. */
+export type Found = { ready: Listed[]; gaps: Listed[] };
+/** The search as the lane calls it. `input` is `searchInput`'s. */
+export type GrantSearch = (ctx: { now: Date; gh?: typeof fetch }, input: { project: Record<string, unknown>; project_id: string }) => Promise<Found>;
+/** How the search is made (tests): the search itself, the reader of the public code, the founder's record, the time it may take. */
+export type GrantDeps = { find?: GrantSearch; gh?: typeof fetch; record?: (builderId: number) => Promise<BuilderRecord>; timeoutMs?: number };
+/** A search that takes longer is left: the lane says nothing and tries again on the next date. */
+export const SEARCH_TIMEOUT_MS = 4000;
+
+/**
+ * The search. It reads and writes nothing of the grant product's own state: no find is stamped, no report saved,
+ * no claim touched. The open catalog (`listOpenPrograms`), the project's public code facts (`repoFacts`, which keeps
+ * its own read cache), each program judged (`evaluate`) and ranked as `find` ranks (`rankReady`, `rankGaps`).
+ * `find` itself is not called and not changed.
+ */
+export const searchPrograms: GrantSearch = async (ctx, input) => {
+  const parsed = parseProject(input.project, ctx.now);
+  if (!parsed.ok) return { ready: [], gaps: [] };
+  const project = parsed.project;
+  const open = await listOpenPrograms(ctx.now);
+  const facts = await repoFacts(project, { gh: ctx.gh, now: ctx.now });
+  const byId = new Map(open.map((r) => [r.id, r]));
+  const verdicts = open.map((r) => evaluate(r, facts, new Set(), ctx.now));
+  const mainnets = new Set(facts.chains.filter((c) => c.mainnet).map((c) => c.chain));
+  const chains = [...new Set([...(project.chains ?? []).map((c) => c.chain), ...facts.chains.map((c) => c.chain)])];
+  const row = (v: (typeof verdicts)[number]): Listed => {
+    const f = byId.get(v.program_id)!.file;
+    const gap = v.gaps.find((g) => g.kind !== 'rule') ?? v.gaps[0];
+    return { program_id: v.program_id, title: f.title, money: moneyAt(tileMoney(f), 'mid'), closes_at: f.ends_at, in_person: f.in_person, ...(gap ? { gap: { what: gap.what } } : {}) };
+  };
+  return {
+    ready: rankReady(verdicts.filter((v) => v.status === 'ready'), byId).map(row),
+    gaps: rankGaps(verdicts.filter((v) => v.status === 'gap'), byId, mainnets, project.chains?.[0]?.chain, chains).map(row),
+  };
+};
 
 /** Catalog text as kept: one line, no invisible or control characters, cut. Pure. */
 const line = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(INVISIBLE, '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim() : '');
@@ -66,13 +101,13 @@ const slug = (v: string): string => v.toLowerCase().replace(/[^a-z0-9]+/g, '-').
 
 /**
  * The project of the founder's grant record the search is for, as `find` takes it: the one whose id or name is the
- * brain project's slug or product name, else the only one. Null with none, with several and no match, or with one
+ * brain project's slug or product name. Null with no such project, or with one
  * `find` cannot search for (no code link and no description). Pure.
  */
 export function searchInput(record: BuilderRecord, project: Pick<Project, 'slug' | 'product_name'>): { project: Record<string, unknown>; project_id: string } | null {
   const names = new Set([project.slug, slug(project.product_name ?? '')].filter((n) => n !== ''));
   const all = record.projects ?? [];
-  const p = all.find((x) => names.has(x.id) || names.has(slug(x.name ?? ''))) ?? (all.length === 1 ? all[0] : undefined);
+  const p = all.find((x) => names.has(x.id) || names.has(slug(x.name ?? '')));
   const description = p?.description ?? p?.one_liner;
   if (!p || (!p.repo_url && !description)) return null;
   const given = { name: p.name ?? p.id, description, repo_url: p.repo_url ?? undefined, live_url: p.live_url, demo_url: p.demo_url, chains: p.chains_claimed && p.chains_claimed.length > 0 ? p.chains_claimed : undefined };
@@ -86,9 +121,9 @@ type Listed = { program_id?: unknown; title?: unknown; money?: unknown; closes_a
  * id, title, money line and closing date, and the gap `find` named. Pure.
  */
 export function programsOf(reply: unknown, skip: ReadonlySet<string> = new Set()): GrantProgram[] {
-  const r = (reply ?? {}) as { ready?: Listed[]; you_send?: Listed[]; gaps?: Listed[] };
+  const r = (reply ?? {}) as { ready?: Listed[]; gaps?: Listed[] };
   const out: GrantProgram[] = [];
-  for (const x of [...(r.ready ?? []), ...(r.you_send ?? []), ...(r.gaps ?? [])]) {
+  for (const x of [...(r.ready ?? []), ...(r.gaps ?? [])]) {
     const id = typeof x?.program_id === 'string' ? x.program_id : '';
     const name = line(x?.title, NAME_MAX);
     if (!PROGRAM_ID.test(id) || name === '' || x.in_person === true || skip.has(id) || out.some((o) => o.id === id)) continue;
@@ -100,37 +135,54 @@ export function programsOf(reply: unknown, skip: ReadonlySet<string> = new Set()
   return out;
 }
 
-/** The programs of this project that have an application: drafted and waiting, submitted, or skipped by the founder. Reads only. */
-export async function appliedPrograms(db: Db, projectId: string): Promise<Set<string>> {
+/**
+ * The programs the founder has an application for, in any of his projects: drafted and waiting, submitted, or skipped
+ * by him. One application per program per founder. Reads only.
+ */
+export async function appliedPrograms(db: Db, builderId: number): Promise<Set<string>> {
   const rows = await db<{ program: string | null }[]>`
-    SELECT DISTINCT payload->>'program' AS program FROM brain_events
-    WHERE project_id = ${projectId} AND type = 'send' AND payload->>'kind' = 'application' AND (state <> 'failed' OR payload->'skipped' = 'true'::jsonb)`;
+    SELECT DISTINCT e.payload->>'program' AS program FROM brain_events e JOIN brain_projects p ON p.id = e.project_id
+    WHERE p.builder_id = ${builderId} AND e.type = 'send' AND e.payload->>'kind' = 'application' AND (e.state <> 'failed' OR e.payload->'skipped' = 'true'::jsonb)`;
   return new Set(rows.map((r) => r.program ?? ''));
 }
 
 /**
- * Runs the search when it is due and keeps the result on the project. Due: the project is past intake and not
- * stopped, nothing was tried on `today`, and the last search that answered is GRANTS_EVERY_DAYS old or there is none.
- * Called before the day's transaction, like the Stripe reads: a slow search never holds a row lock. A search that
- * fails keeps what was kept and is tried again on the next date. Writes only `brain_projects.grants`.
+ * Runs the search when it is due and keeps the result on the project. Called before the day's transaction, like the
+ * Stripe reads: a slow search never holds a row lock. The try is claimed first, in one statement, so parallel `day`
+ * calls run one search on a date. Due: past intake and not stopped, and the last search that answered is
+ * GRANTS_EVERY_DAYS old or there is none. The record read and the search run under one timeout and one catch: a
+ * failure or a slow search never fails `day`, keeps what was kept, and is tried again on the next date. Writes only
+ * `brain_projects.grants`.
  */
-export async function refreshGrants(project: Project, ctx: { installationId: number; builderId: number; now: Date; grants?: GrantDeps }, today: string, db: Db = sql()): Promise<void> {
-  const kept = project.grants ?? {};
-  if (!GRANT_STAGES.includes(project.stage) || kept.tried === today) return;
-  if (kept.on !== undefined && daysBetween(kept.on, today) < GRANTS_EVERY_DAYS) return;
+export async function refreshGrants(project: Project, ctx: { builderId: number; now: Date; grants?: GrantDeps }, today: string, db: Db = sql()): Promise<void> {
+  if (!GRANT_STAGES.includes(project.stage)) return;
+  const was = project.grants ?? {};
+  if (was.tried === today || (was.on !== undefined && daysBetween(was.on, today) < GRANTS_EVERY_DAYS)) return;
+  const [claimed] = await db<{ grants: GrantsKept }[]>`
+    UPDATE brain_projects SET grants = grants || ${db.json({ tried: today } as never)}
+    WHERE id = ${project.id} AND grants->>'tried' IS DISTINCT FROM ${today} RETURNING grants`;
+  if (!claimed) return;
+  const kept = claimed.grants;
   const save = (next: GrantsKept) => db`UPDATE brain_projects SET grants = ${db.json(next as never)} WHERE id = ${project.id}`;
-  const input = searchInput(await getRecord(ctx.builderId), project);
-  if (input === null) return void (await save({ off: 'no_project', tried: today, said: kept.said ?? '' }));
-  let reply: unknown;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    reply = await (ctx.grants?.find ?? find)({ installationId: ctx.installationId, builderId: ctx.builderId, now: ctx.now, ...(ctx.grants?.gh ? { gh: ctx.grants.gh } : {}), ...(ctx.grants?.evidence ? { evidence: ctx.grants.evidence } : {}) }, input);
+    const work = (async (): Promise<GrantsKept | null> => {
+      const input = searchInput(await (ctx.grants?.record ?? getRecord)(ctx.builderId), project);
+      if (input === null) return { off: 'no_project', tried: today, said: kept.said ?? '' };
+      const reply = await (ctx.grants?.find ?? searchPrograms)({ now: ctx.now, ...(ctx.grants?.gh ? { gh: ctx.grants.gh } : {}) }, input);
+      if (reply === null || typeof reply !== 'object' || !Array.isArray(reply.ready)) return null;
+      return { on: today, tried: today, programs: programsOf(reply, await appliedPrograms(db, ctx.builderId)) };
+    })();
+    // A search left behind may still fail later: that is not this call's error.
+    work.catch(() => undefined);
+    const late = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ctx.grants?.timeoutMs ?? SEARCH_TIMEOUT_MS); });
+    const next = await Promise.race([work, late]);
+    if (next !== null) await save(next);
   } catch {
-    reply = null;
+    // No answer: what was kept stays, and the next date tries again.
+  } finally {
+    clearTimeout(timer);
   }
-  const answered = reply !== null && typeof reply === 'object' && Array.isArray((reply as { ready?: unknown }).ready);
-  // No answer: what was kept stays, and the next date tries again.
-  if (!answered) return void (await save({ ...kept, tried: today }));
-  await save({ on: today, tried: today, programs: programsOf(reply, await appliedPrograms(db, project.id)) });
 }
 
 /**
@@ -147,7 +199,7 @@ export async function grantFacts(db: Db, project: Project, today: string, now: D
   const done = (await db`
     SELECT 1 FROM brain_runs WHERE project_id = ${project.id} AND step_id = 'grants-apply' AND status = 'done' AND COALESCE(outcome, 'done') <> 'blocked' AND day >= ${kept.on}::date LIMIT 1`).length > 0;
   if (done) return { ...none, asOf: kept.on, done: true };
-  const applied = await appliedPrograms(db, project.id);
+  const applied = await appliedPrograms(db, project.builder_id);
   const live = new Set((await open(now)).map((r) => r.id));
   const programs = kept.programs.filter((p) => live.has(p.id) && !applied.has(p.id) && (p.closes === undefined || p.closes >= today));
   const soon = addDays(today, GRANTS_DUE_DAYS);
