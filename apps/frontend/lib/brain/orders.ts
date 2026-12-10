@@ -50,6 +50,20 @@ export type PeopleFacts = {
   room: number;
 };
 
+/** Brain v2.2: the order for the day's post and comments, and the order for grant applications. */
+export const CONTENT_ORDER = 'content-post';
+export const GRANTS_ORDER = 'grants-apply';
+/**
+ * What the content order reads. `post` and `comment`: how many today's batch has room for. `checked`: numbers the
+ * brain checked or recorded. `reported`: bots' claims, labelled as such. Zeros are left out.
+ */
+export type ContentFacts = {
+  post: number;
+  comment: number;
+  checked: { payments?: number; verified?: string; sent?: number; streak?: number; post_streak?: number };
+  reported: { replied?: number; calls?: number; shipped?: string };
+};
+
 /** What `ordersFor` and `exitMet` read. day.ts fills it from rows the brain wrote or checked. */
 export type DayFacts = {
   /** The founder's idea in his words, or null when none is picked. */
@@ -77,6 +91,7 @@ export type DayFacts = {
   carriedFirst: number;
   carriedOther: number;
   people: PeopleFacts;
+  content: ContentFacts;
   /** Brain v2.2: the material today's order asks for, or null (materials.ts `materialDue`). */
   materialDue: MaterialKind | null;
   /** The lines an order shows. Each is the founder's own text as stored, or a value the brain made. */
@@ -113,6 +128,8 @@ const once = (id: string) => (f: DayFacts): boolean => !f.done.has(id);
 /** Drops keys with nothing in them, so a reply never carries null or an empty list. */
 const filled = (o: Record<string, unknown>): Record<string, unknown> =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '' && !(typeof v === 'object' && Object.keys(v).length === 0)));
+/** Drops zeros and keys with nothing in them: a true zero is not a number to post about. */
+const positive = (o: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== 0 && v !== ''));
 const SELL_STAGES = ['validate', 'build', 'sell', 'deliver'] as const;
 
 export const ORDERS: readonly OrderDef[] = [
@@ -195,6 +212,13 @@ export const ORDERS: readonly OrderDef[] = [
     done: 'The people are in the report. A source that cannot be read is sent as source_unreadable.',
     due: (f) => f.lines.customer !== undefined && f.people.wanted > 0 && f.people.sources.length > 0,
     facts: (f) => filled({ max: f.people.wanted, sources: [...f.people.sources], customer: f.lines.customer }),
+  },
+  {
+    id: CONTENT_ORDER, stages: SELL_STAGES, lane: 'content', role: 'growth',
+    goal: "Draft today's post and up to 3 comments on other people's posts.",
+    done: 'Each is a draft in the batch, kind post or comment, with no person. The founder posts them.',
+    due: (f) => f.offerSet && f.content.post + f.content.comment > 0,
+    facts: (f) => filled({ max: positive({ post: f.content.post, comment: f.content.comment }), checked: positive(f.content.checked), reported: positive(f.content.reported) }),
   },
   // Brain v2.2: one material order a day at most, the first kind that is missing and needed.
   {

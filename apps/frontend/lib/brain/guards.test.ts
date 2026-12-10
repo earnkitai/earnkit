@@ -85,7 +85,7 @@ test('some types are never events: a send, a yes, and what v2.0 does not record;
   const p = await seed('sell');
   for (const type of ['send', 'send_dm']) for (const state of ['intended', 'done', 'failed']) await rejected(p, { type, idempotency_key: `k-${type}`, state, channel: 'x_dm', payload: { recipient: 'ada' } }, SEND_NEEDS_BATCH);
   await rejected(p, { type: 'founder_yes', payload: { gate: 'sell>deliver', quote: 'yes' } }, YES_IS_A_TAP);
-  for (const type of ['post', 'refund_request', 'settings', 'gate_asked']) await rejected(p, { type, idempotency_key: `k-${type}`, state: 'intended', payload: { time_zone: 'UTC', gate: 'post' } }, NOT_IN_V2);
+  for (const type of ['refund_request', 'settings', 'gate_asked']) await rejected(p, { type, idempotency_key: `k-${type}`, state: 'intended', payload: { time_zone: 'UTC', gate: 'post' } }, NOT_IN_V2);
   for (const type of ['report', 'day']) await rejected(p, { type }, NOT_EVENTS[type]);
   const [{ c }] = await sql()`SELECT count(*)::int AS c FROM brain_events WHERE project_id = ${p.id}`;
   assert.equal(c, 0);

@@ -8,6 +8,7 @@
  */
 import type postgres from 'postgres';
 import { DEFAULT_BRIEF_TIME, dayOf, isBriefTime, routineTime } from './calendar';
+import { PREPARED_KINDS, SEND_KINDS } from './guards';
 import { MATERIALS } from './materials';
 import { termsUrl, missingTermsFields } from './offer';
 import { moneyText } from './orders';
@@ -30,6 +31,8 @@ export type RecordReply = {
   sends: { drafted: number; sent: number; not_sent: number; first_on?: string };
   /** Brain v2.1: the founder's people list. `counts` are recorded or checked; `reported` are Growth's claims. */
   people?: RecordPeople;
+  /** Brain v2.2: posts the founder's tap recorded as posted or skipped, comments posted, and the post streak. */
+  posts?: { posted: number; skipped: number; comments?: number; streak?: number };
   /** Brain v2.2: the links bots reported, by kind, with the date. Claims: EarnKit never opened one. */
   materials?: Record<string, { link: string; on: string }>;
   streak?: number;
@@ -45,7 +48,7 @@ const lean = <T extends Record<string, unknown>>(o: T): T =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0) && !(typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0))) as T;
 
 /** The record of one project. Reads only. `streak` is given by the caller (day.ts owns it). */
-export async function readRecord(tx: Tx, project: Project, zone: string, streak: number | undefined, now: Date = new Date()): Promise<RecordReply> {
+export async function readRecord(tx: Tx, project: Project, zone: string, streak: number | undefined, now: Date = new Date(), postStreakOf: (tx: Tx, projectId: string) => Promise<number | undefined> = async () => undefined): Promise<RecordReply> {
   const on = (d: Date): string => dayOf(d, zone);
   const gates = await tx<{ gate: string; at: Date }[]>`
     SELECT payload->>'gate' AS gate, max(created_at) AS at FROM brain_events
@@ -62,7 +65,14 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
     WHERE project_id = ${project.id} ORDER BY created_at DESC, id DESC LIMIT ${RECORD_MONEY_ROWS}`;
   const [sends] = await tx<{ drafted: number; sent: number; not_sent: number }[]>`
     SELECT (count(*) FILTER (WHERE state = 'intended'))::int AS drafted, (count(*) FILTER (WHERE state = 'done'))::int AS sent, (count(*) FILTER (WHERE state = 'failed'))::int AS not_sent
-    FROM brain_events WHERE project_id = ${project.id} AND type = 'send'`;
+    FROM brain_events WHERE project_id = ${project.id} AND type = 'send' AND COALESCE(payload->>'kind', 'first') IN ${tx([...SEND_KINDS])}`;
+  // Brain v2.2: what else was prepared for the founder's tap, by kind. Done is his tap; skipped is his too.
+  const prepared = await tx<{ kind: string; done: number; skipped: number; waiting: number }[]>`
+    SELECT payload->>'kind' AS kind, (count(*) FILTER (WHERE state = 'done'))::int AS done, (count(*) FILTER (WHERE state = 'failed' AND payload->'skipped' = 'true'::jsonb))::int AS skipped,
+           (count(*) FILTER (WHERE state = 'intended'))::int AS waiting
+    FROM brain_events WHERE project_id = ${project.id} AND type = 'send' AND payload->>'kind' IN ${tx([...PREPARED_KINDS])} GROUP BY 1`;
+  const of = (kind: string) => prepared.find((r) => r.kind === kind);
+  const postStreak = await postStreakOf(tx, project.id);
   const days = await tx<{ day: string; orders: number; done: number; drafts: number; sent: boolean; tapped: boolean; usage_start: string | null; usage_end: string | null }[]>`
     SELECT d.day::text AS day, jsonb_array_length(d.orders) AS orders, d.drafts, d.batch_sent_at IS NOT NULL AS sent, d.batch_tapped_at IS NOT NULL AS tapped, d.usage_start, d.usage_end,
       (SELECT count(*)::int FROM brain_runs r WHERE r.project_id = d.project_id AND r.day = d.day AND r.status = 'done' AND COALESCE(r.outcome, 'done') <> 'blocked') AS done
@@ -92,6 +102,7 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
     }),
     sends: lean({ ...sends, first_on: project.first_send_at === null ? undefined : on(project.first_send_at) }),
     people: await peopleRecord(tx, project, on(now)),
+    posts: of('post') || of('comment') ? lean({ posted: of('post')?.done ?? 0, skipped: of('post')?.skipped ?? 0, comments: of('comment')?.done || undefined, streak: postStreak }) : undefined,
     materials: Object.fromEntries(MATERIALS.filter((k) => project.materials?.[k]).map((k) => [k, { link: project.materials[k]!.url, on: project.materials[k]!.on }])),
     streak,
     days: days.map((d) => lean({

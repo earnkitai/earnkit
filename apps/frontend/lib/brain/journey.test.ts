@@ -30,7 +30,7 @@ test('idea to the first verified payment: three dates, 10 calls, inside 15 calls
   assert.deepEqual([r1.project.stage, r1.stored, r1.rejected, r1.events], ['intake', { taps: 3, results: 4 }, undefined, undefined]);
   assert.deepEqual([m1.project.stage, m1.events.map((e: { result: string }) => e.result)], ['validate', ['stored', 'stored', 'stored']]);
   // Date 2: the payment link, and the people order now that the customer line is set. The test payment is read in Stripe.
-  assert.deepEqual([d2.day, ids(d2), d2.brief.needs_yes], ['2026-12-17', ['validate-cto-payment-link', 'sell-people'], undefined]);
+  assert.deepEqual([d2.day, ids(d2), d2.brief.needs_yes], ['2026-12-17', ['validate-cto-payment-link', 'sell-people'], ['batch']]);
   assert.deepEqual([r2.stored, r2.events[0].result, r2.events[0].money.status, r2.come_back_at], [{ results: d2.orders.length, people: 20 }, 'stored', 'verified_test', '2026-12-18T08:45:00+05:30']);
   // Date 3: ready to sell. The brief shows the suggested people, warm first, and the first-message order is issued
   // for them: a draft waits with each person shown.

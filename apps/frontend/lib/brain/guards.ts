@@ -59,7 +59,29 @@ export const APPROVAL_TYPES: readonly string[] = [
 export const NEVER_VALIDATED = 'this project was stopped before it passed intake: start a new project with the idea';
 /** Where a message reaches one person. */
 export const CHANNELS = ['x_dm', 'linkedin', 'email', 'whatsapp'] as const;
+/** The kinds of a message to a person: the sales messages. */
 export const SEND_KINDS = ['first', 'follow_up', 'reply'] as const;
+/**
+ * Brain v2.2: the other things prepared for the founder's tap, in the same batch. A post and a comment (on another
+ * person's post) name no person and go on a public channel. An application names a catalog program. None is a sales
+ * message: a comment is never a `reply`.
+ */
+export const CONTENT_KINDS = ['post', 'comment'] as const;
+export const APPLICATION = 'application';
+export const PREPARED_KINDS = [...CONTENT_KINDS, APPLICATION] as const;
+export const isSalesKind = (kind: unknown): boolean => (SEND_KINDS as readonly unknown[]).includes(kind ?? 'first');
+/** Where a post or a comment goes. */
+export const PUBLIC_CHANNELS = ['x', 'linkedin'] as const;
+/** Posts and comments in one day's batch, at most. Carried ones count in. */
+export const POSTS_MAX = 1;
+export const COMMENTS_MAX = 3;
+/** Applications in one day's batch, at most. */
+export const APPLICATIONS_MAX = 3;
+export const NO_PERSON_HERE = 'a post, a comment and an application name no person: a message to a person is first, follow_up or reply';
+export const PUBLIC_ONLY = `a post or a comment needs channel: ${PUBLIC_CHANNELS.join(' or ')}`;
+export const BAD_PROGRAM = 'an application needs program: the id of a program in the grants order';
+/** A catalog program id. A private row (`private-`) is never one. */
+export const PROGRAM_ID = /^(?!private-)[a-z0-9][a-z0-9-]{0,99}$/;
 /** Brain v2.1: the statuses a bot reports for a person with `person_status`. replied and call are its claims; paid needs a checked payment. */
 export const REPORTED_STATUSES = ['replied', 'call', 'paid'] as const;
 export const EXCERPT_MAX = 500;
@@ -202,10 +224,20 @@ export function prepare(e: GuardEvent, by: By = {}): Prepared {
       return isStage(p.to) ? { ok: true, payload: p } : no(`stage_change needs payload.to: one of ${STAGES.join(', ')}`);
     case 'send': {
       // A draft: report.ts stores it as a send in state `intended`.
+      const blank = (v: unknown): boolean => v === undefined || v === null || v === '';
+      if ((CONTENT_KINDS as readonly unknown[]).includes(p.kind)) {
+        if (!blank(p.recipient) || !blank(p.program)) return no(NO_PERSON_HERE);
+        return (PUBLIC_CHANNELS as readonly unknown[]).includes(e.channel) ? { ok: true, payload: { kind: p.kind } } : no(PUBLIC_ONLY);
+      }
+      if (p.kind === APPLICATION) {
+        if (!blank(p.recipient)) return no(NO_PERSON_HERE);
+        return typeof p.program === 'string' && PROGRAM_ID.test(p.program) ? { ok: true, payload: { kind: p.kind, program: p.program } } : no(BAD_PROGRAM);
+      }
+      if (!blank(p.program)) return no(BAD_PROGRAM);
       if (!(CHANNELS as readonly unknown[]).includes(e.channel)) return no(NO_CHANNEL);
       const recipient = person(p.recipient);
       if (recipient === '') return no(BAD_PERSON);
-      if (!(SEND_KINDS as readonly unknown[]).includes(p.kind)) return no(`kind is one of ${SEND_KINDS.join(', ')}`);
+      if (!(SEND_KINDS as readonly unknown[]).includes(p.kind)) return no(`kind is one of ${[...SEND_KINDS, ...PREPARED_KINDS].join(', ')}`);
       return { ok: true, payload: { recipient, kind: p.kind } };
     }
     case 'person_status': {

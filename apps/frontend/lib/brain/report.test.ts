@@ -337,11 +337,11 @@ test('a draft becomes an intended send with the day on it and adds to the batch;
   await seedPerson(p, 'skipped_one', { skipped: true });
   const r = await tell(p, {
     usage_pct: 47,
-    drafts: [draft(1), draft(2, { kind: 'reply', channel: 'email', person: 'Buyer_2' }), draft(3, { channel: 'pigeon' }), draft(4, { person: 'https://www.X.com/Skipped_One/?s=20' }), draft(5, { kind: 'post' }), draft(1), { key: 'd-6' }],
+    drafts: [draft(1), draft(2, { kind: 'reply', channel: 'email', person: 'Buyer_2' }), draft(3, { channel: 'pigeon' }), draft(4, { person: 'https://www.X.com/Skipped_One/?s=20' }), draft(5, { kind: 'dance' }), draft(1), { key: 'd-6' }],
   });
   assert.deepEqual(r, {
     project: { slug: p.slug, stage: 'build' }, day: '2026-12-16', stored: { drafts: 2 }, duplicates: 1,
-    rejected: [{ in: 'drafts', at: [2], reason: NO_CHANNEL }, { in: 'drafts', at: [3], reason: MARKED_SKIP }, { in: 'drafts', at: [4], reason: 'kind is one of first, follow_up, reply' }, { in: 'drafts', at: [6], reason: r.rejected![3].reason }],
+    rejected: [{ in: 'drafts', at: [2, 6], reason: NO_CHANNEL }, { in: 'drafts', at: [3], reason: MARKED_SKIP }, { in: 'drafts', at: [4], reason: 'kind is one of first, follow_up, reply, post, comment, application' }],
     needs_yes: ['batch'], streak: 1,
   });
   const sends = await sql()`SELECT idempotency_key AS key, state, channel, payload FROM brain_events WHERE project_id = ${p.id} AND type = 'send' AND payload->>'day' = '2026-12-16' ORDER BY id`;

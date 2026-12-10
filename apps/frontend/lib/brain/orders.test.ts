@@ -9,12 +9,13 @@ import { LANE_CUT_ORDER } from './usage';
 
 const IDEA = 'Invoices for small vet clinics {urgent}';
 /** A project with an idea and nothing else. */
-const base: DayFacts = { materialDue: null, idea: IDEA, done: new Set(), offerSet: false, testPaid: false, termsLive: false, legalReviewed: false, followUps: [], newBuyers: 0, payments: 0, daysSinceFirstSend: null, deployedSinceBuild: false, carriedFirst: 0, carriedOther: 0, people: { wanted: 20, sources: ['x', 'linkedin', 'email'], draftFor: {}, waiting: 0, room: 15 }, lines: {} };
+const base: DayFacts = { materialDue: null, content: { post: 1, comment: 3, checked: {}, reported: {} }, idea: IDEA, done: new Set(), offerSet: false, testPaid: false, termsLive: false, legalReviewed: false, followUps: [], newBuyers: 0, payments: 0, daysSinceFirstSend: null, deployedSinceBuild: false, carriedFirst: 0, carriedOther: 0, people: { wanted: 20, sources: ['x', 'linkedin', 'email'], draftFor: {}, waiting: 0, room: 15 }, lines: {} };
 /** Ready to sell, with one approved person waiting for a first message. */
 const ready: DayFacts = { ...base, offerSet: true, testPaid: true, termsLive: true, legalReviewed: true, people: { ...base.people, draftFor: { x_dm: ['ada'] } } };
-const ids = (stage: Stage, f: DayFacts): string[] => ordersFor(stage, f).map((o) => o.id);
+/** The orders of the lanes before v2.2: the new lanes have their own tests. */
+const ids = (stage: Stage, f: DayFacts): string[] => ordersFor(stage, f).filter((o) => !['materials', 'content', 'grants'].includes(o.lane)).map((o) => o.id);
 
-test('the 19 orders: ids, stages, lanes and roles are the table in the plan', () => {
+test('the 20 orders: ids, stages, lanes and roles are the table in the plan', () => {
   assert.deepEqual(ORDERS.map((o) => [o.id, o.stages.join(' '), o.lane, o.role]), [
     ['intake-ideas', 'intake', 'start', 'researcher'],
     ['intake-researcher-demand', 'intake', 'start', 'researcher'],
@@ -28,6 +29,7 @@ test('the 19 orders: ids, stages, lanes and roles are the table in the plan', ()
     ['sell-follow', 'validate build sell deliver', 'sell', 'growth'],
     ['sell-welcome', 'validate build sell deliver', 'sell', 'chief'],
     ['sell-people', 'validate build sell', 'sell', 'growth'],
+    ['content-post', 'validate build sell deliver', 'content', 'growth'],
     ['material-one_pager', 'validate build sell deliver', 'materials', 'growth'],
     ['material-website', 'validate build sell deliver', 'materials', 'cto'],
     ['material-deck', 'validate build sell deliver', 'materials', 'growth'],
@@ -36,7 +38,7 @@ test('the 19 orders: ids, stages, lanes and roles are the table in the plan', ()
     ['build-cto-plan', 'build', 'build', 'cto'],
     ['build-ship', 'build sell deliver', 'build', 'cto'],
   ]);
-  assert.equal(new Set(ORDER_IDS).size, 19);
+  assert.equal(new Set(ORDER_IDS).size, 20);
   for (const o of ORDERS) {
     assert.ok((LANE_CUT_ORDER as readonly string[]).includes(o.lane) && (ROLES as readonly string[]).includes(o.role), o.id);
     assert.match(o.id, /^[a-z0-9][a-z0-9_.:-]{0,79}$/);
@@ -90,7 +92,7 @@ test('validate: the setup orders until their fact is true; Sell orders only when
   }
   assert.equal(readyToSell(ready), true);
   assert.deepEqual(ids('validate', ready), ['sell-replies', 'sell-first']);
-  const facts = ordersFor('validate', { ...base, offerSet: true, lines: { price: '49.00 usd, once', payment_tag: 'ek_0123456789abcdef', terms_missing: ['governing_law'], terms: undefined } });
+  const facts = ordersFor('validate', { ...base, offerSet: true, lines: { price: '49.00 usd, once', payment_tag: 'ek_0123456789abcdef', terms_missing: ['governing_law'], terms: undefined } }).filter((o) => o.lane === 'start');
   assert.deepEqual(facts.map((o) => o.facts), [{ price: '49.00 usd, once', payment_tag: 'ek_0123456789abcdef' }, { missing: ['governing_law'] }]);
 });
 

@@ -980,6 +980,9 @@ CREATE INDEX IF NOT EXISTS brain_people_builder_skipped ON brain_people (builder
 -- Additive: two columns. Nothing is copied.
 ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS materials jsonb NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS grants jsonb NOT NULL DEFAULT '{}'::jsonb;
+-- Brain v2.2: posts, comments and applications are drafts in the day's batch beside the messages. `drafts` stays the
+-- count of messages to people (the streak and the Build hold read it); `extras` counts the rest, carried ones included.
+ALTER TABLE brain_days ADD COLUMN IF NOT EXISTS extras int NOT NULL DEFAULT 0 CHECK (extras >= 0);
 
 -- Brain v2.1: the skip marks and the sent first messages recorded before the list existed become rows of it, in the
 -- person form (guards.ts `person`): NFKC, invisible characters and outer whitespace of any kind out, lower-case, the

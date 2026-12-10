@@ -269,7 +269,8 @@ test('intake to validate to ready: each setup order goes when its fact is true, 
   // Brain v2.1: the people order starts with the customer line, before the project can sell. It asks for no batch.
   assert.deepEqual(ids(setup), ['validate-cto-payment-link', 'validate-cto-terms-page', 'sell-people']);
   assert.deepEqual(coreOrders(setup.orders).map((o) => o.facts), [{ price: '49.00 usd, once', payment_tag: v.tag, pay: SAMPLE_OFFER.payment_link_url }, { missing: ['seller_country', 'governing_law'] }, { max: 20, sources: ['x', 'linkedin', 'email'], customer: SAMPLE_OFFER.first_offer.customer }]);
-  assert.deepEqual([setup.brief!.needs_yes, setup.then], [['legal_review'], undefined]);
+  // Brain v2.2: the day's post waits for the founder's tap like a message, so the batch is named.
+  assert.deepEqual([setup.brief!.needs_yes, setup.then], [['legal_review', 'batch'], undefined]);
   // Ready to sell on the next date: the Sell orders start inside validate.
   await sql()`UPDATE brain_projects SET seller_country = 'India', governing_law = 'India' WHERE id = ${v.id}`;
   await seedMoney(v, 'verified_test', 4900);
