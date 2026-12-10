@@ -154,7 +154,8 @@ test('deleteBuilder removes their brain projects with the runs, events and money
     const [run] = await db`INSERT INTO brain_runs (project_id, role, status) VALUES (${p.id}, 'chief', 'running') RETURNING id`;
     await db`INSERT INTO brain_events (project_id, run_id, type, idempotency_key, state, source) VALUES (${p.id}, ${run.id}, 'send', 'k1', 'intended', 'trusted')`;
     await db`INSERT INTO brain_events (project_id, type, state, source) VALUES (${p.id}, 'checkin', 'done', 'trusted')`;
-    await db`INSERT INTO brain_money (project_id, kind, amount, currency, status) VALUES (${p.id}, 'payment', 4900, 'usd', 'stated')`;
+    const [m] = await db`INSERT INTO brain_money (project_id, kind, amount, currency, status) VALUES (${p.id}, 'payment', 4900, 'usd', 'stated') RETURNING id`;
+    await db`INSERT INTO brain_people (builder_id, project_id, person, status, money_id) VALUES (${builderId}, ${p.id}, 'ada', 'paid', ${m.id})`;
     await db`INSERT INTO brain_days (project_id, day, served_at, orders) VALUES (${p.id}, '2026-12-16', now(), '[]'::jsonb)`;
     return p.id as string;
   };
@@ -164,7 +165,7 @@ test('deleteBuilder removes their brain projects with the runs, events and money
   await deleteBuilder(b.id);
   assert.equal(await getBuilder(b.id), null);
   assert.deepEqual((await db<{ slug: string }[]>`SELECT slug FROM brain_projects ORDER BY id`).map((r) => r.slug), ['brain-keep-one']);
-  for (const t of ['brain_runs', 'brain_events', 'brain_money', 'brain_days']) {
+  for (const t of ['brain_runs', 'brain_events', 'brain_money', 'brain_days', 'brain_people']) {
     assert.equal((await db`SELECT 1 FROM ${db(t)} WHERE project_id = ANY(${gone})`).length, 0, t);
     assert.ok((await db`SELECT 1 FROM ${db(t)} WHERE project_id = ${kept}`).length > 0, t);
   }

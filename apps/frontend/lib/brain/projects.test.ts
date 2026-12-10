@@ -482,3 +482,26 @@ test('Phase B fix round: a new project gets a payment tag of its own, and the ta
   assert.notEqual(second.project.payment_tag, first.project.payment_tag);
   assert.notEqual(second.project.payment_tag, second.project.slug);
 });
+
+test('a new project takes its four settings from the founder\'s latest other project, and the defaults when there is none', { skip }, async () => {
+  const [b] = await sql()`INSERT INTO builders (github_id, login) VALUES (${Math.floor(Math.random() * 2e9)}, ${'brain-settings-' + Math.random()}) RETURNING id`;
+  const id = b.id as number;
+  const settings = (p: Project) => [p.time_zone, p.brief_time, p.usage_share_pct, p.usage_reset_dow];
+  const first = await createProject(id, { idea: 'Invoices for plumbers' });
+  assert.ok(first.ok);
+  assert.deepEqual(settings(first.project), ['Asia/Kolkata', '09:30', 75, 1]);
+  // The operator sets the first project; an older project's values are not the ones taken.
+  await sql()`UPDATE brain_projects SET time_zone = 'America/New_York', brief_time = '07:30', usage_share_pct = 60, usage_reset_dow = 0 WHERE id = ${first.project.id}`;
+  const second = await createProject(id, { idea: 'Booking for groomers' });
+  assert.ok(second.ok);
+  assert.deepEqual(settings(second.project), ['America/New_York', '07:30', 60, 0]);
+  await sql()`UPDATE brain_projects SET usage_reset_dow = 3 WHERE id = ${second.project.id}`;
+  const third = await createProject(id, { idea: 'none' });
+  assert.ok(third.ok);
+  assert.deepEqual(settings(third.project), ['America/New_York', '07:30', 60, 3]);
+  // Another founder's settings are never taken.
+  const [o] = await sql()`INSERT INTO builders (github_id, login) VALUES (${Math.floor(Math.random() * 2e9)}, ${'brain-settings-' + Math.random()}) RETURNING id`;
+  const other = await createProject(o.id as number, { idea: 'Tax help' });
+  assert.ok(other.ok);
+  assert.deepEqual(settings(other.project), ['Asia/Kolkata', '09:30', 75, 1]);
+});

@@ -2933,7 +2933,7 @@ first (`liveCap`: required fields last, `fields_complete: false` on a cut). An o
 are never read live. Tests inject `readPage`/`readRedirect` through `McpContext`; `mcpCall` defaults them to a reader
 that refuses, so no test reaches DNS.
 
-## Brain v2.0: one day, one report
+## Brain v2.0: one day, one report (v2.1 adds people)
 
 Design: `design-docs-and-implementation-plans/brain-v2-design.md` (plan `brain-v2-0-plan.md`, ledger
 `brain-v2-0-sdd-ledger.md`). Brain v1 and v1.1 (`brain-v1-design.md`; the owner's build pack `docs/earnkit-v1/`) are
@@ -2972,7 +2972,8 @@ Two MCP addresses on one server (`lib/v5/mcp-http.ts`, `mcpRoute(scope)`; `app/m
 
 ### Tables (`db/schema.sql`, additive)
 
-`brain_projects`, `brain_runs`, `brain_events`, `brain_money` (v1) and `brain_days` (v2). Nothing is dropped.
+`brain_projects`, `brain_runs`, `brain_events`, `brain_money` (v1), `brain_days` (v2) and `brain_people` (v2.1).
+Nothing is dropped.
 Foreign keys carry no ON DELETE action; every delete is explicit, children first.
 
 - `brain_projects`: one per founder idea, owned by `builder_id`. `slug` (unique, a DNS label), `payment_tag` (unique,
@@ -2980,7 +2981,8 @@ Foreign keys carry no ON DELETE action; every delete is explicit, children first
   `stage_entered_at`, the offer and seller columns, `first_offer` jsonb (holds `customer`, the ideal customer line),
   `sensitive_data`, `first_send_at`, `review_at`, the two Stripe key NAME columns (no tool writes them). v2 settings:
   `time_zone` (default Asia/Kolkata), `brief_time` (09:30), `usage_share_pct` (75, 10 to 90), `usage_reset_dow` (1,
-  Monday), changed by the operator only (no tool writes them), `money_checked_on` (the date of the last Stripe
+  Monday), changed by the operator only (no tool writes them; a new project takes them from the founder's latest
+  project), `money_checked_on` (the date of the last Stripe
   re-read) and `day_called_at` (the last `day` reply; a founder's yes counts only after one in the current stage).
 - `brain_days`: one row per project per calendar date in the founder's time zone: `orders` (what was issued: id,
   lane, role, max), `held`, `usage_start`, `usage_end`, `drafts` (the batch size), `batch_sent_at` (one key sent), `batch_tapped_at` (a tap named a draft of the batch, sent
@@ -3009,7 +3011,7 @@ then the project's, in every brain write.
 - A day is a calendar date in the project's time zone (`calendar.ts`, `Intl` only). The first call on a date makes
   the row and fixes its orders; later calls that date return the orders with no result yet, or `nothing_due` with
   `come_back_at` (the next date's brief time less 45 minutes).
-- Orders are data (`orders.ts`): 13 orders in three lanes (start, sell, build), each a fixed goal, what done looks
+- Orders are data (`orders.ts`): 14 orders (v2.1 adds `sell-people`) in three lanes (start, sell, build), each a fixed goal, what done looks
   like, and facts. `ordersFor(stage, facts)` is pure. Nothing a founder, buyer or web page wrote is in `goal` or
   `done`; the offer lines travel in `facts`. The idea is in no order: it is in the reply of the project's first day
   only, in `founder_says.idea`, cut to 300 characters. The people of `sell-follow` are in the one stored form.
@@ -3019,24 +3021,27 @@ then the project's, in every brain write.
 - Sizing (`usage.ts`): `allowance = (share - used) / days left`. Lanes are kept from the end of `LANE_CUT_ORDER`
   while their guessed cost fits; a lane cut is in `held`. At `used >= share` there are no orders.
 - The brief holds only what the brain checked (money) or recorded itself: `money`, `yesterday`, `carried`,
-  `dropped`, `streak`, `needs_yes`, `dates`, `usage`, `stuck`. A bot's reading never reaches it.
+  `dropped`, `streak`, `needs_yes`, `dates`, `usage`, `stuck`. A bot's reading never reaches it, except the people
+  block of v2.1, where Growth's claims are labelled (see People).
 - Before the day is built, the verified payments of the last 60 days are read in Stripe again, at most once per
   date (`money.ts` `recheckPayments`); one refunded or disputed stops counting. A read that fails gives the date
   back, so the next `day` tries again, 3 failed tries a date at most.
 - A batch has its tap (`batch_tapped_at`) once a tap names one of its drafts, sent or skipped. Carry-over: when a
   day is made and the previous served day's batch has no tap, its drafts are carried into the
   new day and count toward the day's `max`. A draft still unsent when the day after is made is closed as dropped;
-  its key stays recorded. The build hold: no Build orders while the last batch prepared has no tap. The streak:
+  its key stays recorded. The build hold: no Build orders while the last batch prepared has no tap and is carried into
+  the day; it ends the day the batch's drafts are dropped. The streak:
   days in a row whose batch had one key sent (`streakOf`; a batch skipped whole adds nothing); a day with no batch and a date with no call change nothing.
 - `come_back_at` is never in the past. `day` with a project and an idea says the idea was not used.
 - `read: "record"` returns the record read (`read.ts`): stage, gates passed, offer, settings, money totals (verified, test, reversed) and the
-  last 10 rows (4 characters of each Stripe id), sends by status, the streak, the last 7 days. It writes nothing.
+  last 10 rows (4 characters of each Stripe id), sends by status, the people list, the streak, the last 7 days. It
+  writes nothing. `settings` names `routine_at` (when Chief runs) and `founder_reads_brief_at` apart.
 
 ### `report` (`report.ts`, `guards.ts`)
 
-One call: `key`, `usage_pct`, `results`, `drafts`, `taps`, `events`. A report is for the latest served day; with no
+One call: `key`, `usage_pct`, `results`, `drafts`, `people`, `taps`, `events`. A report is for the latest served day; with no
 day served it is refused whole, before any Stripe read. `usage_pct` is stored only while that day is today. The parts are taken in the order taps,
-results, events, drafts, in one transaction under the project's lock. One rejected part undoes nothing else.
+results, events, people, drafts, in one transaction under the project's lock. One rejected part undoes nothing else.
 
 - `key` names the report: the same key again returns the first reply with `already_reported` and writes nothing.
 - A result is one `brain_runs` row per order per day. The order must be one the day issued. A blocked or failed
@@ -3044,8 +3049,10 @@ results, events, drafts, in one transaction under the project's lock. One reject
 - A draft (`key`, `person`, `channel`, `kind`; no text) becomes a `send` in state `intended` for the latest day,
   before its batch is sent. Checks: the day issued a Sell order for that kind, the legal review is logged, the
   person is not marked skip, a person gets one follow-up ever, and the batch stays within 15 first messages and 10
-  others, carried drafts counted in. A person is stored in one form (`person` in guards.ts: lowercase, no scheme,
-  `www.`, query or trailing slash, x.com and twitter.com as one, the address of `Name <email>`); every match against a
+  others, carried drafts counted in. A person is stored in one form (`person` in guards.ts: NFKC, invisible
+  characters out, lowercase, no scheme, `www.`, `mobile.` or `m.`, query or trailing slash, an X or Twitter address as
+  its handle alone, the address of `Name <email>`; refused when a character is outside `a-z 0-9 . _ @ / : + ~ -`, for
+  a mirror host of X, a reserved X path, or more than 60 characters); every match against a
   stored row reads the stored value through `person`, so an older form is the same person.
 - A tap (`gate`, `quote`) is stored as a `founder_yes` carrying the report's own call id. A tap that is not the
   batch is refused until a `day` reply was served in the project's current stage. The gate `batch` carries `sent`
@@ -3059,8 +3066,7 @@ results, events, drafts, in one transaction under the project's lock. One reject
   event is refused.
 - A send reaches `done` or `failed` only through the batch tap. `send`, `send_dm`, `post`, `refund_request`,
   `settings` and `gate_asked` are not events in v2.0. `first_send_at` is set only by the tap.
-- Checks that hold whatever the tap says: a person marked skip in any of the founder's projects (a skip is final:
-  a later `go` is refused), and in any 24 hours across the founder's projects at most 25 first messages and 10
+- Checks that hold whatever the tap says: a person skipped in any of the founder's projects (a skip is final), and in any 24 hours across the founder's projects at most 25 first messages and 10
   follow-ups (on the time the brain stamped).
 - Events (`guards.ts`): an approval or side effect is never untrusted; inbound text is stored untrusted and cut to
   500 characters; a `stage_change` needs the yes for its gate, and intake to validate also needs the three intake
@@ -3070,6 +3076,51 @@ results, events, drafts, in one transaction under the project's lock. One reject
   while the batch waits, the streak, and `come_back_at` once nothing more is owed. Events answer one result each,
   only when the report carried events.
 
+
+### People (Brain v2.1: `people.ts`)
+
+Design: `brain-v2-design.md` ("Changed during the build (v2.1)"), plan `brain-v2-1-plan.md`, ledger
+`brain-v2-1-sdd-ledger.md`. EarnKit keeps the founder's people list; Growth fills it; the founder sees it only in
+Chief's chat. There is one concept, a person.
+
+- `brain_people`: one row per project per person (unique), in the `person` form, with `builder_id`. `status` only
+  moves forward: suggested, approved, drafted, sent, replied, call, paid. `skipped_at` is the founder's skip: final,
+  and read across all of the founder's projects (`skippedPeople`). `shown_on` is the first date a `day` reply showed
+  the suggestion; `approved_call` names the report call that carried the approval; `money_id` is unique, so one
+  payment marks one person. `brain_projects.people_off` holds the sources Growth could not read.
+- The migrate copies the v2.0 skip marks (`list_mark` skip events) and the sent first messages into the list, in the
+  person form, once (`ON CONFLICT DO NOTHING`). `list_mark` is no event any more.
+- Orders. `sell-people` (validate, build, sell) is due when the customer line is set, a source is open and fewer than
+  50 suggested people wait: facts are `max` (20 a day at most), the open `sources` in order and the customer line.
+  `sell-first` is due when approved or suggested people wait: its facts are `max` (the batch room and what is left
+  of the 25 first messages in 24 hours) and the approved people to draft for by channel, warm first. The suggested
+  people to draft for are the ones in the brief. The customer line travels in one order.
+- `report.people`: each person with `person`, `channel`, `source`, `known`, `why`. A person who wrote in first has
+  the source `inbound` and is taken on any day with a Sell order. The others are taken when the day issued
+  `sell-people`, within its `max` and the 50. `why` is scrubbed, made one line and cut to 90 characters. A person
+  already on the project's list is a duplicate; a skipped person is refused.
+- The brief: `brief.people.suggested` (`inbound`, `warm`, `cold`: person, via, why; a person whose draft waits comes
+  first) holds the suggestions still unanswered, at
+  most 10 and as many as the day's 3,500 characters have room for after the rest of the reply; `more` counts the
+  rest. `approved`, `sent` and `paid` are counted from recorded or checked rows; `reported` (replied, call) is
+  Growth's claims; `cannot_read` names a source on one date. `needs_yes` carries `people`.
+- The tap for the gate `people` carries `approved` and `skipped`, each person by name. An approval is taken only for a
+  suggested person of this project that a `day` reply showed. A skip may name anyone, is final, and drops every draft
+  that waits for the person in any of the founder's projects; a batch left with no draft is closed.
+- Drafts: a first message needs a person suggested or approved and no other first message; at most 10 first drafts
+  wait for suggested people. A follow-up needs a person who was sent a message. A reply needs a person reported as replied in an earlier
+  report (`replied_call`), one waiting at a time, and at most 3 are recorded as sent to one person in 24 hours. The batch tap records a
+  first message as sent only for a person approved in an earlier report (`sentProblem`), sets `sent` on the row and
+  adds nobody to the list. So one founder answer is two reports: the `people` tap, then the `batch` tap.
+- `person_status` (person, status): replied and call need a person who was sent a message. paid needs `stripe_id`:
+  a verified live payment row of this project, not reversed, matched to no one else. Nothing is taken for a skipped
+  person. A payment that stops counting lets go of its person (`unpayReversed`), who can take a later one.
+- `source_unreadable` (source) takes a source out of the order until the operator clears `people_off` or 7 days
+  pass since the brief named it (`sourcesOff`). One mark in a report. The record read shows the live marks.
+- The record read has `people`: counts, `reported`, `cannot_read`, and the people from paid down to approved, at
+  most 60 and at most 2,500 characters of values.
+- A why line is in one field only (`why` of a suggested person in the brief): never in an order, a report reply or
+  the record. Tests: `people.test.ts`.
 
 ### Money (`stripe-read.ts`, `money.ts`)
 

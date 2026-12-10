@@ -17,6 +17,9 @@ export const BUDGETS = {
   steady_day: { chars: 5250, calls: 3 },
   nothing_due: { chars: 525, calls: 1 },
   record_read: { chars: 7000 },
+  /** Brain v2.1: a day with ten suggested people, and the record with a list of 60. The budgets are v2.0's. */
+  people_day: { chars: 3500 },
+  people_record: { chars: 7000 },
   idea_to_first_payment: { chars: 28000, calls: 15 },
 } as const satisfies Record<string, Budget>;
 export type BudgetName = keyof typeof BUDGETS;

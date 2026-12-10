@@ -11,13 +11,12 @@ import { isRefused } from '../v5/tool-input';
 import { GATE_NAME } from './access';
 import {
   APPROVAL_TYPES, BAD_PERSON, CHANNELS, DAY_LIMIT, FIRST_SENDS_PER_DAY, FOLLOW_LIMIT, FOLLOW_UPS_PER_DAY, LEGAL_GATE, MARKED_SKIP, MOVES, NO_CHANNEL, NO_LEGAL_REVIEW, NO_PRIVACY_REVIEW,
-  ONE_FOLLOW_UP, ONE_MOVE, SEND_NEEDS_BATCH, SIDE_EFFECT_TYPES, SKIP_IS_FINAL, TOO_MANY_LIVE, UNTRUSTED_APPROVAL,
-  excerpt, gateFor, noYes, person, prepare, sendFacts, sendProblem, stageProblem, storedSource, type SendFacts,
-} from './guards';
+  ONE_FOLLOW_UP, ONE_MOVE, SEND_NEEDS_BATCH, SIDE_EFFECT_TYPES, TOO_MANY_LIVE, UNTRUSTED_APPROVAL,
+  excerpt, gateFor, noYes, person, prepare, sendFacts, sendProblem, stageProblem, storedSource, type SendFacts, REPLY_LIMIT } from './guards';
 import { NO_OFFER_YES } from './offer';
 import { exitWarning } from './orders';
 import { LIVE_MAX, STAGES, newPaymentTag, type Stage } from './projects';
-import { DAY_FIRST, NOT_EVENTS, NOT_IN_V2, NOT_SERVED, YES_IS_A_TAP, report, type EventResult, type EventsReply, type ReportReply } from './report';
+import { DAY_FIRST, NOT_EVENTS, NOT_IN_V2, NOT_SERVED, SKIP_IS_A_TAP, YES_IS_A_TAP, report, type EventResult, type EventsReply, type ReportReply } from './report';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -311,27 +310,20 @@ test('a stage change out of killed is refused while the founder has 3 live proje
 test('the send checks that stay: the legal review, a skip mark that is final, and the 24 hour limits across the founder\'s projects', { skip }, async () => {
   const p = await seed('validate');
   const facts = (recipient: string, kind = 'first', of: Seeded = p) => sql().begin((tx) => sendFacts(tx, { id: of.id, builder_id: of.builderId }, { recipient, kind }, NOW));
-  const none: SendFacts = { legalReviewed: false, skipped: false, firstToday: 0, followToday: 0, sentBefore: false, followedUp: false };
+  const none: SendFacts = { legalReviewed: false, skipped: false, firstToday: 0, followToday: 0, followedUp: false, firstHeld: false, replyHeld: false, repliesToday: 0 };
   assert.deepEqual(await facts('ada'), none);
   assert.equal(sendProblem({ recipient: 'ada', kind: 'first' }, await facts('ada')), NO_LEGAL_REVIEW);
   await sql()`INSERT INTO brain_events (project_id, type, state, source, payload, created_at) VALUES (${p.id}, 'legal_review_logged', 'done', 'trusted', '{}'::jsonb, ${at(-HOUR)})`;
-  // No mark is needed: the batch tap is the mark. A go before a skip changes nothing; a skip is final.
-  await stored(p, mark('@Ada', 'go'), at(-HOUR));
   assert.equal(sendProblem({ recipient: 'ada', kind: 'first' }, await facts('ada')), null);
-  await stored(p, mark('https://x.com/Ada/', 'skip'), at(-HOUR));
+  // A skip is a row of the people list, read through `person` whatever form it was stored in. It is final.
+  await sql()`INSERT INTO brain_people (builder_id, project_id, person, status, skipped_at) VALUES (${p.builderId}, ${p.id}, 'https://x.com/Ada/', 'suggested', ${at(-HOUR)})`;
   assert.deepEqual(await facts('ada'), { ...none, legalReviewed: true, skipped: true });
   assert.equal(sendProblem({ recipient: 'ada', kind: 'first' }, await facts('ada')), MARKED_SKIP);
   assert.equal(sendProblem({ recipient: 'ada', kind: 'reply' }, await facts('ada')), MARKED_SKIP);
-  await rejected(p, mark('@ada', 'go'), SKIP_IS_FINAL, at(-HOUR / 2));
-  await rejected(p, mark('twitter.com/ADA?s=20', 'go'), SKIP_IS_FINAL);
-  // At the database level too: a go row written after the skip does not lift it.
-  await sql()`INSERT INTO brain_events (project_id, type, state, source, payload, created_at) VALUES (${p.id}, 'list_mark', 'done', 'trusted', ${sql().json({ recipient: 'ada', mark: 'go' } as never)}, ${NOW})`;
-  assert.equal((await facts('ada')).skipped, true);
-  // A mark is go or skip, from a trusted source, and names a person.
-  await rejected(p, mark('ada', 'warm_intro', { mutual: 'mia' }), /list_mark needs payload\.mark: one of go, skip/);
-  await rejected(p, mark('', 'go'), `list_mark needs payload.recipient. ${BAD_PERSON}`);
-  await rejected(p, mark('ada lovelace', 'skip'), `list_mark needs payload.recipient. ${BAD_PERSON}`);
-  await rejected(p, { ...mark('bo', 'skip'), source: 'untrusted' }, UNTRUSTED_APPROVAL);
+  // The list mark is no event any more: a go or a skip sent as one is refused, and lifts nothing.
+  await rejected(p, mark('@ada', 'go'), SKIP_IS_A_TAP, at(-HOUR / 2));
+  await rejected(p, mark('bo', 'skip'), SKIP_IS_A_TAP);
+  assert.deepEqual([(await facts('ada')).skipped, (await facts('bo')).skipped], [true, false]);
   // The limits count sends done in the last 24 hours, over every project of the founder. A draft and a failed send do not count.
   const q = await seed('validate', { builderId: p.builderId });
   const stranger = await seed('validate');
@@ -347,14 +339,19 @@ test('the send checks that stay: the legal review, a skip mark that is final, an
   await row(p, 'done', { recipient: 'buyer-z', kind: 'first' }, at(-25 * HOUR));
   assert.equal((await facts('new-1')).firstToday, 24);
   assert.equal(sendProblem({ recipient: 'new-1', kind: 'first' }, await facts('new-1')), null);
-  await row(q, 'done', { recipient: 'buyer-24', kind: 'reply', counts_as_first: true });
+  await row(q, 'done', { recipient: 'buyer-24', kind: 'first' });
   assert.equal(FIRST_SENDS_PER_DAY, 25);
   assert.equal(sendProblem({ recipient: 'new-2', kind: 'first' }, await facts('new-2')), DAY_LIMIT);
   assert.equal((await facts('new-2', 'first', q)).firstToday, 25);
-  // A follow-up or reply to a person never sent to counts as a first message; to a person already sent to it does not.
-  assert.equal(sendProblem({ recipient: 'new-2', kind: 'follow_up' }, await facts('new-2', 'follow_up')), DAY_LIMIT);
-  assert.deepEqual([(await facts('buyer-1', 'follow_up')).sentBefore, sendProblem({ recipient: 'buyer-1', kind: 'follow_up' }, await facts('buyer-1', 'follow_up'))], [true, null]);
-  assert.equal(sendProblem({ recipient: 'buyer-f', kind: 'reply' }, await facts('buyer-f', 'reply')), DAY_LIMIT);
+  // Only a first message counts toward the 25: a follow-up and a reply go to people already messaged (people.ts).
+  assert.equal(sendProblem({ recipient: 'buyer-1', kind: 'follow_up' }, await facts('buyer-1', 'follow_up')), null);
+  // A reply has its own cap: 3 to one person in 24 hours, and one waiting at a time.
+  for (let i = 0; i < 2; i++) await row(p, 'done', { recipient: 'buyer-r', kind: 'reply' });
+  await row(p, 'done', { recipient: 'buyer-r', kind: 'reply' }, at(-25 * HOUR));
+  assert.deepEqual([(await facts('buyer-r', 'reply')).repliesToday, (await facts('buyer-r', 'reply')).replyHeld, sendProblem({ recipient: 'buyer-r', kind: 'reply' }, await facts('buyer-r', 'reply'))], [2, false, null]);
+  await row(p, 'done', { recipient: 'buyer-r', kind: 'reply' });
+  await row(p, 'intended', { recipient: 'buyer-r', kind: 'reply' });
+  assert.deepEqual([(await facts('buyer-r', 'reply')).replyHeld, sendProblem({ recipient: 'buyer-r', kind: 'reply' }, await facts('buyer-r', 'reply')), sendProblem({ recipient: 'buyer-1', kind: 'reply' }, await facts('buyer-1', 'reply'))], [true, REPLY_LIMIT, null]);
   // One follow-up per person ever, drafted or sent; a failed one does not count. 10 follow-ups in 24 hours.
   await row(p, 'intended', { recipient: 'buyer-1', kind: 'follow_up' });
   assert.equal(sendProblem({ recipient: 'buyer-1', kind: 'follow_up' }, await facts('buyer-1', 'follow_up')), ONE_FOLLOW_UP);
@@ -376,8 +373,17 @@ test('the pure rules: people in one form, prepare, and the send checks in order'
   assert.equal(person('Frank <Frank@Example.com>'), 'frank@example.com');
   assert.equal(person('mailto:frank@example.com'), 'frank@example.com');
   assert.equal(person('linkedin.com/in/gina/'), 'linkedin.com/in/gina');
-  for (const bad of ['', '  ', '@', 7, null, undefined, 'x'.repeat(101), 'ada lovelace', 'Ada <ada lovelace>']) assert.equal(person(bad), '', JSON.stringify(bad));
-  assert.equal(person('x'.repeat(100)).length, 100);
+  for (const bad of ['', '  ', '@', 7, null, undefined, 'x'.repeat(61), 'ada lovelace', 'Ada <ada lovelace>']) assert.equal(person(bad), '', JSON.stringify(bad));
+  assert.equal(person('x'.repeat(60)).length, 60);
+  // A look-alike of a person is that person or is refused: never a second person a skip does not reach.
+  const same = ['ada', '@Ada', 'https://x.com/ADA/', 'twitter.com/ada?s=20', 'Ada <ada>', 'ada\u200B', '\u200Bada', 'ad\u00ADa', 'ada.', 'ada,', 'x.com/ada/status/1', 'x.com/ada/with_replies', '\uFF41da', 'm.twitter.com/ada', 'mobile.x.com/ada',
+    'x.com//ada', 'ada\uFEFF', 'https://x.com/@ada', 'x.com/ada/', 'ADA ', '\u202Eada', '\u00A0ada\u00A0', 'https:////x.com/ada', 'x.com/ada.'];
+  for (const v of same) assert.equal(person(v), 'ada', JSON.stringify(v));
+  const refused = ['\u0430da', 'nitter.net/ada', 'fxtwitter.com/ada', 'vxtwitter.com/ada', 'x.com/intent/user?screen_name=ada', 'ada%20', 'twitter.com/#!/ada', 'ada@x.com', 'ada@twitter.com', 'x.com/', 'twitter.com', 'x.com/i/ada',
+    'x.com/home', 'x.com/search?q=ada', 'x.com/hashtag/ada', 'x.com/share', 'ada!', 'ad*a', 'ada;x', '<ada>x'];
+  for (const v of refused) assert.equal(person(v), '', JSON.stringify(v));
+  // Another site is another address.
+  assert.equal(person('instagram.com/ada'), 'instagram.com/ada');
 
   const ev = (type: string, more: Record<string, unknown> = {}) => ({ type, state: 'done' as const, source: 'trusted' as const, payload: {}, ...more });
   assert.deepEqual(prepare(ev('anything', { payload: { a: 1 } })), { ok: true, payload: { a: 1 } });
@@ -390,7 +396,7 @@ test('the pure rules: people in one form, prepare, and the send checks in order'
   assert.equal(prepare(ev('send', { channel: 'x_dm', payload: { recipient: 'ada', kind: 'post' } })).ok, false);
   assert.deepEqual(prepare(ev('template_approved', { payload: { template: 'dm' } })), { ok: true, payload: { template: 'dm' } });
 
-  const facts: SendFacts = { legalReviewed: true, skipped: false, firstToday: 0, followToday: 0, sentBefore: true, followedUp: false };
+  const facts: SendFacts = { legalReviewed: true, skipped: false, firstToday: 0, followToday: 0, followedUp: false, firstHeld: false, replyHeld: false, repliesToday: 0 };
   const payload = { recipient: 'ada', kind: 'first' };
   assert.equal(sendProblem(payload, facts), null);
   // Each refusal names one check: legal first, then the skip mark, then the follow-up rules, then the day's limit.
@@ -400,4 +406,5 @@ test('the pure rules: people in one form, prepare, and the send checks in order'
   assert.equal(sendProblem({ ...payload, kind: 'follow_up' }, { ...facts, followToday: 10 }), FOLLOW_LIMIT);
   assert.equal(sendProblem(payload, { ...facts, firstToday: 25 }), DAY_LIMIT);
   assert.equal(sendProblem({ ...payload, kind: 'reply' }, { ...facts, firstToday: 25 }), null);
+  assert.equal(sendProblem({ ...payload, kind: 'reply' }, { ...facts, repliesToday: 3 }), REPLY_LIMIT);
 });

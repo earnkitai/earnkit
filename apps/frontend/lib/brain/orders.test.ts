@@ -9,11 +9,12 @@ import { LANE_CUT_ORDER } from './usage';
 
 const IDEA = 'Invoices for small vet clinics {urgent}';
 /** A project with an idea and nothing else. */
-const base: DayFacts = { idea: IDEA, done: new Set(), offerSet: false, testPaid: false, termsLive: false, legalReviewed: false, followUps: [], newBuyers: 0, payments: 0, daysSinceFirstSend: null, deployedSinceBuild: false, carriedFirst: 0, carriedOther: 0, lines: {} };
-const ready: DayFacts = { ...base, offerSet: true, testPaid: true, termsLive: true, legalReviewed: true };
+const base: DayFacts = { idea: IDEA, done: new Set(), offerSet: false, testPaid: false, termsLive: false, legalReviewed: false, followUps: [], newBuyers: 0, payments: 0, daysSinceFirstSend: null, deployedSinceBuild: false, carriedFirst: 0, carriedOther: 0, people: { wanted: 20, sources: ['x', 'linkedin', 'email'], draftFor: {}, waiting: 0, room: 15 }, lines: {} };
+/** Ready to sell, with one approved person waiting for a first message. */
+const ready: DayFacts = { ...base, offerSet: true, testPaid: true, termsLive: true, legalReviewed: true, people: { ...base.people, draftFor: { x_dm: ['ada'] } } };
 const ids = (stage: Stage, f: DayFacts): string[] => ordersFor(stage, f).map((o) => o.id);
 
-test('the 13 orders: ids, stages, lanes and roles are the table in the plan', () => {
+test('the 14 orders: ids, stages, lanes and roles are the table in the plan', () => {
   assert.deepEqual(ORDERS.map((o) => [o.id, o.stages.join(' '), o.lane, o.role]), [
     ['intake-ideas', 'intake', 'start', 'researcher'],
     ['intake-researcher-demand', 'intake', 'start', 'researcher'],
@@ -26,10 +27,11 @@ test('the 13 orders: ids, stages, lanes and roles are the table in the plan', ()
     ['sell-first', 'validate build sell', 'sell', 'growth'],
     ['sell-follow', 'validate build sell deliver', 'sell', 'growth'],
     ['sell-welcome', 'validate build sell deliver', 'sell', 'chief'],
+    ['sell-people', 'validate build sell', 'sell', 'growth'],
     ['build-cto-plan', 'build', 'build', 'cto'],
     ['build-ship', 'build sell deliver', 'build', 'cto'],
   ]);
-  assert.equal(new Set(ORDER_IDS).size, 13);
+  assert.equal(new Set(ORDER_IDS).size, 14);
   for (const o of ORDERS) {
     assert.ok((LANE_CUT_ORDER as readonly string[]).includes(o.lane) && (ROLES as readonly string[]).includes(o.role), o.id);
     assert.match(o.id, /^[a-z0-9][a-z0-9_.:-]{0,79}$/);
@@ -97,14 +99,20 @@ test('sell orders: follow-ups when someone is due, a welcome when a payment has 
   const orders = ordersFor('sell', { ...ready, followUps: many, newBuyers: 2, payments: 2, lines: { customer: 'Solo founders.', promise: 'A bot team in 7 days.', price: '49.00 usd, once', pay: 'https://buy.stripe.com/x', terms: 'https://earnkit.com/t/x', sent_so_far: 118, deliver_by: '2026-12-19' } });
   const by = Object.fromEntries(orders.map((o) => [o.id, o.facts]));
   assert.deepEqual(by['sell-replies'], { max: OTHER_MAX });
-  assert.deepEqual(by['sell-first'], { max: FIRST_MAX, channels: [...DRAFT_CHANNELS], customer: 'Solo founders.', offer: 'A bot team in 7 days.', price: '49.00 usd, once', pay: 'https://buy.stripe.com/x', terms: 'https://earnkit.com/t/x', sent_so_far: 118 });
+  // The first-message order lists the approved people; the customer line is in the people order, once.
+  assert.deepEqual(by['sell-first'], { max: 15, people: { x_dm: ['ada'] }, offer: 'A bot team in 7 days.', price: '49.00 usd, once', pay: 'https://buy.stripe.com/x', terms: 'https://earnkit.com/t/x', sent_so_far: 118 });
+  assert.deepEqual(by['sell-people'], { max: 20, sources: ['x', 'linkedin', 'email'], customer: 'Solo founders.' });
+  // Nobody approved and nobody suggested: no first-message order. Suggested people waiting: the order, for their drafts.
+  assert.deepEqual(ids('sell', { ...ready, people: base.people }), ['sell-replies', 'build-ship']);
+  assert.deepEqual(ids('sell', { ...ready, people: { ...base.people, waiting: 3 } }), ['sell-replies', 'sell-first', 'build-ship']);
+  assert.deepEqual(ids('sell', { ...ready, people: { ...base.people, waiting: 3, room: 0 } }), ['sell-replies', 'build-ship']);
   assert.deepEqual(by['sell-follow'], { people: many.slice(0, 10) });
   assert.deepEqual(by['sell-welcome'], { new_buyers: 2, deliver_by: '2026-12-19' });
   assert.deepEqual(by['build-ship'], { promise: 'A bot team in 7 days.', buyers: 2, deliver_by: '2026-12-19' });
   assert.deepEqual([FIRST_MAX, OTHER_MAX, [...DRAFT_CHANNELS]], [15, 10, ['x_dm', 'linkedin', 'email']]);
-  // Carried drafts lower today's max, never under 0. No key with nothing in it.
+  // Carried drafts lower today's max, never under 0 (people.ts cuts the people listed). No key with nothing in it.
   const carried = Object.fromEntries(ordersFor('sell', { ...ready, carriedFirst: 12, carriedOther: 11 }).map((o) => [o.id, o.facts]));
-  assert.deepEqual([carried['sell-first'], carried['sell-replies']], [{ max: 3, channels: [...DRAFT_CHANNELS] }, { max: 0 }]);
+  assert.deepEqual([carried['sell-first'], carried['sell-replies']], [{ max: 15, people: { x_dm: ['ada'] } }, { max: 0 }]);
 });
 
 test('build: the plan once, then the next piece every day; a killed project gets nothing', () => {
@@ -150,4 +158,15 @@ test('the 7 gates name every move the guard allows, each with a one line conditi
 
 test('moneyText', () => {
   assert.deepEqual([moneyText(4900, 'usd'), moneyText(9800, 'USD'), moneyText(5, 'eur'), moneyText(4900, 'jpy')], ['49.00 usd', '98.00 usd', '0.05 eur', '4900 jpy']);
+});
+
+test('Brain v2.1: the people order is due with a customer line, an open source and room on the list, and carries only those facts', () => {
+  const f: DayFacts = { ...base, lines: { customer: 'Vet clinics with one front desk.' } };
+  const order = (x: DayFacts) => ordersFor('validate', x).find((o) => o.id === 'sell-people');
+  assert.deepEqual(order(f)!.facts, { max: 20, sources: ['x', 'linkedin', 'email'], customer: 'Vet clinics with one front desk.' });
+  assert.deepEqual(order({ ...f, people: { wanted: 7, sources: ['email'], draftFor: {}, waiting: 0, room: 15 } })!.facts, { max: 7, sources: ['email'], customer: 'Vet clinics with one front desk.' });
+  assert.equal(order(base), undefined);
+  assert.equal(order({ ...f, people: { wanted: 0, sources: ['x'], draftFor: {}, waiting: 0, room: 15 } }), undefined);
+  assert.equal(order({ ...f, people: { wanted: 20, sources: [], draftFor: {}, waiting: 0, room: 15 } }), undefined);
+  assert.deepEqual([ids('intake', f).includes('sell-people'), ids('deliver', f).includes('sell-people'), ids('build', f).includes('sell-people'), ids('sell', f).includes('sell-people')], [false, false, true, true]);
 });

@@ -12,8 +12,9 @@ import { ALREADY_RECORDED, EVENTS_MAX, INTENDED_FIRST, NOTHING_TO_REPORT_LINE, P
 import { KEYS_NEED_BATCH, NO_DRAFT, BATCH_CLOSED, DONE_STAYS, NOT_ISSUED, NOT_SERVED, NO_SELL_ORDER, USAGE_NOT_STORED, firstMaxLine, otherMaxLine } from './report';
 import { BUDGETS } from './budget';
 import { IDEA_NOT_USED, day as dayCall, type DayReply } from './day';
-import { BAD_PERSON, DAY_LIMIT, INTAKE_NOT_DONE, MARKED_SKIP, NO_CHANNEL, NO_LEGAL_REVIEW, ONE_FOLLOW_UP, SEND_NEEDS_BATCH, SKIP_IS_FINAL, UNTRUSTED_APPROVAL, noYes } from './guards';
-import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedProject, seedResult, seedSend, seedSteady, type Seeded as Sample } from './samples';
+import { NOT_SENT } from './people';
+import { BAD_PERSON, DAY_LIMIT, INTAKE_NOT_DONE, MARKED_SKIP, NO_CHANNEL, NO_LEGAL_REVIEW, ONE_FOLLOW_UP, SEND_NEEDS_BATCH, UNTRUSTED_APPROVAL, noYes } from './guards';
+import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedApproved, seedMoney, seedPerson, seedProject, seedResult, seedSend, seedSteady, type Seeded as Sample } from './samples';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -133,7 +134,7 @@ test('intended then done updates one row; done twice is a duplicate; a different
   rows = await eventsOf(p);
   assert.deepEqual([rows[1].state, rows[1].payload], ['failed', { failed_at: at(HOUR).toISOString() }]);
   // The key belongs to the type that took it.
-  const cross = await ok(p, { events: [{ type: 'list_mark', idempotency_key: 'd-1', payload: { recipient: 'ada', mark: 'go' } }, { type: 'qa_result', idempotency_key: 'd-1' }] });
+  const cross = await ok(p, { events: [{ type: 'note_made', idempotency_key: 'd-1', payload: { text: 'ada' } }, { type: 'qa_result', idempotency_key: 'd-1' }] });
   for (const e of cross.events) {
     assert.equal(e.result, 'rejected');
     assert.match(e.reason!, /already used by a deploy event/);
@@ -327,16 +328,16 @@ test('a result is stored in brain_runs with its day; one the day did not issue i
   assert.deepEqual([again.stored, again.duplicates, again.rejected], [{ results: 1 }, 1, [{ in: 'results', at: [1], reason: DONE_STAYS }]]);
   assert.deepEqual((await runsOf(p)).map((x) => [x.step_id, x.outcome]), [['sell-first', 'done'], ['build-ship', 'done']]);
   // The day shows only the orders with no result yet.
-  assert.deepEqual(((await serve(p)).orders ?? []).map((o) => o.id), ['sell-replies', 'sell-follow']);
+  assert.deepEqual(((await serve(p)).orders ?? []).map((o) => o.id), ['sell-replies', 'sell-follow', 'sell-people']);
 });
 
 test('a draft becomes an intended send with the day on it and adds to the batch; each bad one is rejected with one reason', { skip }, async () => {
   const p = await seedSteady();
   await serve(p);
-  await seedEvent(p, 'list_mark', { recipient: 'skipped_one', mark: 'skip' });
+  await seedPerson(p, 'skipped_one', { skipped: true });
   const r = await tell(p, {
     usage_pct: 47,
-    drafts: [draft(1), draft(2, { kind: 'reply', channel: 'email' }), draft(3, { channel: 'pigeon' }), draft(4, { person: 'https://www.X.com/Skipped_One/?s=20' }), draft(5, { kind: 'post' }), draft(1), { key: 'd-6' }],
+    drafts: [draft(1), draft(2, { kind: 'reply', channel: 'email', person: 'Buyer_2' }), draft(3, { channel: 'pigeon' }), draft(4, { person: 'https://www.X.com/Skipped_One/?s=20' }), draft(5, { kind: 'post' }), draft(1), { key: 'd-6' }],
   });
   assert.deepEqual(r, {
     project: { slug: p.slug, stage: 'build' }, day: '2026-12-16', stored: { drafts: 2 }, duplicates: 1,
@@ -346,7 +347,7 @@ test('a draft becomes an intended send with the day on it and adds to the batch;
   const sends = await sql()`SELECT idempotency_key AS key, state, channel, payload FROM brain_events WHERE project_id = ${p.id} AND type = 'send' AND payload->>'day' = '2026-12-16' ORDER BY id`;
   assert.deepEqual(sends.map((e) => [e.key, e.state, e.channel, e.payload]), [
     ['d-1', 'intended', 'x_dm', { recipient: 'person_1', kind: 'first', day: '2026-12-16' }],
-    ['d-2', 'intended', 'email', { recipient: 'person_2', kind: 'reply', day: '2026-12-16' }],
+    ['d-2', 'intended', 'email', { recipient: 'buyer_2', kind: 'reply', day: '2026-12-16' }],
   ]);
   const row = await dayRow(p);
   assert.deepEqual([row.drafts, Number(row.usage_end), row.batch_sent_at], [2, 47, null]);
@@ -362,7 +363,7 @@ test('a draft becomes an intended send with the day on it and adds to the batch;
 test('a draft past the max, before the project is ready to sell, or for a day whose batch is closed is rejected', { skip }, async () => {
   const p = await seedSteady();
   await serve(p);
-  const many = await tell(p, { drafts: [...Array.from({ length: 16 }, (_, i) => draft(i)), ...Array.from({ length: 11 }, (_, i) => draft(100 + i, { kind: i % 2 ? 'reply' : 'follow_up' }))] });
+  const many = await tell(p, { drafts: [...Array.from({ length: 16 }, (_, i) => draft(i)), ...Array.from({ length: 11 }, (_, i) => draft(100 + i, { kind: 'reply', person: `buyer_${i}` }))] });
   assert.deepEqual([many.stored, many.rejected], [{ drafts: 25 }, [{ in: 'drafts', at: [15], reason: firstMaxLine }, { in: 'drafts', at: [26], reason: otherMaxLine }]]);
   // Carried drafts count in.
   const c = await seedSteady();
@@ -386,7 +387,7 @@ test('a draft past the max, before the project is ready to sell, or for a day wh
   await sql()`UPDATE brain_days SET orders = ${sql().json([{ id: 'sell-first', lane: 'sell', role: 'growth' }, { id: 'sell-follow', lane: 'sell', role: 'growth' }] as never)} WHERE project_id = ${q.id}`;
   await seedSend(q, 'asha', 5);
   const people = await tell(q, { drafts: [draft(1, { person: 'Ada Lovelace' }), draft(2, { person: 'x'.repeat(101) }), draft(3, { person: 'asha', kind: 'follow_up' }), draft(4, { person: '@Asha', kind: 'follow_up' }), draft(5, { person: 'Asha <asha@example.com>', kind: 'follow_up' })] });
-  assert.deepEqual([people.stored, people.rejected], [{ drafts: 2 }, [{ in: 'drafts', at: [0, 1], reason: BAD_PERSON }, { in: 'drafts', at: [3], reason: ONE_FOLLOW_UP }]]);
+  assert.deepEqual([people.stored, people.rejected], [{ drafts: 1 }, [{ in: 'drafts', at: [0, 1], reason: BAD_PERSON }, { in: 'drafts', at: [3], reason: ONE_FOLLOW_UP }, { in: 'drafts', at: [4], reason: NOT_SENT }]]);
   // Once the batch has its tap it takes no draft. A project with no day served takes no report.
   await sql()`UPDATE brain_days SET batch_tapped_at = ${SAMPLE_NOW} WHERE project_id = ${q.id}`;
   assert.deepEqual((await tell(q, { drafts: [draft(9)] })).rejected, [{ in: 'drafts', at: [0], reason: BATCH_CLOSED }]);
@@ -403,9 +404,9 @@ test('a draft past the max, before the project is ready to sell, or for a day wh
 test('key replays the first reply and writes nothing; the reply with 25 drafts is inside its budget; a day with every result in says when to come back', { skip }, async () => {
   const p = await seedSteady();
   const d = await serve(p);
-  const args = { key: 'r-1', usage_pct: 44, results: d.orders!.map((o) => ({ order: o.id, outcome: 'done', note: 'ok' })), drafts: [...Array.from({ length: 15 }, (_, i) => draft(i)), ...Array.from({ length: 10 }, (_, i) => draft(50 + i, { kind: 'reply' }))] };
+  const args = { key: 'r-1', usage_pct: 44, results: d.orders!.map((o) => ({ order: o.id, outcome: 'done', note: 'ok' })), drafts: [...Array.from({ length: 15 }, (_, i) => draft(i)), ...Array.from({ length: 10 }, (_, i) => draft(50 + i, { kind: 'reply', person: `buyer_${i}` }))] };
   const first = await tell(p, args);
-  assert.deepEqual(first, { project: { slug: p.slug, stage: 'build' }, day: '2026-12-16', stored: { results: 4, drafts: 25 }, needs_yes: ['batch'], streak: 1 });
+  assert.deepEqual(first, { project: { slug: p.slug, stage: 'build' }, day: '2026-12-16', stored: { results: 5, drafts: 25 }, needs_yes: ['batch'], streak: 1 });
   assert.ok(JSON.stringify(first).length <= BUDGETS.report.chars);
   const before = await counts(p);
   assert.deepEqual(await tell(p, args), { ...first, already_reported: true });
@@ -432,6 +433,8 @@ async function fresh(): Promise<Sample> {
   const p = await seedProject('build', SAMPLE_OFFER);
   await seedEvent(p, 'legal_review_logged');
   await seedMoney(p, 'verified_test', 4900);
+  // Brain v2.1: the people `draft(i)` writes to are approved.
+  await seedApproved(p, 41);
   return p;
 }
 
@@ -478,15 +481,15 @@ test('a tap from an untrusted source, with no words, or with keys on another gat
 test('a skip mark and the 25 in 24 hours cap refuse a send whatever the tap says; a zone change does not reset the cap; it frees as sends age', { skip }, async () => {
   const p = await fresh();
   await serve(p);
-  await tell(p, { drafts: [draft(1), draft(2), draft(3, { kind: 'reply' }), draft(4)] });
-  await seedEvent(p, 'list_mark', { recipient: 'person_1', mark: 'skip' });
+  await tell(p, { drafts: [draft(1), draft(2), draft(3), draft(4)] });
+  await seedPerson(p, 'person_1', { skipped: true });
   // 24 first messages done 23 hours before the tap, one done 27 hours before, and 5 drafts that count for nothing.
   for (let i = 0; i < 24; i++) await seedSend(p, `old_${i}`, 21 / 24);
   await seedSend(p, 'old_y', 25 / 24);
   for (let i = 0; i < 5; i++) await seedSend(p, `drafted_${i}`, 0, { state: 'intended' });
   const r = await tell(p, { taps: [{ gate: 'batch', quote: 'all', sent: ['d-1', 'd-2', 'd-3'] }] }, LATER);
   assert.deepEqual([r.stored, r.rejected], [{ sent: 1, taps: 1 }, [{ in: 'taps', at: [0], reason: MARKED_SKIP, keys: ['d-1'] }, { in: 'taps', at: [0], reason: DAY_LIMIT, keys: ['d-3'] }]]);
-  // d-2 was the 25th. d-3 is a reply to a person never sent to, so it counts as a first message and is over.
+  // d-2 was the 25th. d-3 is over.
   assert.deepEqual((await sendsOf(p)).map((e) => e.state), ['intended', 'done', 'intended', 'intended']);
   // 25 sends, then a zone change where the date is another one: one more send is still refused.
   await sql()`UPDATE brain_projects SET time_zone = 'Pacific/Kiritimati' WHERE id = ${p.id}`;
@@ -503,6 +506,7 @@ test('a tap for yesterday\'s carried batch counts for today; a key from an older
   await seedDay(p, '2026-12-15', { drafts: 2, orders: [{ id: 'sell-first', lane: 'sell', role: 'growth', max: 15 }] });
   await sql()`INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at) VALUES (${p.id}, 'send', 'y-1', 'intended', 'trusted', 'x_dm', ${sql().json({ recipient: 'yan', kind: 'first', day: '2026-12-15' })}, ${SAMPLE_NOW})`;
   await sql()`INSERT INTO brain_events (project_id, type, idempotency_key, state, source, channel, payload, created_at) VALUES (${p.id}, 'send', 'old-1', 'intended', 'trusted', 'x_dm', ${sql().json({ recipient: 'zed', kind: 'first', day: '2026-12-14' })}, ${SAMPLE_NOW})`;
+  await seedPerson(p, 'yan', { status: 'approved' });
   const d = await serve(p);
   assert.deepEqual(d.brief!.carried, { messages: 1, from: '2026-12-15' });
   // The 15th is over now; its batch is tapped through today. A key from a day before the carried one is no draft of it.
@@ -558,13 +562,14 @@ test('a batch the founder skips whole has its tap: nothing more is owed, nothing
   assert.equal((await serve(p, LATER)).nothing_due, true);
   const d2 = await serve(p, new Date(SAMPLE_NOW.getTime() + DAY));
   assert.deepEqual([d2.brief!.yesterday, d2.brief!.carried, d2.held, d2.orders!.some((o) => o.lane === 'build'), d2.brief!.streak], [{ batch: 'skipped', sent: 0, skipped: 3 }, undefined, undefined, true, 0]);
-  // A skip mark made after the draft refuses the send at the tap; the tap still closes the batch.
+  // A skip made after the draft drops it: the only draft of the batch is gone, so the batch is closed.
   const q = await fresh();
   await serve(q);
+  await seedPerson(q, 'zed', { status: 'approved' });
   await tell(q, { drafts: [draft(1, { person: 'zed' })] });
-  await tell(q, { events: [{ type: 'list_mark', payload: { recipient: 'x.com/Zed', mark: 'skip' } }] });
+  assert.deepEqual((await tell(q, { taps: [{ gate: 'people', quote: 'Not him.', skipped: ['x.com/Zed'] }] })).stored, { people_skipped: 1, drafts_dropped: 1, taps: 1 });
   const t = await tell(q, { taps: [{ gate: 'batch', quote: 'sent', sent: ['d-1'] }] }, LATER);
-  assert.deepEqual([t.stored, t.rejected, t.needs_yes], [{ taps: 1 }, [{ in: 'taps', at: [0], reason: MARKED_SKIP, keys: ['d-1'] }], undefined]);
+  assert.deepEqual([t.stored, t.rejected, t.needs_yes], [{ taps: 1 }, [{ in: 'taps', at: [0], reason: 'already recorded as not sent', keys: ['d-1'] }], undefined]);
   // A tap that names no draft of the batch closes nothing.
   const r = await fresh();
   await serve(r);
@@ -602,21 +607,23 @@ test('rows stored in an older form are the same person: a skip mark, a first mes
   const [other] = await sql()`INSERT INTO brain_projects (builder_id, slug, payment_tag, stage) VALUES (${p.builderId}, ${p.slug + '-b'}, ${'ek_' + p.id.padStart(16, 'b')}, 'sell') RETURNING id`;
   const old = (projectId: string, type: string, payload: Record<string, unknown>, state = 'done') =>
     sql()`INSERT INTO brain_events (project_id, type, state, source, payload, created_at) VALUES (${projectId}, ${type}, ${state}, 'trusted', ${sql().json(payload as never)}, ${new Date(SAMPLE_NOW.getTime() - 5 * DAY)})`;
-  await old(p.id, 'list_mark', { recipient: 'https://X.com/Bob/', mark: 'skip' });
-  await old(other.id, 'list_mark', { recipient: 'x.com/dave?s=20', mark: 'skip' });
-  await old(p.id, 'list_mark', { recipient: 'Frank <frank@example.com>', mark: 'skip' });
+  await seedPerson(p, 'https://X.com/Bob/', { skipped: true });
+  await seedPerson(p, 'x.com/dave?s=20', { skipped: true, projectId: other.id as string });
+  await seedPerson(p, 'Frank <frank@example.com>', { skipped: true });
   const sentAt = new Date(SAMPLE_NOW.getTime() - 5 * DAY).toISOString();
   await old(p.id, 'send', { recipient: 'https://twitter.com/Gina', kind: 'first', done_at: sentAt });
   await old(p.id, 'send', { recipient: '@Gina', kind: 'follow_up', done_at: sentAt });
   await old(p.id, 'send', { recipient: 'https://www.x.com/Hari?ref=1', kind: 'first', done_at: sentAt });
   await old(p.id, 'send', { recipient: 'X.com/Bob', kind: 'first', done_at: sentAt });
+  // The migrate copied the sent first messages into the list in the person form.
+  for (const who of ['gina', 'hari']) await seedPerson(p, who, { status: 'sent', sentDaysAgo: 5, source: null, known: null });
   // The follow-up order names the one person due, in the stored form: Gina has hers, Bob is skipped.
   const d = await serve(p);
   assert.deepEqual(d.orders!.find((o) => o.id === 'sell-follow')!.facts!.people, ['hari']);
   const r = await tell(p, { drafts: [draft(1, { person: '@bob' }), draft(2, { person: 'dave' }), draft(3, { person: 'frank@example.com' }), draft(4, { person: 'gina', kind: 'follow_up' }), draft(5, { person: 'hari', kind: 'follow_up' })] });
   assert.deepEqual([r.stored, r.rejected], [{ drafts: 1 }, [{ in: 'drafts', at: [0, 1, 2], reason: MARKED_SKIP }, { in: 'drafts', at: [3], reason: ONE_FOLLOW_UP }]]);
   // A go for a person skipped in the older form is refused; a follow-up to a person sent to before is no first message.
-  assert.equal((await tell(p, { events: [{ type: 'list_mark', payload: { recipient: 'bob', mark: 'go' } }] })).events![0].reason, SKIP_IS_FINAL);
+  assert.deepEqual((await tell(p, { taps: [{ gate: 'people', quote: 'yes', approved: ['bob', '@Dave'] }] })).rejected, [{ in: 'taps', at: [0], reason: MARKED_SKIP, keys: ['bob', 'dave'] }]);
   for (let i = 0; i < 25; i++) await seedSend(p, `cap_${i}`, 0.5);
   assert.deepEqual((await tell(p, { taps: [{ gate: 'batch', quote: 'sent', sent: ['d-5'] }] }, LATER)).stored, { sent: 1, taps: 1 });
 });

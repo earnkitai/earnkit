@@ -3,11 +3,20 @@
  * SQL. v1 runs have no `day`; v1 sends have no `day` in their payload; an open run is `due`, `running` or `overdue`.
  * Used by carry.test.ts only. The two statements are the ones db/schema.sql runs at every migrate.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { randomInt } from 'node:crypto';
 import { sql } from '../../v5/db';
 import { newPaymentTag } from '../projects';
 import { SAMPLE_OFFER, type Seeded } from '../samples';
 
+/**
+ * Brain v2.1: the statement in db/schema.sql that copies the old skip marks and sent first messages into the people
+ * list, read from the file so the test runs what the migrate runs.
+ */
+export const PEOPLE_COPY = ((schema: string) => schema.slice(schema.indexOf('INSERT INTO brain_people (builder_id, project_id, person, status, channel, sent_at, skipped_at, created_at)\nSELECT')))(
+  readFileSync(join(import.meta.dirname, '..', '..', '..', 'db', 'schema.sql'), 'utf8'),
+);
 /** The carry-over. Each is safe to run twice: the second run matches no row. */
 export const CARRY_STATEMENTS = [
   "UPDATE brain_projects SET stage = 'intake' WHERE stage = 'discover'",

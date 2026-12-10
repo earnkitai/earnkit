@@ -24,6 +24,8 @@ test('the budgets are the plan\'s', () => {
     steady_day: { chars: 5250, calls: 3 },
     nothing_due: { chars: 525, calls: 1 },
     record_read: { chars: 7000 },
+    people_day: { chars: 3500 },
+    people_record: { chars: 7000 },
     idea_to_first_payment: { chars: 28000, calls: 15 },
   });
 });
