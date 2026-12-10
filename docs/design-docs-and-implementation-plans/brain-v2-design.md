@@ -247,3 +247,39 @@ Table shapes, the reply format, the migration from v1 runs, and how v1's steps m
   hours; a source mark is one a report and ends after 7 days; a reversed payment lets go of its person; a dropped
   batch no longer holds Build.
 - Every ruling is in `brain-v2-1-sdd-ledger.md`.
+
+## Changed during the build (v2.2, 2026-12-10)
+
+Plan `brain-v2-2-plan.md`, ledger `brain-v2-2-sdd-ledger.md`.
+
+- One concept carries all three lanes: a thing prepared for the founder, with a key, and his tap. A post, a comment
+  and a grant application are drafts in the day's batch beside the messages (kinds `post`, `comment`,
+  `application`). No new argument, no new gate, no new table. Two columns on the project (`materials`, `grants`) and
+  one counter on the day (`extras`).
+- Content: one order a day to Growth (`content-post`) with numbers only. `checked` (payments, verified money,
+  messages sent, the streaks) and `reported` (people replied, calls, the note of the latest shipped Build result,
+  cut to 200 characters) are apart. A post and a comment name no person and go on `x` or `linkedin`: 1 and 3 a day,
+  outside the 25 first messages. A comment is its own kind: `reply` stays a message to a person.
+- A missed post never holds Build. Only unsent messages to people do. A tap that names only posts, comments or
+  applications does not close a batch in which messages still wait.
+- Materials: five kinds. A bot reports a link as the event `material`; EarnKit keeps the link (https, a public host
+  name, no credentials, no port, plain characters, 150 at most), its host and the date, and never opens it. The
+  brief names a new one on one date. The links travel once in every `day` reply. One material order a day at most,
+  only for a kind a lane needs: one_pager and website once the offer is set, deck and demo_video once a grant
+  program fits, founder_video after the first real payment. Asked again after 7 days when no link came.
+- Grants: EarnKit runs its own search (`find`) in process at most once in 7 days, before the day's transaction, and
+  keeps the top 3 programs on the project. `grants-apply` goes to Researcher until it has a done result. An
+  application is taken only for a kept program that is open in the catalog, once per program, and is submitted only
+  by the founder's tap. Applications are brain rows with the catalog id: `track` is not called, because under the
+  shipping flags it wants proof and a checked final draft and takes its own locks.
+- No project in the founder's grant record: the brief says so on one date (`grants_off`) and the lane is skipped.
+- Usage: the cut order is materials, content, grants, build, start, grants closing within 7 days, sell. The order is
+  strict. Costs are guesses: materials 1, content 0.5, grants 1.
+- Room: a full steady day does not hold all three new lanes in 3,500 characters. A day that would be over leaves
+  Materials, then Content, then Grants for the next date and names them in `held`. Sell, Start and Build are never
+  left out for room. No budget was raised.
+- Deleted: the `then` lines `THEN_FULL` and `THEN_NO_BATCH`, the channels `x_reply` and `other`, and the "not in
+  v2.0" answer for a post.
+- Security fixes of v2.1 found in review: `paid` is never an approval (an approval is `approved_at` and
+  `approved_call` from an earlier report); a host prefix (`www.`, `m.`, `mobile.`) is cut only from a URL or host
+  form, never from an email or a handle, and a skip or send stored in the old form still matches.
