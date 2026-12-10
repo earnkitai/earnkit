@@ -89,7 +89,7 @@ export const DOCS_QUESTIONS = {
   items: [
     { q: 'Is it free?', a: 'Yes. The first cohort of 10 founders is free.' },
     { q: 'What is Grok Bot?', a: 'Grok Bot is the assistant your daily brief comes through. It is the only assistant EarnKit works with today, and Jenil sets it up with you on a call.' },
-    { q: 'What does EarnKit see of my Stripe account?', a: 'EarnKit has read only access, and what it reads is your payments.' },
+    { q: 'What does EarnKit see of my Stripe account?', a: 'It reads your payments so it can count them. It never charges or refunds anyone.' },
     { q: 'Can I stop?', a: 'Yes. You can stop at any time by telling Jenil.' },
     { q: 'Who is behind it?', a: 'Jenil is the founder. EarnKit is a product of Tokenfi Inc.' },
   ],
