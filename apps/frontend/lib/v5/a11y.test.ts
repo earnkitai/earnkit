@@ -17,7 +17,7 @@ import type { Landing, Tile } from './landing';
 import HomeView from '../../app/HomeView';
 import Header from '../../app/components/common/Header';
 import Opportunities, { blocksOf, initialsOf, Logo } from '../../app/components/landing/Opportunities';
-import DocsPage from '../../app/docs/page';
+import DocsPage from '../../app/grants/docs/page';
 import ProgramGuidePage from '../../app/programs/[id]/page';
 import MeView from '../../app/me/MeView';
 import { metadata as meMetadata } from '../../app/me/page';
@@ -43,14 +43,14 @@ const tile = (i: number, over: Partial<Tile> = {}): Tile => ({
 const LANDING: Landing = { chip: '$1.7M in grants and prizes open now', tiles: [tile(1), tile(2, { status: 'upcoming', when: 'Not open yet' })], featured: [tile(1)], total: 2 };
 
 /** The install link as every primary action renders it (L27-1). */
-const installLink = (label: string) => new RegExp(`<a href="/docs#install" data-install=""[^>]*>${label}</a>`);
+const installLink = (label: string) => new RegExp(`<a href="/grants/docs#install" data-install=""[^>]*>${label}</a>`);
 
-test('L27-1 (Review Focus 18): the primary actions are links to /docs#install in the server HTML, never only a button', async () => {
+test('L27-1 (Review Focus 18): the primary actions are links to /grants/docs#install in the server HTML, never only a button', async () => {
   const home = html(React.createElement(HomeView, { landing: LANDING }));
   assert.match(home, installLink(CTA_INSTALL), 'hero and footer');
-  assert.equal((home.match(/<a href="\/docs#install" data-install=""/g) ?? []).length, 2);
+  assert.equal((home.match(/<a href="\/grants\/docs#install" data-install=""/g) ?? []).length, 2);
   const header = html(React.createElement(Header));
-  assert.match(header, /<a href="\/docs#install" data-install=""[^>]*><span class="max-\[360px\]:hidden">Add EarnKit to your agent<\/span>/);
+  assert.match(header, /<a href="\/grants\/docs#install" data-install=""[^>]*><span class="max-\[360px\]:hidden">Add EarnKit to your agent<\/span>/);
   const guide = html(await ProgramGuidePage({ params: Promise.resolve({ id: 'zz-a11y-open' }) }));
   assert.match(guide, installLink('Ask your agent'));
   const docs = html(DocsPage());

@@ -92,10 +92,10 @@ test('a wrong or old csrf comes back to /me with the expired line and nothing ch
   assert.equal((await getRecord(b.id)).person.name, undefined);
 });
 
-test('meGet without a session redirects to /docs#record', async () => {
+test('meGet without a session redirects to /grants/docs#record', async () => {
   // L23-15 (v6.1.16): a cookie whose session is gone lands on the expired line, and the cookie is cleared.
   // L43-12 (v6.1.19): a cookie that never was a session asks for a sign-in from the agent's link.
-  for (const [cookie, to] of [[undefined, '/docs#record'], ['ek_me=forged', '/docs?signin=1#record']] as const) {
+  for (const [cookie, to] of [[undefined, '/grants/docs#record'], ['ek_me=forged', '/grants/docs?signin=1#record']] as const) {
     const r = await meGet(new Request('https://earnkit.test/me', { headers: cookie ? { cookie } : {} }), deps);
     assert.equal(r.status, 302);
     assert.equal(r.headers.get('location')?.replace(/^https:\/\/[^/]+/, ''), to);
@@ -105,10 +105,10 @@ test('meGet without a session redirects to /docs#record', async () => {
   // An ended session (day 31) is the same as a forged one.
   const ended = await signedIn();
   const day31 = await meGet(new Request('https://earnkit.test/me', { headers: { cookie: ended.cookie } }), { ...deps, now: new Date(NOW.getTime() + 31 * 86_400_000) });
-  assert.equal(day31.headers.get('location')?.replace(/^https:\/\/[^/]+/, ''), '/docs?expired=1#record');
+  assert.equal(day31.headers.get('location')?.replace(/^https:\/\/[^/]+/, ''), '/grants/docs?expired=1#record');
   // Behind the proxy the request URL is the internal one; the Location is the public origin, like every other redirect.
   const inside = await meGet(new Request('http://10.0.0.7:8080/me'), deps);
-  assert.equal(inside.headers.get('location'), 'https://earnkit.test/docs#record');
+  assert.equal(inside.headers.get('location'), 'https://earnkit.test/grants/docs#record');
   const { cookie } = await signedIn();
   const ok = await meGet(new Request('https://earnkit.test/me', { headers: { cookie } }), deps);
   assert.notEqual(ok.status, 302);
@@ -119,9 +119,9 @@ test('L21-14 (v6.1.16): signed out, /me?link=<code> goes to /link/<code>, which 
   const r = await meGet(new Request(`https://earnkit.test/me?link=${code}`), deps);
   assert.equal(r.status, 302);
   assert.equal(r.headers.get('location'), `https://earnkit.test/link/${code}`);
-  // Anything that is not code-shaped keeps /docs#record; nothing of it reaches the Location.
+  // Anything that is not code-shaped keeps /grants/docs#record; nothing of it reaches the Location.
   for (const bad of ['nope', '..%2F..%2Fadmin', 'A'.repeat(23), ''])
-    assert.equal((await meGet(new Request(`https://earnkit.test/me?link=${bad}`), deps)).headers.get('location'), 'https://earnkit.test/docs#record', bad);
+    assert.equal((await meGet(new Request(`https://earnkit.test/me?link=${bad}`), deps)).headers.get('location'), 'https://earnkit.test/grants/docs#record', bad);
   // Signed in, the page renders as before.
   const { cookie } = await signedIn();
   assert.notEqual((await meGet(new Request(`https://earnkit.test/me?link=${code}`, { headers: { cookie } }), deps)).status, 302);
@@ -677,7 +677,7 @@ test('L43-3: in production only __Host-ek_me is read; ek_me alone is signed out'
     // The page sends it to the docs with both names cleared, and ends the session behind it.
     const page = await meGet(new Request('https://earnkit.test/me', { headers: { cookie } }), deps);
     assert.equal(page.status, 302);
-    assert.equal(page.headers.get('location'), 'https://earnkit.test/docs#record');
+    assert.equal(page.headers.get('location'), 'https://earnkit.test/grants/docs#record');
     const set = page.headers.getSetCookie();
     assert.ok(set.includes('__Host-ek_me=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0') && set.includes('ek_me=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'), JSON.stringify(set));
     for (const [handler, path, form] of [
@@ -884,11 +884,11 @@ test('L43-11: a refused delete shows one line and keeps the typed login', async 
   assert.ok(await getBuilder(b.id));
 });
 
-test('L43-12: a garbage cookie goes to /docs?signin=1#record; a real expired one to ?expired=1', async () => {
+test('L43-12: a garbage cookie goes to /grants/docs?signin=1#record; a real expired one to ?expired=1', async () => {
   const to = async (cookie: string, now = NOW) => (await meGet(new Request('https://earnkit.test/me', { headers: { cookie } }), { now })).headers.get('location')?.replace(/^https:\/\/[^/]+/, '');
-  assert.equal(await to('ek_me=garbage'), '/docs?signin=1#record');
+  assert.equal(await to('ek_me=garbage'), '/grants/docs?signin=1#record');
   const { cookie } = await signedIn();
-  assert.equal(await to(cookie, new Date(NOW.getTime() + 31 * 86_400_000)), '/docs?expired=1#record');
+  assert.equal(await to(cookie, new Date(NOW.getTime() + 31 * 86_400_000)), '/grants/docs?expired=1#record');
 });
 
 test('L43-19: the skip list words', async () => {

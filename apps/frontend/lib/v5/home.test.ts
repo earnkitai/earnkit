@@ -24,8 +24,6 @@ import SchemaOrg from '../../app/components/ui/SchemaOrg';
 import { metadata as grantsMetadata, revalidate as grantsRevalidate } from '../../app/grants/page';
 import { GRANTS_TITLE, HOME_IMAGE, SITE_METADATA } from '../../app/lib/meta';
 import sitemap from '../../app/sitemap';
-import StartPage, { metadata as startMetadata } from '../../app/docs/start/page';
-import DocsPage from '../../app/docs/page';
 
 // tsx compiles the components without the automatic JSX runtime, so they need React in scope.
 (globalThis as { React?: typeof React }).React = React;
@@ -422,12 +420,12 @@ test('/llms.txt and /earnkit.txt open with the new direction, then keep the gran
   for (const tool of ['find', 'track', 'record', 'screen']) assert.match(txt.slice(txt.indexOf('\n---\n')), new RegExp(`\\b${tool}\\b`));
 });
 
-test('the sitemap: / first at priority 1, then /grants, /programs, /docs, /docs/start and /terms; /privacy only while the form flag serves it', async () => {
+test('the sitemap: / first at priority 1, then /grants, /programs, /docs, /grants/docs and /terms; /privacy only while the form flag serves it', async () => {
   const entries = await sitemap();
   const at = (path: string) => entries.find((e) => e.url === `https://earnkit.com${path}`);
   assert.equal(entries[0].url, 'https://earnkit.com/');
   assert.equal(entries[0].priority, 1);
-  assert.deepEqual(['/grants', '/programs', '/docs', '/docs/start', '/terms'].map((p) => at(p)?.priority), [0.8, 0.8, 0.6, 0.6, 0.3]);
+  assert.deepEqual(['/grants', '/programs', '/docs', '/grants/docs', '/terms'].map((p) => at(p)?.priority), [0.8, 0.8, 0.6, 0.6, 0.3]);
   const { flagOn } = await import('./flags');
   assert.equal(at('/privacy')?.priority, flagOn('form') ? 0.3 : undefined);
   assert.equal(new Set(entries.map((e) => e.url)).size, entries.length, 'no address twice');
@@ -459,38 +457,10 @@ test('/grants is the old home page: the same view, the site header and footer, i
   assert.equal(existsSync(join(FRONTEND, 'app/@header/grants')), false);
   const header = html(React.createElement(Header));
   assert.match(header, /^<header data-ek-header=""/);
-  assert.match(header, /<a href="\/docs#install" data-install=""/);
+  assert.match(header, /<a href="\/grants\/docs#install" data-install=""/);
   // What pointed at the old home now points at /grants: the delete and sign-out redirects and the catalog refresh.
   const routes = read('lib/v6/me-routes.ts');
   assert.ok(routes.includes("signedOut('/grants?deleted=1')") && routes.includes("signedOut('/grants')") && !routes.includes("signedOut('/')"));
   assert.ok(read('lib/v5/programs-read.ts').includes("revalidatePath('/grants');"));
 });
 
-test('/docs/start: "Start", three steps with only what is true today, linked from the docs', () => {
-  const m = html(StartPage());
-  const t = textOf(m);
-  assert.deepEqual([...m.matchAll(/<h1[^>]*>([^<]*)<\/h1>/g)].map((x) => x[1]), ['Start']);
-  assert.deepEqual([...m.matchAll(/<h2[^>]*>([\s\S]*?)<\/h2>/g)].map((x) => textOf(x[1])), ['1. Connect EarnKit', '2. Give your team its instructions', '3. Connect payments']);
-  for (const line of [
-    'Three steps to set up EarnKit. For now, setup is done with Jenil.',
-    'Add EarnKit to your assistant and sign in.',
-    'Jenil sends these to each early founder during setup.',
-    "You need a Stripe account. Payment links carry your project's tag, so each payment is counted.",
-  ]) assert.ok(t.includes(line), line);
-  // The team tools are not self-serve: the way in is Jenil, by the same link as every Start earning button.
-  assert.match(m, /<a href="https:\/\/x\.com\/jenilt" rel="noopener"[^>]*>Start earning<\/a>/);
-  assert.ok(!/self-serve|sign up|automatic/i.test(t));
-  assert.equal(startMetadata.description, 'The three steps to set up EarnKit, done with Jenil for now: connect it, give your team its instructions, connect payments.');
-  // Step 1 points at the install steps the docs already hold; no instruction text is invented for step 2.
-  assert.match(m, /<a[^>]*href="\/docs#install"[^>]*>See the install steps\.<\/a>/);
-  assert.equal(copy.START_DOC.steps.length, 3);
-  assert.equal('link' in copy.START_DOC.steps[1], false);
-  // The tag is real: the brain reads it from a payment's metadata.
-  assert.ok(read('lib/brain/stripe-read.ts').includes("metadata `earnkit_project`"));
-  assert.ok(!t.includes('\u2014') && !/\$\d|guarantee/i.test(t));
-  // The site footer is on it (the header comes from the layout's slot default).
-  assert.ok(m.includes(ART_CREDIT));
-  assert.equal(startMetadata.title, 'Start · EarnKit');
-  assert.equal(String(startMetadata.alternates?.canonical), 'https://earnkit.com/docs/start');
-  assert.match(html(DocsPage()), /<a[^>]*href="\/docs\/start"[^>]*>Start: the three steps<\/a>/);
-});

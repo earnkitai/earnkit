@@ -52,12 +52,12 @@ const INK_FORM = 'https://forms.inkonchain.com/spark-builder-program';
 
 // ---- the reader (item 1, 4) ----
 
-test('item 1: every fetch is a GET, never HEAD; the default user agent names EarnKit-verifier and links /docs#verifier', () => {
+test('item 1: every fetch is a GET, never HEAD; the default user agent names EarnKit-verifier and links /grants/docs#verifier', () => {
   const o = requestOptions({ url: new URL('https://example.org/x'), address: '93.184.216.34', family: 4, signal: new AbortController().signal });
   assert.equal(o.method, 'GET');
   assert.equal((o.headers as Record<string, string>)['user-agent'], VERIFIER_UA);
-  assert.equal(VERIFIER_UA, 'Mozilla/5.0 (compatible; EarnKit-verifier/1; +https://earnkit.com/docs#verifier)');
-  assert.match(VERIFIER_BROWSER_UA, /^Mozilla\/5\.0 \(Windows NT.*Chrome\/.*\(compatible; EarnKit-verifier\/1; \+https:\/\/earnkit\.com\/docs#verifier\)$/);
+  assert.equal(VERIFIER_UA, 'Mozilla/5.0 (compatible; EarnKit-verifier/1; +https://earnkit.com/grants/docs#verifier)');
+  assert.match(VERIFIER_BROWSER_UA, /^Mozilla\/5\.0 \(Windows NT.*Chrome\/.*\(compatible; EarnKit-verifier\/1; \+https:\/\/earnkit\.com\/grants\/docs#verifier\)$/);
 });
 
 test('item 1: a readable page is read once, with the plain verifier user agent', async () => {

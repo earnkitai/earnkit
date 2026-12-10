@@ -198,7 +198,7 @@ The pipeline, in order:
    also confirms any page on a tracked handle's profile domain, so a re-write stays confirmed.
 
    v3.8 G-A (the reader): the page is read by `safeReadPage` (safe-fetch.ts): GET only, the whole page up to 4 MB in
-   10 s, every SSRF guard kept, first as `VERIFIER_UA` (`Mozilla/5.0 (compatible; EarnKit-verifier/1; +…/docs#verifier)`)
+   10 s, every SSRF guard kept, first as `VERIFIER_UA` (`Mozilla/5.0 (compatible; EarnKit-verifier/1; +…/grants/docs#verifier)`)
    and once more as `VERIFIER_BROWSER_UA` on a bot wall (403/405/429 or a challenge page, `wallMarker`).
    `readOfficial` (official-page.ts) returns the page's text and links; a thin page with scripts or a 5xx shell
    (`PageShellError`) adds its embedded data (`embeddedText`: `__NEXT_DATA__`, JSON-LD, RSC strings) and its
@@ -571,10 +571,11 @@ The run reads `CRON_SECRET` trimmed, so a trailing newline neither fails its 32-
 |---|---|
 | `/` | Site v1 home, "Earn your first dollar": a painted hero with its own nav, the investor line, three painted steps, a closing scene, a one-line footer. Static, no client code, no site header or footer |
 | `/grants` | The grants landing (the home page until site v1): one statement, the install picker, the three steps, six featured programs and a link to all of them, open money |
-| `/docs/start` | Site v1: the three setup steps (connect EarnKit, the team's instructions, payments) |
+| `/docs/start` | Site v1.4: permanent redirect to `/docs#start` |
+| `/grants/docs` | The grant tool's docs (install steps and the six cards; `/docs` until site v1.4) |
 | `/programs`, `/programs/[id]` | Public, indexable guide to every listed program; closed ones render without an Apply link |
 | `/docs` | Install steps per agent, how a session goes, your record, screening for programs, how programs are checked |
-| `/install` | Permanent redirect to `/docs#install` (old links) |
+| `/install` | Permanent redirect to `/grants/docs#install` (old links) |
 | `/terms` | What EarnKit reads, stores and never does; the record; what programs see |
 | `/link/<code>`, `/auth/github/callback` | The one-time GitHub sign-in that links an agent to a builder |
 | `/auth/x`, `/x/callback` | v3.8 E5 (`x_signin`): X sign-in on the install path; `/x/callback` is the X app's registered redirect URI |
@@ -1191,9 +1192,9 @@ or a deployer and the outcomes it reported ("seen in n earlier screens of this p
 another program's screens and outcomes are never counted or shown (L15-11 v6.1.14, as the terms say). Marking a
 reviewer again without a contact keeps the saved one (L15-2).
 
-**/me.** `proxy.ts` sends a visitor without a live session to `/docs#record` (302, `me-routes.ts meGet`; v6.1.19
+**/me.** `proxy.ts` sends a visitor without a live session to `/grants/docs#record` (302, `me-routes.ts meGet`; v6.1.19
 L43-12: by `sessionState`, an expired session to `/docs?expired=1#record`, a cookie naming no session to
-`/docs?signin=1#record`, no cookie to `/docs#record`).
+`/grants/docs?signin=1#record`, no cookie to `/grants/docs#record`).
 `app/me/page.tsx` renders `meData` (`me-view.ts`) through `MeView.tsx`: pending approvals first, then one panel per
 block in builder words (no path is shown), standing approval, applications, linked agents (Unlink) and delete last.
 Plain HTML forms, no client script. Every POST (`/me/edit`, `approve`, `policy`, `unlink`, `delete`, `signout`, and
@@ -1241,7 +1242,7 @@ Projects the sent applications name (claims not counted) that the record does no
 program. With a linked agent the page carries `data-me-linked` and the header and footer drop the install pill.
 
 **Pages for everyone (v6.1.16, Task 13, lane 27).** Every primary action works without JavaScript: `Add to your agent`,
-`Add EarnKit to your agent` and `Ask your agent` are `InstallLink`s (`InstallButton.tsx`), `<a href="/docs#install"
+`Add EarnKit to your agent` and `Ask your agent` are `InstallLink`s (`InstallButton.tsx`), `<a href="/grants/docs#install"
 data-install>` that a mount-time click handler upgrades to the install modal. The modal keeps focus (`useFocusTrap`:
 Tab and Shift+Tab loop, `#site-root` is `inert` while it is open; Esc and the focus return as before). The layout puts
 the skip link `Skip to content.` first in `body`, wraps header and page in `#site-root` and the page in `main#content`,
@@ -2275,7 +2276,7 @@ carries the sign-in. `builderRulesV2` (fixtures) is the check for new copy. Desi
 
 ## v3.8 E16: install docs and the sign-in limit
 
-/docs#install and llms.txt share `DOCS_NEXT` (three lines), `DOCS_SEES` and `DOCS_DELETE` (site-copy.ts), so a builder
+/grants/docs#install and llms.txt share `DOCS_NEXT` (three lines), `DOCS_SEES` and `DOCS_DELETE` (site-copy.ts), so a builder
 installs from llms.txt alone. `LIMITS.installConsent` (30 an hour per IP) guards the install consent Connect press;
 over it is `INSTALL_PAGES.limited`. Design: `docs/design-docs-and-implementation-plans/v3.8-e16-limits-install-docs.md`.
 
@@ -3358,8 +3359,7 @@ footer, title `Get funded for what you ship · EarnKit`, description `ONE_LINE`,
 What pointed at the old home follows it: `/me/delete` lands on `/grants?deleted=1`, `/me/signout` on `/grants`, and
 `revalidateCatalog` refreshes `/grants`. The header and footer logos and the 404's "Go home." still go to `/`.
 
-**/docs/start.** `app/docs/start/page.tsx`: "Start", three steps from `START_DOC` (`home-copy.ts`), in the terms
-page's shape. Linked from the docs install card. Step 2 holds no instruction text: Jenil sends it during setup.
+**/docs/start.** Site v1.4: a permanent redirect to `/docs#start` (see the Site v1.4 section).
 
 **Metadata (`app/lib/meta.ts`).** `HOME_METADATA`: title `EarnKit: Earn your first dollar`, description
 `An AI team that finds the idea, builds it and sells it with you.`, canonical and og:url the home address, its own
@@ -3373,7 +3373,7 @@ type in a WOFF2 font.
 name Tokenfi Inc., the X and LinkedIn accounts, the contact email. One WebSite block on the home page
 (`WEBSITE_LD`), whose publisher is that Organization. No ratings, prices or FAQ.
 
-**Crawlers and agents.** `app/sitemap.ts`: `/` (priority 1), `/grants`, `/programs`, `/docs`, `/docs/start`,
+**Crawlers and agents.** `app/sitemap.ts`: `/` (priority 1), `/grants`, `/programs`, `/docs`, `/grants/docs`,
 `/terms`, the guides, and `/privacy` only while the `form` flag serves it. `/llms.txt` (`lib/v5/llms.ts`) and
 `public/earnkit.txt` open with the new direction (what EarnKit is, who it is for, the three steps, how to start, the
 company and the contact email), then a divider, then the grant tools as before. `lib/brain/mcp.test.ts` pins the
@@ -3382,4 +3382,32 @@ grant part of llms.txt to the hash it had at 067a2cec. `earnkit.txt` keeps the o
 Tests: `lib/v5/home.test.ts` (23 tests): the copy sheet word for word, the block order, headings and landmarks, the
 buttons and `START_URL` (exactly three), no pinned button, the hero's scroll block inside both guards, the pattern closing scene, the label rule, the footer links, the nine logos, no site header or footer, the
 CSS-only motion and reduced motion, the paintings, the metadata, the share card, the JSON-LD, the contact email, the
-agent files, the sitemap, robots.txt, `/grants` and `/docs/start`.
+agent files, the sitemap, robots.txt and `/grants`.
+
+## Site v1.4: the docs match the product (/docs, /grants/docs)
+
+Design note: `docs/design-docs-and-implementation-plans/site-v1-4-docs.md`. This section replaces what the Site v1
+section says about `/docs/start` and `START_DOC` (both gone).
+
+**/docs.** `app/docs/page.tsx`: the guide to the product for a founder, a static server component with no client code.
+Its words are `lib/v5/docs-copy.ts` (outcomes only; the copy rules are pinned in `docs.test.ts`). Nine sections, each
+a `section.fd-doc-part` with an id: `what`, `day`, `need`, `start`, `tracks`, `limits`, `status`, `questions`,
+`grant-tool`. It is in the home page's look: the wrapper is `.fd-site.fd-docs`, the head is a short painted tile
+(`.fd-doc-head`, the hero painting's 1600 file, no scroll effect) with the wordmark as the way home and the home
+page's `StartButton`, and the footer is the home page's `HomeFoot` with `DOCS_FOOT_LINKS` (Grants, Terms, X, LinkedIn).
+The `fd-doc-` rules sit in `app/home.css` before the v1.3 block (a test requires that nothing follows that block). The
+header slot is empty at `/docs` (`app/@header/docs/page.tsx`); links are plain `<a>` so the next page loads its own
+header. Metadata: `pageMeta` with `DOCS_META_TITLE`, `DOCS_DESCRIPTION` and `HOME_IMAGE`.
+
+**/grants/docs.** The grant tool's docs moved from `/docs` with their components (`app/grants/docs/`: `page.tsx`,
+`DocsView`, `DocsNav`, `InstallCard`, `ExpiredNote`), unchanged but for the removed link to the old Start page. The
+site header (the slot default) and `Footer`.
+
+**What points where.** To `/grants/docs`: `INSTALL_HREF` (`#install`), `/install`, the `/me` gate (`#record`, with
+`?expired=1` and `?signin=1`), the site header's and footer's Docs link, the reader's user agents (`#verifier`), the
+screen tool's reviewer-access line, `/earnkit.txt`'s install steps, the sitemap. Left on `/docs#install`: the one line
+in llms.txt's grant part, which is pinned byte for byte (`lib/brain/mcp.test.ts`). Old links are covered on `/docs`
+itself: the last section's rows carry the ids `install`, `record` and `verifier`, each with a link to the same anchor
+on `/grants/docs`. `/docs/start` redirects to `/docs#start`.
+
+Tests: `lib/v5/docs.test.ts` (8 tests).

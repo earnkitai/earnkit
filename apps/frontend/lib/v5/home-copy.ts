@@ -63,22 +63,3 @@ export const HOME_INVESTORS = [
 
 /** What EarnKit is, for the page's data, /llms.txt and /earnkit.txt. No results, customers, prices or autonomy claimed. */
 export const HOME_ABOUT = 'EarnKit is an AI team that helps a founder find an idea, build it and sell it, to earn a first dollar.';
-
-/**
- * The Start page, /docs/start: the three setup steps, with only what is true today. Step 2 has no instruction text
- * here: Jenil sends it to each early founder during setup.
- */
-export const START_DOC = {
-  title: 'Start',
-  intro: 'Three steps to set up EarnKit. For now, setup is done with Jenil.',
-  /** The way to Jenil, under the intro: the same link as every Start earning button. */
-  start: 'Start earning',
-  description: 'The three steps to set up EarnKit, done with Jenil for now: connect it, give your team its instructions, connect payments.',
-  steps: [
-    { title: 'Connect EarnKit', text: 'Add EarnKit to your assistant and sign in.', link: { label: 'See the install steps.', href: '/docs#install' } },
-    { title: 'Give your team its instructions', text: 'Jenil sends these to each early founder during setup.' },
-    { title: 'Connect payments', text: "You need a Stripe account. Payment links carry your project's tag, so each payment is counted." },
-  ],
-} as const;
-/** The docs index's link to the Start page. */
-export const DOCS_START_LINK = 'Start: the three steps';

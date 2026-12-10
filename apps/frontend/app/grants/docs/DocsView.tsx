@@ -1,8 +1,7 @@
 import Link from 'next/link';
-import { CARD_BLUE, CARD_LIGHT, CARD_NAVY, CARD_PANEL, CARD_RUST, PAGE_COL } from '../components/site/ui';
-import { DOCS_CHECKED, DOCS_DELETE, DOCS_READER, DOCS_NEXT, DOCS_INSTALL_TITLE, DOCS_NAV, DOCS_PROGRAMS, DOCS_RECORD, DOCS_SESSION, DOCS_STEPS, DOCS_TERMS, PROJECT_NAME_LIMIT, SIGN_IN_EXPIRED, SIGN_IN_FROM_LINK } from '../../lib/v5/site-copy';
-import { docsScreen, docsSees } from '../../lib/v5/proof-copy';
-import { DOCS_START_LINK } from '../../lib/v5/home-copy';
+import { CARD_BLUE, CARD_LIGHT, CARD_NAVY, CARD_PANEL, CARD_RUST, PAGE_COL } from '../../components/site/ui';
+import { DOCS_CHECKED, DOCS_DELETE, DOCS_READER, DOCS_NEXT, DOCS_INSTALL_TITLE, DOCS_NAV, DOCS_PROGRAMS, DOCS_RECORD, DOCS_SESSION, DOCS_STEPS, DOCS_TERMS, PROJECT_NAME_LIMIT, SIGN_IN_EXPIRED, SIGN_IN_FROM_LINK } from '../../../lib/v5/site-copy';
+import { docsScreen, docsSees } from '../../../lib/v5/proof-copy';
 import DocsNav from './DocsNav';
 import ExpiredNote from './ExpiredNote';
 import InstallCard from './InstallCard';
@@ -38,10 +37,6 @@ export default function DocsView() {
           <h1 id="install-title" className="ek-serif text-[40px] leading-none text-s-ink md:text-[56px]">
             {DOCS_INSTALL_TITLE}
           </h1>
-          {/* Site v1: the three setup steps have their own page. */}
-          <Link href="/docs/start" className="inline-flex min-h-11 items-center self-start text-[15px] font-semibold text-s-ink underline underline-offset-4">
-            {DOCS_START_LINK}
-          </Link>
           <InstallCard />
           <ol className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
             {DOCS_STEPS.map((s, i) => (

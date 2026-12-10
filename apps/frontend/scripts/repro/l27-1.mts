@@ -6,7 +6,7 @@ import { run, O } from './lib.mts';
 const LABEL = /^(Add to your agent|Add EarnKit to your agent|Ask your agent)$/;
 await run('L27-1', 51, async (c) => {
   const buttons: string[] = []; let links = 0;
-  for (const p of ['/', '/programs/y-combinator', '/docs']) {
+  for (const p of ['/', '/programs/y-combinator', '/grants/docs']) {
     const html = await (await fetch(O + p, { headers: { 'x-forwarded-for': c.ip(1) } })).text();
     // the element that holds each label: walk back from the label to the nearest opening <a or <button
     for (const m of html.matchAll(/>\s*(Add to your agent|Add EarnKit to your agent|Ask your agent)\s*</g)) {

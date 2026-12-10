@@ -10,7 +10,7 @@ import { FIND_DESCRIPTION, SCREEN_DESCRIPTION } from './tool-text';
 import * as P from './proof-copy';
 import Hero from '../../app/components/landing/Hero';
 import Steps from '../../app/components/landing/Steps';
-import DocsView from '../../app/docs/DocsView';
+import DocsView from '../../app/grants/docs/DocsView';
 
 /** v3.9 proof-first PR4 (#159): the pitch copy `proof_first` switches. */
 // tsx compiles the components without the automatic JSX runtime, so they need React in scope (as pages.test.ts).

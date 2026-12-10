@@ -71,7 +71,7 @@ test('L43-3: in production only __Host-ek_me is read; ek_me alone is signed out'
     for (const cookie of [`ek_me=${token}`, 'ek_me=PLANTED']) {
       const r = await proxy(new Request('https://earnkit.test/me', { headers: { cookie } }) as never);
       assert.equal(r.status, 302, cookie);
-      assert.equal(r.headers.get('location'), 'https://earnkit.test/docs#record');
+      assert.equal(r.headers.get('location'), 'https://earnkit.test/grants/docs#record');
       const set = r.headers.getSetCookie();
       assert.ok(set.includes('__Host-ek_me=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0') && set.includes('ek_me=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0'), JSON.stringify(set));
       assert.ok(!set.some((c) => c.includes(token) || c.includes('PLANTED')), JSON.stringify(set));

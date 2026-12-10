@@ -1,5 +1,5 @@
 /**
- * The /me gate: no live session is a 302 to /docs#record before the page renders (lib/v6/me-routes.ts).
+ * The /me gate: no live session is a 302 to /grants/docs#record before the page renders (lib/v6/me-routes.ts).
  * On /oauth/authorize and /.well-known (no request body): a method no route can export (PROPFIND and any other) is 405
  * with that path's Allow before the route runs (L19-1); the rest go on to the route.
  * /mcp, /oauth/token and /oauth/register are never matched (v6.1.16 Task 5 fix round 1, I1): a matched path has its

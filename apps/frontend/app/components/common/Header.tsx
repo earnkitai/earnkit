@@ -9,7 +9,7 @@ import { NAV_INSTALL, NAV_INSTALL_SHORT, NAV_RECORD } from '../../../lib/v5/foot
  * The one site header on every page, transparent and not sticky: the wordmark (home), Programs and Docs
  * (NavLinks marks the current one), `Your record` to /me when signed in (L27-16, v6.1.16; v6.1.17 Task 4: NavLinks
  * asks /api/me/signed-in after load, so the server HTML never carries it and every page but /me stays static), and the
- * blue pill, a link to /docs#install that opens the install sheet (L27-1). The rows wrap:
+ * blue pill, a link to /grants/docs#install that opens the install sheet (L27-1). The rows wrap:
  * the wordmark and the pill share the first row, the links take the last row on a phone. Under 360px the pill says
  * `Add`, so the header fits two rows at 320px (L27-17). On /me with a linked agent (the page carries
  * `data-me-linked`, L21-22 v6.1.16) the pill is hidden.

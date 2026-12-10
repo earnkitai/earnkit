@@ -71,6 +71,8 @@ const APP_DIRS = new Set([
   'me/start', 'me/consent', 'privacy',
   // Site v1: the home page's own parts, and the grants landing (the old home page).
   'components/home', 'grants', 'docs/start',
+  // Site v1.4: the grant tool's docs under /grants, and the empty header slot at /docs (the guide has its own nav).
+  'grants/docs', '@header/docs',
 ]);
 
 function walk(dir: string, out: string[] = []): string[] {

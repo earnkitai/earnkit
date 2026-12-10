@@ -13,9 +13,9 @@ export { ART_CREDIT, CTA_INSTALL, FOOT_CTA, NAV_INSTALL, NAV_INSTALL_SHORT, NAV_
 /** L23-11 (v6.1.16): the one date formatter in builder text, "Nov 6" in the current year and "Nov 6, 2025" in any other. */
 export { dayWords } from './deadline';
 
-/** L23-15 (v6.1.16): the line at the top of /docs#record after /me found the sign-in gone (`/docs?expired=1`). */
+/** L23-15 (v6.1.16): the line at the top of /grants/docs#record after /me found the sign-in gone (`/grants/docs?expired=1`). */
 export const SIGN_IN_EXPIRED = 'Your sign-in expired. Ask your agent for a new link.';
-/** L43-12 (v6.1.19): /docs?signin=1, a cookie that was never a live session here (garbage, forged, signed out). */
+/** L43-12 (v6.1.19): /grants/docs?signin=1, a cookie that was never a live session here (garbage, forged, signed out). */
 export const SIGN_IN_FROM_LINK = 'Sign in from the link your agent gives you.';
 
 /** The landing hero's figure, the one money that may round (lane 22, v6.1.15): down to one decimal in millions
@@ -151,7 +151,7 @@ export const DOCS_CHECKED = {
   text: 'EarnKit and a research bot check every program. Links are probed daily; a program whose page stays down leaves the list within about two weeks.',
 };
 /**
- * v3.8 G-A: what EarnKit's page reader is, for site owners who see it in their logs; /docs#verifier (the address its
+ * v3.8 G-A: what EarnKit's page reader is, for site owners who see it in their logs; /grants/docs#verifier (the address its
  * user agent carries) and llms.txt's Reader section say it.
  */
 export const DOCS_READER = {

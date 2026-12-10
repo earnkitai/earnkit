@@ -4,8 +4,8 @@ import { useSyncExternalStore } from 'react';
 const never = () => () => {};
 
 /**
- * L23-15 (v6.1.16): /me with a sign-in that has ended lands on /docs?expired=1#record, and the record card says so in one
- * line at its top. L43-12 (v6.1.19): a cookie that never was a live session lands on /docs?signin=1#record and reads
+ * L23-15 (v6.1.16): /me with a sign-in that has ended lands on /grants/docs?expired=1#record, and the record card says so in one
+ * line at its top. L43-12 (v6.1.19): a cookie that never was a live session lands on /grants/docs?signin=1#record and reads
  * `signin` instead. Read in the browser, so the docs page stays static; the words come from the server
  * (`SIGN_IN_EXPIRED`, `SIGN_IN_FROM_LINK`).
  */

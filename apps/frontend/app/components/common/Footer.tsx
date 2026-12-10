@@ -13,7 +13,7 @@ const LINK = 'inline-flex min-h-11 items-center text-s-foot-link motion-safe:tra
  */
 const LINKS = [
   { label: 'Programs', href: '/programs' },
-  { label: 'Docs', href: '/docs' },
+  { label: 'Docs', href: '/grants/docs' },
   { label: NAV_RECORD, href: '/me' },
   { label: 'Terms', href: '/terms' },
 ] as const;

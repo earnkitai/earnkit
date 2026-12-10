@@ -7,7 +7,7 @@ import { usePathname } from 'next/navigation';
 /** The nav's links. */
 const LINKS = [
   { label: 'Programs', href: '/programs' },
-  { label: 'Docs', href: '/docs' },
+  { label: 'Docs', href: '/grants/docs' },
 ] as const;
 
 const LINK = 'inline-flex min-h-11 items-center text-[15px] motion-safe:transition-colors duration-200 hover:text-s-text';
