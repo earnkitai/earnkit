@@ -316,3 +316,23 @@ saved a stray chat line as the idea, and nothing existed to send a buyer who ask
   messages are never left out. On a full steady day one of Content and Grants waits a date.
 - The operator may write a kit link in the database: the one statement is in the ledger.
 
+### After the independent review (v2.3, 2026-12-10)
+
+These override the list above where they differ.
+
+- Hidden text is refused, never cleaned. One check (`plain.ts`, exported by `guards.ts`): NFKC, then any format,
+  private use, unassigned or lone surrogate code point, a variation selector, a filler that prints as nothing, or
+  more than 2 combining marks on a letter refuses the value. It covers the record, the why line and the offer text.
+- The record is words only: `site`, `x` and `github` are gone. Sizes are counted as a reply sends them.
+- The tap for `record` names the proposal's `id` (a short hash of the record, in `brief.record_proposed`). A
+  proposal shown more than 14 days ago is shown again first.
+- The kit is the one-pager and the website. The deck and the contract are asked for next, one a day, and hold
+  nothing.
+- Usage: replies and follow-ups are cut last of all. While the kit is open its orders are kept before the order for
+  more people (`kit` and `sell_new` in `usage.ts`). `KIT_CUT_ORDER` is deleted.
+- The offer (promise, price, payment link, terms page) is on the reply once, in `offer`. No order carries it.
+- No day reply is over 3,500 characters: after the lanes that may wait, Start and the kit orders wait, the links
+  are cut to the kit's and then left out, and an order names fewer people.
+- A batch tap does not record a first message as sent while the record or the kit is missing. A skip is taken.
+- One link serves one kind of a project. Nothing another founder's project holds is read.
+

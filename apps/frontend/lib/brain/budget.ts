@@ -24,7 +24,7 @@ export const BUDGETS = {
   lanes_day: { chars: 3500 },
   lanes_day_worst: { chars: 3500 },
   lanes_record: { chars: 7000 },
-  /** Brain v2.3: a setup day that shows a proposed record at its longest for the founder's yes; a day held by the kit (four material orders, no first message, the longest record). The budgets are v2.0's. */
+  /** Brain v2.3: a setup day that shows a proposed record at its longest for the founder's yes; a day held by the kit (two material orders, no first message, the longest record). The budgets are v2.0's. */
   record_day: { chars: 4200 },
   kit_day: { chars: 3500 },
   idea_to_first_payment: { chars: 28000, calls: 15 },

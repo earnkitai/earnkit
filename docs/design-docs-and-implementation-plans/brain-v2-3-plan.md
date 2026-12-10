@@ -110,3 +110,12 @@ people and then Build may wait a date; the orders that draft messages never do.
 | Founder minutes a day | 12 to 17 | the same; plus about 3 once, to read and confirm the record |
 | Decisions asked a day | 2 | 2; plus 1 once (the record) |
 | Setup steps | 5 | 6: the record is new. Raised on purpose: it is what stops a bot inventing the company |
+
+## Changed by the independent review (2026-12-10)
+
+The ledger has the list. In short: hidden text is refused; the record is words only (no links); the tap names the
+proposal's id; the kit is the one-pager and the website, with the deck and the contract asked for next; replies are
+never cut for kit work; the offer travels once on the reply; no day reply is over 3,500 characters; a first message
+is not recorded as sent while the record or the kit is missing. Where the decisions above say four links, three
+record links, or Materials dropped last, the review's rule holds.
+

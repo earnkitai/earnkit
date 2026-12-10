@@ -201,7 +201,7 @@ export async function seedPeopleRecord(): Promise<Seeded> {
 }
 /**
  * Brain v2.2: the three new lanes on `p`. Three open catalog programs of this run's own kept from a search made
- * today, the four kit links, and a shipped note. `worst`: every text at its longest and a new material to name.
+ * today, the four sales links, and a shipped note. `worst`: every text at its longest and a new material to name.
  */
 export async function seedLanes(p: Seeded, worst = false): Promise<{ programs: string[] }> {
   const fill = (text: string, max: number) => (worst ? text.padEnd(max, ' longer').slice(0, max).trim() : text);
@@ -236,7 +236,7 @@ export async function seedLanesRecord(): Promise<Seeded> {
 export const seedProposed = () => seedProject('intake', { record: { proposed: { rec: LONG_RECORD, call: 'seeded', on: '2026-12-15' } } });
 /**
  * Brain v2.3: a day held by the kit. A validate project that is ready to sell, with the longest record, approved and
- * suggested people waiting and no kit link: four material orders, no first-message order, and the brief's line.
+ * suggested people waiting and no kit link: two material orders, no first-message order, and the brief's line.
  */
 export async function seedKitDay(): Promise<Seeded> {
   const p = await seedProject('validate', { ...SAMPLE_OFFER, record: confirmed(LONG_RECORD), materials: {} });

@@ -6,10 +6,11 @@
  * A link is a bot's claim. It is checked for its form only (`linkOf`): https, a public host name, no credentials, no
  * port, plain characters, at most LINK_MAX. The brief names a new one once, with its host, for the founder to open.
  *
- * Brain v2.3, the kit: the one-pager, the website, the deck and the contract template are the sales kit (KIT). One
- * rule: no first message before all four have a link (`kitMissing`). While one is missing, each missing kind has its
- * order every day, Materials is the last lane dropped, and the brief says what is missing (`kitLine`). Once the kit
- * is complete the two videos are asked for one a day, by need (`videoDue`), again after MATERIAL_EVERY_DAYS.
+ * Brain v2.3, the kit: the one-pager and the website are the sales kit (KIT). One rule: no first message before
+ * both have a link (`kitMissing`). While one is missing, each missing kind has its order every day, before Sell,
+ * and the brief says what is missing (`kitLine`). Once the kit is complete one material is asked for a day
+ * (`nextDue`): the deck, then the contract, then a video by need, again after MATERIAL_EVERY_DAYS. One link is
+ * kept for one kind of a project; nothing another project holds is ever read.
  */
 import { scrubSecrets } from '../v5/secrets';
 import type { Stage } from './projects';
