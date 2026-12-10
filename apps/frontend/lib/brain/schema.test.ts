@@ -371,7 +371,8 @@ test('Brain v2.1: the copy reads an old value the way person() does, keeps a ski
   const old = (type: string, payload: Record<string, unknown>, channel: string | null = null) =>
     db`INSERT INTO brain_events (project_id, type, state, source, channel, payload, created_at) VALUES (${p.id}, ${type}, 'done', 'trusted', ${channel}, ${db.json(payload as never)}, '2026-12-01T05:00:00Z')`;
   const raws = ['https://X.com/Bob/', 'x.com/dave?s=20', 'Frank <frank@example.com>', '  @Ada ', 'MAILTO:Eve@Example.com', 'bob2\n', "\tcarl", 'two words', 'https://www.linkedin.com/in/Zed/?x=1', 'http://mobile.twitter.com/@@gil/', 'a'.repeat(61), 'Name <x.com/hank/> ',
-    'ida ', 'x.com/Jo#frag', 'twitter.com/kim/', '@', 'x.com/', "\u00A0lee\u00A0", 'm\u200Bia', 'ne\u00ADd', '\uFF41my', '\u0430da', 'm.twitter.com/Oz', 'x.com/pat/status/1', 'x.com//quin', 'ray.', 'sue,', 'x.com/tom.', '\u202Euma', 'vic%20', 'a'.repeat(60)];
+    'ida ', 'x.com/Jo#frag', 'twitter.com/kim/', '@', 'x.com/', "\u00A0lee\u00A0", 'm\u200Bia', 'ne\u00ADd', '\uFF41my', '\u0430da', 'm.twitter.com/Oz', 'x.com/pat/status/1', 'x.com//quin', 'ray.', 'sue,', 'x.com/tom.', '\u202Euma', 'vic%20', 'a'.repeat(60),
+    'm.smith@gmail.com', 'smith@gmail.com', 'www.jones@example.com', 'mobile.dev@example.com', 'm.wes', 'www.x.com/xan', 'https://mobile.x.com/yul', 'https://m.zed@example.com', 'www.linkedin.com/in/abe', 'https://www.x.com?a=b@c/d'];
   for (const r of raws) await old('list_mark', { recipient: r, mark: 'skip' });
   // A skip beside a send with a channel too long to keep, and a reply that v2.0 counted as a first message.
   await old('list_mark', { recipient: 'longchan', mark: 'skip' });
@@ -386,6 +387,8 @@ test('Brain v2.1: the copy reads an old value the way person() does, keeps a ski
   expected.add('longchan');
   assert.deepEqual([...skipped].sort(), [...expected].sort());
   assert.equal(expected.has('ada') && expected.has('lee') && expected.has('mia') && expected.has('amy') && expected.has('oz') && expected.has('pat') && expected.has('tom') && expected.has('uma'), true);
+  // Security: an email keeps its local part, so two people stay two.
+  assert.equal(skipped.has('m.smith@gmail.com') && skipped.has('smith@gmail.com') && skipped.has('xan') && skipped.has('yul') && skipped.has('m.wes'), true);
   const by = Object.fromEntries(rows.map((r) => [r.person, r]));
   assert.deepEqual([by.longchan.sent, by.longchan.channel, by.replied_first.sent, by.replied_first.channel, by.plain_reply], [true, null, true, 'email', undefined]);
   await db.unsafe(SCHEMA);

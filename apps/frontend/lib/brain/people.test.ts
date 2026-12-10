@@ -638,3 +638,46 @@ test('the yes family, on people: each way a bot could act without the founder is
   const move = await tell(p, { events: [{ type: 'stage_change', payload: { to: 'deliver' } }] }, on(0, 9));
   assert.match(move.events![0].reason!, /no unused founder yes for the gate "sell>deliver"/);
 });
+
+test('security: paid is never an approval. A first message is sent only to a person with a recorded approval from an earlier report', { skip }, async () => {
+  const p = await ready();
+  const id = (name: string) => `ch_PAIDFIX_${name}_${p.id}`;
+  await seedMoney(p, 'verified', 4900, { id: id('a') });
+  await seedMoney(p, 'verified', 4900, { id: id('b') });
+  await seedMoney(p, 'verified', 4900, { id: id('c') });
+  await seedPerson(p, 'asha');
+  await seedPerson(p, 'cy');
+  await serve(p);
+  // A draft waits with two suggested people. Then the bot marks one paid, and marks a person who was never listed paid.
+  const a = await tell(p, { drafts: [draft('k-asha', 'asha'), draft('k-cy', 'cy')] });
+  assert.deepEqual(a.stored, { drafts: 2 });
+  const b = await tell(p, { events: [status('asha', 'paid', { stripe_id: id('a') }), status('ghost', 'paid', { stripe_id: id('b') })] }, on(0, 2));
+  assert.deepEqual(b.events!.map((e) => e.result), ['stored', 'stored']);
+  // The batch tap, in a later report: paid without an approval sends nothing.
+  const t = await tell(p, { taps: [{ gate: 'batch', quote: 'Sent.', sent: ['k-asha'] }] }, on(0, 3));
+  assert.deepEqual([t.stored, t.rejected], [{ taps: 1 }, [{ in: 'taps', at: [0], reason: NOT_APPROVED, keys: ['k-asha'] }]]);
+  assert.equal((await sql()`SELECT state FROM brain_events WHERE project_id = ${p.id} AND idempotency_key = 'k-asha'`)[0].state, 'intended');
+  assert.equal((await sql()`SELECT sent_at FROM brain_people WHERE project_id = ${p.id} AND person = 'asha'`)[0].sent_at, null);
+  // A first draft for the never-listed paid person, and a new one for the paid suggested person, are refused.
+  const c = await tell(p, { drafts: [draft('k-ghost', 'ghost'), draft('k-asha-2', 'asha')] }, on(0, 4));
+  assert.equal(c.stored, undefined);
+  assert.deepEqual(c.rejected!.map((r) => r.in), ['drafts', 'drafts'].slice(0, c.rejected!.length));
+  // A row whose status says approved with no recorded approval (no approved_at, no call) is not approved either.
+  await sql()`UPDATE brain_people SET status = 'drafted', approved_at = NULL, approved_call = NULL WHERE project_id = ${p.id} AND person = 'cy'`;
+  const u = await tell(p, { taps: [{ gate: 'batch', quote: 'Sent.', sent: ['k-cy'] }] }, on(0, 5));
+  assert.deepEqual(u.rejected, [{ in: 'taps', at: [0], reason: NOT_APPROVED, keys: ['k-cy'] }]);
+  // Paid on a suggested person and then a follow-up or a reply: both rest on a recorded send, so both are refused.
+  const next = await serve(p, on(1));
+  void next;
+  const f = await tell(p, { drafts: [draft('k-asha-f', 'asha', { kind: 'follow_up' }), draft('k-asha-r', 'asha', { kind: 'reply' }), draft('k-ghost-f', 'ghost', { kind: 'follow_up' })] }, on(1, 1));
+  assert.equal(f.stored, undefined);
+});
+
+test('security: a skip of one email does not skip another whose local part differs by a host-like prefix', { skip }, async () => {
+  const p = await ready();
+  await serve(p);
+  const s = await tell(p, { taps: [{ gate: 'people', quote: 'Not him.', skipped: ['m.smith@gmail.com'] }] });
+  assert.deepEqual(s.stored, { people_skipped: 1, taps: 1 });
+  const r = await tell(p, { people: [who('smith@gmail.com', { channel: 'email', source: 'email' }), who('M.Smith@gmail.com', { channel: 'email', source: 'email' })] }, on(0, 2));
+  assert.deepEqual([r.stored, r.rejected], [{ people: 1 }, [{ in: 'people', at: [1], reason: MARKED_SKIP }]]);
+});

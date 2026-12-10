@@ -975,7 +975,8 @@ CREATE TABLE IF NOT EXISTS brain_people (
 CREATE INDEX IF NOT EXISTS brain_people_builder_skipped ON brain_people (builder_id) WHERE skipped_at IS NOT NULL;
 -- Brain v2.1: the skip marks and the sent first messages recorded before the list existed become rows of it, in the
 -- person form (guards.ts `person`): NFKC, invisible characters and outer whitespace of any kind out, lower-case, the
--- address out of `Name <address>`, no scheme, `www.`, `mobile.` or `m.`, no query or fragment, an X address as its
+-- address out of `Name <address>`, no scheme, no `www.`, `mobile.` or `m.` on a URL or a host with a path (an email
+-- and a bare handle keep theirs), no query or fragment, an X address as its
 -- handle alone. A mirror host of X is read as the handle too, so a skip matches more rather than less. A value that
 -- is no person in that form can no longer be reported at all and is left out. A v2.0 reply stamped counts_as_first
 -- was a first message. A no-op once the rows exist.
@@ -987,7 +988,7 @@ FROM (
       lower(regexp_replace(regexp_replace(regexp_replace(
         regexp_replace(normalize(e.payload->>'recipient', NFKC), '[­͏؜᠎​-‏‪-‮⁠-⁩﻿]', '', 'g'),
         '^\s+|\s+$', '', 'g'), '^.*<([^<>]+)>$', '\1'), '^\s+|\s+$', '', 'g')),
-      '^(mailto:)?([a-z][a-z0-9+.-]*:/+)?((www|mobile|m)\.)?', ''), '[?#].*$', ''), '/{2,}', '/', 'g'), '[.,/]+$', ''),
+      '^(mailto:)?(?:[a-z][a-z0-9+.-]*:/+(?:(?:www|mobile|m)\.(?=[^@/]*(?:/|$)))?|(?:www|mobile|m)\.(?=[^@/]*/))?', ''), '[?#].*$', ''), '/{2,}', '/', 'g'), '[.,/]+$', ''),
       '^(x\.com|twitter\.com|nitter\.net|fxtwitter\.com|vxtwitter\.com)(/@*([^/]*).*)?$', '\3'), '^@+', ''), '[.,]+$', '') AS person,
     min(e.created_at) FILTER (WHERE e.type = 'send') AS sent_at,
     min(e.created_at) FILTER (WHERE e.type = 'list_mark') AS skipped_at,

@@ -117,7 +117,7 @@ const X_MIRRORS = /^(nitter\.net|fxtwitter\.com|vxtwitter\.com)(\/|$)/;
 const X_RESERVED = new Set(['', 'intent', 'i', 'home', 'search', 'hashtag', 'share', 'explore', 'messages', 'notifications', 'settings']);
 /**
  * A person in the one form they are compared and stored in. NFKC, invisible characters out, lower-case; the address
- * out of `Name <address>`; without `mailto:`, a scheme, `www.`, `mobile.` or `m.`, a query string or fragment, doubled
+ * out of `Name <address>`; without `mailto:`, a scheme, `www.`, `mobile.` or `m.` on a URL or a host with a path (never on an email or a bare handle), a query string or fragment, doubled
  * or trailing slashes, a trailing `.` or `,`, a leading @. An X or Twitter address is its first path segment alone.
  * '' (refused) for anything else: no string, a character outside `a-z 0-9 . _ @ / : + ~ -`, a mirror host of X, a
  * reserved X path, an email at x.com, or more than PERSON_MAX characters. A look-alike is the same person or refused. Pure.
@@ -126,9 +126,12 @@ export function person(v: unknown): string {
   if (typeof v !== 'string') return '';
   const flat = v.normalize('NFKC').replace(INVISIBLE, '').trim();
   const inner = /<([^<>]+)>$/.exec(flat);
-  let s = (inner ? inner[1].trim() : flat).toLowerCase()
-    .replace(/^mailto:/, '').replace(/^[a-z][a-z0-9+.-]*:\/\/+/, '').replace(/^(www|mobile|m)\./, '')
-    .replace(/[?#].*$/, '').replace(/\/{2,}/g, '/').replace(/[.,/]+$/, '');
+  let s = (inner ? inner[1].trim() : flat).toLowerCase().replace(/^mailto:/, '');
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\/+/.exec(s);
+  if (scheme) s = s.slice(scheme[0].length);
+  // A host prefix comes off a URL or a host with a path only: never off an email's local part or a bare handle.
+  if (!s.split('/')[0].includes('@') && (scheme !== null || s.includes('/'))) s = s.replace(/^(www|mobile|m)\./, '');
+  s = s.replace(/[?#].*$/, '').replace(/\/{2,}/g, '/').replace(/[.,/]+$/, '');
   if (X_MIRRORS.test(s) || /@(x|twitter)\.com$/.test(s)) return '';
   const x = /^(x|twitter)\.com(?:\/(.*))?$/.exec(s);
   if (x) {

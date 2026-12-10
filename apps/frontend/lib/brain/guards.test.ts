@@ -382,6 +382,17 @@ test('the pure rules: people in one form, prepare, and the send checks in order'
   const refused = ['\u0430da', 'nitter.net/ada', 'fxtwitter.com/ada', 'vxtwitter.com/ada', 'x.com/intent/user?screen_name=ada', 'ada%20', 'twitter.com/#!/ada', 'ada@x.com', 'ada@twitter.com', 'x.com/', 'twitter.com', 'x.com/i/ada',
     'x.com/home', 'x.com/search?q=ada', 'x.com/hashtag/ada', 'x.com/share', 'ada!', 'ad*a', 'ada;x', '<ada>x'];
   for (const v of refused) assert.equal(person(v), '', JSON.stringify(v));
+  // Security: a host prefix comes off a URL or host form only, never off an email or a bare handle.
+  assert.equal(person('m.smith@gmail.com'), 'm.smith@gmail.com');
+  assert.notEqual(person('m.smith@gmail.com'), person('smith@gmail.com'));
+  assert.equal(person('mailto:M.Smith@gmail.com'), 'm.smith@gmail.com');
+  assert.equal(person('www.jones@example.com'), 'www.jones@example.com');
+  assert.equal(person('mobile.dev@example.com'), 'mobile.dev@example.com');
+  assert.equal(person('https://m.smith@gmail.com'), 'm.smith@gmail.com');
+  assert.equal(person('m.ada'), 'm.ada');
+  for (const v of ['www.x.com/ada', 'm.twitter.com/ada', 'https://mobile.x.com/ada', 'https://www.x.com/ada', 'https://m.x.com/@ada']) assert.equal(person(v), 'ada', v);
+  assert.equal(person('https://www.linkedin.com/in/gina/'), 'linkedin.com/in/gina');
+  assert.equal(person('www.linkedin.com/in/gina'), 'linkedin.com/in/gina');
   // Another site is another address.
   assert.equal(person('instagram.com/ada'), 'instagram.com/ada');
 

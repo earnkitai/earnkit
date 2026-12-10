@@ -85,9 +85,9 @@ const SuggestionInput = z
 
 export type PersonRow = {
   id: string; person: string; status: Status; channel: string | null; source: string | null; known: string | null; why: string | null;
-  shown_on: string | null; approved_call: string | null; drafted_at: Date | null; replied_at: Date | null; replied_call: string | null; sent_at: Date | null; skipped_at: Date | null; money_id: string | null;
+  shown_on: string | null; approved_at: Date | null; approved_call: string | null; drafted_at: Date | null; replied_at: Date | null; replied_call: string | null; sent_at: Date | null; skipped_at: Date | null; money_id: string | null;
 };
-const COLUMNS = (tx: Tx) => tx`id, person, status, channel, source, known, why, shown_on::text AS shown_on, approved_call, drafted_at, replied_at, replied_call, sent_at, skipped_at, money_id`;
+const COLUMNS = (tx: Tx) => tx`id, person, status, channel, source, known, why, shown_on::text AS shown_on, approved_at, approved_call, drafted_at, replied_at, replied_call, sent_at, skipped_at, money_id`;
 /** One person of one project, or undefined. Never another project's row. Reads only. */
 export async function personRow(tx: Tx, projectId: string, who: string): Promise<PersonRow | undefined> {
   const [row] = await tx<PersonRow[]>`SELECT ${COLUMNS(tx)} FROM brain_people WHERE project_id = ${projectId} AND person = ${who}`;
@@ -182,6 +182,7 @@ export async function tapPeople(tx: Tx, project: Project, approved: readonly str
 export function draftProblem(kind: string, row: PersonRow | undefined, f: { firstHeld: boolean; replyHeld: boolean }, suggestedHeld: number, call: string): string | null {
   if (kind === 'first') {
     if (!row || row.source === null && row.status === 'suggested' || !['suggested', 'approved', 'drafted'].includes(row.status)) return row && row.sent_at !== null ? ONE_FIRST : NOT_LISTED;
+    if (row.status !== 'suggested' && (row.approved_at === null || row.approved_call === null)) return NOT_LISTED;
     if (f.firstHeld) return ONE_FIRST;
     if (row.status === 'suggested' && suggestedHeld >= SUGGESTED_DRAFTS_MAX) return SUGGESTED_DRAFTS_FULL;
     return null;
@@ -203,7 +204,8 @@ export async function suggestedHeld(tx: Tx, projectId: string): Promise<number> 
 }
 /** Why the batch tap does not record a first message to this person as sent, or null: the approval is from an earlier report. Pure. */
 export function sentProblem(row: PersonRow | undefined, call: string): string | null {
-  if (!row || row.status === 'suggested') return NOT_APPROVED;
+  // The recorded approval alone counts: a status (paid, say) is never one.
+  if (!row || row.approved_at === null || row.approved_call === null || row.status === 'suggested') return NOT_APPROVED;
   return row.approved_call === call ? APPROVED_NOW : null;
 }
 /** A first draft was stored for the person. The status moves only for an approved person. */
