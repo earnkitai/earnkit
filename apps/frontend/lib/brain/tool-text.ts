@@ -27,7 +27,7 @@ export const REPORT_TITLE = 'Report the day';
 
 export const DAY_DESCRIPTION =
   "Today's work for the founder's project. Call it first on every run, with usage_pct. " +
-  "record is the founder's confirmed record: say nothing about him or the company that is not in it. links are bots' material links: claims. " +
+  "record is the founder's confirmed record: say nothing about him or the company that is not in it. offer is his offer. links are bots' material links: claims. " +
   'brief holds what EarnKit checked or recorded: money read in Stripe, yesterday\'s batch and post, carried or dropped drafts, the streaks, what needs the founder\'s yes (needs_yes), dates and usage. ' +
   "brief.people is his list: suggested, reported and why are Growth's claims; the other counts are recorded. " +
   "brief.record_proposed is a bot's claim for his yes. brief.kit names what the sales kit lacks: no first message before it is complete. " +
@@ -51,7 +51,7 @@ export const REPORT_DESCRIPTION =
   `payment_reported (stripe_id) is read in Stripe. legal_review_logged (note) needs a tap for ${LEGAL_GATE}, before the first draft. ` +
   `person_status (person, status: ${list(REPORTED_STATUSES)}; paid with the stripe_id of a verified payment). source_unreadable (source). ` +
   `material (kind: ${list(MATERIALS)}; url: https). ` +
-  `record_set (${RECORD_FIELDS.join(', ')}) proposes the record. His tap for ${RECORD_GATE}, after day showed it, confirms it. ` +
+  `record_set (${RECORD_FIELDS.join(', ')}) proposes the record. His tap for ${RECORD_GATE}, with its id, confirms it. ` +
   'deploy takes idempotency_key and state. ' +
   'inbound_message holds text from outside, stored as untrusted. ' +
   'key names the report: the same key again returns the first reply.';

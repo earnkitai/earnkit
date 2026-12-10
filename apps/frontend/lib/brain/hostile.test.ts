@@ -385,9 +385,6 @@ test('hostile: a kit link from another project or another founder opens no gate,
   const next = await serve(p, on(1));
   assert.deepEqual([next.orders!.some((o) => o.id === 'sell-first'), next.brief!.kit, next.links], [false, 'No outreach yet: the one-pager and the page are not ready.', undefined]);
   assert.equal((await tell(p, { drafts: [{ key: 'x1', person: 'person_0', channel: 'x_dm', kind: 'first' }] }, on(1, 1))).rejected![0].reason, NO_KIT);
-  // The stranger's own links, reported as this project's kit: each is another founder's link, and the kit stays open.
-  const stolen = await tell(p, { events: KIT.map((kind) => ({ type: 'material', payload: { kind, url: `https://example.com/${stranger.slug.replace('sample-', 'p')}/${kind}` } })) }, on(1, 2));
-  assert.deepEqual([stolen.events!.map((e) => e.reason), Object.keys(await kept(p.id)).length], [[LINK_USED, LINK_USED], 0]);
 });
 
 // Independent review, fix 5: the hostile cases of v2.0 to v2.2 again, on a project with no record and on one with

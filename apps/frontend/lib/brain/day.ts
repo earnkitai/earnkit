@@ -97,6 +97,25 @@ const ROOM_STEPS: readonly { lane: Lane; goes: (o: { id: string; lane: string })
   { lane: 'start', goes: (o) => o.lane === 'start', why: NO_ROOM_LINE },
   { lane: 'materials', goes: (o) => o.lane === 'materials', why: NO_ROOM_LINE },
 ];
+/** The most one suggested person takes in the brief: the person, the source and a why line with every character escaped. */
+export const ONE_PERSON = 260;
+/** `orders` with one person fewer on the longest list of people an order names, and whether a list was cut. A list keeps one person. Pure. */
+function fewerPeople(orders: Order[] & { changed?: boolean }): Order[] & { changed?: boolean } {
+  let best: { at: number; key?: string; n: number } | null = null;
+  for (const [at, o] of orders.entries()) {
+    const people = o.facts?.people;
+    if (Array.isArray(people)) { if (people.length > (best?.n ?? 1)) best = { at, n: people.length }; }
+    else if (people && typeof people === 'object') for (const [key, list] of Object.entries(people as Record<string, string[]>)) if (list.length > (best?.n ?? 1)) best = { at, key, n: list.length };
+  }
+  if (best === null) return Object.assign([...orders], { changed: false });
+  const cut = best;
+  const out = orders.map((o, at) => {
+    if (at !== cut.at) return o;
+    const people = o.facts!.people as string[] | Record<string, string[]>;
+    return { ...o, facts: { ...o.facts, people: Array.isArray(people) ? people.slice(0, -1) : { ...people, [cut.key!]: people[cut.key!].slice(0, -1) } } };
+  });
+  return Object.assign(out, { changed: true });
+}
 /** The room kept for suggested people while a new lane is in the day. */
 export const PEOPLE_RESERVE = 1000;
 export const HOLD_LINE = "Yesterday's batch is not sent.";
@@ -549,25 +568,36 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
     const uses = orders.some((o) => o.lane === 'sell' || o.lane === 'content' || o.lane === 'grants');
     const l = facts.lines;
     const offer = lean({ promise: l.promise, price: l.price, pay: l.pay, terms: l.terms });
-    const says = {
-      ...(facts.record !== null && orders.length > 0 ? { record: facts.record, ...(Object.keys(offer).length > 0 ? { offer } : {}) } : {}),
-      ...(uses || fresh.length > 0 ? { links: linksOf(project.materials) } : {}),
-    };
-    const reply = (brief: Brief): DayReply => lean({ ...head, ...says, brief, orders, held, then, ...(over ? { come_back_at: comeBackAt(today, zone, briefTime, now) } : {}) });
+    const says = facts.record !== null && orders.length > 0 ? { record: facts.record, ...(Object.keys(offer).length > 0 ? { offer } : {}) } : {};
+    let links = uses || fresh.length > 0 ? linksOf(project.materials) : undefined;
+    let lists = orders;
+    const reply = (brief: Brief): DayReply => lean({ ...head, ...says, links, brief, orders: lists, held, then, ...(over ? { come_back_at: comeBackAt(today, zone, briefTime, now) } : {}) });
     // Room: a day made now that would not fit the reply's budget leaves work for the next date, in the order of
     // ROOM_STEPS. Room for some suggested people is kept while any wait and a new lane is in the day.
     // With nobody waiting the people block is its counts alone, so the reply is measured whole. With people waiting,
     // their block is sized to what is left, and room for some of them is kept while a new lane is in the day.
     const waiting = await peopleWaiting(tx, project.id);
     const counts = waiting ? undefined : await peopleBrief(tx, project, today, 0);
-    const size = JSON.stringify(reply(briefWith(counts))).length + (waiting ? BRIEF_PEOPLE_OVERHEAD : 0);
+    // One person is always shown while any wait: room for one is part of the size.
+    const measure = (): number => JSON.stringify(reply(briefWith(counts))).length + (waiting ? BRIEF_PEOPLE_OVERHEAD + ONE_PERSON : 0);
+    let size = measure();
     // Room for people is kept while a lane that can wait is in the day. Past that, a reply over the budget leaves
     // work whether the day was made now or earlier: no reply is over the budget.
-    const reserve = made && waiting && orders.some((o) => ROOM_STEPS.slice(0, 3).some((s) => s.goes(o))) ? PEOPLE_RESERVE : 0;
+    const reserve = made && waiting && orders.some((o) => ROOM_STEPS.slice(0, 3).some((s) => s.goes(o))) ? PEOPLE_RESERVE - ONE_PERSON : 0;
     const leave = size + reserve > BUDGETS.day.chars ? ROOM_STEPS.find((s) => orders.some(s.goes)) : undefined;
     if (leave === undefined) {
+      // The last guard: no reply is over the budget. With every lane that may wait gone, the links are cut to the
+      // kit's, then left out, and then the orders that list people name fewer of them, one at a time. A person
+      // left off a list is still approved or still due: tomorrow's order names them.
+      const trims = [() => { links = links && linksOf(Object.fromEntries(KIT.filter((k) => project.materials?.[k]).map((k) => [k, project.materials[k]!]))); }, () => { links = undefined; }];
+      while (size > BUDGETS.day.chars) {
+        const trim = trims.shift();
+        if (trim) trim();
+        else if (!(lists = fewerPeople(lists)).changed) break;
+        size = measure();
+      }
       // The suggested people take what the day's budget has left after everything else in the reply.
-      return reply(briefWith(waiting ? await peopleBrief(tx, project, today, BUDGETS.day.chars - size) : counts));
+      return reply(briefWith(waiting ? await peopleBrief(tx, project, today, BUDGETS.day.chars - size + ONE_PERSON) : counts));
     }
     const out = leave.goes;
     orders = orders.filter((o) => !out(o));

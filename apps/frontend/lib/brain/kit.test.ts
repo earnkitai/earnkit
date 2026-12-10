@@ -130,7 +130,7 @@ test('the operator records a kit link in the database with the one line of the l
 });
 
 // Independent review, fix 7.
-test('one link, one material: not two kinds, not another founder\'s link, no state but done; a changed or refused replacement is named to the founder again', { skip }, async () => {
+test('one link, one material: not two kinds, no state but done; a link another founder holds is taken; a changed or refused replacement is named to the founder again', { skip }, async () => {
   const p = await ready();
   const other = await ready(kitLinks(false, 'theirs-' + Math.random().toString(36).slice(2)));
   const theirs = (await keptLinks(other)).website.url;
@@ -139,16 +139,20 @@ test('one link, one material: not two kinds, not another founder\'s link, no sta
   const r = await tell(p, { events: [
     { type: 'material', payload: { kind: 'one_pager', url: same } },
     { type: 'material', payload: { kind: 'website', url: same } },
-    { type: 'material', payload: { kind: 'website', url: theirs } },
     material(p, 'website', { state: 'failed' }),
     material(p, 'website', { state: 'intended' }),
   ], drafts: [first('k1')] });
-  assert.deepEqual(r.events!.map((e) => e.reason ?? e.result), ['stored', LINK_USED, LINK_USED, MATERIAL_STATE, MATERIAL_STATE]);
+  assert.deepEqual(r.events!.map((e) => e.reason ?? e.result), ['stored', LINK_USED, MATERIAL_STATE, MATERIAL_STATE]);
   assert.deepEqual([Object.keys(await keptLinks(p)), r.rejected![0].reason], [['one_pager'], NO_KIT]);
+  // The refusal speaks of this project alone. What another founder holds is never read: the same link is taken
+  // here too, so no answer tells one founder what another keeps, and no founder can block another's link.
+  assert.equal(/project|founder|someone|else/i.test(LINK_USED), false);
+  const shared = await tell(p, { events: [{ type: 'material', payload: { kind: 'deck', url: theirs } }] }, on(0, 1.5));
+  assert.deepEqual([shared.events![0].result, (await keptLinks(p)).deck.url, (await keptLinks(other)).website.url], ['stored', theirs, theirs]);
   // The kit completes with a link of its own. The brief names both links once.
   await tell(p, { events: [material(p, 'website')] }, on(0, 2));
   const d1 = await serve(p, on(1));
-  assert.deepEqual([d1.brief!.materials_new!.map((m) => m.kind), d1.brief!.kit], [['one_pager', 'website'], undefined]);
+  assert.deepEqual([d1.brief!.materials_new!.map((m) => m.kind), d1.brief!.kit], [['one_pager', 'website', 'deck'], undefined]);
   assert.equal((await serve(p, on(2))).brief!.materials_new, undefined);
   // A refused link sent in place of a kept one: the kept link stays, the gate stays open, and the brief names it again.
   const bad = await tell(p, { events: [{ type: 'material', payload: { kind: 'website', url: 'http://evil.example/x' } }] }, on(2, 1));

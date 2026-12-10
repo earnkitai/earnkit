@@ -318,7 +318,7 @@ export async function journey(): Promise<{ builderId: number; slug: string; repl
   const d0 = await say(day(on(-1), { idea: 'A bot team for solo founders', usage_pct: 3 }));
   await say(report(on(-1, 1), { results: done(d0), events: [{ type: 'record_set', payload: SAMPLE_RECORD }] }));
   const asked = await say(day(on(-1, 2), {}));
-  await say(report(on(-1, 3), { taps: [{ gate: 'record', id: asked.brief!.record_proposed!.id, quote: 'Yes, that is me and the company.' }] }));
+  await say(report(on(-1, 3), { taps: [{ gate: 'record', id: (asked as { brief?: { record_proposed?: { id: string } } }).brief!.record_proposed!.id, quote: 'Yes, that is me and the company.' }] }));
   // Date 2: the three checks and the offer card, with the founder's two yeses.
   const d1 = await say(day(on(0), { usage_pct: 5 }));
   const slug = (d1.project as { slug: string }).slug;

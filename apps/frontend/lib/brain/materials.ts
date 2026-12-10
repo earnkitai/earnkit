@@ -27,7 +27,7 @@ export const MATERIAL_EVERY_DAYS = 7;
 export const BAD_LINK = `material needs payload.url: an https link to a public host name, with no login, no port and plain characters, at most ${LINK_MAX} characters`;
 export const BAD_KIND = `material needs payload.kind: one of ${MATERIALS.join(', ')}`;
 export const KILLED_MATERIAL = 'this project is stopped: it takes no material';
-export const LINK_USED = 'this link is already kept for another kind or another project: each material has its own link';
+export const LINK_USED = 'this link is already kept for another kind: each material has its own link';
 export const MATERIAL_STATE = 'a material or a record is reported once it exists: no state other than done';
 export const materialOrder = (kind: MaterialKind): string => `material-${kind}`;
 

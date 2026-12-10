@@ -582,12 +582,9 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     // The same link again changes nothing and is not named to the founder again.
     const kept = s.project.materials?.[allowed.payload.kind as MaterialKind];
     if (kept && kept.url === allowed.payload.url) return { index, type, result: 'duplicate', duplicate: true, reason: ALREADY_RECORDED };
-    // One link, one material: not a second kind of this project, and not a link another founder's project holds.
-    const url = String(allowed.payload.url);
-    const twice = Object.entries(s.project.materials ?? {}).some(([k, m]) => k !== allowed.payload.kind && m.url === url);
-    const [taken] = twice ? [] : await s.tx`
-      SELECT 1 FROM brain_projects p, jsonb_each(p.materials) m WHERE p.builder_id <> ${s.project.builder_id} AND m.value->>'url' = ${url} LIMIT 1`;
-    if (twice || taken) return rejected(LINK_USED);
+    // One link, one material: a link this project keeps for one kind is not taken for another. Only this project is
+    // read: what another founder holds is never looked at, so no refusal says anything about it.
+    if (Object.entries(s.project.materials ?? {}).some(([k, m]) => k !== allowed.payload.kind && m.url === allowed.payload.url)) return rejected(LINK_USED);
   }
   if (e.type === 'record_set') {
     if (s.project.stage === 'killed') return rejected(KILLED_RECORD);
