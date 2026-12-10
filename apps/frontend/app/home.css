@@ -547,6 +547,190 @@ body:has(.fd-site) {
 }
 
 /*
+ * Site v1.4: /docs, the guide to the product (app/docs/page.tsx), in the home page's look. The wrapper is
+ * `.fd-site.fd-docs`: the same page colour, type, buttons and footer. Its head is a short painted tile (the hero's
+ * painting and shade, no scroll effect) and its sections are a title beside its words, with a hairline between.
+ */
+.fd-site.fd-docs {
+  padding-top: var(--fd-gap);
+}
+.fd-doc-head {
+  position: relative;
+  isolation: isolate;
+  border-radius: 48px;
+  overflow: hidden;
+  min-height: 420px;
+  display: flex;
+  flex-direction: column;
+  background: #000;
+}
+.fd-doc-head > .fd-art {
+  object-position: center 34%;
+}
+.fd-doc-head > :not(.fd-art) {
+  position: relative;
+  z-index: 2;
+}
+.fd-doc-head::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    linear-gradient(90deg, rgba(4, 6, 14, 0.84) 0%, rgba(4, 6, 14, 0.6) 42%, rgba(4, 6, 14, 0.16) 78%),
+    linear-gradient(180deg, rgba(4, 6, 14, 0.45) 0%, rgba(4, 6, 14, 0) 30%);
+}
+/* The wordmark is the way home: a 44px tap target around it. */
+.fd-doc-home {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #fff;
+}
+.fd-doc-head-in {
+  margin-top: auto;
+  padding: 40px 64px 56px;
+}
+.fd-doc-head h1 {
+  font-family: var(--fd-display);
+  font-weight: 400;
+  color: #fff;
+  font-size: 64px;
+  line-height: 1.04;
+  text-wrap: balance;
+}
+.fd-doc-head p {
+  margin-top: 16px;
+  max-width: 34ch;
+  font-size: 21px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.fd-doc {
+  padding: 24px 48px 40px;
+}
+.fd-doc-part {
+  max-width: 1000px;
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+  gap: 16px 48px;
+  padding: 56px 0;
+  scroll-margin-top: 16px;
+}
+.fd-doc-part + .fd-doc-part {
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+.fd-doc-part h2 {
+  font-family: var(--fd-display);
+  font-weight: 400;
+  color: #fff;
+  font-size: 40px;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+.fd-doc-body {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  font-size: 18px;
+  line-height: 1.55;
+  max-width: 58ch;
+}
+.fd-doc-body h3,
+.fd-doc-body dt {
+  color: #fff;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.fd-doc-body dd {
+  margin: 4px 0 0;
+}
+.fd-doc-list,
+.fd-doc-steps {
+  display: grid;
+  gap: 24px;
+  list-style: none;
+}
+.fd-doc-list li > p:not(:first-child),
+.fd-doc-steps p {
+  margin-top: 4px;
+}
+/* A step: its number in the display face, then the name and the sentence beside it. */
+.fd-doc-steps li {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  column-gap: 16px;
+}
+.fd-doc-num {
+  grid-row: span 2;
+  font-family: var(--fd-display);
+  font-size: 40px;
+  line-height: 1;
+  color: var(--fd-muted);
+}
+.fd-doc-list li[id] {
+  scroll-margin-top: 16px;
+}
+.fd-doc-action {
+  margin-top: 8px;
+}
+.fd-doc-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #fff;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.4);
+  text-underline-offset: 4px;
+}
+.fd-doc-link:hover {
+  text-decoration-color: #fff;
+}
+.fd-site a.fd-doc-link:focus-visible,
+.fd-site a.fd-doc-home:focus-visible {
+  border-radius: 4px;
+}
+
+@media (max-width: 860px) {
+  .fd-doc-head {
+    min-height: 340px;
+    border-radius: 36px;
+  }
+  .fd-doc-head::before {
+    background: linear-gradient(180deg, rgba(4, 6, 14, 0.55) 0%, rgba(4, 6, 14, 0.45) 40%, rgba(4, 6, 14, 0.88) 100%);
+  }
+  .fd-doc-head-in {
+    padding: 24px 24px 32px;
+  }
+  .fd-doc-head h1 {
+    font-size: 42px;
+  }
+  .fd-doc-head p {
+    font-size: 18px;
+    margin-top: 12px;
+  }
+  .fd-doc {
+    padding: 8px 12px 16px;
+  }
+  .fd-doc-part {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 40px 0;
+  }
+  .fd-doc-part h2 {
+    font-size: 32px;
+  }
+  .fd-doc-body {
+    font-size: 17px;
+  }
+  .fd-doc-num {
+    font-size: 34px;
+  }
+}
+
+/*
  * v1.3: the hero opens edge to edge and one screen tall, and settles into its card over the first 420px of scroll.
  * Only where the browser can tie an animation to scroll, on a screen, and when motion is welcome. Anywhere else
  * (and in print) none of this applies and the hero is the card above from the start.

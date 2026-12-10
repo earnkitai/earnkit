@@ -4,10 +4,10 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import AddToAgent from '../sections/AddToAgent';
 
 /** Where every install action goes without JavaScript: the /docs install card (L27-1, v6.1.16). */
-export const INSTALL_HREF = '/docs#install';
+export const INSTALL_HREF = '/grants/docs#install';
 
 /**
- * An install action as a link (L27-1, v6.1.16): `<a href="/docs#install" data-install>`, so without JavaScript it opens
+ * An install action as a link (L27-1, v6.1.16): `<a href="/grants/docs#install" data-install>`, so without JavaScript it opens
  * the docs' install card. On mount a click handler upgrades it to the install modal (AddToAgent) with `prompt` as its
  * last line; a click with a modifier key (new tab, new window) keeps the link.
  */

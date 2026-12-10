@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AGENTS, CONNECTOR_LINE, Command, MCP_URL, OTHER_AGENT_LINE, tabKeyTarget, type Agent } from '../components/sections/agents';
+import { AGENTS, CONNECTOR_LINE, Command, MCP_URL, OTHER_AGENT_LINE, tabKeyTarget, type Agent } from '../../components/sections/agents';
 
 export { tabKeyTarget };
-import { segRail, segTab } from '../components/site/SegTabs';
-import { PILL_BLUE } from '../components/site/ui';
+import { segRail, segTab } from '../../components/site/SegTabs';
+import { PILL_BLUE } from '../../components/site/ui';
 
 /** The code block (Docs board): the page colour on the light card, 22px round, mono 14px; a long line scrolls inside it. */
 const CODE_BOX = 'flex items-start gap-3 rounded-[22px] bg-s-page py-3 pl-[22px] pr-3 text-s-text md:py-4';

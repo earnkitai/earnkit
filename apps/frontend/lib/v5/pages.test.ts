@@ -21,7 +21,7 @@ import Steps from '../../app/components/landing/Steps';
 import Opportunities, { Logo } from '../../app/components/landing/Opportunities';
 import ProgramsPage from '../../app/programs/page';
 import ProgramGuidePage, { generateMetadata as guideMetadata } from '../../app/programs/[id]/page';
-import DocsPage, { generateMetadata as docsMetadata } from '../../app/docs/page';
+import DocsPage, { generateMetadata as docsMetadata } from '../../app/grants/docs/page';
 import TermsPage, { generateMetadata as termsMetadata } from '../../app/terms/page';
 import { metadata as homeMetadata } from '../../app/page';
 import { metadata as programsMetadata } from '../../app/programs/page';
@@ -192,7 +192,7 @@ test('L25-6 (v6.1.16, Review Focus 13): every page has its own share card: og:ur
   const metas = [
     ['/', homeMetadata],
     ['/grants', grantsMetadata],
-    ['/docs', docsMetadata()],
+    ['/grants/docs', docsMetadata()],
     ['/programs', programsMetadata],
     ['/terms', termsMetadata()],
     ['/programs/zz-page-open', await guideMetadata(params('zz-page-open'))],
@@ -306,7 +306,7 @@ test('L27-3 (v6.1.16): an unknown guide id is a true 404: the proxy rewrites it 
   assert.ok(layout.includes('<html lang="en">') && layout.includes('<main id="content"'));
 });
 
-test('/docs: the seven sections, under 470 words, the copy rules', () => {
+test('/grants/docs (the grant tool docs, /docs until site v1.4): the seven sections, under 470 words, the copy rules', () => {
   const m = html(DocsPage());
   const t = textOf(m);
   for (const s of ['Install', 'How a session goes', 'Your record', 'Screening, for programs', 'For program owners', 'How programs are checked', 'Terms']) assert.ok(t.includes(s), s);
@@ -382,7 +382,7 @@ test('a stale API program has no guide; a closed file program says Closed and ha
   assert.ok(!m.includes(">Ask your agent<"));
 });
 
-test('/docs says it connects once (the intro line) and never asks the builder to approve a page', () => {
+test('/grants/docs says it connects once (the intro line) and never asks the builder to approve a page', () => {
   const t = textOf(html(DocsPage()));
   assert.equal(t.split('connects').length - 1, 1, t);
   // L38-22 (v6.1.18).
@@ -401,13 +401,13 @@ test('an unknown id is gated before any per-id read', async () => {
   assert.ok(ids.includes('zz-page-open') && ids.includes('zz-page-shut') && !ids.includes('zz-page-stale') && !ids.includes('nope'));
 });
 
-test('/me without a cookie is a redirect to /docs#record, on the public origin', async () => {
+test('/me without a cookie is a redirect to /grants/docs#record, on the public origin', async () => {
   const saved = process.env.EARNKIT_URL;
   process.env.EARNKIT_URL = 'https://earnkit.com';
   try {
     // L23-15 (v6.1.16): a cookie whose session is gone is cleared; L43-12 (v6.1.19): one that never was a session asks
     // for a sign-in from the agent's link (the expired line is only for a session that ended).
-    for (const [headers, to] of [[{}, '/docs#record'], [{ cookie: 'ek_me=forged' }, '/docs?signin=1#record']] as [Record<string, string>, string][]) {
+    for (const [headers, to] of [[{}, '/grants/docs#record'], [{ cookie: 'ek_me=forged' }, '/grants/docs?signin=1#record']] as [Record<string, string>, string][]) {
       const r = await proxy(new Request('http://10.0.0.7:8080/me', { headers }) as never);
       assert.equal(r.status, 302);
       assert.equal(r.headers.get('location'), `https://earnkit.com${to}`);

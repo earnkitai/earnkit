@@ -110,12 +110,12 @@ const WALL_SNIFF_BYTES = 16_384;
 
 /**
  * v3.8 G-A: the reader's user agents. The first try names EarnKit plainly; on a bot wall the reader tries once more
- * as a browser that still names EarnKit-verifier and links the page saying what it is (/docs#verifier). A full fake
+ * as a browser that still names EarnKit-verifier and links the page saying what it is (/grants/docs#verifier). A full fake
  * browser string was refused by Devpost's wall where the plain one passed, so the plain one goes first. GET only.
  */
-export const VERIFIER_UA = 'Mozilla/5.0 (compatible; EarnKit-verifier/1; +https://earnkit.com/docs#verifier)';
+export const VERIFIER_UA = 'Mozilla/5.0 (compatible; EarnKit-verifier/1; +https://earnkit.com/grants/docs#verifier)';
 export const VERIFIER_BROWSER_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 (compatible; EarnKit-verifier/1; +https://earnkit.com/docs#verifier)';
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 (compatible; EarnKit-verifier/1; +https://earnkit.com/grants/docs#verifier)';
 /** The statuses a bot wall answers with: the reader's second try follows one of these, or a challenge page. */
 const WALL_STATUSES = [403, 405, 429];
 /** How much of a live link's page a probe reads (the rest is never read). */

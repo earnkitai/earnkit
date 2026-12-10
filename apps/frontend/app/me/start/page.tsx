@@ -27,7 +27,7 @@ async function startPage(cookie: string | null, searchParams: Promise<Query>) {
   const now = new Date();
   const token = sessionToken(cookie);
   const builder = token ? await sessionBuilder(cookie, now) : null;
-  if (!token || !builder) redirect('/docs#record');
+  if (!token || !builder) redirect('/grants/docs#record');
   const current = (await getRecord(builder.id)).consent;
   const q = await searchParams;
   const e = one(q.e);

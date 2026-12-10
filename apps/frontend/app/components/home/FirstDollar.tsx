@@ -16,8 +16,27 @@ export const HERO_SRCSET = '/art/hero-eckersberg-800.jpg 800w, /art/hero-eckersb
 export const HERO_SIZES = '(max-width: 860px) 533px, 100vw';
 const HERO_SRC = '/art/hero-eckersberg-1600.jpg';
 
-/** The white pill, three times on the page (the nav, the hero, the closing scene), all to `START_URL` (another site, so rel="noopener"). */
-function StartButton({ big = false }: { big?: boolean }) {
+/** A footer link's shape (`HOME_FOOT_LINKS`). */
+type FootLink = { label: string; href: string; external: boolean; phoneOnly: boolean };
+
+/** The one-line footer: the company, then the links. The home page's, and the docs page's with its own links (site v1.4). */
+export function HomeFoot({ links = HOME_FOOT_LINKS }: { links?: readonly FootLink[] }) {
+  return (
+    <footer className="fd-foot">
+      <span>{HOME_COMPANY}</span>
+      <nav aria-label="Footer">
+        {links.map((l) => (
+          <a key={l.href} href={l.href} {...(l.external ? { rel: 'noopener' } : {})} {...(l.phoneOnly ? { className: 'fd-phone-only' } : {})}>
+            {l.label}
+          </a>
+        ))}
+      </nav>
+    </footer>
+  );
+}
+
+/** The white pill, three times on the home page (the nav, the hero, the closing scene) and twice on /docs, all to `START_URL` (another site, so rel="noopener"). */
+export function StartButton({ big = false }: { big?: boolean }) {
   return (
     <a href={START_URL} rel="noopener" className={big ? 'fd-btn fd-btn-big' : 'fd-btn'}>
       {HOME_START}
@@ -103,16 +122,7 @@ export default function FirstDollar() {
         <StartButton big />
       </section>
 
-      <footer className="fd-foot">
-        <span>{HOME_COMPANY}</span>
-        <nav aria-label="Footer">
-          {HOME_FOOT_LINKS.map((l) => (
-            <a key={l.href} href={l.href} {...(l.external ? { rel: 'noopener' } : {})} {...(l.phoneOnly ? { className: 'fd-phone-only' } : {})}>
-              {l.label}
-            </a>
-          ))}
-        </nav>
-      </footer>
+      <HomeFoot />
     </div>
   );
 }

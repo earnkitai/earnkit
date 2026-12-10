@@ -12,8 +12,7 @@ The three steps:
 3. Sell. To the first people who need it.
 
 How to start: press "Start earning" on https://earnkit.com/. It opens https://x.com/jenilt on X. Send a message there.
-Setup steps: https://earnkit.com/docs/start
-Docs: https://earnkit.com/docs
+Guide (what it does, how a day goes, what you need, how to start): https://earnkit.com/docs
 
 Company: EarnKit is a product of Tokenfi Inc.
 Contact: j@earnkit.com
@@ -31,7 +30,7 @@ repo, and tracks the result. It runs inside the builder's own agent. Free.
 
 MCP server: https://earnkit.com/mcp (standard MCP OAuth)
 Tools: find, track, record, screen
-Install steps: https://earnkit.com/docs#install
+Install steps: https://earnkit.com/grants/docs#install
 Programs: https://earnkit.com/programs
 Programs API, public and read only: https://earnkit.com/api/programs
 Full details for agents: https://earnkit.com/llms.txt

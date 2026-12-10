@@ -6,7 +6,7 @@ const RULED = 'Your agent finds the grants and prizes your repo fits and fills t
 const metas = (html: string) => [...html.matchAll(/<meta\s+[^>]*(?:name|property)="(description|og:description|twitter:description)"[^>]*>/g)]
   .map((m) => ({ k: m[1], v: (/content="([^"]*)"/.exec(m[0])?.[1] ?? '').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&').replace(/&quot;/g, '"') }));
 await run('L25-2', 35, async (c) => {
-  const pages = ['/', '/docs', '/programs', '/programs/y-combinator', '/terms', `/l33-no-such-page-${c.nonce}`];
+  const pages = ['/', '/docs', '/grants/docs', '/programs', '/programs/y-combinator', '/terms', `/l33-no-such-page-${c.nonce}`];
   const bad: string[] = []; let home: { k: string; v: string }[] = [];
   for (const p of pages) {
     const r = await fetch(O + p, { headers: { 'x-forwarded-for': c.ip(1) } });

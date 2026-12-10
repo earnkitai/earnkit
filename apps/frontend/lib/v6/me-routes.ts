@@ -1,5 +1,5 @@
 /**
- * /me's handlers: the session gate (no session: 302 to /docs#record) and the form posts. Every post needs
+ * /me's handlers: the session gate (no session: 302 to /grants/docs#record) and the form posts. Every post needs
  * a web form under 64 KB, a session and today's csrf token for that session, else 415, 413 or 403 with no change. Past
  * the session every refusal comes back to /me with a signed line (v6.1.7 C5), and a form with any bad value saves
  * nothing (B1). Edits merge as the builder through the record's row lock; approvals only here. No path is shown to the builder.
@@ -78,9 +78,9 @@ const savedAt = (who: For, path: string, anchor: string) => signed('note', who, 
 const MAX_ID = 2_147_483_647;
 
 /**
- * GET /me (the proxy): no live session is a 302 to /docs#record with no body; with one the page renders. L21-14
+ * GET /me (the proxy): no live session is a 302 to /grants/docs#record with no body; with one the page renders. L21-14
  * (v6.1.16): signed out, a code-shaped `?link=` goes to /link/<code>, which signs in and comes back to the code. L23-15
- * (v6.1.16): an `ek_me` cookie whose session is gone goes to /docs?expired=1#record (the docs say the sign-in expired)
+ * (v6.1.16): an `ek_me` cookie whose session is gone goes to /grants/docs?expired=1#record (the docs say the sign-in expired)
  * and the dead cookie is cleared.
  */
 export async function meGet(request: Request, deps: Deps = {}): Promise<Response> {
@@ -94,7 +94,7 @@ export async function meGet(request: Request, deps: Deps = {}): Promise<Response
     // is no session at all (`none`), and is cleared.
     const state = await sessionState(cookie, now);
     // The proxy needs an absolute Location, on the public origin (the request URL can be the internal one).
-    const to = codeShaped(code) ? `/link/${code}` : state === 'expired' ? '/docs?expired=1#record' : state === 'none' ? '/docs#record' : '/docs?signin=1#record';
+    const to = codeShaped(code) ? `/link/${code}` : state === 'expired' ? '/grants/docs?expired=1#record' : state === 'none' ? '/grants/docs#record' : '/grants/docs?signin=1#record';
     const headers = new Headers({ Location: `${publicOrigin(request)}${to}`, 'Cache-Control': 'no-store' });
     // Both cookie names are cleared whenever either is present, and any session behind them is ended.
     if (anySessionCookie(cookie)) {

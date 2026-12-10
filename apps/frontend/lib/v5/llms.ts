@@ -38,7 +38,7 @@ ${HOME_STEPS.map((x, i) => `${i + 1}. ${x.name}. ${x.line}`).join('\n')}
 ## How to start
 
 Press "Start earning" on https://earnkit.com/. It opens ${START_URL} on X. Send a message there.
-The setup steps are at https://earnkit.com/docs/start. The docs are at https://earnkit.com/docs.
+The guide is at https://earnkit.com/docs: what EarnKit does, how a day goes, what you need and how to start.
 
 ## Company and contact
 

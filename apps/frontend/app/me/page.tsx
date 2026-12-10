@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 /** L27-21 (v6.1.16): noindex and no canonical (no `alternates`; the layout sets none). */
 export const metadata = { title: `${ME_TITLE} · EarnKit`, description: ME_DESCRIPTION, robots: { index: false, follow: false } };
 
-/** The signed-in builder's record (proxy.ts sends a visitor without a session to /docs#record first). */
+/** The signed-in builder's record (proxy.ts sends a visitor without a session to /grants/docs#record first). */
 type Query = { problem?: string | string[]; note?: string | string[]; sig?: string | string[]; link?: string | string[]; at?: string | string[]; saved?: string | string[]; open?: string | string[] };
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 const openOf = (v: string | undefined) => (v && isAnswerPath(v) ? v : null);
@@ -29,7 +29,7 @@ async function mePage(cookie: string | null, searchParams: Promise<Query>) {
   // only (L43-3, v6.1.19: the old ek_me is never read in production), as the gate and every post read it.
   const token = sessionToken(cookie);
   const builder = token ? await sessionBuilder(cookie, now) : null;
-  if (!token || !builder) redirect('/docs#record');
+  if (!token || !builder) redirect('/grants/docs#record');
   // v3.8 E12 (`form`): after sign-in, the one form first, until it is saved.
   const { consent, start } = await meConsent(builder.id);
   const q = await searchParams;

@@ -19,7 +19,7 @@ const CTA =
 
 /**
  * The landing hero: the painting with its arch light, the money chip ("$5K in grants and prizes open now", to #earn;
- * none when nothing is open), the title, the sub line, the install link (to /docs#install, upgraded to the sheet) and
+ * none when nothing is open), the title, the sub line, the install link (to /grants/docs#install, upgraded to the sheet) and
  * the agent marks.
  */
 export default function Hero({ chip }: { chip: string | null }) {
