@@ -281,9 +281,21 @@ const exists = async (tx: Tx, projectId: string, type: string): Promise<boolean>
  * the people list with `skipped_at` (Brain v2.1: the list and the skip marks are one thing). Each stored value is read
  * through `person`. Reads only.
  */
-export async function skippedPeople(tx: Tx, builderId: number): Promise<Set<string>> {
+export async function skippedPeople(tx: Tx, builderId: number): Promise<SkipSet> {
   const rows = await tx<{ who: string | null }[]>`SELECT DISTINCT person AS who FROM brain_people WHERE builder_id = ${builderId} AND skipped_at IS NOT NULL`;
-  return new Set(rows.map((r) => person(r.who)).filter((w) => w !== ''));
+  return new SkipSet(rows.map((r) => person(r.who)).filter((w) => w !== ''));
+}
+/**
+ * The form v2.1 stored a person in before the prefix fix: `www.`, `mobile.` or `m.` cut from any value, an email and a
+ * bare handle included. A row stored then cannot be told from the real shorter address, so a skip or a send is also
+ * looked up under this form: a skip matches slightly too much, never too little. Pure.
+ */
+export const legacyPerson = (who: string): string => who.replace(/^(www|mobile|m)\./, '');
+/** The skipped people. `has` also answers for the form v2.1 stored (`legacyPerson`). */
+export class SkipSet extends Set<string> {
+  override has(who: string): boolean {
+    return super.has(who) || super.has(legacyPerson(who));
+  }
 }
 
 /** First messages and follow-ups done in the last 24 hours, over every project of the founder, on the time the brain stamped. Reads only. */
@@ -308,7 +320,7 @@ export async function sendFacts(tx: Tx, project: { id: string; builder_id: numbe
   const since = new Date(now.getTime() - 24 * 3_600_000).toISOString();
   const sends = (await tx<{ id: string; state: string; kind: string | null; who: string | null; done_at: string | null }[]>`
     SELECT id, state, payload->>'kind' AS kind, payload->>'recipient' AS who, payload->>'done_at' AS done_at FROM brain_events
-    WHERE project_id = ${project.id} AND type = 'send' AND state <> 'failed'`).filter((r) => person(r.who) === who);
+    WHERE project_id = ${project.id} AND type = 'send' AND state <> 'failed'`).filter((r) => [who, legacyPerson(who)].includes(person(r.who)));
   return {
     legalReviewed: await exists(tx, project.id, 'legal_review_logged'),
     skipped: (await skippedPeople(tx, project.builder_id)).has(who),

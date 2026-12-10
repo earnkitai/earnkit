@@ -681,3 +681,22 @@ test('security: a skip of one email does not skip another whose local part diffe
   const r = await tell(p, { people: [who('smith@gmail.com', { channel: 'email', source: 'email' }), who('M.Smith@gmail.com', { channel: 'email', source: 'email' })] }, on(0, 2));
   assert.deepEqual([r.stored, r.rejected], [{ people: 1 }, [{ in: 'people', at: [1], reason: MARKED_SKIP }]]);
 });
+
+test('security: a skip or a send stored in the v2.1 form (prefix cut) still holds for the full address; with no such row the two are two people', { skip }, async () => {
+  const p = await ready();
+  // As v2.1 stored them: m.smith@gmail.com skipped, www.jo@example.com sent a first message.
+  await seedPerson(p, 'smith@gmail.com', { skipped: true, source: null });
+  await seedSend(p, 'jo@example.com', 2);
+  await seedPerson(p, 'm.lee@example.com');
+  await seedPerson(p, 'm.smith@gmail.com'.replace('smith', 'smyth'));
+  await serve(p);
+  const email = { channel: 'email', source: 'email' };
+  const r = await tell(p, { people: [who('m.smith@gmail.com', email), who('www.jo@example.com', email), who('lee@example.com', email)] });
+  assert.deepEqual([r.stored, r.duplicates, r.rejected], [{ people: 1 }, 1, [{ in: 'people', at: [0], reason: MARKED_SKIP }]]);
+  // A draft for the full form of the skipped address is refused, by hand-made row or not.
+  await sql()`INSERT INTO brain_people (builder_id, project_id, person, status, channel, source, known, why, shown_on, approved_at, approved_call) VALUES (${p.builderId}, ${p.id}, 'm.smith@gmail.com', 'approved', 'email', 'email', 'warm', 'x', '2026-12-15', now(), 'seeded')`;
+  const d = await tell(p, { drafts: [draft('k-ms', 'm.smith@gmail.com', { channel: 'email' }), draft('k-smyth', 'm.smyth@gmail.com', { channel: 'email' }), draft('k-lee', 'lee@example.com', { channel: 'email' })] }, on(0, 2));
+  assert.deepEqual([d.stored, d.rejected], [{ drafts: 2 }, [{ in: 'drafts', at: [0], reason: MARKED_SKIP }]]);
+  // lee@example.com and m.lee@example.com are two rows.
+  assert.equal((await sql()`SELECT count(*)::int AS n FROM brain_people WHERE project_id = ${p.id} AND person IN ('lee@example.com', 'm.lee@example.com')`)[0].n, 2);
+});
