@@ -34,6 +34,7 @@
 import type postgres from 'postgres';
 import { scrubSecrets } from '../v5/secrets';
 import { GATE_NAME } from './access';
+import { BAD_KIND, BAD_LINK, MATERIALS, linkOf } from './materials';
 import { UNTRUSTED_PAYMENT, readPayment } from './money';
 import { KILLED_OFFER, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, SENSITIVE_STAYS, readOffer } from './offer';
 import { PEOPLE_SOURCES } from './orders';
@@ -51,6 +52,8 @@ export const APPROVAL_TYPES: readonly string[] = [
   'founder_yes', 'send', 'legal_review_logged', 'privacy_review_logged', 'offer_set', 'stage_change',
   // Brain v2.1: what changes the people list or the people order is never taken from untrusted text.
   'source_unreadable', 'person_status',
+  // Brain v2.2: a link the founder is shown is never taken from untrusted text.
+  'material',
 ];
 /** A project stopped in intake has no checked offer to come back to. */
 export const NEVER_VALIDATED = 'this project was stopped before it passed intake: start a new project with the idea';
@@ -214,6 +217,12 @@ export function prepare(e: GuardEvent, by: By = {}): Prepared {
     }
     case 'source_unreadable':
       return (PEOPLE_SOURCES as readonly unknown[]).includes(p.source) ? { ok: true, payload: { source: p.source } } : no(`source_unreadable needs payload.source: one of ${PEOPLE_SOURCES.join(', ')}`);
+    case 'material': {
+      // A bot's claim: the kind and a link checked for its form only. Nothing else of the payload is kept.
+      if (!(MATERIALS as readonly unknown[]).includes(p.kind)) return no(BAD_KIND);
+      const link = linkOf(p.url);
+      return link ? { ok: true, payload: { kind: p.kind, url: link.url, host: link.host } } : no(BAD_LINK);
+    }
     case 'deploy':
       return { ok: true, payload: p };
     case 'payment_reported': {

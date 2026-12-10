@@ -62,6 +62,7 @@ import { comeBackAt, dayOf } from './calendar';
 import { DAY_COLUMNS, USAGE_LINE, clockOf, loadFacts, readMoney, streakOf, type DayRow } from './day';
 import { FIRST_MAX, NEXT_STAGE, OTHER_MAX, PEOPLE_ORDER, SUGGEST_PER_DAY, exitMet, exitWarning } from './orders';
 import { ONE_SOURCE, PEOPLE_GATE, draftProblem, markDrafted, markSent, personRow, sentProblem, setStatus, sourceOff, suggest, suggestedHeld, tapPeople } from './people';
+import { KILLED_MATERIAL, type MaterialKind, type Materials } from './materials';
 import { readUsage } from './usage';
 import { inputDetail } from '../v5/tool-input';
 import { badInput, lockedProject, optionalText, signInRefusal, type BrainContext, type BrainRefusal } from './access';
@@ -458,6 +459,12 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
   }
   const allowed = await guard(s.tx, s.project, guarded, s.now, by, { call: s.call, exitMet: met });
   if (!allowed.ok) return rejected(allowed.reason);
+  if (e.type === 'material') {
+    if (s.project.stage === 'killed') return rejected(KILLED_MATERIAL);
+    // The same link again changes nothing and is not named to the founder again.
+    const kept = s.project.materials?.[allowed.payload.kind as MaterialKind];
+    if (kept && kept.url === allowed.payload.url) return { index, type, result: 'duplicate', duplicate: true, reason: ALREADY_RECORDED };
+  }
   if (e.type === 'source_unreadable') {
     if (s.sourceMarked) return rejected(ONE_SOURCE);
     s.sourceMarked = true;
@@ -491,6 +498,12 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     s.project = { ...s.project, stage, stage_entered_at: s.now };
     s.moved = true;
     s.lines.push(`The project is now in ${stage}.`);
+  }
+  if (e.type === 'material') {
+    const { kind, url, host } = allowed.payload as { kind: MaterialKind; url: string; host: string };
+    const materials: Materials = { ...s.project.materials, [kind]: { url, host, on: dayOf(s.now, clockOf(s.project).zone), said: '' } };
+    await s.tx`UPDATE brain_projects SET materials = ${s.tx.json(materials as never)} WHERE id = ${s.project.id}`;
+    s.project = { ...s.project, materials };
   }
   if (e.type === 'source_unreadable') s.project = { ...s.project, people_off: await sourceOff(s.tx, s.project, String(allowed.payload.source), s.now) };
   let offer: OfferStatus | undefined;

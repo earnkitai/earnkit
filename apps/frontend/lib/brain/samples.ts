@@ -15,6 +15,9 @@ import { report } from './report';
 import type { ReadOptions } from './stripe-read';
 
 export type Sample = () => Promise<string[]>;
+/** The lanes of Brain v2.2. A test of the older lanes reads a day through `coreOrders`, so a new lane's order is not its subject. */
+export const NEW_LANES: readonly string[] = ['materials', 'content', 'grants'];
+export const coreOrders = <T extends { lane?: string }>(orders: readonly T[] | undefined): T[] => (orders ?? []).filter((o) => !NEW_LANES.includes(o.lane ?? ''));
 
 /** Wednesday 2026-12-16, 10:30 in Asia/Kolkata. */
 export const SAMPLE_NOW = new Date('2026-12-16T05:00:00Z');

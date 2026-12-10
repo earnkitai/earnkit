@@ -12,6 +12,8 @@ import { randomBytes } from 'node:crypto';
 import type postgres from 'postgres';
 import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
+import type { GrantsKept } from './grants';
+import type { Materials } from './materials';
 import { REMEMBER_YOU, rememberYouAt, signInLink } from '../v6/record-tool';
 
 /** A project's stage. v2.0 has no `discover`: a project with no idea is in intake. */
@@ -70,12 +72,16 @@ export type Project = {
   day_called_at: Date | null;
   /** Brain v2.1: the sources Growth could not read, each with the date the brief named it ('' until then). */
   people_off: Record<string, string>;
+  /** Brain v2.2: the links bots reported, by kind (materials.ts). */
+  materials: Materials;
+  /** Brain v2.2: the latest program search kept for the project (grants.ts). */
+  grants: GrantsKept;
 };
 const COLUMNS = [
   'id', 'builder_id', 'slug', 'payment_tag', 'stage', 'stage_entered_at', 'idea_raw', 'first_offer', 'roadmap', 'product_name', 'price_cents', 'currency', 'promise',
   'period', 'delivery_days', 'payment_link_url', 'offer_set_at', 'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law', 'sensitive_data',
   'first_send_at', 'review_at', 'extensions_used', 'merchant_of_record', 'flags', 'created_at',
-  'time_zone', 'brief_time', 'usage_share_pct', 'usage_reset_dow', 'money_checked_on', 'day_called_at', 'people_off',
+  'time_zone', 'brief_time', 'usage_share_pct', 'usage_reset_dow', 'money_checked_on', 'day_called_at', 'people_off', 'materials', 'grants',
 ];
 
 /**

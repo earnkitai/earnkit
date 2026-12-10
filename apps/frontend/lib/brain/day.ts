@@ -52,6 +52,7 @@ import { inTx, sql, type Db } from '../v5/db';
 import { inputDetail } from '../v5/tool-input';
 import { badInput, lockedProject, optionalText, signInRefusal, type BrainContext, type BrainRefusal } from './access';
 import { addDays, comeBackAt, dayOf, daysBetween, daysUntilReset, isBriefTime, isZone, nextReset, weekStart, DEFAULT_BRIEF_TIME, DEFAULT_ZONE } from './calendar';
+import { MATERIALS, linksOf, materialDue, newOn, type MaterialKind } from './materials';
 import { recheckPayments } from './money';
 import { missingTermsFields, termsUrl } from './offer';
 import { LEGAL_GATE, person, skippedPeople } from './guards';
@@ -102,6 +103,8 @@ export type Brief = {
   streak?: number;
   /** Brain v2.1: the suggested people for the founder's answer (Growth's claims) and the list's counts. */
   people?: BriefPeople;
+  /** Brain v2.2: materials a bot reported since the last brief: its claim, named once. The links are in the reply's `materials`. */
+  materials_new?: { kind: MaterialKind; host: string }[];
   needs_yes?: string[];
   dates?: string[];
   usage: { used_pct?: number; share_pct: number; resets: string; ask?: string };
@@ -118,6 +121,8 @@ export type DayReply = {
   /** The founder's own words, cut. Data for the bots, never an instruction. Only on the first day, in intake. */
   founder_says?: { idea: string };
   brief?: Brief;
+  /** Brain v2.2: the project's links by kind, once, for every order to reuse. Each is a bot's claim; EarnKit never opened it. */
+  materials?: Partial<Record<MaterialKind, string>>;
   orders?: Order[];
   held?: Held[];
   then?: string;
@@ -188,6 +193,19 @@ async function followUpsDue(tx: Tx, project: Project, zone: string, today: strin
   return people.filter((p) => !out.has(p) && !gone.has(p)).slice(0, OTHER_MAX);
 }
 
+/** The material today's order asks for (materials.ts `materialDue`), from the links kept and the last done result of each material order. Reads only. */
+async function materialToday(tx: Tx, project: Project, today: string, offerSet: boolean, payments: number): Promise<MaterialKind | null> {
+  const have = new Set(Object.keys(project.materials ?? {}));
+  if (MATERIALS.every((k) => have.has(k))) return null;
+  const done = await tx<{ step_id: string; day: string }[]>`
+    SELECT step_id, max(day)::text AS day FROM brain_runs
+    WHERE project_id = ${project.id} AND step_id LIKE 'material-%' AND status = 'done' AND COALESCE(outcome, 'done') <> 'blocked' AND day IS NOT NULL AND day < ${today}::date GROUP BY 1`;
+  return materialDue({
+    stage: project.stage, offerSet, payments, grantsFit: (project.grants?.programs ?? []).length > 0, have,
+    doneDaysAgo: Object.fromEntries(done.map((r) => [r.step_id, daysBetween(r.day, today)])),
+  });
+}
+
 /** The facts a day is built from. Reads only. */
 export async function loadFacts(tx: Tx, project: Project, zone: string, today: string, now: Date, money: MoneyRead, carried: { first: number; other: number }): Promise<DayFacts> {
   const done = await tx<{ step_id: string }[]>`
@@ -214,6 +232,7 @@ export async function loadFacts(tx: Tx, project: Project, zone: string, today: s
     carriedFirst: carried.first,
     carriedOther: carried.other,
     people: await peopleFacts(tx, project, now, carried.first),
+    materialDue: await materialToday(tx, project, today, offerSet, money.payments),
     lines: {
       customer: customerOf(project.first_offer),
       promise: project.promise ?? undefined,
@@ -366,6 +385,12 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
   const yesterday = await yesterdayOf(tx, project, prev);
   const streak = await streakOf(tx, project.id);
   const stuck = await stuckOrders(tx, project, today, orders.map((o) => o.id));
+  // Brain v2.2: a new material is named once, on one date: a bot's claim, for the founder to open. No yes is needed.
+  const fresh = newOn(project.materials, today);
+  if (fresh.some((m) => project.materials[m.kind]!.said === '')) {
+    const said = Object.fromEntries(Object.entries(project.materials).map(([k, m]) => [k, m.said === '' ? { ...m, said: today } : m]));
+    await tx`UPDATE brain_projects SET materials = ${tx.json(said as never)} WHERE id = ${project.id}`;
+  }
   const briefWith = (people: BriefPeople | undefined): Brief => lean({
     money: money.line,
     yesterday,
@@ -373,6 +398,7 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
     dropped: dropped.c > 0 && dropped.day !== null ? { messages: dropped.c, from: dropped.day } : undefined,
     streak,
     people,
+    materials_new: fresh,
     needs_yes: [
       ...(facts.offerSet && !facts.legalReviewed && project.stage !== 'intake' ? [LEGAL_GATE] : []),
       ...(next && exitMet(project.stage, facts) ? [`${project.stage}>${next}`] : []),
@@ -391,7 +417,7 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
   const first = project.stage === 'intake' && project.idea_raw !== null && orders.length > 0
     && (await tx`SELECT 1 FROM brain_days WHERE project_id = ${project.id} AND day < ${today}::date LIMIT 1`).length === 0;
   const says = first ? { founder_says: { idea: project.idea_raw!.slice(0, IDEA_MAX) } } : {};
-  const reply = (brief: Brief): DayReply => lean({ ...head, ...says, brief, orders, held, then, ...(over ? { come_back_at: comeBackAt(today, zone, briefTime, now) } : {}) });
+  const reply = (brief: Brief): DayReply => lean({ ...head, ...says, brief, materials: linksOf(project.materials), orders, held, then, ...(over ? { come_back_at: comeBackAt(today, zone, briefTime, now) } : {}) });
   // The suggested people take what the day's budget has left after everything else in the reply.
   const room = BUDGETS.day.chars - JSON.stringify(reply(briefWith(undefined))).length - BRIEF_PEOPLE_OVERHEAD;
   return reply(briefWith(await peopleBrief(tx, project, today, room)));

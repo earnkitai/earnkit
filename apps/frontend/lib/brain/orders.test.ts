@@ -9,12 +9,12 @@ import { LANE_CUT_ORDER } from './usage';
 
 const IDEA = 'Invoices for small vet clinics {urgent}';
 /** A project with an idea and nothing else. */
-const base: DayFacts = { idea: IDEA, done: new Set(), offerSet: false, testPaid: false, termsLive: false, legalReviewed: false, followUps: [], newBuyers: 0, payments: 0, daysSinceFirstSend: null, deployedSinceBuild: false, carriedFirst: 0, carriedOther: 0, people: { wanted: 20, sources: ['x', 'linkedin', 'email'], draftFor: {}, waiting: 0, room: 15 }, lines: {} };
+const base: DayFacts = { materialDue: null, idea: IDEA, done: new Set(), offerSet: false, testPaid: false, termsLive: false, legalReviewed: false, followUps: [], newBuyers: 0, payments: 0, daysSinceFirstSend: null, deployedSinceBuild: false, carriedFirst: 0, carriedOther: 0, people: { wanted: 20, sources: ['x', 'linkedin', 'email'], draftFor: {}, waiting: 0, room: 15 }, lines: {} };
 /** Ready to sell, with one approved person waiting for a first message. */
 const ready: DayFacts = { ...base, offerSet: true, testPaid: true, termsLive: true, legalReviewed: true, people: { ...base.people, draftFor: { x_dm: ['ada'] } } };
 const ids = (stage: Stage, f: DayFacts): string[] => ordersFor(stage, f).map((o) => o.id);
 
-test('the 14 orders: ids, stages, lanes and roles are the table in the plan', () => {
+test('the 19 orders: ids, stages, lanes and roles are the table in the plan', () => {
   assert.deepEqual(ORDERS.map((o) => [o.id, o.stages.join(' '), o.lane, o.role]), [
     ['intake-ideas', 'intake', 'start', 'researcher'],
     ['intake-researcher-demand', 'intake', 'start', 'researcher'],
@@ -28,10 +28,15 @@ test('the 14 orders: ids, stages, lanes and roles are the table in the plan', ()
     ['sell-follow', 'validate build sell deliver', 'sell', 'growth'],
     ['sell-welcome', 'validate build sell deliver', 'sell', 'chief'],
     ['sell-people', 'validate build sell', 'sell', 'growth'],
+    ['material-one_pager', 'validate build sell deliver', 'materials', 'growth'],
+    ['material-website', 'validate build sell deliver', 'materials', 'cto'],
+    ['material-deck', 'validate build sell deliver', 'materials', 'growth'],
+    ['material-demo_video', 'validate build sell deliver', 'materials', 'cto'],
+    ['material-founder_video', 'validate build sell deliver', 'materials', 'chief'],
     ['build-cto-plan', 'build', 'build', 'cto'],
     ['build-ship', 'build sell deliver', 'build', 'cto'],
   ]);
-  assert.equal(new Set(ORDER_IDS).size, 14);
+  assert.equal(new Set(ORDER_IDS).size, 19);
   for (const o of ORDERS) {
     assert.ok((LANE_CUT_ORDER as readonly string[]).includes(o.lane) && (ROLES as readonly string[]).includes(o.role), o.id);
     assert.match(o.id, /^[a-z0-9][a-z0-9_.:-]{0,79}$/);

@@ -8,6 +8,7 @@
  */
 import type postgres from 'postgres';
 import { DEFAULT_BRIEF_TIME, dayOf, isBriefTime, routineTime } from './calendar';
+import { MATERIALS } from './materials';
 import { termsUrl, missingTermsFields } from './offer';
 import { moneyText } from './orders';
 import { peopleRecord, type RecordPeople } from './people';
@@ -29,6 +30,8 @@ export type RecordReply = {
   sends: { drafted: number; sent: number; not_sent: number; first_on?: string };
   /** Brain v2.1: the founder's people list. `counts` are recorded or checked; `reported` are Growth's claims. */
   people?: RecordPeople;
+  /** Brain v2.2: the links bots reported, by kind, with the date. Claims: EarnKit never opened one. */
+  materials?: Record<string, { link: string; on: string }>;
   streak?: number;
   /** The last served days, newest first. `usage`: the figure at the day call and at the last report. */
   days?: { day: string; orders: number; done: number; drafts: number; batch?: 'sent' | 'skipped' | 'unsent'; usage?: (number | null)[] }[];
@@ -89,6 +92,7 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
     }),
     sends: lean({ ...sends, first_on: project.first_send_at === null ? undefined : on(project.first_send_at) }),
     people: await peopleRecord(tx, project, on(now)),
+    materials: Object.fromEntries(MATERIALS.filter((k) => project.materials?.[k]).map((k) => [k, { link: project.materials[k]!.url, on: project.materials[k]!.on }])),
     streak,
     days: days.map((d) => lean({
       day: d.day, orders: d.orders, done: d.done, drafts: d.drafts,

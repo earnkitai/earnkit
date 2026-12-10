@@ -973,6 +973,14 @@ CREATE TABLE IF NOT EXISTS brain_people (
   UNIQUE (project_id, person)
 );
 CREATE INDEX IF NOT EXISTS brain_people_builder_skipped ON brain_people (builder_id) WHERE skipped_at IS NOT NULL;
+-- Brain v2.2: materials and grants, both kept on the project. `materials`: one key per kind (one_pager, deck,
+-- website, demo_video, founder_video), each a link a bot reported, its host, the date, and the date the brief named
+-- it ('' until then). EarnKit never fetches a link. `grants`: the latest in-process program search for the project:
+-- the date, at most 3 programs from the catalog (id, name, money, closing date, the gap), or why the lane is off.
+-- Additive: two columns. Nothing is copied.
+ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS materials jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS grants jsonb NOT NULL DEFAULT '{}'::jsonb;
+
 -- Brain v2.1: the skip marks and the sent first messages recorded before the list existed become rows of it, in the
 -- person form (guards.ts `person`): NFKC, invisible characters and outer whitespace of any kind out, lower-case, the
 -- address out of `Name <address>`, no scheme, no `www.`, `mobile.` or `m.` on a URL or a host with a path (an email
