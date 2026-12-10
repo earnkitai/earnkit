@@ -395,6 +395,9 @@ test('the pure rules: people in one form, prepare, and the send checks in order'
   assert.equal(person('www.linkedin.com/in/gina'), 'linkedin.com/in/gina');
   // Another site is another address.
   assert.equal(person('instagram.com/ada'), 'instagram.com/ada');
+  // Brain v2.2 review: an email followed by a path and a one-slash scheme are refused.
+  for (const v of ['a@b.com/x', 'https://a@b.com/x', 'a:/b', 'http:/x.com/ada', 'mailto:a@b.com/x']) assert.equal(person(v), '', v);
+  assert.equal(person('a@b.com/'), 'a@b.com');
 
   const ev = (type: string, more: Record<string, unknown> = {}) => ({ type, state: 'done' as const, source: 'trusted' as const, payload: {}, ...more });
   assert.deepEqual(prepare(ev('anything', { payload: { a: 1 } })), { ok: true, payload: { a: 1 } });

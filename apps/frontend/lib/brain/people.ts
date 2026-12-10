@@ -28,7 +28,7 @@ import type postgres from 'postgres';
 import { z } from 'zod';
 import { scrubSecrets } from '../v5/secrets';
 import { inputDetail } from '../v5/tool-input';
-import { BAD_PERSON, FIRST_SENDS_PER_DAY, INVISIBLE, MARKED_SKIP, REPORTED_STATUSES, doneIn24h, legacyPerson, person, skippedPeople } from './guards';
+import { BAD_PERSON, FIRST_SENDS_PER_DAY, INVISIBLE, MARKED_SKIP, REPORTED_STATUSES, doneIn24h, person, skippedPeople } from './guards';
 import { DRAFT_CHANNELS, FIRST_MAX, INBOUND, PEOPLE_ORDER, PEOPLE_SOURCES, SUGGESTED_DRAFTS_MAX, SUGGEST_PER_DAY, SUGGEST_SOURCES, UNANSWERED_MAX, moneyText, type PeopleFacts } from './orders';
 import type { Project } from './projects';
 
@@ -121,9 +121,6 @@ export async function suggest(tx: Tx, project: Project, day: { day: string; orde
   if (sourcesOff(project.people_off, day.day).includes(s.source)) return no(SOURCE_OFF);
   if ((await skippedPeople(tx, project.builder_id)).has(who)) return no(MARKED_SKIP);
   if (await personRow(tx, project.id, who)) return { result: 'duplicate' };
-  // A row v2.1 stored with a host-like prefix cut: a person it already reached is not suggested again under the full form.
-  const legacy = legacyPerson(who) === who ? undefined : await personRow(tx, project.id, legacyPerson(who));
-  if (legacy && legacy.sent_at !== null) return { result: 'duplicate' };
   const max = order?.max ?? SUGGEST_PER_DAY;
   const [c] = await tx<{ today: number; waiting: number }[]>`
     SELECT (count(*) FILTER (WHERE suggested_on = ${day.day}::date))::int AS today, (count(*) FILTER (WHERE ${WAITING(tx)}))::int AS waiting

@@ -199,9 +199,8 @@ async function followUpsDue(tx: Tx, project: Project, zone: string, today: strin
   const answered = await tx<{ who: string | null }[]>`
     SELECT DISTINCT payload->>'recipient' AS who FROM brain_events
     WHERE project_id = ${project.id} AND type = 'send' AND state <> 'failed' AND payload->>'kind' IN ('follow_up', 'reply')`;
-  const out = new Set(answered.map((r) => person(r.who)));
-  const gone = await skippedPeople(tx, project.builder_id);
-  return people.filter((p) => !out.has(p) && !gone.has(p)).slice(0, OTHER_MAX);
+  const out = new Set([...answered.map((r) => person(r.who)), ...(await skippedPeople(tx, project.builder_id))]);
+  return people.filter((p) => !out.has(p)).slice(0, OTHER_MAX);
 }
 
 /** One line of a bot's own words, for one labelled field: secrets were scrubbed when it was stored; here invisible and control characters go and it is cut. Pure. */

@@ -999,7 +999,7 @@ FROM (
       lower(regexp_replace(regexp_replace(regexp_replace(
         regexp_replace(normalize(e.payload->>'recipient', NFKC), '[­͏؜᠎​-‏‪-‮⁠-⁩﻿]', '', 'g'),
         '^\s+|\s+$', '', 'g'), '^.*<([^<>]+)>$', '\1'), '^\s+|\s+$', '', 'g')),
-      '^(mailto:)?(?:[a-z][a-z0-9+.-]*:/+(?:(?:www|mobile|m)\.(?=[^@/]*(?:/|$)))?|(?:www|mobile|m)\.(?=[^@/]*/))?', ''), '[?#].*$', ''), '/{2,}', '/', 'g'), '[.,/]+$', ''),
+      '^(mailto:)?(?:[a-z][a-z0-9+.-]*://+(?:(?:www|mobile|m)\.(?=[^@/]*(?:/|$)))?|(?:www|mobile|m)\.(?=[^@/]*/))?', ''), '[?#].*$', ''), '/{2,}', '/', 'g'), '[.,/]+$', ''),
       '^(x\.com|twitter\.com|nitter\.net|fxtwitter\.com|vxtwitter\.com)(/@*([^/]*).*)?$', '\3'), '^@+', ''), '[.,]+$', '') AS person,
     min(e.created_at) FILTER (WHERE e.type = 'send') AS sent_at,
     min(e.created_at) FILTER (WHERE e.type = 'list_mark') AS skipped_at,
@@ -1012,4 +1012,6 @@ FROM (
   GROUP BY 1, 2, 3
 ) old
 WHERE person ~ '^[a-z0-9._@/:+~-]+$' AND length(person) <= 60
+  -- A one-slash scheme (`a:/b`) and an email followed by a path (`a@b.com/x`) are no person, as in `person`.
+  AND person !~ '^[a-z][a-z0-9+.-]*:/' AND person !~ '^[^/]*@[^/]*/'
 ON CONFLICT (project_id, person) DO NOTHING;
