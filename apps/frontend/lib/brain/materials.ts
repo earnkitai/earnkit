@@ -11,6 +11,7 @@
  * One material order a day at most (`materialDue`): the first kind that is missing and needed. A kind whose order
  * has a done result and still no link is asked again after MATERIAL_EVERY_DAYS.
  */
+import { scrubSecrets } from '../v5/secrets';
 import type { Stage } from './projects';
 
 export const MATERIALS = ['one_pager', 'deck', 'website', 'demo_video', 'founder_video'] as const;
@@ -36,7 +37,11 @@ const PRIVATE_TLD = new Set(['localhost', 'local', 'internal', 'lan', 'home', 'c
  * characters a URL is made of; at most LINK_MAX characters. Nothing is fetched. Pure.
  */
 export function linkOf(v: unknown): { url: string; host: string } | null {
-  if (typeof v !== 'string' || v.length > LINK_MAX || !/^https:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+$/.test(v)) return null;
+  // After the host only letters, digits and `/ . _ ~ % -`: no query, no fragment, no bracket, quote or other mark.
+  if (typeof v !== 'string' || v.length > LINK_MAX || !/^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9/._~%-]*)?$/.test(v)) return null;
+  // A link the secret scrubber would change holds something shaped like a key: refused, not stored in part.
+  const scrubbed = scrubSecrets(v);
+  if (scrubbed.removed > 0 || scrubbed.value !== v) return null;
   let u: URL;
   try {
     u = new URL(v);
@@ -77,6 +82,17 @@ export function linksOf(m: Materials | null | undefined): Partial<Record<Materia
   const out = Object.fromEntries(MATERIALS.filter((k) => m?.[k]).map((k) => [k, m![k]!.url]));
   return Object.keys(out).length > 0 ? out : undefined;
 }
-/** The materials the brief names as new on `today`: not named yet, or named today. Pure. */
-export const newOn = (m: Materials | null | undefined, today: string): { kind: MaterialKind; host: string }[] =>
-  MATERIALS.filter((k) => m?.[k] && (m[k]!.said === '' || m[k]!.said === today)).map((k) => ({ kind: k, host: m![k]!.host }));
+/** The materials the brief names as new on `today`, each with its link for the founder to open: not named yet, or named today. Pure. */
+export const newOn = (m: Materials | null | undefined, today: string): { kind: MaterialKind; host: string; link: string }[] =>
+  MATERIALS.filter((k) => m?.[k] && (m[k]!.said === '' || m[k]!.said === today)).map((k) => ({ kind: k, host: m![k]!.host, link: m![k]!.url }));
+/**
+ * Which links an order carries in its facts: only the ones its work uses. A first message points at the one-pager
+ * (the payment and terms links are in the order already); a post at the website and the demo; an application may
+ * need any of them.
+ */
+export const MATERIALS_FOR = { sell: ['one_pager'], content: ['website', 'demo_video'], grants: MATERIALS } as const satisfies Record<string, readonly MaterialKind[]>;
+/** The links of `kinds` out of the kept ones, or undefined when there is none. Pure. */
+export function linksFor(m: Partial<Record<MaterialKind, string>> | undefined, kinds: readonly MaterialKind[]): Partial<Record<MaterialKind, string>> | undefined {
+  const out = Object.fromEntries(kinds.filter((k) => m?.[k]).map((k) => [k, m![k]]));
+  return Object.keys(out).length > 0 ? out : undefined;
+}

@@ -29,7 +29,10 @@ test('one day carries a material order, a grants order of 3 programs and the con
   assert.deepEqual(d.orders!.filter((o) => o.lane !== 'sell' && o.lane !== 'build').map((o) => o.id), [CONTENT_ORDER, GRANTS_ORDER, 'material-deck']);
   assert.equal(d.orders!.some((o) => o.lane === 'sell'), true);
   assert.deepEqual((d.orders!.find((o) => o.id === GRANTS_ORDER)!.facts!.programs as { id: string }[]).map((g) => g.id), programs);
-  assert.deepEqual(Object.keys(d.materials ?? {}), ['one_pager', 'website']);
+  // The links ride in the orders that use them, not on the reply.
+  assert.equal('materials' in d, false);
+  assert.deepEqual(Object.keys((d.orders!.find((o) => o.id === GRANTS_ORDER)!.facts!.links ?? {}) as object), ['one_pager', 'website']);
+  assert.deepEqual(Object.keys((d.orders!.find((o) => o.id === CONTENT_ORDER)!.facts!.links ?? {}) as object), ['website']);
 });
 
 test('a full steady day: four Sell orders, Build, Content and Grants together; the material order waits for the next date', { skip }, async () => {

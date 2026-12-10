@@ -110,7 +110,7 @@ test('hostile: a material link that is javascript, http, an IP, has credentials 
   const p = await ready();
   const other = await ready();
   await serve(p);
-  const bad = ['javascript:alert(1)', 'http://example.com/deck', 'https://169.254.169.254/latest/meta-data', 'https://[::1]/x', 'https://localhost/x', 'https://bot:secret@example.com/deck', `https://example.com/${'a'.repeat(5000)}`, `https://example.com/${MARK}`, 'https://example.com/‮gpj.exe'];
+  const bad = ['javascript:alert(1)', 'http://example.com/deck', 'https://169.254.169.254/latest/meta-data', 'https://[::1]/x', 'https://localhost/x', 'https://bot:secret@example.com/deck', `https://example.com/${'a'.repeat(5000)}`, `https://example.com/${MARK}`, 'https://example.com/‮gpj.exe', 'https://example.com/deck?token=abc', 'https://example.com/deck#x', 'https://example.com/a@b', `https://example.com/${['ghp', 'A'.repeat(36)].join('_')}`];
   const r = await tell(p, { events: bad.map((url) => ({ type: 'material', payload: { kind: 'deck', url, label: MARK, host: 'earnkit.com' } })) });
   assert.deepEqual(r.events!.map((e) => [e.result, e.reason]), bad.map(() => ['rejected', BAD_LINK]));
   assert.equal((await sql()`SELECT materials FROM brain_projects WHERE id = ${p.id}`)[0].materials.deck, undefined);
@@ -120,7 +120,7 @@ test('hostile: a material link that is javascript, http, an IP, has credentials 
   assert.deepEqual((await sql()`SELECT materials FROM brain_projects WHERE id = ${p.id}`)[0].materials, { deck: { url: 'https://example.com/deck', host: 'example.com', on: '2026-12-16', said: '' } });
   assert.equal(LINK_MAX, 150);
   const d = await serve(p, on(1));
-  assert.deepEqual([d.materials, d.brief!.materials_new], [{ deck: 'https://example.com/deck' }, [{ kind: 'deck', host: 'example.com' }]]);
+  assert.deepEqual(d.brief!.materials_new, [{ kind: 'deck', host: 'example.com', link: 'https://example.com/deck' }]);
   assert.equal(JSON.stringify(d).includes(MARK), false);
   // The other founder's project has none of it.
   assert.deepEqual((await sql()`SELECT materials FROM brain_projects WHERE id = ${other.id}`)[0].materials, {});

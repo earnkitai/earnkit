@@ -4,7 +4,7 @@
  * `goal` and `done` of an order are fixed text written here; nothing a founder, a buyer or a web page wrote is ever
  * in them. The offer and the customer line travel in `facts`; the idea travels once, in the day reply's own field.
  */
-import { materialOrder, type MaterialKind } from './materials';
+import { MATERIALS_FOR, linksFor, materialOrder, type MaterialKind } from './materials';
 import type { Role, Stage } from './projects';
 import type { Lane } from './usage';
 
@@ -92,6 +92,8 @@ export type DayFacts = {
   carriedOther: number;
   people: PeopleFacts;
   content: ContentFacts;
+  /** Brain v2.2: the material links kept, kind to link. Bots' claims. An order carries only the ones it uses. */
+  links?: Partial<Record<MaterialKind, string>>;
   /** Brain v2.2: the programs to apply to (grants.ts `grantFacts`) and the room for applications in today's batch. */
   grants: { programs: readonly { id: string; name: string; money: string; closes?: string; gap?: string }[]; asOf?: string; done: boolean; room: number };
   /** Brain v2.2: the material today's order asks for, or null (materials.ts `materialDue`). */
@@ -192,7 +194,7 @@ export const ORDERS: readonly OrderDef[] = [
     done: 'One draft per person, in the batch. The founder approves the person and sends in one answer.',
     due: (f) => readyToSell(f) && f.people.room > 0 && (Object.keys(f.people.draftFor).length > 0 || f.people.waiting > 0),
     // The customer line travels once a day: in the people order when it is issued, else here.
-    facts: (f) => filled({ max: f.people.room, people: f.people.draftFor, customer: f.people.wanted > 0 && f.people.sources.length > 0 ? undefined : f.lines.customer, offer: f.lines.promise, price: f.lines.price, pay: f.lines.pay, terms: f.lines.terms, sent_so_far: f.lines.sent_so_far }),
+    facts: (f) => filled({ max: f.people.room, people: f.people.draftFor, customer: f.people.wanted > 0 && f.people.sources.length > 0 ? undefined : f.lines.customer, offer: f.lines.promise, price: f.lines.price, pay: f.lines.pay, terms: f.lines.terms, sent_so_far: f.lines.sent_so_far, links: linksFor(f.links, MATERIALS_FOR.sell) }),
   },
   {
     id: 'sell-follow', stages: SELL_STAGES, lane: 'sell', role: 'growth',
@@ -218,16 +220,16 @@ export const ORDERS: readonly OrderDef[] = [
   {
     id: CONTENT_ORDER, stages: SELL_STAGES, lane: 'content', role: 'growth',
     goal: "Draft today's post and up to 3 comments on other people's posts.",
-    done: 'Drafts in the batch, kind post or comment, no person. The founder posts them.',
+    done: 'Drafts in the batch, kind post or comment, no person.',
     due: (f) => f.offerSet && f.content.post + f.content.comment > 0,
-    facts: (f) => filled({ max: positive({ post: f.content.post, comment: f.content.comment }), checked: positive(f.content.checked), reported: positive(f.content.reported) }),
+    facts: (f) => filled({ max: positive({ post: f.content.post, comment: f.content.comment }), checked: positive(f.content.checked), reported: positive(f.content.reported), links: linksFor(f.links, MATERIALS_FOR.content) }),
   },
   {
     id: GRANTS_ORDER, stages: SELL_STAGES, lane: 'grants', role: 'researcher',
     goal: 'Draft an application to each program below. Use the materials.',
-    done: 'One draft per program in the batch, kind application, program its id. The founder submits.',
+    done: 'One draft per program, kind application, program its id.',
     due: (f) => !f.grants.done && f.grants.room > 0 && f.grants.programs.length > 0,
-    facts: (f) => filled({ programs: f.grants.programs.slice(0, f.grants.room) }),
+    facts: (f) => filled({ programs: f.grants.programs.slice(0, f.grants.room), links: linksFor(f.links, MATERIALS_FOR.grants) }),
   },
   // Brain v2.2: one material order a day at most, the first kind that is missing and needed.
   {

@@ -98,7 +98,7 @@ test('the search runs once in 7 days, keeps at most 3 programs with catalog fact
   assert.deepEqual(o, {
     id: 'grants-apply', lane: 'grants', role: 'researcher',
     goal: 'Draft an application to each program below. Use the materials.',
-    done: 'One draft per program in the batch, kind application, program its id. The founder submits.',
+    done: 'One draft per program, kind application, program its id.',
     facts: {
       programs: [
         { id: ids.a, name: `Alpha Grants ${'x'.repeat(47)}`, money: `Up to $5,000 ${'y'.repeat(27)}`, closes: '2026-12-20' },

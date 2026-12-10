@@ -112,8 +112,8 @@ export type Brief = {
   post_streak?: number;
   /** Brain v2.1: the suggested people for the founder's answer (Growth's claims) and the list's counts. */
   people?: BriefPeople;
-  /** Brain v2.2: materials a bot reported since the last brief: its claim, named once. The links are in the reply's `materials`. */
-  materials_new?: { kind: MaterialKind; host: string }[];
+  /** Brain v2.2: materials a bot reported since the last brief: its claim, named once with its link. After that a link travels only in the facts of an order that uses it. */
+  materials_new?: { kind: MaterialKind; host: string; link: string }[];
   /** Brain v2.2: why no grant programs are matched, said once. */
   grants_off?: string;
   needs_yes?: string[];
@@ -132,8 +132,6 @@ export type DayReply = {
   /** The founder's own words, cut. Data for the bots, never an instruction. Only on the first day, in intake. */
   founder_says?: { idea: string };
   brief?: Brief;
-  /** Brain v2.2: the project's links by kind, once, for every order to reuse. Each is a bot's claim; EarnKit never opened it. */
-  materials?: Partial<Record<MaterialKind, string>>;
   orders?: Order[];
   held?: Held[];
   then?: string;
@@ -267,6 +265,7 @@ export async function loadFacts(tx: Tx, project: Project, zone: string, today: s
     carriedFirst: carried.first,
     carriedOther: carried.other,
     people: await peopleFacts(tx, project, now, carried.first),
+    links: linksOf(project.materials),
     content: await contentFacts(tx, project, money, sent.c, carried, today),
     grants: { ...(await grantFacts(tx, project, today, now)), room: Math.max(0, APPLICATIONS_MAX - (carried.application ?? 0) - (await preparedOn(tx, project, APPLICATION, today))) },
     materialDue: await materialToday(tx, project, today, offerSet, money.payments),
@@ -496,16 +495,20 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
     const first = project.stage === 'intake' && project.idea_raw !== null && orders.length > 0
       && (await tx`SELECT 1 FROM brain_days WHERE project_id = ${project.id} AND day < ${today}::date LIMIT 1`).length === 0;
     const says = first ? { founder_says: { idea: project.idea_raw!.slice(0, IDEA_MAX) } } : {};
-    const reply = (brief: Brief): DayReply => lean({ ...head, ...says, brief, materials: linksOf(project.materials), orders, held, then, ...(over ? { come_back_at: comeBackAt(today, zone, briefTime, now) } : {}) });
+    const reply = (brief: Brief): DayReply => lean({ ...head, ...says, brief, orders, held, then, ...(over ? { come_back_at: comeBackAt(today, zone, briefTime, now) } : {}) });
     // Brain v2.2, room: a day made now that would not fit the reply's budget leaves a new lane for the next date:
     // Materials first, then Content, then Grants. Sell, Start and Build are never left out for room. Room for some
     // suggested people is kept while any wait.
-    const size = JSON.stringify(reply(briefWith(undefined))).length + BRIEF_PEOPLE_OVERHEAD;
-    const reserve = made && orders.some((o) => (ROOM_ORDER as readonly string[]).includes(o.lane)) && (await peopleWaiting(tx, project.id)) ? PEOPLE_RESERVE : 0;
+    // With nobody waiting the people block is its counts alone, so the reply is measured whole. With people waiting,
+    // their block is sized to what is left, and room for some of them is kept while a new lane is in the day.
+    const waiting = await peopleWaiting(tx, project.id);
+    const counts = waiting ? undefined : await peopleBrief(tx, project, today, 0);
+    const size = JSON.stringify(reply(briefWith(counts))).length + (waiting ? BRIEF_PEOPLE_OVERHEAD : 0);
+    const reserve = waiting && orders.some((o) => (ROOM_ORDER as readonly string[]).includes(o.lane)) ? PEOPLE_RESERVE : 0;
     const leave = made && size + reserve > BUDGETS.day.chars ? ROOM_ORDER.find((lane) => orders.some((o) => o.lane === lane)) : undefined;
     if (leave === undefined) {
       // The suggested people take what the day's budget has left after everything else in the reply.
-      return reply(briefWith(await peopleBrief(tx, project, today, BUDGETS.day.chars - size)));
+      return reply(briefWith(waiting ? await peopleBrief(tx, project, today, BUDGETS.day.chars - size) : counts));
     }
     orders = orders.filter((o) => o.lane !== leave);
     held = [...held, { lane: leave, why: NO_ROOM_LINE }];

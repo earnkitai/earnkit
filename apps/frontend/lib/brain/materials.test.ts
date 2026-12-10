@@ -33,14 +33,19 @@ async function ready(stage: 'validate' | 'build' | 'sell' = 'sell', more: Record
   return p;
 }
 const material = (kind: string, url: unknown, more: Record<string, unknown> = {}) => ({ type: 'material', payload: { kind, url }, ...more });
-const DOC = 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdEFGH/edit?usp=sharing';
+const DOC = 'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdEFGH/edit';
 
 test('linkOf: https only, a public host name, no credentials, no port, plain characters, at most 150', () => {
   assert.deepEqual(linkOf(DOC), { url: DOC, host: 'docs.google.com' });
   assert.deepEqual(linkOf('https://Example.COM/One-Pager.pdf'), { url: 'https://example.com/One-Pager.pdf', host: 'example.com' });
-  assert.deepEqual(linkOf('https://medium.com/@ada/post-1'), { url: 'https://medium.com/@ada/post-1', host: 'medium.com' });
+  assert.deepEqual(linkOf('https://example.com/a_b~c/%20d.pdf'), { url: 'https://example.com/a_b~c/%20d.pdf', host: 'example.com' });
+  assert.deepEqual(linkOf('https://example.com'), { url: 'https://example.com', host: 'example.com' });
   assert.equal(linkOf(`https://example.com/${'a'.repeat(LINK_MAX - 20)}`)!.url.length, LINK_MAX);
+  const key = ['sk', 'live', 'a1B2c3D4e5F6g7H8i9J0k1L2'].join('_');
   const bad = [
+    'https://example.com/deck?x=1', 'https://example.com/deck#top', 'https://example.com/?', 'https://example.com/#', 'https://medium.com/@ada/post-1', 'https://example.com/a:b', 'https://example.com/(a)', 'https://example.com/[a]',
+    'https://example.com/a!', 'https://example.com/a*', "https://example.com/a'b", 'https://example.com/a,b', 'https://example.com/a;b', 'https://example.com/a$b', 'https://example.com/a+b', 'https://example.com/a=b', 'https://example.com/a&b',
+    `https://example.com/${key}`, `https://example.com/k/${key}/deck`,
     'javascript:alert(1)', 'JAVASCRIPT://example.com/%0aalert(1)', 'http://example.com/deck', 'ftp://example.com/x', 'data:text/html,hi', 'file:///etc/passwd', '//example.com/x', 'example.com/deck',
     'https://user:pass@example.com/deck', 'https://user@example.com/deck', 'https://example.com@evil.example/x',
     'https://127.0.0.1/x', 'https://10.0.0.8/x', 'https://[::1]/x', 'https://[2001:db8::1]/x', 'https://2130706433/x', 'https://0x7f.1/x', 'https://0177.0.0.1/x', 'https://1.2.3/x',
@@ -55,24 +60,25 @@ test('linkOf: https only, a public host name, no credentials, no port, plain cha
 test('a material is stored as a link, its host and the date; shown as new in one day\'s brief; carried once in every day reply', { skip }, async () => {
   const p = await ready();
   const d0 = await serve(p);
-  assert.deepEqual([d0.materials, d0.brief!.materials_new], [undefined, undefined]);
+  assert.deepEqual(['materials' in d0, d0.brief!.materials_new], [false, undefined]);
   const r = await tell(p, { events: [material('one_pager', DOC), material('website', 'https://Sample.example/'), material('deck', 'http://example.com/deck'), material('logo', DOC), material('one_pager', DOC, { source: 'untrusted' })] });
   assert.deepEqual(r.events!.map((e) => [e.result, e.reason]), [['stored', undefined], ['stored', undefined], ['rejected', BAD_LINK], ['rejected', `material needs payload.kind: one of ${MATERIALS.join(', ')}`], ['rejected', UNTRUSTED_APPROVAL]]);
   const [row] = await sql()`SELECT materials FROM brain_projects WHERE id = ${p.id}`;
   assert.deepEqual(row.materials, { one_pager: { url: DOC, host: 'docs.google.com', on: '2026-12-16', said: '' }, website: { url: 'https://sample.example/', host: 'sample.example', on: '2026-12-16', said: '' } });
-  // The next day: the links once, at the top; the two new ones named once, with the host, as a bot's claim.
+  // The next day: the two new ones named once, each with its host and link, as a bot's claim. No top-level field.
   const d1 = await serve(p, on(1));
-  assert.deepEqual(d1.materials, { one_pager: DOC, website: 'https://sample.example/' });
-  assert.deepEqual(d1.brief!.materials_new, [{ kind: 'one_pager', host: 'docs.google.com' }, { kind: 'website', host: 'sample.example' }]);
-  // No order repeats a link.
-  assert.equal(JSON.stringify(d1.orders ?? []).includes('docs.google.com'), false);
+  assert.equal('materials' in d1, false);
+  assert.deepEqual(d1.brief!.materials_new, [{ kind: 'one_pager', host: 'docs.google.com', link: DOC }, { kind: 'website', host: 'sample.example', link: 'https://sample.example/' }]);
+  // A link travels only in the facts of an order that uses it: the content order takes the website, not the one-pager.
+  const using = (d: DayReply) => Object.fromEntries((d.orders ?? []).filter((o) => o.facts?.links).map((o) => [o.id, o.facts!.links]));
+  assert.deepEqual(using(d1), { 'content-post': { website: 'https://sample.example/' } });
   const d2 = await serve(p, on(2));
-  assert.deepEqual([d2.materials, d2.brief!.materials_new], [{ one_pager: DOC, website: 'https://sample.example/' }, undefined]);
+  assert.deepEqual([using(d2), d2.brief!.materials_new], [{ 'content-post': { website: 'https://sample.example/' } }, undefined]);
   // The same link again changes nothing. A new link for the kind replaces it and is named again, once.
   const again = await tell(p, { events: [material('one_pager', DOC), material('website', 'https://sample.example/v2')] }, on(2, 1));
   assert.deepEqual(again.events!.map((e) => e.result), ['duplicate', 'stored']);
   const d3 = await serve(p, on(3));
-  assert.deepEqual([d3.materials, d3.brief!.materials_new], [{ one_pager: DOC, website: 'https://sample.example/v2' }, [{ kind: 'website', host: 'sample.example' }]]);
+  assert.deepEqual([using(d3), d3.brief!.materials_new], [{ 'content-post': { website: 'https://sample.example/v2' } }, [{ kind: 'website', host: 'sample.example', link: 'https://sample.example/v2' }]]);
   // The record read holds them with their dates.
   const rec = (await day({ builderId: p.builderId, installationId: 1, now: on(3, 1) }, { project: p.slug, read: 'record' })) as unknown as { materials: unknown };
   assert.deepEqual(rec.materials, { one_pager: { link: DOC, on: '2026-12-16' }, website: { link: 'https://sample.example/v2', on: '2026-12-18' } });
