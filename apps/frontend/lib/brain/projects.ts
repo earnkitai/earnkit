@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { inTx, sql, type Db } from '../v5/db';
 import type { GrantsKept } from './grants';
 import type { Materials } from './materials';
+import type { RecordKept } from './record';
 import { REMEMBER_YOU, rememberYouAt, signInLink } from '../v6/record-tool';
 
 /** A project's stage. v2.0 has no `discover`: a project with no idea is in intake. */
@@ -34,6 +35,7 @@ export type Project = {
   stage: Stage;
   /** When the project last entered its stage. */
   stage_entered_at: Date;
+  /** The idea given when the project was made: a raw note. It is in no reply and no order (Brain v2.3). */
   idea_raw: string | null;
   first_offer: unknown;
   roadmap: unknown;
@@ -76,12 +78,14 @@ export type Project = {
   materials: Materials;
   /** Brain v2.2: the latest program search kept for the project (grants.ts). */
   grants: GrantsKept;
+  /** Brain v2.3: the founder and company record, confirmed and proposed (record.ts). */
+  record: RecordKept;
 };
 const COLUMNS = [
   'id', 'builder_id', 'slug', 'payment_tag', 'stage', 'stage_entered_at', 'idea_raw', 'first_offer', 'roadmap', 'product_name', 'price_cents', 'currency', 'promise',
   'period', 'delivery_days', 'payment_link_url', 'offer_set_at', 'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law', 'sensitive_data',
   'first_send_at', 'review_at', 'extensions_used', 'merchant_of_record', 'flags', 'created_at',
-  'time_zone', 'brief_time', 'usage_share_pct', 'usage_reset_dow', 'money_checked_on', 'day_called_at', 'people_off', 'materials', 'grants',
+  'time_zone', 'brief_time', 'usage_share_pct', 'usage_reset_dow', 'money_checked_on', 'day_called_at', 'people_off', 'materials', 'grants', 'record',
 ];
 
 /**

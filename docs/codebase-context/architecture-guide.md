@@ -2933,7 +2933,7 @@ first (`liveCap`: required fields last, `fields_complete: false` on a cut). An o
 are never read live. Tests inject `readPage`/`readRedirect` through `McpContext`; `mcpCall` defaults them to a reader
 that refuses, so no test reaches DNS.
 
-## Brain v2.0: one day, one report (v2.1 adds people; v2.2 adds materials, grants, content)
+## Brain v2.0: one day, one report (v2.1 adds people; v2.2 adds materials, grants, content; v2.3 the record and the kit)
 
 Design: `design-docs-and-implementation-plans/brain-v2-design.md` (plan `brain-v2-0-plan.md`, ledger
 `brain-v2-0-sdd-ledger.md`). Brain v1 and v1.1 (`brain-v1-design.md`; the owner's build pack `docs/earnkit-v1/`) are
@@ -3077,6 +3077,51 @@ results, events, people, drafts, in one transaction under the project's lock. On
   while the batch waits, the streak, and `come_back_at` once nothing more is owed. Events answer one result each,
   only when the report carried events.
 
+
+### The record and the kit (Brain v2.3: `record.ts`, `materials.ts`, `plain.ts`)
+
+Design: `brain-v2-design.md` ("Changed during the build (v2.3)" and "After the independent review"), plan
+`brain-v2-3-plan.md`, ledger `brain-v2-3-sdd-ledger.md`. This section overrides the v2.2 text below where they
+differ (links in order facts, the per-need material rules, `customer`, `founder_says`).
+
+- The record is `brain_projects.record`: `{ confirmed?: { rec, on }, proposed?: { rec, id, call, on, shown? } }`.
+  `rec` is name, about, company, idea and buyers (1 or 2): words only, one line each, 600 characters in all,
+  counted as a reply sends them (`sentLength`). `readRec` refuses a record that is over a limit, has an unknown
+  field, looks like a secret or holds hidden text; it never cuts, never cleans and never echoes.
+- Hidden text (`plain.ts`, exported by `guards.ts`): `plainText` is NFKC, then null for any format, private use,
+  unassigned or lone surrogate code point, variation selector, blank filler, or more than 2 combining marks on a
+  letter. The record, the why line (`people.ts` `whyLine`) and the offer text (`offer.ts` `readText`) use it.
+- Flow: a bot sends the event `record_set` (the whole record, no `state`; a claim). `day` shows it in
+  `brief.record_proposed` with its `id` (`recId`, a short hash), names `record` in `needs_yes` and stamps
+  `proposed.shown` with the date. The founder's tap for the gate `record` confirms it only when it names that id,
+  the proposal was shown in the last 14 days and was made in an earlier report (`NOT_SHOWN`, `WRONG_VERSION`,
+  `SHOWN_LONG_AGO`). The tap consumes the proposal and writes the event `record_confirmed` with the record it
+  replaced. A bot cannot send that event. A change goes the same way; until the tap, every reply carries the old
+  record. Sending the confirmed record again withdraws a proposal. A proposal is shown once on a date: with
+  nothing else due the same day again is `nothing_due`.
+- The hold: with no confirmed record `ordersFor` issues only `PRE_RECORD` (`record`, or `intake-ideas` when the
+  project has no idea note), `storeDraft` refuses every draft (`NO_RECORD`), a batch tap refuses `sent` for a
+  first message, and `exitMet` keeps intake closed. A day row made before the record was asked for is cut to the
+  record order. `idea_raw` is a note: it is in no reply, no order and no read.
+- Once on the reply, in no order: the confirmed record (`record`), the offer (`offer`: promise, price, payment
+  link, terms page) and the material links (`links`).
+- The kit is `KIT`: one_pager and website. One rule: no first message before both have a link. `sell-first`
+  needs `kitReady`; `storeDraft` refuses kind `first` and a batch tap refuses `sent` for one (`NO_KIT`).
+  Follow-ups, replies and `sell-people` are not gated. While the kit is open each missing kind is ordered every
+  day, before Sell, and `brief.kit` says what is missing. Once complete, one material a day (`nextDue`): the
+  deck, the contract, then a video by the v2.2 rule.
+- Usage (`usage.ts`): while the kit is open its orders size as `kit` and `sell-people` as `sell_new`. The cut
+  order ends `sell_new`, `kit`, `sell`: the kit is kept before work on new people, and the orders that answer
+  people already written to are cut last of all.
+- Room (`day.ts` `ROOM_STEPS`): a reply over the budget leaves Materials outside the kit, Content, Grants, the
+  `sell-people` order (`NO_ROOM_PEOPLE`), Build, Start, then the kit orders. If it is still over, the links are
+  cut to the kit's, then left out, then an order names fewer people (`fewerPeople`). No day reply is over 3,500
+  characters; `budget.test.ts` runs the worst cases.
+- One link serves one kind of a project (`LINK_USED`). Only the project's own materials are read: a link another
+  founder holds is taken. A changed link, or a refused link sent in place of a kept one, is named in the brief
+  again.
+- The operator may write a kit link straight into `brain_projects.materials`; the statement is in the ledger and
+  `kit.test.ts` runs it.
 
 ### Materials, grants, content (Brain v2.2)
 

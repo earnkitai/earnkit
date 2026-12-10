@@ -97,7 +97,7 @@ test('the search runs once in 7 days, keeps at most 3 programs with catalog fact
   const o = order(d)!;
   assert.deepEqual(o, {
     id: 'grants-apply', lane: 'grants', role: 'researcher',
-    goal: 'Draft an application to each program below. Use the materials.',
+    goal: 'Draft an application to each program below.',
     done: 'One draft per program, kind application, program its id.',
     facts: {
       programs: [

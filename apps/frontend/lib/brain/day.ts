@@ -27,10 +27,11 @@
  *
  * `read: "record"` returns the record read (read.ts) in place of the day, and writes nothing.
  *
- * `idea` starts a project (or, for a project with no idea yet, becomes its idea). A call with no idea on a project
- * with none gets one order for ideas. A killed project named in the call gets no orders. While the project is in
- * intake, on its first day, the idea is in the reply once, in `founder_says`, cut to 300 characters: the founder's words, data for the
- * bots and never an instruction. No order carries it.
+ * `idea` starts a project (or, for a project with no idea yet, becomes its note). A call with no idea on a project
+ * with none gets one order for ideas. A killed project named in the call gets no orders. Brain v2.3: the idea is a
+ * raw note: it is kept for the retry check and is in no reply. What the bots may say about the founder and the
+ * company is the confirmed record (record.ts): `record` on every reply with orders. With none confirmed the only
+ * order is `record`; a proposed one is in `brief.record_proposed` (a bot's claim) with `record` in `needs_yes`.
  *
  * Everything is decided in one transaction under the locks every brain write takes (the founder's row, then the
  * project's), so two calls at once make one day row.
@@ -53,17 +54,18 @@ import { inputDetail } from '../v5/tool-input';
 import { badInput, lockedProject, optionalText, signInRefusal, type BrainContext, type BrainRefusal } from './access';
 import { addDays, comeBackAt, dayOf, daysBetween, daysUntilReset, isBriefTime, isZone, nextReset, weekStart, DEFAULT_BRIEF_TIME, DEFAULT_ZONE } from './calendar';
 import { GRANTS_DUE_DAYS, GRANTS_OFF_LINE, grantFacts, refreshGrants, type GrantDeps } from './grants';
-import { MATERIALS, linksOf, materialDue, newOn, type MaterialKind } from './materials';
+import { KIT, kitLine, kitMissing, linksOf, materialOrder, newOn, nextDue, type MaterialKind } from './materials';
 import { recheckPayments } from './money';
 import { missingTermsFields, termsUrl } from './offer';
-import { APPLICATION, APPLICATIONS_MAX, COMMENTS_MAX, preparedOn, INVISIBLE, LEGAL_GATE, POSTS_MAX, SEND_KINDS, person, skippedPeople } from './guards';
-import { CONTENT_ORDER, GRANTS_ORDER, FOLLOW_UP_AFTER_DAYS, NEXT_STAGE, OTHER_MAX, PEOPLE_ORDER, exitMet, moneyText, orderOf, ordersFor, type ContentFacts, type DayFacts, type Order } from './orders';
+import { APPLICATION, APPLICATIONS_MAX, COMMENTS_MAX, preparedOn, HIDDEN, LEGAL_GATE, POSTS_MAX, SEND_KINDS, person, sentLength, skippedPeople } from './guards';
+import { CONTENT_ORDER, GRANTS_ORDER, FOLLOW_UP_AFTER_DAYS, NEXT_STAGE, OTHER_MAX, PEOPLE_ORDER, PRE_RECORD, exitMet, moneyText, orderOf, ordersFor, type ContentFacts, type DayFacts, type Order } from './orders';
 import { BUDGETS } from './budget';
 import { BRIEF_PEOPLE_OVERHEAD, PEOPLE_GATE, peopleBrief, peopleWaiting, peopleFacts, type BriefPeople } from './people';
 import { IDEA_NOT_STORED, openProject, resolveProject, type Project, type Stage } from './projects';
+import { RECORD_GATE, RECORD_ORDER, confirmedOf, proposedOf, recId, type Rec } from './record';
 import { readRecord, type RecordReply } from './read';
 import type { ReadOptions } from './stripe-read';
-import { ASK_USAGE, readUsage, sizeDay, spentLine, type AnyLane } from './usage';
+import { ASK_USAGE, laneOf, readUsage, sizeDay, spentLine, type AnyLane, type Lane } from './usage';
 
 type Tx = postgres.TransactionSql;
 
@@ -77,14 +79,48 @@ export const STUCK_AFTER_DAYS = 3;
 export const THEN_TAPS = 'The results are in. Send the founder the brief and report his taps.';
 /** Brain v2.2: the lanes a day leaves for the next date when its reply has no room, first to go first. */
 export const ROOM_ORDER = ['materials', 'content', 'grants'] as const;
-export const NO_ROOM_LINE = 'No room in the reply today.';
+export const NO_ROOM_LINE = 'No room today.';
+export const NO_ROOM_PEOPLE = 'No room to ask for more people today.';
+const isKit = (o: { id: string }): boolean => KIT.some((k) => materialOrder(k) === o.id);
+/**
+ * Brain v2.3: the record, the offer and the links take room on every reply. What a day leaves for the next date, in
+ * order: Materials outside the kit, Content, Grants, the order that asks for more people, Build. A reply that is
+ * still over the budget then leaves Start and, last, the kit's own orders. The orders that draft messages are never
+ * left out, and a reply is never over the budget.
+ */
+const ROOM_STEPS: readonly { lane: Lane; goes: (o: { id: string; lane: string }) => boolean; why: string }[] = [
+  { lane: 'materials', goes: (o) => o.lane === 'materials' && !isKit(o), why: NO_ROOM_LINE },
+  { lane: 'content', goes: (o) => o.lane === 'content', why: NO_ROOM_LINE },
+  { lane: 'grants', goes: (o) => o.lane === 'grants', why: NO_ROOM_LINE },
+  { lane: 'sell', goes: (o) => o.id === PEOPLE_ORDER, why: NO_ROOM_PEOPLE },
+  { lane: 'build', goes: (o) => o.lane === 'build', why: NO_ROOM_LINE },
+  { lane: 'start', goes: (o) => o.lane === 'start', why: NO_ROOM_LINE },
+  { lane: 'materials', goes: (o) => o.lane === 'materials', why: NO_ROOM_LINE },
+];
+/** The most one suggested person takes in the brief: the person, the source and a why line with every character escaped. */
+export const ONE_PERSON = 260;
+/** `orders` with one person fewer on the longest list of people an order names, and whether a list was cut. A list keeps one person. Pure. */
+function fewerPeople(orders: Order[] & { changed?: boolean }): Order[] & { changed?: boolean } {
+  let best: { at: number; key?: string; n: number } | null = null;
+  for (const [at, o] of orders.entries()) {
+    const people = o.facts?.people;
+    if (Array.isArray(people)) { if (people.length > (best?.n ?? 1)) best = { at, n: people.length }; }
+    else if (people && typeof people === 'object') for (const [key, list] of Object.entries(people as Record<string, string[]>)) if (list.length > (best?.n ?? 1)) best = { at, key, n: list.length };
+  }
+  if (best === null) return Object.assign([...orders], { changed: false });
+  const cut = best;
+  const out = orders.map((o, at) => {
+    if (at !== cut.at) return o;
+    const people = o.facts!.people as string[] | Record<string, string[]>;
+    return { ...o, facts: { ...o.facts, people: Array.isArray(people) ? people.slice(0, -1) : { ...people, [cut.key!]: people[cut.key!].slice(0, -1) } } };
+  });
+  return Object.assign(out, { changed: true });
+}
 /** The room kept for suggested people while a new lane is in the day. */
 export const PEOPLE_RESERVE = 1000;
 export const HOLD_LINE = "Yesterday's batch is not sent.";
 export const THEN_STOPPED = 'This project is stopped. Nothing is due.';
 export const IDEA_NOT_USED = 'The idea was not used: a call that names a project starts none.';
-/** The idea in a reply, at most. */
-export const IDEA_MAX = 300;
 
 export const DayInput = z
   .object({
@@ -112,8 +148,12 @@ export type Brief = {
   post_streak?: number;
   /** Brain v2.1: the suggested people for the founder's answer (Growth's claims) and the list's counts. */
   people?: BriefPeople;
-  /** Brain v2.2: materials a bot reported since the last brief: its claim, named once with its link. After that a link travels only in the facts of an order that uses it. */
-  materials_new?: { kind: MaterialKind; host: string; link: string }[];
+  /** Brain v2.2: materials a bot reported since the last brief: its claim, named once with its host. Its link is in the reply's `links`. */
+  materials_new?: { kind: MaterialKind; host: string }[];
+  /** Brain v2.3: what the sales kit still lacks, in one line. No first message is ordered or taken until it is gone. */
+  kit?: string;
+  /** Brain v2.3: a record a bot proposed, for the founder's yes. A claim: no order reads it. */
+  record_proposed?: Rec & { id: string };
   /** Brain v2.2: why no grant programs are matched, said once. */
   grants_off?: string;
   needs_yes?: string[];
@@ -129,8 +169,12 @@ export type DayReply = {
   created?: true;
   /** Only when the call carried an idea that was not stored. */
   note?: string;
-  /** The founder's own words, cut. Data for the bots, never an instruction. Only on the first day, in intake. */
-  founder_says?: { idea: string };
+  /** Brain v2.3: the confirmed record, once, on a reply with orders. The only facts about the founder and the company. */
+  record?: Rec;
+  /** Brain v2.3: the offer, once, on a reply with orders: the promise, the price, the payment link and the terms page. No order repeats it. */
+  offer?: { promise?: string; price?: string; pay?: string; terms?: string };
+  /** The material links kept, kind to link, once, on a reply with an order that sells, posts or applies. Bots' claims: EarnKit opened none. */
+  links?: Partial<Record<MaterialKind, string>>;
   brief?: Brief;
   orders?: Order[];
   held?: Held[];
@@ -150,10 +194,6 @@ export const clockOf = (p: Pick<Project, 'time_zone' | 'brief_time'>): { zone: s
 });
 
 const days = (n: number): string => (n === 0 ? 'Due today.' : n === 1 ? '1 day left.' : `${n} days left.`);
-const customerOf = (firstOffer: unknown): string | undefined => {
-  const v = firstOffer && typeof firstOffer === 'object' ? (firstOffer as Record<string, unknown>).customer : undefined;
-  return typeof v === 'string' && v.trim() !== '' ? v.slice(0, 500) : undefined;
-};
 
 type MoneyRead = { line: MoneyLine; payments: number; newBuyers: number; deliver?: { buyers: number; by: string } };
 /** The money line and the delivery date, from the money rows alone. Reads only. */
@@ -203,7 +243,8 @@ async function followUpsDue(tx: Tx, project: Project, zone: string, today: strin
 
 /** One line of a bot's own words, for one labelled field: secrets were scrubbed when it was stored; here invisible and control characters go and it is cut. Pure. */
 export const claimLine = (v: string | null | undefined, max: number): string | undefined => {
-  const out = (v ?? '').replace(INVISIBLE, '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  let out = (v ?? '').normalize('NFKC').replace(new RegExp(HIDDEN, 'gu'), '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  while (sentLength(out) > max) out = out.slice(0, -1);
   return out === '' ? undefined : out.replace(/[\uD800-\uDBFF]$/, '');
 };
 /** What shipped, in the content order, at most. */
@@ -225,17 +266,18 @@ async function contentFacts(tx: Tx, project: Project, money: MoneyRead, sent: nu
   };
 }
 
-/** The material today's order asks for (materials.ts `materialDue`), from the links kept and the last done result of each material order. Reads only. */
-async function materialToday(tx: Tx, project: Project, today: string, offerSet: boolean, payments: number): Promise<MaterialKind | null> {
-  const have = new Set(Object.keys(project.materials ?? {}));
-  if (MATERIALS.every((k) => have.has(k))) return null;
+/** The materials today's orders ask for: every missing kind of the kit, or (the kit complete) the one material that is due (materials.ts `nextDue`). Reads only. */
+async function materialsToday(tx: Tx, project: Project, today: string, payments: number): Promise<MaterialKind[]> {
+  const missing = kitMissing(project.materials);
+  if (missing.length > 0) return missing;
   const done = await tx<{ step_id: string; day: string }[]>`
     SELECT step_id, max(day)::text AS day FROM brain_runs
     WHERE project_id = ${project.id} AND step_id LIKE 'material-%' AND status = 'done' AND COALESCE(outcome, 'done') <> 'blocked' AND day IS NOT NULL AND day < ${today}::date GROUP BY 1`;
-  return materialDue({
-    stage: project.stage, offerSet, payments, grantsFit: (project.grants?.programs ?? []).length > 0, have,
+  const video = nextDue({
+    stage: project.stage, payments, grantsFit: (project.grants?.programs ?? []).length > 0, have: new Set(Object.keys(project.materials ?? {})),
     doneDaysAgo: Object.fromEntries(done.map((r) => [r.step_id, daysBetween(r.day, today)])),
   });
+  return video === null ? [] : [video];
 }
 
 /** The facts a day is built from. Reads only. */
@@ -251,7 +293,9 @@ export async function loadFacts(tx: Tx, project: Project, zone: string, today: s
   const [sent] = await tx<{ c: number }[]>`SELECT count(*)::int AS c FROM brain_events WHERE project_id = ${project.id} AND type = 'send' AND state = 'done' AND COALESCE(payload->>'kind', 'first') IN ${tx([...SEND_KINDS])}`;
   const testPaid = (await tx`SELECT 1 FROM brain_money WHERE project_id = ${project.id} AND kind = 'payment' AND status IN ('verified', 'verified_test') LIMIT 1`).length > 0;
   return {
-    idea: project.idea_raw,
+    record: confirmedOf(project),
+    proposed: proposedOf(project) !== null,
+    noted: project.idea_raw !== null || project.stage !== 'intake',
     done: new Set(done.map((r) => r.step_id)),
     offerSet,
     testPaid,
@@ -265,12 +309,11 @@ export async function loadFacts(tx: Tx, project: Project, zone: string, today: s
     carriedFirst: carried.first,
     carriedOther: carried.other,
     people: await peopleFacts(tx, project, now, carried.first),
-    links: linksOf(project.materials),
     content: await contentFacts(tx, project, money, sent.c, carried, today),
     grants: { ...(await grantFacts(tx, project, today, now)), room: Math.max(0, APPLICATIONS_MAX - (carried.application ?? 0) - (await preparedOn(tx, project, APPLICATION, today))) },
-    materialDue: await materialToday(tx, project, today, offerSet, money.payments),
+    materialsDue: await materialsToday(tx, project, today, money.payments),
+    kitReady: kitMissing(project.materials).length === 0,
     lines: {
-      customer: customerOf(project.first_offer),
       promise: project.promise ?? undefined,
       price: offerSet ? `${moneyText(project.price_cents!, project.currency!)}, once` : undefined,
       pay: project.payment_link_url ?? undefined,
@@ -396,7 +439,9 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
   const reported = new Set(results.map((r) => r.step_id));
   const tapOwed = row ? row.drafts + row.extras > 0 && row.batch_tapped_at === null : false;
   // A day that is over answers in one short line: nothing due, and when to come back.
-  if (row && (row.closed_at !== null || (row.orders.every((o) => reported.has(o.id)) && !tapOwed))) return { ...head, nothing_due: true, come_back_at: comeBackAt(today, zone, briefTime, now) };
+  // Brain v2.3: a proposed record waits for the founder's yes: a reply shows it once on each date until he answers.
+  const proposal = proposedOf(project);
+  if (row && (row.closed_at !== null || (row.orders.every((o) => reported.has(o.id)) && !tapOwed)) && (proposal === null || proposal.shown === today)) return { ...head, nothing_due: true, come_back_at: comeBackAt(today, zone, briefTime, now) };
 
   const carriedFrom = row ? row.carried_from : await carryOver(tx, project, prev, today, now);
   const carriedRows = carriedFrom === null ? [] : await tx<{ kind: string; c: number }[]>`
@@ -416,14 +461,25 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
   let held: Held[];
   let spent = false;
   const made = !row;
+  // Brain v2.3: while the kit is incomplete its orders are kept before the order for more people when usage is tight.
+  const kitOpen = !facts.kitReady;
   if (!row) {
     const all = ordersFor(project.stage, facts);
     // A grant that closes this week is sized as `grants_due`: kept longer than Build when usage is tight.
-    const sizing = (o: Order): AnyLane => (o.lane === 'grants' && facts.grants.programs.some((g) => g.closes !== undefined && daysBetween(today, g.closes) <= GRANTS_DUE_DAYS) ? 'grants_due' : o.lane);
+    const sizing = (o: Order): AnyLane =>
+      o.lane === 'grants' && facts.grants.programs.some((g) => g.closes !== undefined && daysBetween(today, g.closes) <= GRANTS_DUE_DAYS) ? 'grants_due'
+      : kitOpen && isKit(o) ? 'kit'
+      : kitOpen && o.id === PEOPLE_ORDER ? 'sell_new'
+      : o.lane;
     const sized = sizeDay({ usedPct: used, sharePct: project.usage_share_pct, daysLeft: daysUntilReset(today, project.usage_reset_dow), lanes: [...new Set(all.map(sizing))] });
     spent = sized.spent;
     orders = all.filter((o) => sized.kept.includes(sizing(o)));
-    held = sized.held.map((h) => (h.lane === 'grants_due' ? { ...h, lane: 'grants' as const } : h));
+    // A lane is named as held once, and only when none of its orders is served: the replies stay Sell's to do.
+    held = [];
+    for (const h of sized.held) {
+      const lane = laneOf(h.lane);
+      if (!orders.some((o) => o.lane === lane) && !held.some((x) => x.lane === lane)) held.push({ lane, why: h.why });
+    }
     // The build hold: no Build orders while the last batch prepared has no tap and is carried into today.
     const [last] = await tx<{ tapped: boolean }[]>`SELECT batch_tapped_at IS NOT NULL AS tapped FROM brain_days WHERE project_id = ${project.id} AND day < ${today}::date AND drafts > 0 ORDER BY day DESC LIMIT 1`;
     // A batch whose drafts were all dropped today is gone: nothing is owed for it, so it holds nothing.
@@ -441,13 +497,27 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
       ON CONFLICT (project_id, day) DO NOTHING
       RETURNING ${DAY_COLUMNS(tx)}`;
   } else {
+    // Brain v2.3: a day made before the record was asked for (a deploy in the middle of a day) keeps none of its
+    // orders: with no confirmed record the day is the record order alone.
+    if (facts.record === null) {
+      const pre = ordersFor(project.stage, facts).filter((o) => !row!.orders.some((x) => x.id === o.id));
+      const kept = row.orders.filter((o) => PRE_RECORD.includes(o.id));
+      if (pre.length > 0 || kept.length !== row.orders.length) {
+        const issued: IssuedOrder[] = [...kept, ...pre.map((o) => ({ id: o.id, lane: o.lane, role: o.role }))];
+        await tx`UPDATE brain_days SET orders = ${tx.json(issued as never)} WHERE id = ${row.id}`;
+        row = { ...row, orders: issued };
+      }
+    }
     // The same day again: the orders it was made with that have no result yet, with today's facts.
     orders = row.orders.filter((o) => !reported.has(o.id)).flatMap((o) => orderOf(o.id, facts) ?? [])
       // An order for a post, comments or applications is over once the day holds all it has room for.
+      .filter((o) => o.id !== RECORD_ORDER || (facts.record === null && !facts.proposed))
       .filter((o) => (o.id !== CONTENT_ORDER || facts.content.post + facts.content.comment > 0) && (o.id !== GRANTS_ORDER || (facts.grants.room > 0 && facts.grants.programs.length > 0)));
     held = row.held ?? [];
     spent = used !== null && used >= project.usage_share_pct && row.orders.length === 0;
   }
+  // The proposal is shown in this reply: the founder's yes counts only for a proposal a day reply showed.
+  if (proposal !== null && proposal.shown !== today) await tx`UPDATE brain_projects SET record = ${tx.json({ ...project.record, proposed: { ...proposal, shown: today } } as never)} WHERE id = ${project.id}`;
   for (;;) {
     const owed = tapOwed || (row.drafts + row.extras > 0 && row.batch_tapped_at === null);
     // The people order asks for no drafts. A content or a grants order asks for some.
@@ -475,11 +545,14 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
       streak,
       post_streak: facts.content.checked.post_streak,
       people,
+      record_proposed: proposal === null ? undefined : { id: proposal.id ?? recId(proposal.rec), ...proposal.rec },
+      kit: facts.record !== null && ['validate', 'build', 'sell'].includes(project.stage) ? kitLine(kitMissing(project.materials)) : undefined,
       materials_new: fresh,
       grants_off: grantsOff,
       needs_yes: [
         ...(facts.offerSet && !facts.legalReviewed && project.stage !== 'intake' ? [LEGAL_GATE] : []),
         ...(next && exitMet(project.stage, facts) ? [`${project.stage}>${next}`] : []),
+        ...(proposal !== null ? [RECORD_GATE] : []),
         ...(people?.suggested ? [PEOPLE_GATE] : []),
         ...(batch ? ['batch'] : []),
       ],
@@ -488,31 +561,48 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
       stuck,
     });
     // What to do with a day's orders is said once, in the server instructions: no reply repeats it.
-    const then = spent ? spentLine(resets) : orders.length === 0 && owed ? THEN_TAPS : undefined;
+    const then = spent ? spentLine(resets) : orders.length === 0 && (owed || proposal !== null) ? THEN_TAPS : undefined;
     // Nothing is owed on a day made with no orders: the reply says when to come back.
-    const over = orders.length === 0 && !owed;
-    // The founder's words, on the project's first day only, cut, in a field of their own: no order repeats them.
-    const first = project.stage === 'intake' && project.idea_raw !== null && orders.length > 0
-      && (await tx`SELECT 1 FROM brain_days WHERE project_id = ${project.id} AND day < ${today}::date LIMIT 1`).length === 0;
-    const says = first ? { founder_says: { idea: project.idea_raw!.slice(0, IDEA_MAX) } } : {};
-    const reply = (brief: Brief): DayReply => lean({ ...head, ...says, brief, orders, held, then, ...(over ? { come_back_at: comeBackAt(today, zone, briefTime, now) } : {}) });
-    // Brain v2.2, room: a day made now that would not fit the reply's budget leaves a new lane for the next date:
-    // Materials first, then Content, then Grants. Sell, Start and Build are never left out for room. Room for some
-    // suggested people is kept while any wait.
+    const over = orders.length === 0 && !owed && proposal === null;
+    // The confirmed record, once, for every order of the reply: the only facts about the founder and the company.
+    const uses = orders.some((o) => o.lane === 'sell' || o.lane === 'content' || o.lane === 'grants');
+    const l = facts.lines;
+    const offer = lean({ promise: l.promise, price: l.price, pay: l.pay, terms: l.terms });
+    const says = facts.record !== null && orders.length > 0 ? { record: facts.record, ...(Object.keys(offer).length > 0 ? { offer } : {}) } : {};
+    let links = uses || fresh.length > 0 ? linksOf(project.materials) : undefined;
+    let lists = orders;
+    const reply = (brief: Brief): DayReply => lean({ ...head, ...says, links, brief, orders: lists, held, then, ...(over ? { come_back_at: comeBackAt(today, zone, briefTime, now) } : {}) });
+    // Room: a day made now that would not fit the reply's budget leaves work for the next date, in the order of
+    // ROOM_STEPS. Room for some suggested people is kept while any wait and a new lane is in the day.
     // With nobody waiting the people block is its counts alone, so the reply is measured whole. With people waiting,
     // their block is sized to what is left, and room for some of them is kept while a new lane is in the day.
     const waiting = await peopleWaiting(tx, project.id);
     const counts = waiting ? undefined : await peopleBrief(tx, project, today, 0);
-    const size = JSON.stringify(reply(briefWith(counts))).length + (waiting ? BRIEF_PEOPLE_OVERHEAD : 0);
-    const reserve = waiting && orders.some((o) => (ROOM_ORDER as readonly string[]).includes(o.lane)) ? PEOPLE_RESERVE : 0;
-    const leave = made && size + reserve > BUDGETS.day.chars ? ROOM_ORDER.find((lane) => orders.some((o) => o.lane === lane)) : undefined;
+    // One person is always shown while any wait: room for one is part of the size.
+    const measure = (): number => JSON.stringify(reply(briefWith(counts))).length + (waiting ? BRIEF_PEOPLE_OVERHEAD + ONE_PERSON : 0);
+    let size = measure();
+    // Room for people is kept while a lane that can wait is in the day. Past that, a reply over the budget leaves
+    // work whether the day was made now or earlier: no reply is over the budget.
+    const reserve = made && waiting && orders.some((o) => ROOM_STEPS.slice(0, 3).some((s) => s.goes(o))) ? PEOPLE_RESERVE - ONE_PERSON : 0;
+    const leave = size + reserve > BUDGETS.day.chars ? ROOM_STEPS.find((s) => orders.some(s.goes)) : undefined;
     if (leave === undefined) {
+      // The last guard: no reply is over the budget. With every lane that may wait gone, the links are cut to the
+      // kit's, then left out, and then the orders that list people name fewer of them, one at a time. A person
+      // left off a list is still approved or still due: tomorrow's order names them.
+      const trims = [() => { links = links && linksOf(Object.fromEntries(KIT.filter((k) => project.materials?.[k]).map((k) => [k, project.materials[k]!]))); }, () => { links = undefined; }];
+      while (size > BUDGETS.day.chars) {
+        const trim = trims.shift();
+        if (trim) trim();
+        else if (!(lists = fewerPeople(lists)).changed) break;
+        size = measure();
+      }
       // The suggested people take what the day's budget has left after everything else in the reply.
-      return reply(briefWith(waiting ? await peopleBrief(tx, project, today, BUDGETS.day.chars - size) : counts));
+      return reply(briefWith(waiting ? await peopleBrief(tx, project, today, BUDGETS.day.chars - size + ONE_PERSON) : counts));
     }
-    orders = orders.filter((o) => o.lane !== leave);
-    held = [...held, { lane: leave, why: NO_ROOM_LINE }];
-    const issued = row.orders.filter((o) => o.lane !== leave);
+    const out = leave.goes;
+    orders = orders.filter((o) => !out(o));
+    if (!held.some((h) => h.lane === leave.lane && h.why === leave.why)) held = [...held, { lane: leave.lane, why: leave.why }];
+    const issued = row.orders.filter((o) => !out(o));
     await tx`UPDATE brain_days SET orders = ${tx.json(issued as never)}, held = ${tx.json(held as never)} WHERE id = ${row.id}`;
     row = { ...row, orders: issued, held };
   }

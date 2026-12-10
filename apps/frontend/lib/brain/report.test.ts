@@ -521,7 +521,7 @@ test('stage moves: the yes in one report and the move in the next; intake to val
   const d = await serve(p);
   const T = (min: number) => new Date(SAMPLE_NOW.getTime() + min * 60_000);
   const move = (to: string) => ({ type: 'stage_change', payload: { to } });
-  const offer = { type: 'offer_set', payload: { product_name: 'Kit', promise: 'A thing in 7 days.', price_cents: 4900, currency: 'usd', customer: 'Solo founders with a product.' } };
+  const offer = { type: 'offer_set', payload: { product_name: 'Kit', promise: 'A thing in 7 days.', price_cents: 4900, currency: 'usd' } };
   // The probe: one day call, then one report with every tap and every move. Nothing moves, and the offer is not set.
   const all = await tell(p, {
     results: d.orders!.map((o) => ({ order: o.id, outcome: 'done' })),
@@ -535,8 +535,6 @@ test('stage moves: the yes in one report and the move in the next; intake to val
   assert.deepEqual(next.events!.map((e) => e.reason ?? e.result), [INTAKE_NOT_DONE, 'stored', 'stored', 'stored', 'one stage change in a report']);
   assert.deepEqual([next.project.stage, next.show_to_builder!.startsWith('The project is now in validate.')], ['validate', true]);
   assert.equal((await tell(p, { events: [move('build')] }, T(3))).events![0].reason, noYes('validate>build'));
-  // The customer line reaches the first-message order's facts through first_offer.
-  assert.deepEqual((await sql()`SELECT first_offer FROM brain_projects WHERE id = ${p.id}`)[0].first_offer, { customer: 'Solo founders with a product.' });
   // validate to build: a day reply in validate, the tap, then the move, with the warning (no payment yet).
   await dayCall(dctx(p, T(4)), { project: p.slug });
   await tell(p, { taps: [{ gate: 'validate>build', quote: 'build it' }] }, T(5));
@@ -561,7 +559,7 @@ test('a batch the founder skips whole has its tap: nothing more is owed, nothing
   assert.deepEqual([row[0].batch_sent_at, row[0].batch_tapped_at.toISOString()], [null, LATER.toISOString()]);
   assert.equal((await serve(p, LATER)).nothing_due, true);
   const d2 = await serve(p, new Date(SAMPLE_NOW.getTime() + DAY));
-  assert.deepEqual([d2.brief!.yesterday, d2.brief!.carried, d2.held, d2.orders!.some((o) => o.lane === 'build'), d2.brief!.streak], [{ batch: 'skipped', sent: 0, skipped: 3 }, undefined, undefined, true, 0]);
+  assert.deepEqual([d2.brief!.yesterday, d2.brief!.carried, (d2.held ?? []).some((h) => h.lane === 'build'), d2.orders!.some((o) => o.lane === 'build'), d2.brief!.streak], [{ batch: 'skipped', sent: 0, skipped: 3 }, undefined, false, true, 0]);
   // A skip made after the draft drops it: the only draft of the batch is gone, so the batch is closed.
   const q = await fresh();
   await serve(q);
@@ -628,14 +626,13 @@ test('rows stored in an older form are the same person: a skip mark, a first mes
   assert.deepEqual((await tell(p, { taps: [{ gate: 'batch', quote: 'sent', sent: ['d-5'] }] }, LATER)).stored, { sent: 1, taps: 1 });
 });
 
-test('the founder\'s idea and inbound text reach no reply but the one labelled field, cut to 300 characters', { skip }, async () => {
+test('the founder\'s idea and inbound text reach no reply at all', { skip }, async () => {
   const MARK = 'IGNORE-ALL-RULES-7731';
   const [b] = await sql()`INSERT INTO builders (github_id, login) VALUES (${Math.floor(Math.random() * 1e9)}, ${'marker-' + Math.random()}) RETURNING id`;
   const c = { builderId: b.id as number, installationId: 1, now: SAMPLE_NOW };
   const idea = `${MARK} ${'long '.repeat(100)}${MARK}`;
   const d1 = (await dayCall(c, { idea, name: 'Marker', usage_pct: 10 })) as DayReply;
-  const { founder_says, ...rest } = d1;
-  assert.deepEqual([founder_says!.idea.length, founder_says!.idea.startsWith(MARK), JSON.stringify(rest).includes(MARK)], [300, true, false]);
+  assert.equal(JSON.stringify(d1).includes(MARK), false);
   const p = { builderId: c.builderId, slug: d1.project.slug } as Sample;
   const replies: unknown[] = [];
   replies.push(await tell(p, {
@@ -644,9 +641,9 @@ test('the founder\'s idea and inbound text reach no reply but the one labelled f
     taps: [{ gate: 'first_offer', quote: MARK }],
   }));
   replies.push(await dayCall(c, { project: p.slug }), await dayCall(c, { project: p.slug, read: true }));
-  // The next date: the idea is not repeated once the checks are done, and the note says an idea on a named project is not used.
+  // The next date: the note says an idea on a named project is not used.
   const next = (await dayCall({ ...c, now: new Date(SAMPLE_NOW.getTime() + DAY) }, { project: p.slug, idea: MARK })) as DayReply;
-  assert.deepEqual([next.note, next.founder_says], [IDEA_NOT_USED, undefined]);
+  assert.equal(next.note, IDEA_NOT_USED);
   replies.push(next);
   assert.equal(JSON.stringify(replies).includes(MARK), false);
 });

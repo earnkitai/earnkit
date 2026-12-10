@@ -233,7 +233,7 @@ test('the brain address for a caller with brain on: day and report only, find is
   }
   // A day call starts the project; a key in a report is removed before the brain sees it, and the brain's line says so.
   const started = JSON.parse((await send(call('day', { idea: 'A bot team for solo founders', usage_pct: 10 }))).result.content![0].text) as { created?: boolean; orders?: unknown[] };
-  assert.deepEqual([started.created, started.orders!.length], [true, 4]);
+  assert.deepEqual([started.created, started.orders!.length], [true, 1]);
   const key = 'sk_live_' + 'b2'.repeat(12);
   const reply = (await send(call('report', { events: [{ type: 'note', payload: { text: key } }] }))).result.content![0].text;
   assert.equal(reply.includes(key), false);

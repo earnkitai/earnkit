@@ -1,14 +1,14 @@
 /** Brain v2.0 task 6: usage sizing. Pure. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ASK_USAGE, LANE_COST_PCT, LANE_CUT_ORDER, TIGHT, readUsage, sizeDay, spentLine } from './usage';
+import { ASK_USAGE, LANE_COST_PCT, LANE_CUT_ORDER, TIGHT, laneOf, readUsage, sizeDay, spentLine } from './usage';
 
 const day = (usedPct: number | null, daysLeft: number, lanes: readonly (typeof LANE_CUT_ORDER)[number][] = ['sell', 'build'], sharePct = 75) => sizeDay({ usedPct, sharePct, daysLeft, lanes });
 
 test('the lanes, the cut order and the costs are data', () => {
   // First cut first: only the lanes that have orders.
-  assert.deepEqual([...LANE_CUT_ORDER], ['materials', 'content', 'grants', 'build', 'start', 'grants_due', 'sell']);
-  assert.deepEqual(LANE_COST_PCT, { materials: 1, content: 0.5, grants: 1, build: 3, start: 2, grants_due: 1, sell: 2 });
+  assert.deepEqual([...LANE_CUT_ORDER], ['materials', 'content', 'grants', 'build', 'start', 'grants_due', 'sell_new', 'kit', 'sell']);
+  assert.deepEqual(LANE_COST_PCT, { materials: 1, content: 0.5, grants: 1, build: 3, start: 2, grants_due: 1, sell_new: 1, kit: 1, sell: 2 });
 });
 
 test('the full day at 41 of 75 with 5 days left', () => {
@@ -77,4 +77,17 @@ test('Brain v2.2: Materials, then Content, then Grants are dropped before Build,
   assert.deepEqual(lanes(74, 10, ['sell', 'grants_due', 'content']), [['sell'], ['grants_due', 'content']]);
   // With the share spent nothing is served, whatever the lane.
   assert.deepEqual(sizeDay({ usedPct: 75, sharePct: 75, daysLeft: 3, lanes: all }).spent, true);
+});
+
+// Brain v2.3: while the sales kit is incomplete. The kit's orders are sized as `kit`, the order for more people as
+// `sell_new`. The orders that answer people already written to stay `sell` and are cut last of all.
+test('an open kit: the kit is kept before work on new people, and replies are never cut for it', () => {
+  const lanes = ['materials', 'content', 'build', 'sell_new', 'kit', 'sell'] as const;
+  const at = (used: number) => sizeDay({ usedPct: used, sharePct: 75, daysLeft: 5, lanes }).kept;
+  assert.deepEqual(at(10), ['sell', 'kit', 'sell_new', 'build', 'content', 'materials']);
+  // Allowance 3: replies 2, the kit 1. Allowance 2.2 and 0.2: replies alone.
+  assert.deepEqual([at(60), at(64), at(74)], [['sell', 'kit'], ['sell'], ['sell']]);
+  // With no reply order in the day the kit is the last lane cut.
+  assert.deepEqual(sizeDay({ usedPct: 74, sharePct: 75, daysLeft: 5, lanes: ['start', 'sell_new', 'kit'] }).kept, ['kit']);
+  assert.deepEqual([laneOf('kit'), laneOf('sell_new'), laneOf('grants_due'), laneOf('sell')], ['materials', 'sell', 'grants', 'sell']);
 });

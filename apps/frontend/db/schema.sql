@@ -983,6 +983,11 @@ ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS grants jsonb NOT NULL DEFAUL
 -- Brain v2.2: posts, comments and applications are drafts in the day's batch beside the messages. `drafts` stays the
 -- count of messages to people (the streak and the Build hold read it); `extras` counts the rest, carried ones included.
 ALTER TABLE brain_days ADD COLUMN IF NOT EXISTS extras int NOT NULL DEFAULT 0 CHECK (extras >= 0);
+-- Brain v2.3: the founder and company record (lib/brain/record.ts). `confirmed`: the record and its date, written
+-- only by the founder's tap for the gate `record`. `proposed`: a bot's proposal, the report call that made it, its
+-- date and the date a day reply showed it. Additive: one column. Nothing is copied: a project made before it has no
+-- record and is asked for one on its next day. `materials` also takes the kind `contract`.
+ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS record jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 -- Brain v2.1: the skip marks and the sent first messages recorded before the list existed become rows of it, in the
 -- person form (guards.ts `person`): NFKC, invisible characters and outer whitespace of any kind out, lower-case, the

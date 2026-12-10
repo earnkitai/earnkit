@@ -1,28 +1,35 @@
 /**
- * Brain v2.2: materials. Five named things a project is sold and applied with: the one-pager, the deck, the website,
- * the demo video and the founder video. A bot makes each once (the founder records his own video from a script) and
- * reports its link with the event `material`. EarnKit keeps the link, its host and the date on the project
- * (`brain_projects.materials`) and nothing else. It never fetches a link.
+ * Brain v2.2: materials. Named things a project is sold and applied with. A bot makes each once (the founder records
+ * his own video from a script) and reports its link with the event `material`. EarnKit keeps the link, its host and
+ * the date on the project (`brain_projects.materials`) and nothing else. It never fetches a link.
  *
  * A link is a bot's claim. It is checked for its form only (`linkOf`): https, a public host name, no credentials, no
- * port, plain characters, at most LINK_MAX. The day reply carries the links once, in `materials`, for every order to
- * reuse; the brief names a new one once, with its host, for the founder to open. No yes is needed.
+ * port, plain characters, at most LINK_MAX. The brief names a new one once, with its host, for the founder to open.
  *
- * One material order a day at most (`materialDue`): the first kind that is missing and needed. A kind whose order
- * has a done result and still no link is asked again after MATERIAL_EVERY_DAYS.
+ * Brain v2.3, the kit: the one-pager and the website are the sales kit (KIT). One rule: no first message before
+ * both have a link (`kitMissing`). While one is missing, each missing kind has its order every day, before Sell,
+ * and the brief says what is missing (`kitLine`). Once the kit is complete one material is asked for a day
+ * (`nextDue`): the deck, then the contract, then a video by need, again after MATERIAL_EVERY_DAYS. One link is
+ * kept for one kind of a project; nothing another project holds is ever read.
  */
 import { scrubSecrets } from '../v5/secrets';
 import type { Stage } from './projects';
 
-export const MATERIALS = ['one_pager', 'deck', 'website', 'demo_video', 'founder_video'] as const;
+export const MATERIALS = ['one_pager', 'website', 'deck', 'contract', 'demo_video', 'founder_video'] as const;
 export type MaterialKind = (typeof MATERIALS)[number];
-/** The order kinds are asked in. */
-export const MATERIAL_ORDER: readonly MaterialKind[] = ['one_pager', 'website', 'deck', 'demo_video', 'founder_video'];
+/** Brain v2.3: the sales kit. Every kind of it has a link before the first message to anyone. */
+export const KIT = ['one_pager', 'website'] as const satisfies readonly MaterialKind[];
+/** Asked for next, one a day, once the kit is complete. They do not hold a first message. */
+export const KIT_NEXT = ['deck', 'contract'] as const satisfies readonly MaterialKind[];
+const KIT_NAMES: Record<(typeof KIT)[number], string> = { one_pager: 'the one-pager', website: 'the page' };
+export const NO_KIT = `no first message before the sales kit is ready: ${KIT.join(', ')} each need a link, reported as the event material`;
 export const LINK_MAX = 150;
 export const MATERIAL_EVERY_DAYS = 7;
 export const BAD_LINK = `material needs payload.url: an https link to a public host name, with no login, no port and plain characters, at most ${LINK_MAX} characters`;
 export const BAD_KIND = `material needs payload.kind: one of ${MATERIALS.join(', ')}`;
 export const KILLED_MATERIAL = 'this project is stopped: it takes no material';
+export const LINK_USED = 'this link is already kept for another kind: each material has its own link';
+export const MATERIAL_STATE = 'a material or a record is reported once it exists: no state other than done';
 export const materialOrder = (kind: MaterialKind): string => `material-${kind}`;
 
 /** A material as kept: the link, its host in lower case, the date it was reported, and the date the brief named it ('' until then). */
@@ -61,38 +68,32 @@ export function linkOf(v: unknown): { url: string; host: string } | null {
   return { url, host };
 }
 
+/** The kit kinds with no link yet, in the order of KIT. Pure. */
+export const kitMissing = (m: Materials | null | undefined): (typeof KIT)[number][] => KIT.filter((k) => !m?.[k]);
+/** The brief's one line while the kit is incomplete, or undefined. Pure. */
+export function kitLine(missing: readonly (typeof KIT)[number][]): string | undefined {
+  if (missing.length === 0) return undefined;
+  const names = missing.map((k) => KIT_NAMES[k]);
+  return `No outreach yet: ${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`} ${names.length === 1 ? 'is' : 'are'} not ready.`;
+}
 /**
- * The kind today's material order asks for, or null: the first that is needed, has no link and was not reported done
- * in the last MATERIAL_EVERY_DAYS. The one-pager and the website once the offer is set; the deck when grant programs
- * fit; the demo video when they fit and something is built; the founder video after the first verified payment. Pure.
+ * The one material today's order asks for once the kit is complete, or null. First the deck, then the contract: each
+ * every day until it has a link. Then a video, when it is needed, has no link and was not reported done in the last
+ * MATERIAL_EVERY_DAYS: the demo video when grant programs fit and something is built; the founder video after the
+ * first verified payment. Pure.
  */
-export function materialDue(f: { stage: Stage; offerSet: boolean; payments: number; grantsFit: boolean; have: ReadonlySet<string>; doneDaysAgo: Readonly<Record<string, number>> }): MaterialKind | null {
-  const needed: Record<MaterialKind, boolean> = {
-    one_pager: f.offerSet,
-    website: f.offerSet,
-    deck: f.grantsFit,
-    demo_video: f.grantsFit && ['build', 'sell', 'deliver'].includes(f.stage),
-    founder_video: f.payments >= 1,
-  };
-  return MATERIAL_ORDER.find((k) => needed[k] && !f.have.has(k) && !((f.doneDaysAgo[materialOrder(k)] ?? Infinity) < MATERIAL_EVERY_DAYS)) ?? null;
+export function nextDue(f: { stage: Stage; payments: number; grantsFit: boolean; have: ReadonlySet<string>; doneDaysAgo: Readonly<Record<string, number>> }): MaterialKind | null {
+  const next = KIT_NEXT.find((k) => !f.have.has(k));
+  if (next) return next;
+  const needed = { demo_video: f.grantsFit && ['build', 'sell', 'deliver'].includes(f.stage), founder_video: f.payments >= 1 } as const;
+  return (['demo_video', 'founder_video'] as const).find((k) => needed[k] && !f.have.has(k) && !((f.doneDaysAgo[materialOrder(k)] ?? Infinity) < MATERIAL_EVERY_DAYS)) ?? null;
 }
 
-/** The links of the day reply: kind to link, in the order of MATERIALS. Undefined when there is none. Pure. */
+/** The links of the day reply (`links`, once, on a reply with an order that sells, posts or applies): kind to link, in the order of MATERIALS. Bots' claims. Undefined when there is none. Pure. */
 export function linksOf(m: Materials | null | undefined): Partial<Record<MaterialKind, string>> | undefined {
   const out = Object.fromEntries(MATERIALS.filter((k) => m?.[k]).map((k) => [k, m![k]!.url]));
   return Object.keys(out).length > 0 ? out : undefined;
 }
-/** The materials the brief names as new on `today`, each with its link for the founder to open: not named yet, or named today. Pure. */
-export const newOn = (m: Materials | null | undefined, today: string): { kind: MaterialKind; host: string; link: string }[] =>
-  MATERIALS.filter((k) => m?.[k] && (m[k]!.said === '' || m[k]!.said === today)).map((k) => ({ kind: k, host: m![k]!.host, link: m![k]!.url }));
-/**
- * Which links an order carries in its facts: only the ones its work uses. A first message points at the one-pager
- * (the payment and terms links are in the order already); a post at the website and the demo; an application may
- * need any of them.
- */
-export const MATERIALS_FOR = { sell: ['one_pager'], content: ['website', 'demo_video'], grants: MATERIALS } as const satisfies Record<string, readonly MaterialKind[]>;
-/** The links of `kinds` out of the kept ones, or undefined when there is none. Pure. */
-export function linksFor(m: Partial<Record<MaterialKind, string>> | undefined, kinds: readonly MaterialKind[]): Partial<Record<MaterialKind, string>> | undefined {
-  const out = Object.fromEntries(kinds.filter((k) => m?.[k]).map((k) => [k, m![k]]));
-  return Object.keys(out).length > 0 ? out : undefined;
-}
+/** The materials the brief names as new on `today`, each with its host: not named yet, or named today. The link is in the reply's `links`. Pure. */
+export const newOn = (m: Materials | null | undefined, today: string): { kind: MaterialKind; host: string }[] =>
+  MATERIALS.filter((k) => m?.[k] && (m[k]!.said === '' || m[k]!.said === today)).map((k) => ({ kind: k, host: m![k]!.host }));

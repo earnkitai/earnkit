@@ -14,6 +14,7 @@ import { termsUrl, missingTermsFields } from './offer';
 import { moneyText } from './orders';
 import { peopleRecord, type RecordPeople } from './people';
 import type { Project, Stage } from './projects';
+import { recId, type Rec } from './record';
 
 type Tx = postgres.TransactionSql;
 export const RECORD_MONEY_ROWS = 10;
@@ -23,10 +24,13 @@ export const RECORD_GATES = 20;
 export const RECORD_APPLICATIONS = 5;
 
 export type RecordReply = {
-  project: { slug: string; stage: Stage; since: string; idea?: string };
+  project: { slug: string; stage: Stage; since: string };
+  /** Brain v2.3: the confirmed record with its date, and a proposal that waits for the founder's yes (a bot's claim). */
+  record?: Rec & { on: string };
+  record_proposed?: Rec & { id: string };
   /** Each gate the founder said yes to, and the date of the latest yes. The batch and the people answer are not listed. */
   gates?: Record<string, string>;
-  offer?: { product?: string; promise?: string; price?: string; delivery_days?: number; pay?: string; terms?: string; customer?: string; legal_review: boolean };
+  offer?: { product?: string; promise?: string; price?: string; delivery_days?: number; pay?: string; terms?: string; legal_review: boolean };
   /** `routine_at`: when Chief's routine runs. `founder_reads_brief_at`: when the founder reads the brief it prepares. Both on the clock of `time_zone`. */
   settings: { time_zone: string; routine_at: string; founder_reads_brief_at: string; usage_share_pct: number; usage_reset_dow: number };
   money: { verified?: string; payments: number; test: number; reversed: number; rows?: { on: string; status: string; amount: string; id?: string }[] };
@@ -44,10 +48,6 @@ export type RecordReply = {
   days?: { day: string; orders: number; done: number; drafts: number; batch?: 'sent' | 'skipped' | 'unsent'; usage?: (number | null)[] }[];
 };
 
-const customerOf = (firstOffer: unknown): string | undefined => {
-  const v = firstOffer && typeof firstOffer === 'object' ? (firstOffer as Record<string, unknown>).customer : undefined;
-  return typeof v === 'string' && v.trim() !== '' ? v.slice(0, 500) : undefined;
-};
 const lean = <T extends Record<string, unknown>>(o: T): T =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0) && !(typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0))) as T;
 
@@ -87,7 +87,9 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
   const offerSet = project.price_cents !== null && project.currency !== null;
   const num = (v: string | null): number | null => (v === null ? null : Number(v));
   return lean({
-    project: lean({ slug: project.slug, stage: project.stage, since: on(project.stage_entered_at), idea: project.idea_raw?.slice(0, 300) }),
+    project: lean({ slug: project.slug, stage: project.stage, since: on(project.stage_entered_at) }),
+    record: project.record?.confirmed ? { ...project.record.confirmed.rec, on: project.record.confirmed.on } : undefined,
+    record_proposed: project.record?.proposed ? { id: project.record.proposed.id ?? recId(project.record.proposed.rec), ...project.record.proposed.rec } : undefined,
     gates: Object.fromEntries(gates.map((g) => [g.gate, on(g.at)])),
     offer: project.product_name === null && !offerSet ? undefined : lean({
       product: project.product_name ?? undefined,
@@ -96,7 +98,6 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
       delivery_days: project.delivery_days,
       pay: project.payment_link_url ?? undefined,
       terms: missingTermsFields(project).length === 0 ? termsUrl(project.slug) : undefined,
-      customer: customerOf(project.first_offer),
       legal_review: legal.length > 0,
     }),
     settings: { time_zone: project.time_zone, routine_at: routineTime(isBriefTime(project.brief_time) ? project.brief_time : DEFAULT_BRIEF_TIME), founder_reads_brief_at: project.brief_time, usage_share_pct: project.usage_share_pct, usage_reset_dow: project.usage_reset_dow },

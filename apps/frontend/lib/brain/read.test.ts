@@ -9,7 +9,7 @@ import { isRefused } from '../v5/tool-input';
 import { BUDGETS } from './budget';
 import { day } from './day';
 import type { RecordReply } from './read';
-import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedProject, seedRecord, seedResult } from './samples';
+import { SAMPLE_NOW, SAMPLE_OFFER, SAMPLE_RECORD, seedDay, seedEvent, seedMoney, seedProject, seedRecord, seedResult } from './samples';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -18,7 +18,7 @@ const snapshot = async (id: string) =>
   JSON.stringify(await sql()`SELECT (SELECT count(*) FROM brain_events WHERE project_id = ${id}) AS e, (SELECT count(*) FROM brain_days WHERE project_id = ${id}) AS d, (SELECT count(*) FROM brain_runs WHERE project_id = ${id}) AS r,
     (SELECT row_to_json(p)::text FROM brain_projects p WHERE id = ${id}) AS p, (SELECT max(batch_sent_at) FROM brain_days WHERE project_id = ${id}) AS b`);
 
-test('the record: stage and gates, offer and customer, settings, money totals and rows, sends, streak and the last days', { skip }, async () => {
+test('the record: stage and gates, the confirmed record, the offer, settings, money totals and rows, sends, streak and the last days', { skip }, async () => {
   const p = await seedProject('build', { ...SAMPLE_OFFER, first_send_at: new Date('2026-12-04T05:00:00Z') });
   await seedEvent(p, 'legal_review_logged', {}, { at: new Date('2026-12-02T05:00:00Z') });
   await seedEvent(p, 'founder_yes', { gate: 'first_offer', quote: 'yes' }, { at: new Date('2026-11-27T05:00:00Z') });
@@ -37,11 +37,13 @@ test('the record: stage and gates, offer and customer, settings, money totals an
   const before = await snapshot(p.id);
   const r = (await day(ctx(p.builderId), { project: p.slug, read: 'record' })) as RecordReply;
   assert.deepEqual(r, {
-    project: { slug: p.slug, stage: 'build', since: '2026-11-26', idea: 'A bot team for solo founders' },
+    project: { slug: p.slug, stage: 'build', since: '2026-11-26' },
+    record: { ...SAMPLE_RECORD, on: '2026-11-26' },
+    materials: Object.fromEntries(['one_pager', 'website', 'deck', 'contract'].map((k) => [k, { link: `https://example.com/${p.slug.replace('sample-', 'p')}/${k}`, on: '2026-12-10' }])),
     gates: { first_offer: '2026-11-27', 'validate>build': '2026-11-26' },
     offer: {
       product: 'EarnKit bot team', promise: SAMPLE_OFFER.promise, price: '49.00 usd, once', delivery_days: 7, pay: SAMPLE_OFFER.payment_link_url,
-      terms: `https://earnkit.com/t/${p.slug}`, customer: SAMPLE_OFFER.first_offer.customer, legal_review: true,
+      terms: `https://earnkit.com/t/${p.slug}`, legal_review: true,
     },
     settings: { time_zone: 'Asia/Kolkata', routine_at: '08:45', founder_reads_brief_at: '09:30', usage_share_pct: 75, usage_reset_dow: 1 },
     money: {

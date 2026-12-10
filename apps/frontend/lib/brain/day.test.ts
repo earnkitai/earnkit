@@ -12,7 +12,7 @@ import type { BrainRefusal } from './access';
 import { copyProblem } from './budget';
 import { THEN_STOPPED, THEN_TAPS, USAGE_LINE, day, type DayReply } from './day';
 import { RECHECK_DAYS, recheckPayments } from './money';
-import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedPerson, seedProject, seedResult, seedSend, seedSetup, seedSteady, type Seeded, coreOrders } from './samples';
+import { SAMPLE_NOW, SAMPLE_OFFER, SAMPLE_RECORD, seedDay, seedEvent, seedMoney, seedPerson, seedProject, seedResult, seedSend, seedSetup, seedSteady, type Seeded, coreOrders } from './samples';
 import type { ReadOptions } from './stripe-read';
 
 const skip = !process.env.DATABASE_URL;
@@ -39,6 +39,11 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
   assert.deepEqual(r, {
     day: '2026-12-16',
     project: { slug: p.slug, stage: 'build' },
+    // Brain v2.3: the confirmed record and the links, once. No order repeats either.
+    record: SAMPLE_RECORD,
+    // The offer, once: no order repeats the promise, the price, the payment link or the terms page.
+    offer: { promise: SAMPLE_OFFER.promise, price: '49.00 usd, once', pay: SAMPLE_OFFER.payment_link_url, terms: `https://earnkit.com/t/${p.slug}` },
+    links: Object.fromEntries(['one_pager', 'website', 'deck', 'contract'].map((k) => [k, `https://example.com/${p.slug.replace('sample-', 'p')}/${k}`])),
     brief: {
       money: { verified: '98.00 usd', payments: 2, new: 0, test: 1 },
       yesterday: { batch: 'sent', sent: 14, skipped: 1 },
@@ -55,9 +60,7 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
         goal: 'Draft a first message to each person below and to each suggested person in the brief.',
         done: 'One draft per person, in the batch. The founder approves the person and sends in one answer.',
         facts: {
-          max: 15, people: { x_dm: Array.from({ length: 15 }, (_, i) => `person_${i}`) },
-          offer: 'A bot team set up on your idea in 7 days, with your first 15 messages a day drafted.',
-          price: '49.00 usd, once', pay: 'https://buy.stripe.com/aEU00x7yd3fK9Zm5kl', terms: `https://earnkit.com/t/${p.slug}`, sent_so_far: 20,
+          max: 15, people: { x_dm: Array.from({ length: 15 }, (_, i) => `person_${i}`) }, sent_so_far: 20,
         },
       },
       {
@@ -68,15 +71,15 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
       },
       {
         id: 'sell-people', lane: 'sell', role: 'growth',
-        goal: 'Suggest people the founder already knows who fit the ideal customer, one source after the other.',
+        goal: 'Suggest people the founder already knows who fit the buyers in the record, one source after the other.',
         done: 'The people are in the report. A source that cannot be read is sent as source_unreadable.',
-        facts: { max: 20, sources: ['x', 'linkedin', 'email'], customer: 'Solo founders with a working product and no paying customer yet.' },
+        facts: { max: 20, sources: ['x', 'linkedin', 'email'] },
       },
       {
         id: 'build-ship', lane: 'build', role: 'cto',
         goal: 'Ship the next usable piece of what the buyers paid for. Nothing else.',
         done: 'A deploy reported with its link, and one line on what a buyer can now do.',
-        facts: { promise: 'A bot team set up on your idea in 7 days, with your first 15 messages a day drafted.', buyers: 2, deliver_by: '2026-12-19' },
+        facts: { buyers: 2, deliver_by: '2026-12-19' },
       },
     ],
   });
@@ -228,14 +231,14 @@ test('idea starts a project; with no idea the project gets one order for ideas, 
   const ada = { builderId: await founder() };
   const started = (await call(ada, { idea: 'Invoices for small vet clinics', name: 'Vet Invoices', usage_pct: 10 })) as DayReply;
   assert.deepEqual([started.project, started.created], [{ slug: 'vet-invoices', stage: 'intake' }, true]);
-  assert.deepEqual(ids(started), ['intake-researcher-demand', 'intake-cto-delivery-paragraph', 'intake-growth-count', 'intake-chief-card']);
-  // The idea is in the reply once, in its own field; no order carries it.
-  for (const o of started.orders!) assert.deepEqual([o.lane, o.facts], ['start', undefined]);
-  assert.deepEqual([started.founder_says, JSON.stringify(started).split('Invoices for small vet clinics').length - 1], [{ idea: 'Invoices for small vet clinics' }, 1]);
+  // Brain v2.3: the idea is a raw note. It is in no reply, and the one order is the record.
+  assert.deepEqual(ids(started), ['record']);
+  for (const o of started.orders!) assert.deepEqual([o.lane, o.role, o.facts], ['start', 'chief', undefined]);
+  assert.deepEqual([started.record, JSON.stringify(started).includes('Invoices for small vet clinics')], [undefined, false]);
   assert.deepEqual([started.then, started.brief!.needs_yes, started.brief!.money], [undefined, undefined, { payments: 0, new: 0, test: 0 }]);
   // A retry, and a plain call, return the same project and day. Another idea is not stored, and the reply says so.
   const retry = (await call(ada, { idea: 'Invoices for small vet clinics' })) as DayReply;
-  assert.deepEqual([retry.project.slug, retry.created, ids(retry).length], ['vet-invoices', undefined, 4]);
+  assert.deepEqual([retry.project.slug, retry.created, ids(retry)], ['vet-invoices', undefined, ['record']]);
   const other = (await call(ada, { idea: 'A second thing' })) as DayReply;
   assert.deepEqual([other.project.slug, other.note], ['vet-invoices', 'The idea was not stored: a project is already running. Send new_project true with the idea to start another.']);
   assert.equal((await sql()`SELECT 1 FROM brain_projects WHERE builder_id = ${ada.builderId}`).length, 1);
@@ -244,9 +247,9 @@ test('idea starts a project; with no idea the project gets one order for ideas, 
   const none = (await call(bob, { idea: 'none' })) as DayReply;
   assert.deepEqual([none.created, none.project.stage, ids(none)], [true, 'intake', ['intake-ideas']]);
   assert.deepEqual(none.orders![0], { id: 'intake-ideas', lane: 'start', role: 'researcher', goal: 'Find 3 ideas the founder could sell this month.', done: '3 ideas, each with who pays and why now, for the founder to pick one.' });
-  // The founder picks one the next day: it becomes the project's idea, and the checks are issued.
+  // The founder picks one the next day: it becomes the project's note, and the record is asked for.
   const picked = (await call(bob, { idea: 'Booking for dog groomers' }, at(1))) as DayReply;
-  assert.deepEqual([picked.project.slug, picked.created, picked.note, ids(picked).length], [none.project.slug, undefined, undefined, 4]);
+  assert.deepEqual([picked.project.slug, picked.created, picked.note, ids(picked)], [none.project.slug, undefined, undefined, ['record']]);
   assert.equal((await sql()`SELECT idea_raw FROM brain_projects WHERE builder_id = ${bob.builderId}`)[0].idea_raw, 'Booking for dog groomers');
 });
 
@@ -266,9 +269,9 @@ test('intake to validate to ready: each setup order goes when its fact is true, 
   // Validate, first day: the two setup orders, and the legal review is owed.
   const v = await seedSetup();
   const setup = await ok(v, { usage_pct: 5 });
-  // Brain v2.1: the people order starts with the customer line, before the project can sell. It asks for no batch.
+  // Brain v2.1: the people order starts before the project can sell. It asks for no batch.
   assert.deepEqual(ids(setup), ['validate-cto-payment-link', 'validate-cto-terms-page', 'sell-people']);
-  assert.deepEqual(coreOrders(setup.orders).map((o) => o.facts), [{ price: '49.00 usd, once', payment_tag: v.tag, pay: SAMPLE_OFFER.payment_link_url }, { missing: ['seller_country', 'governing_law'] }, { max: 20, sources: ['x', 'linkedin', 'email'], customer: SAMPLE_OFFER.first_offer.customer }]);
+  assert.deepEqual(coreOrders(setup.orders).map((o) => o.facts), [{ payment_tag: v.tag }, { missing: ['seller_country', 'governing_law'] }, { max: 20, sources: ['x', 'linkedin', 'email'] }]);
   // Brain v2.2: the day's post waits for the founder's tap like a message, so the batch is named.
   assert.deepEqual([setup.brief!.needs_yes, setup.then], [['legal_review', 'batch'], undefined]);
   // Ready to sell on the next date: the Sell orders start inside validate.
@@ -333,7 +336,7 @@ test('dates and stuck: the delivery date, the review date, and an order with no 
   }
   await seedResult(s, 'build-cto-plan', { day: '2026-12-14', at: at(-40) });
   const stuck = await ok(s);
-  assert.deepEqual([ids(stuck), stuck.brief!.stuck], [['build-cto-plan', 'build-ship'], ['build-ship']]);
+  assert.deepEqual([ids(stuck), stuck.brief!.stuck], [['sell-people', 'build-cto-plan', 'build-ship'], ['build-ship']]);
   // Two days are not three.
   const t = await seedProject('build');
   for (const d of ['2026-12-14', '2026-12-15']) await seedDay(t, d, { orders: order });
