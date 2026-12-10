@@ -106,7 +106,7 @@ test('validate: the setup orders until their fact is true; Sell orders only when
   assert.equal(readyToSell(ready), true);
   assert.deepEqual(ids('validate', ready), ['sell-replies', 'sell-first']);
   const facts = ordersFor('validate', { ...base, offerSet: true, lines: { price: '49.00 usd, once', payment_tag: 'ek_0123456789abcdef', terms_missing: ['governing_law'], terms: undefined } }).filter((o) => o.lane === 'start');
-  assert.deepEqual(facts.map((o) => o.facts), [{ price: '49.00 usd, once', payment_tag: 'ek_0123456789abcdef' }, { missing: ['governing_law'] }]);
+  assert.deepEqual(facts.map((o) => o.facts), [{ payment_tag: 'ek_0123456789abcdef' }, { missing: ['governing_law'] }]);
 });
 
 test('sell orders: follow-ups when someone is due, a welcome when a payment has none, no first messages in deliver', () => {
@@ -120,7 +120,7 @@ test('sell orders: follow-ups when someone is due, a welcome when a payment has 
   const by = Object.fromEntries(orders.map((o) => [o.id, o.facts]));
   assert.deepEqual(by['sell-replies'], { max: OTHER_MAX });
   // The first-message order lists the approved people. Who buys is in the record, on the reply.
-  assert.deepEqual(by['sell-first'], { max: 15, people: { x_dm: ['ada'] }, offer: 'A bot team in 7 days.', price: '49.00 usd, once', pay: 'https://buy.stripe.com/x', terms: 'https://earnkit.com/t/x', sent_so_far: 118 });
+  assert.deepEqual(by['sell-first'], { max: 15, people: { x_dm: ['ada'] }, sent_so_far: 118 });
   assert.deepEqual(by['sell-people'], { max: 20, sources: ['x', 'linkedin', 'email'] });
   // Nobody approved and nobody suggested: no first-message order. Suggested people waiting: the order, for their drafts.
   assert.deepEqual(ids('sell', { ...ready, people: base.people }), ['sell-replies', 'build-ship']);
@@ -128,7 +128,7 @@ test('sell orders: follow-ups when someone is due, a welcome when a payment has 
   assert.deepEqual(ids('sell', { ...ready, people: { ...base.people, waiting: 3, room: 0 } }), ['sell-replies', 'build-ship']);
   assert.deepEqual(by['sell-follow'], { people: many.slice(0, 10) });
   assert.deepEqual(by['sell-welcome'], { new_buyers: 2, deliver_by: '2026-12-19' });
-  assert.deepEqual(by['build-ship'], { promise: 'A bot team in 7 days.', buyers: 2, deliver_by: '2026-12-19' });
+  assert.deepEqual(by['build-ship'], { buyers: 2, deliver_by: '2026-12-19' });
   assert.deepEqual([FIRST_MAX, OTHER_MAX, [...DRAFT_CHANNELS]], [15, 10, ['x_dm', 'linkedin', 'email']]);
   // Carried drafts lower today's max, never under 0 (people.ts cuts the people listed). No key with nothing in it.
   const carried = Object.fromEntries(ordersFor('sell', { ...ready, carriedFirst: 12, carriedOther: 11 }).map((o) => [o.id, o.facts]));

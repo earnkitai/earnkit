@@ -80,8 +80,8 @@ test('no room: with ten people waiting and every text at its longest, new lanes 
 });
 
 test('tight usage: Materials, Content and Grants go before Build and Sell; a grant closing this week outlasts Build', { skip }, async () => {
-  assert.deepEqual(LANE_CUT_ORDER, ['materials', 'content', 'grants', 'build', 'start', 'grants_due', 'sell']);
-  assert.deepEqual(LANE_COST_PCT, { materials: 1, content: 0.5, grants: 1, build: 3, start: 2, grants_due: 1, sell: 2 });
+  assert.deepEqual(LANE_CUT_ORDER, ['materials', 'content', 'grants', 'build', 'start', 'grants_due', 'sell_new', 'kit', 'sell']);
+  assert.deepEqual(LANE_COST_PCT, { materials: 1, content: 0.5, grants: 1, build: 3, start: 2, grants_due: 1, sell_new: 1, kit: 1, sell: 2 });
   // 2026-12-16 is a Wednesday; the week resets on Monday, so 5 days are left. Share 75.
   const run = async (usage: number, closing: boolean) => {
     const p = await seedSteady();

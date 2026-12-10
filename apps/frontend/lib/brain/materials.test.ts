@@ -96,7 +96,6 @@ test('with the kit complete: one video order a day, by need; a done result with 
     id: 'material-founder_video', lane: 'materials', role: 'chief',
     goal: 'Write a 60 second script and a shot list for the founder\'s video. He records it.',
     done: 'The founder has the script. When he has recorded it, its link is reported as the event material, with kind founder_video.',
-    facts: { offer: SAMPLE_OFFER.promise },
   });
   // Done with no link: not asked again for 7 days, then asked again.
   await tell(p, { results: [{ order: 'material-founder_video', outcome: 'done' }] }, on(1, 1));

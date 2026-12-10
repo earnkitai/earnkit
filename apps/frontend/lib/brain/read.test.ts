@@ -39,7 +39,7 @@ test('the record: stage and gates, the confirmed record, the offer, settings, mo
   assert.deepEqual(r, {
     project: { slug: p.slug, stage: 'build', since: '2026-11-26' },
     record: { ...SAMPLE_RECORD, on: '2026-11-26' },
-    materials: Object.fromEntries(['one_pager', 'website', 'deck', 'contract'].map((k) => [k, { link: `https://example.com/${k}`, on: '2026-12-10' }])),
+    materials: Object.fromEntries(['one_pager', 'website', 'deck', 'contract'].map((k) => [k, { link: `https://example.com/${p.slug.replace('sample-', 'p')}/${k}`, on: '2026-12-10' }])),
     gates: { first_offer: '2026-11-27', 'validate>build': '2026-11-26' },
     offer: {
       product: 'EarnKit bot team', promise: SAMPLE_OFFER.promise, price: '49.00 usd, once', delivery_days: 7, pay: SAMPLE_OFFER.payment_link_url,

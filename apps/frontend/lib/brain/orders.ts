@@ -102,7 +102,7 @@ export type DayFacts = {
   content: ContentFacts;
   /** Brain v2.2: the programs to apply to (grants.ts `grantFacts`) and the room for applications in today's batch. */
   grants: { programs: readonly { id: string; name: string; money: string; closes?: string; gap?: string }[]; asOf?: string; done: boolean; room: number };
-  /** Brain v2.3: the materials today's orders ask for: every missing kind of the kit, or one video once it is complete. */
+  /** Brain v2.3: the materials today's orders ask for: every missing kind of the kit, or one other material once it is complete. */
   materialsDue: readonly MaterialKind[];
   /** Brain v2.3: every kind of the kit has a link. Until then no first message is ordered. */
   kitReady: boolean;
@@ -154,7 +154,7 @@ export const ORDERS: readonly OrderDef[] = [
   },
   {
     id: RECORD_ORDER, stages: ['intake', ...SELL_STAGES], lane: 'start', role: 'chief',
-    goal: 'Write the record with the founder: his name, who he is, the company, the idea, who buys, his links. Ask him and guess nothing.',
+    goal: 'Write the record with the founder: his name, who he is, the company, the idea, who buys. Ask him and guess nothing.',
     done: 'The event record_set is in the report. He confirms it in the next brief.',
     due: (f) => f.noted && !f.proposed,
   },
@@ -187,57 +187,52 @@ export const ORDERS: readonly OrderDef[] = [
     goal: 'Make the Stripe payment link for the offer and prove it with a test payment.',
     done: 'The link is on the offer and one test payment is verified.',
     due: (f) => !f.testPaid,
-    facts: (f) => filled({ price: f.lines.price, payment_tag: f.lines.payment_tag, pay: f.lines.pay }),
+    facts: (f) => filled({ payment_tag: f.lines.payment_tag }),
   },
   {
     id: 'validate-cto-terms-page', stages: ['validate'], lane: 'start', role: 'cto',
     goal: 'Set what the terms page still needs.',
     done: 'The terms page is live.',
     due: (f) => !f.termsLive,
-    facts: (f) => filled({ missing: f.lines.terms_missing, terms: f.lines.terms }),
+    facts: (f) => filled({ missing: f.lines.terms_missing }),
   },
-  // Brain v2.3: the kit comes before Sell: every missing kit kind has its order every day. After it, one video a day by need.
+  // Brain v2.3: the kit comes before Sell: every missing kit kind has its order every day. After it, one material a
+  // day: the deck, the contract, then a video by need. The offer is on the reply once (`offer`), in no order.
   {
     id: materialOrder('one_pager'), stages: SELL_STAGES, lane: 'materials', role: 'growth',
     goal: 'Make the one-pager: one page a buyer or a grant reviewer reads in a minute.',
     done: 'Report its link as the event material, kind one_pager.',
     due: (f) => f.materialsDue.includes('one_pager'),
-    facts: (f) => filled({ offer: f.lines.promise, price: f.lines.price }),
   },
   {
     id: materialOrder('website'), stages: SELL_STAGES, lane: 'materials', role: 'cto',
     goal: 'Make the website: one page that says the offer and links to the payment page.',
     done: 'Report its link as the event material, kind website.',
     due: (f) => f.materialsDue.includes('website'),
-    facts: (f) => filled({ offer: f.lines.promise, price: f.lines.price, pay: f.lines.pay, terms: f.lines.terms }),
   },
   {
     id: materialOrder('deck'), stages: SELL_STAGES, lane: 'materials', role: 'growth',
     goal: 'Make the deck: at most 10 slides for a buyer or a grant reviewer.',
     done: 'Report its link as the event material, kind deck.',
     due: (f) => f.materialsDue.includes('deck'),
-    facts: (f) => filled({ offer: f.lines.promise, payments: f.payments }),
   },
   {
     id: materialOrder('contract'), stages: SELL_STAGES, lane: 'materials', role: 'chief',
     goal: 'Make the contract template: one page a buyer signs, with what is delivered, by when, the price and refunds.',
     done: 'Report its link as the event material, kind contract.',
     due: (f) => f.materialsDue.includes('contract'),
-    facts: (f) => filled({ offer: f.lines.promise, price: f.lines.price, terms: f.lines.terms }),
   },
   {
     id: materialOrder('demo_video'), stages: SELL_STAGES, lane: 'materials', role: 'cto',
     goal: 'Record a demo video of the product, 2 minutes at most.',
     done: 'Report its link as the event material, kind demo_video.',
     due: (f) => f.materialsDue.includes('demo_video'),
-    facts: (f) => filled({ offer: f.lines.promise }),
   },
   {
     id: materialOrder('founder_video'), stages: SELL_STAGES, lane: 'materials', role: 'chief',
     goal: "Write a 60 second script and a shot list for the founder's video. He records it.",
     done: 'The founder has the script. When he has recorded it, its link is reported as the event material, with kind founder_video.',
     due: (f) => f.materialsDue.includes('founder_video'),
-    facts: (f) => filled({ offer: f.lines.promise }),
   },
   {
     id: 'sell-replies', stages: SELL_STAGES, lane: 'sell', role: 'chief',
@@ -250,9 +245,9 @@ export const ORDERS: readonly OrderDef[] = [
     id: 'sell-first', stages: ['validate', 'build', 'sell'], lane: 'sell', role: 'growth',
     goal: 'Draft a first message to each person below and to each suggested person in the brief.',
     done: 'One draft per person, in the batch. The founder approves the person and sends in one answer.',
-    // Brain v2.3: no first message before the kit is complete.
+    // Brain v2.3: no first message before the kit (one-pager and website) is complete.
     due: (f) => readyToSell(f) && f.kitReady && f.people.room > 0 && (Object.keys(f.people.draftFor).length > 0 || f.people.waiting > 0),
-    facts: (f) => filled({ max: f.people.room, people: f.people.draftFor, offer: f.lines.promise, price: f.lines.price, pay: f.lines.pay, terms: f.lines.terms, sent_so_far: f.lines.sent_so_far }),
+    facts: (f) => filled({ max: f.people.room, people: f.people.draftFor, sent_so_far: f.lines.sent_so_far }),
   },
   {
     id: 'sell-follow', stages: SELL_STAGES, lane: 'sell', role: 'growth',
@@ -294,14 +289,14 @@ export const ORDERS: readonly OrderDef[] = [
     goal: 'Plan the smallest build that keeps the promise to the buyers.',
     done: 'A plan of at most 5 pieces, the first one usable alone.',
     due: once('build-cto-plan'),
-    facts: (f) => filled({ promise: f.lines.promise, delivery_days: f.lines.delivery_days }),
+    facts: (f) => filled({ delivery_days: f.lines.delivery_days }),
   },
   {
     id: 'build-ship', stages: ['build', 'sell', 'deliver'], lane: 'build', role: 'cto',
     goal: 'Ship the next usable piece of what the buyers paid for. Nothing else.',
     done: 'A deploy reported with its link, and one line on what a buyer can now do.',
     due: () => true,
-    facts: (f) => filled({ promise: f.lines.promise, buyers: f.payments, deliver_by: f.lines.deliver_by }),
+    facts: (f) => filled({ buyers: f.payments, deliver_by: f.lines.deliver_by }),
   },
 ];
 export const ORDER_IDS: readonly string[] = ORDERS.map((o) => o.id);

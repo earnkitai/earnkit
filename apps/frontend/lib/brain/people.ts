@@ -28,7 +28,7 @@ import type postgres from 'postgres';
 import { z } from 'zod';
 import { scrubSecrets } from '../v5/secrets';
 import { inputDetail } from '../v5/tool-input';
-import { BAD_PERSON, FIRST_SENDS_PER_DAY, INVISIBLE, MARKED_SKIP, REPORTED_STATUSES, doneIn24h, person, skippedPeople } from './guards';
+import { BAD_PERSON, FIRST_SENDS_PER_DAY, MARKED_SKIP, REPORTED_STATUSES, doneIn24h, person, plainText, sentLength, skippedPeople } from './guards';
 import { DRAFT_CHANNELS, FIRST_MAX, INBOUND, PEOPLE_ORDER, PEOPLE_SOURCES, SUGGESTED_DRAFTS_MAX, SUGGEST_PER_DAY, SUGGEST_SOURCES, UNANSWERED_MAX, moneyText, type PeopleFacts } from './orders';
 import type { Project } from './projects';
 
@@ -71,11 +71,14 @@ export const NO_VERIFIED_PAYMENT = 'paid needs stripe_id: a verified live paymen
 export const PAYMENT_TAKEN = 'this payment is already matched to another person';
 export const ALREADY_PAID = 'this person is already matched to a payment';
 
-/** A why line as it is stored: secrets scrubbed, on one line, at most WHY_MAX characters. '' when there is none. Pure. */
+/** A why line as it is stored: secrets scrubbed, NFKC, on one line, at most WHY_MAX characters as sent. '' when there is none or it holds hidden text. Pure. */
 export function whyLine(v: unknown): string {
   if (typeof v !== 'string') return '';
-  const clean = String(scrubSecrets(v).value).replace(INVISIBLE, '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const out = clean.slice(0, WHY_MAX);
+  // Brain v2.3: hidden text is refused, not taken out: the founder approves a person by reading this line.
+  const plain = plainText(String(scrubSecrets(v).value));
+  if (plain === null) return '';
+  let out = plain.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, WHY_MAX);
+  while (sentLength(out) > WHY_MAX) out = out.slice(0, -1);
   return (/[\uD800-\uDBFF]$/.test(out) ? out.slice(0, -1) : out).trim();
 }
 
@@ -114,7 +117,7 @@ export async function suggest(tx: Tx, project: Project, day: { day: string; orde
   const who = person(s.person);
   if (who === '') return no(BAD_PERSON);
   const why = whyLine(s.why);
-  if (why === '') return no('why: one line on why this person fits and how the founder knows them');
+  if (why === '') return no('why: one line of plain visible text on why this person fits and how the founder knows them');
   const order = day.orders.find((o) => o.id === PEOPLE_ORDER);
   // A person who wrote in first is taken on any day with a Sell order; the others only when the people order was issued.
   if (s.source === INBOUND ? !order && !day.orders.some((o) => o.lane === 'sell') : !order) return no(s.source === INBOUND ? NO_INBOUND_ORDER : NO_PEOPLE_ORDER);

@@ -41,9 +41,9 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
     project: { slug: p.slug, stage: 'build' },
     // Brain v2.3: the confirmed record and the links, once. No order repeats either.
     record: SAMPLE_RECORD,
-    links: { one_pager: 'https://example.com/one_pager', website: 'https://example.com/website', deck: 'https://example.com/deck', contract: 'https://example.com/contract' },
-    // The founder video waits a date: the reply has no room for it.
-    held: [{ lane: 'materials', why: 'No room today.' }],
+    // The offer, once: no order repeats the promise, the price, the payment link or the terms page.
+    offer: { promise: SAMPLE_OFFER.promise, price: '49.00 usd, once', pay: SAMPLE_OFFER.payment_link_url, terms: `https://earnkit.com/t/${p.slug}` },
+    links: Object.fromEntries(['one_pager', 'website', 'deck', 'contract'].map((k) => [k, `https://example.com/${p.slug.replace('sample-', 'p')}/${k}`])),
     brief: {
       money: { verified: '98.00 usd', payments: 2, new: 0, test: 1 },
       yesterday: { batch: 'sent', sent: 14, skipped: 1 },
@@ -60,9 +60,7 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
         goal: 'Draft a first message to each person below and to each suggested person in the brief.',
         done: 'One draft per person, in the batch. The founder approves the person and sends in one answer.',
         facts: {
-          max: 15, people: { x_dm: Array.from({ length: 15 }, (_, i) => `person_${i}`) },
-          offer: 'A bot team set up on your idea in 7 days, with your first 15 messages a day drafted.',
-          price: '49.00 usd, once', pay: 'https://buy.stripe.com/aEU00x7yd3fK9Zm5kl', terms: `https://earnkit.com/t/${p.slug}`, sent_so_far: 20,
+          max: 15, people: { x_dm: Array.from({ length: 15 }, (_, i) => `person_${i}`) }, sent_so_far: 20,
         },
       },
       {
@@ -81,7 +79,7 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
         id: 'build-ship', lane: 'build', role: 'cto',
         goal: 'Ship the next usable piece of what the buyers paid for. Nothing else.',
         done: 'A deploy reported with its link, and one line on what a buyer can now do.',
-        facts: { promise: 'A bot team set up on your idea in 7 days, with your first 15 messages a day drafted.', buyers: 2, deliver_by: '2026-12-19' },
+        facts: { buyers: 2, deliver_by: '2026-12-19' },
       },
     ],
   });
@@ -101,7 +99,7 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
     { id: 'sell-people', lane: 'sell', role: 'growth', max: 20 },
     { id: 'build-ship', lane: 'build', role: 'cto' },
   ]);
-  assert.deepEqual([rows[1].held, Number(rows[1].usage_start), rows[1].drafts, rows[1].closed_at], [[{ lane: 'materials', why: 'No room today.' }], 41, 0, null]);
+  assert.deepEqual([rows[1].held, Number(rows[1].usage_start), rows[1].drafts, rows[1].closed_at], [null, 41, 0, null]);
 });
 
 test('the first call on a date makes one row; later calls and two calls at once return the same day', { skip }, async () => {
@@ -217,7 +215,7 @@ test('usage: today\'s figure, else the latest one this week, else the full day a
   const q = await seedSteady();
   await sql()`UPDATE brain_projects SET usage_reset_dow = 3 WHERE id = ${q.id}`;
   const asked = await ok(q);
-  assert.deepEqual([asked.brief!.usage, ids(asked).length, asked.held], [{ share_pct: 75, resets: '2026-12-23', ask: 'Send usage_pct.' }, 5, [{ lane: 'materials', why: 'No room today.' }]]);
+  assert.deepEqual([asked.brief!.usage, ids(asked).length, asked.held], [{ share_pct: 75, resets: '2026-12-23', ask: 'Send usage_pct.' }, 5, undefined]);
   const before = (await dayRows(q)).length;
   for (const usage_pct of [-1, 101, '41', 'forty', NaN, {}, true]) {
     const r = (await call(q, { project: q.slug, usage_pct })) as BrainRefusal;
@@ -273,7 +271,7 @@ test('intake to validate to ready: each setup order goes when its fact is true, 
   const setup = await ok(v, { usage_pct: 5 });
   // Brain v2.1: the people order starts before the project can sell. It asks for no batch.
   assert.deepEqual(ids(setup), ['validate-cto-payment-link', 'validate-cto-terms-page', 'sell-people']);
-  assert.deepEqual(coreOrders(setup.orders).map((o) => o.facts), [{ price: '49.00 usd, once', payment_tag: v.tag, pay: SAMPLE_OFFER.payment_link_url }, { missing: ['seller_country', 'governing_law'] }, { max: 20, sources: ['x', 'linkedin', 'email'] }]);
+  assert.deepEqual(coreOrders(setup.orders).map((o) => o.facts), [{ payment_tag: v.tag }, { missing: ['seller_country', 'governing_law'] }, { max: 20, sources: ['x', 'linkedin', 'email'] }]);
   // Brain v2.2: the day's post waits for the founder's tap like a message, so the batch is named.
   assert.deepEqual([setup.brief!.needs_yes, setup.then], [['legal_review', 'batch'], undefined]);
   // Ready to sell on the next date: the Sell orders start inside validate.

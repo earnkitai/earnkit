@@ -36,6 +36,7 @@
  * once true, goes back to false only after a `privacy_review_logged` event; and once the project has its first send,
  * a change to a field the page shows needs a founder_yes for the gate `offer_change` from the last 7 days.
  */
+import { HIDDEN, STACKED, sentLength } from './plain';
 import { CURRENCIES, OWN_BRAND_WORDS, TRUST_WORDS, allowedCurrency, type Project } from './projects';
 
 /** The periods the schema and the terms page know. Only `once` can be set through `offer_set` in v1 (ONE_TIME_ONLY). */
@@ -194,7 +195,8 @@ function readText(field: TextField, v: unknown, by: OfferBy = {}): Read<string> 
   if (typeof v !== 'string') return bad(shape);
   const multi = field === 'promise';
   const s = (multi ? v.replace(/\r\n?/g, '\n') : v).trim();
-  if (s.length < 1 || s.length > max) return bad(shape);
+  // Brain v2.3: the size is what a reply sends (a quote or a line break counts as two), and hidden text is refused.
+  if (s.length < 1 || sentLength(s) > max) return bad(shape);
   if (ODD_SPACE.test(s)) return bad(`payload.${field} holds a space that is not a plain space: send plain text with ordinary spaces`);
   if (ODD_DOT.test(s)) return bad(`payload.${field} holds a character that reads as a full stop and is not one: use a plain full stop`);
   if (CONTROL.test(multi ? s.replace(/\n/g, '') : s)) return bad(`payload.${field} holds a control character${multi ? '' : ' or a line break'}: send plain text${multi ? '' : ' on one line'}`);
@@ -202,6 +204,7 @@ function readText(field: TextField, v: unknown, by: OfferBy = {}): Read<string> 
   // The trade mark, registered and copyright signs stay in what is stored; every check below reads the text without them.
   const read = SIGNS_ALLOWED.includes(field) ? s.replace(SIGNS, '') : s;
   if (UNSEEN.test(read)) return bad(`payload.${field} holds an invisible character or an emoji: send plain text`);
+  if (HIDDEN.test(read) || STACKED.test(read)) return bad(`payload.${field} holds a character that does not show, or stacked marks: send plain visible text`);
   if (!LETTER_OR_DIGIT.test(read)) return bad(`payload.${field} needs at least one letter or digit`);
   if ((read.match(LETTER) ?? []).some((c) => !LATIN.test(c))) return bad(`payload.${field}: ${LATIN_ONLY}`);
   if (LINK.test(read) || (NO_DOMAIN.includes(field) && holdsDomain(read))) return bad(`payload.${field} holds a web address: the terms page carries no link but the seller's contact`);

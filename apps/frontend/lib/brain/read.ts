@@ -14,7 +14,7 @@ import { termsUrl, missingTermsFields } from './offer';
 import { moneyText } from './orders';
 import { peopleRecord, type RecordPeople } from './people';
 import type { Project, Stage } from './projects';
-import type { Rec } from './record';
+import { recId, type Rec } from './record';
 
 type Tx = postgres.TransactionSql;
 export const RECORD_MONEY_ROWS = 10;
@@ -27,7 +27,7 @@ export type RecordReply = {
   project: { slug: string; stage: Stage; since: string };
   /** Brain v2.3: the confirmed record with its date, and a proposal that waits for the founder's yes (a bot's claim). */
   record?: Rec & { on: string };
-  record_proposed?: Rec;
+  record_proposed?: Rec & { id: string };
   /** Each gate the founder said yes to, and the date of the latest yes. The batch and the people answer are not listed. */
   gates?: Record<string, string>;
   offer?: { product?: string; promise?: string; price?: string; delivery_days?: number; pay?: string; terms?: string; legal_review: boolean };
@@ -89,7 +89,7 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
   return lean({
     project: lean({ slug: project.slug, stage: project.stage, since: on(project.stage_entered_at) }),
     record: project.record?.confirmed ? { ...project.record.confirmed.rec, on: project.record.confirmed.on } : undefined,
-    record_proposed: project.record?.proposed?.rec,
+    record_proposed: project.record?.proposed ? { id: project.record.proposed.id ?? recId(project.record.proposed.rec), ...project.record.proposed.rec } : undefined,
     gates: Object.fromEntries(gates.map((g) => [g.gate, on(g.at)])),
     offer: project.product_name === null && !offerSet ? undefined : lean({
       product: project.product_name ?? undefined,

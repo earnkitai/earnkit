@@ -140,6 +140,8 @@ const no = (reason: string): Prepared => ({ ok: false, reason });
 
 /** Characters that show nothing or turn the text around: zero-width, soft hyphen, bidi marks. Taken out before any compare. */
 export const INVISIBLE = /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+// Brain v2.3: the one check of a bot's text for hidden characters lives in plain.ts (a leaf, so record.ts and offer.ts can read it).
+export { HIDDEN, STACKED, plainText, sentLength } from './plain';
 /** Hosts that only show an X profile: not a person's address. */
 const X_MIRRORS = /^(nitter\.net|fxtwitter\.com|vxtwitter\.com)(\/|$)/;
 /** Paths on X that are no profile. */

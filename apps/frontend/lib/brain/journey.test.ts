@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
 import { isRefused } from '../v5/tool-input';
 import { BUDGETS, overBudget, tokensOf, type BudgetName } from './budget';
+import { recId } from './record';
 import { SAMPLE_RECORD, SAMPLES, journey, steadyDay, coreOrders } from './samples';
 
 const skip = !process.env.DATABASE_URL;
@@ -28,20 +29,22 @@ test('idea to the first verified payment: four dates, 14 calls, inside 15 calls 
   assert.deepEqual([d0.created, ids(d0), d0.record, JSON.stringify(replies).includes('"A bot team for solo founders"')], [true, ['record'], undefined, false]);
   // Chief proposes the record; the next day call shows it as a claim; the founder's yes confirms it.
   assert.deepEqual([r0.stored, r0.events[0].result], [{ results: 1 }, 'stored']);
-  assert.deepEqual([s0.brief.record_proposed, s0.brief.needs_yes, s0.orders, s0.record], [SAMPLE_RECORD, ['record'], undefined, undefined]);
+  assert.deepEqual([s0.brief.record_proposed, s0.brief.needs_yes, s0.orders, s0.record], [{ id: recId(SAMPLE_RECORD), ...SAMPLE_RECORD }, ['record'], undefined, undefined]);
   assert.deepEqual([y0.stored, y0.show_to_builder], [{ taps: 1 }, 'The record is confirmed.']);
   // Date 2: the four intake orders, with the confirmed record once on the reply.
   assert.deepEqual([d1.created, d1.record, ids(d1)], [undefined, SAMPLE_RECORD, ['intake-researcher-demand', 'intake-cto-delivery-paragraph', 'intake-growth-count', 'intake-chief-card']]);
   // The results and the founder's three taps in one report; what the taps allow in the next.
   assert.deepEqual([r1.project.stage, r1.stored, r1.rejected, r1.events], ['intake', { taps: 3, results: 4 }, undefined, undefined]);
   assert.deepEqual([m1.project.stage, m1.events.map((e: { result: string }) => e.result)], ['validate', ['stored', 'stored', 'stored']]);
-  // Date 3: the payment link, the people order, and the whole sales kit, ordered before any message. The brief says
+  // Date 3: the payment link, the people order, and the sales kit, ordered before any message. The brief says
   // why there is no outreach yet. The test payment is read in Stripe and the four links are reported.
   assert.deepEqual([d2.day, ids(d2), d2.brief.needs_yes], ['2026-12-17', ['validate-cto-payment-link', 'sell-people'], ['batch']]);
-  assert.deepEqual([d2.orders.filter((o: Any) => o.lane === 'materials').map((o: Any) => o.id), d2.brief.kit], [['material-one_pager', 'material-website', 'material-deck', 'material-contract'], 'No outreach yet: the one-pager, the page, the deck and the contract are not ready.']);
-  assert.deepEqual([r2.stored, r2.events.map((e: Any) => e.result), r2.events[0].money.status, r2.come_back_at], [{ results: d2.orders.length, people: 20 }, Array(5).fill('stored'), 'verified_test', '2026-12-18T08:45:00+05:30']);
+  assert.deepEqual([d2.orders.filter((o: Any) => o.lane === 'materials').map((o: Any) => o.id), d2.brief.kit], [['material-one_pager', 'material-website'], 'No outreach yet: the one-pager and the page are not ready.']);
+  assert.deepEqual([r2.stored, r2.events.map((e: Any) => e.result), r2.events[0].money.status, r2.come_back_at], [{ results: d2.orders.length, people: 20 }, Array(3).fill('stored'), 'verified_test', '2026-12-18T08:45:00+05:30']);
   // Date 4: the kit is complete and the project is ready to sell.
-  assert.deepEqual([d3.brief.kit, Object.keys(d3.links), d3.brief.materials_new.length], [undefined, ['one_pager', 'website', 'deck', 'contract'], 4]);
+  assert.deepEqual([d3.brief.kit, Object.keys(d3.links), d3.brief.materials_new.length], [undefined, ['one_pager', 'website'], 2]);
+  // The deck is asked for next, one material a day, and holds no message.
+  assert.deepEqual(d3.orders.filter((o: Any) => o.lane === 'materials').map((o: Any) => o.id), ['material-deck']);
   // The brief shows the suggested people, warm first, and the first-message order is issued
   // for them: a draft waits with each person shown.
   const shown = d3.brief.people.suggested.warm.length;

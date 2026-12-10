@@ -50,8 +50,10 @@ const order = (d: DayReply, id: string) => d.orders?.find((o) => o.id === id);
 test('whyLine: one line, secrets scrubbed, cut to 90 characters', () => {
   assert.equal(whyLine('  Met at\n\tDevcon.\u0000 Runs\u2028a  studio. '), 'Met at Devcon. Runs a studio.');
   assert.equal(whyLine('x'.repeat(200)).length, WHY_MAX);
-  // Invisible and direction-turning characters are taken out.
-  assert.equal(whyLine('Sa\u200Bys y\u00ADes \u202Edias \u2066ok\u2069\uFEFF'), 'Says yes dias ok');
+  // Brain v2.3: a line with hidden text is refused whole, not cleaned: the founder approves a person by reading it.
+  for (const hidden of ['\u200B', '\u00AD', '\u202E', '\u2066', '\uFEFF', '\u{E0041}', '\uFE0F', '\u3164', '\u2800', '\uFFFC', 'a\u0301\u0301\u0301\u0301']) assert.equal(whyLine(`Says yes ${hidden} ok`), '', hidden);
+  // Compatibility forms are folded, and the size is what a reply sends: a quote counts as two.
+  assert.deepEqual([whyLine('\uFF21sha runs a studio'), JSON.stringify(whyLine('"'.repeat(200))).length - 2 <= WHY_MAX], ['Asha runs a studio', true]);
   assert.equal(whyLine(`${'x'.repeat(WHY_MAX - 1)}\u{1F600}`).length, WHY_MAX - 1);
   assert.deepEqual([whyLine(7), whyLine(' \n '), whyLine(undefined)], ['', '', '']);
   assert.equal(whyLine(`key ${['sk', 'live', 'x'.repeat(24)].join('_')} here`).includes('x'.repeat(24)), false);
@@ -241,7 +243,7 @@ test('a first draft is for a suggested or approved person, once; the batch tap s
     id: 'sell-first', lane: 'sell', role: 'growth',
     goal: 'Draft a first message to each person below and to each suggested person in the brief.',
     done: 'One draft per person, in the batch. The founder approves the person and sends in one answer.',
-    facts: { max: 5, people: { x_dm: ['person_0', 'person_1'] }, offer: SAMPLE_OFFER.promise, price: '49.00 usd, once', pay: SAMPLE_OFFER.payment_link_url, terms: `https://earnkit.com/t/${p.slug}` },
+    facts: { max: 5, people: { x_dm: ['person_0', 'person_1'] } },
   });
   // A draft waits with a suggested person. A person not on the list has none, and nobody has two.
   const a = await tell(p, { drafts: [draft('k-asha', '@Asha'), draft('k-0', 'person_0'), draft('k-cy', 'cy@example.com', { channel: 'email' }), draft('k-none', 'nobody'), draft('k-0b', 'x.com/Person_0'), draft('k-asha-b', 'asha')] });

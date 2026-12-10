@@ -17,14 +17,18 @@ import type { Stage } from './projects';
 export const MATERIALS = ['one_pager', 'website', 'deck', 'contract', 'demo_video', 'founder_video'] as const;
 export type MaterialKind = (typeof MATERIALS)[number];
 /** Brain v2.3: the sales kit. Every kind of it has a link before the first message to anyone. */
-export const KIT = ['one_pager', 'website', 'deck', 'contract'] as const satisfies readonly MaterialKind[];
-const KIT_NAMES: Record<(typeof KIT)[number], string> = { one_pager: 'the one-pager', website: 'the page', deck: 'the deck', contract: 'the contract' };
+export const KIT = ['one_pager', 'website'] as const satisfies readonly MaterialKind[];
+/** Asked for next, one a day, once the kit is complete. They do not hold a first message. */
+export const KIT_NEXT = ['deck', 'contract'] as const satisfies readonly MaterialKind[];
+const KIT_NAMES: Record<(typeof KIT)[number], string> = { one_pager: 'the one-pager', website: 'the page' };
 export const NO_KIT = `no first message before the sales kit is ready: ${KIT.join(', ')} each need a link, reported as the event material`;
 export const LINK_MAX = 150;
 export const MATERIAL_EVERY_DAYS = 7;
 export const BAD_LINK = `material needs payload.url: an https link to a public host name, with no login, no port and plain characters, at most ${LINK_MAX} characters`;
 export const BAD_KIND = `material needs payload.kind: one of ${MATERIALS.join(', ')}`;
 export const KILLED_MATERIAL = 'this project is stopped: it takes no material';
+export const LINK_USED = 'this link is already kept for another kind or another project: each material has its own link';
+export const MATERIAL_STATE = 'a material or a record is reported once it exists: no state other than done';
 export const materialOrder = (kind: MaterialKind): string => `material-${kind}`;
 
 /** A material as kept: the link, its host in lower case, the date it was reported, and the date the brief named it ('' until then). */
@@ -72,11 +76,14 @@ export function kitLine(missing: readonly (typeof KIT)[number][]): string | unde
   return `No outreach yet: ${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`} ${names.length === 1 ? 'is' : 'are'} not ready.`;
 }
 /**
- * The video today's material order asks for once the kit is complete, or null: the first that is needed, has no link
- * and was not reported done in the last MATERIAL_EVERY_DAYS. The demo video when grant programs fit and something is
- * built; the founder video after the first verified payment. Pure.
+ * The one material today's order asks for once the kit is complete, or null. First the deck, then the contract: each
+ * every day until it has a link. Then a video, when it is needed, has no link and was not reported done in the last
+ * MATERIAL_EVERY_DAYS: the demo video when grant programs fit and something is built; the founder video after the
+ * first verified payment. Pure.
  */
-export function videoDue(f: { stage: Stage; payments: number; grantsFit: boolean; have: ReadonlySet<string>; doneDaysAgo: Readonly<Record<string, number>> }): MaterialKind | null {
+export function nextDue(f: { stage: Stage; payments: number; grantsFit: boolean; have: ReadonlySet<string>; doneDaysAgo: Readonly<Record<string, number>> }): MaterialKind | null {
+  const next = KIT_NEXT.find((k) => !f.have.has(k));
+  if (next) return next;
   const needed = { demo_video: f.grantsFit && ['build', 'sell', 'deliver'].includes(f.stage), founder_video: f.payments >= 1 } as const;
   return (['demo_video', 'founder_video'] as const).find((k) => needed[k] && !f.have.has(k) && !((f.doneDaysAgo[materialOrder(k)] ?? Infinity) < MATERIAL_EVERY_DAYS)) ?? null;
 }
