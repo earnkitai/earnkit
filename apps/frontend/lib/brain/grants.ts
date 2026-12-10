@@ -32,6 +32,13 @@ export const ONE_APPLICATION = 'this program already has an application';
  */
 export async function applicationProblem(project: { grants: GrantsKept }, id: string, now: Date, open: (now: Date) => Promise<{ id: string }[]> = listOpenPrograms): Promise<string | null> {
   if (!(project.grants?.programs ?? []).some((p) => p.id === id)) return NOT_IN_ORDER;
+  return closedProblem(id, now, open);
+}
+/**
+ * At the founder's tap: the draft was taken for a kept program, and a later search no longer keeps a program that
+ * has an application, so only the catalog is asked. Reads only.
+ */
+export async function closedProblem(id: string, now: Date, open: (now: Date) => Promise<{ id: string }[]> = listOpenPrograms): Promise<string | null> {
   return (await open(now)).some((r) => r.id === id) ? null : PROGRAM_CLOSED;
 }
 

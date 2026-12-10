@@ -190,6 +190,11 @@ test('the order is issued until it has a done result, and not again until the ne
   // The next search leaves out the program that has an application waiting or sent.
   const d8 = await serve(p, on(GRANTS_EVERY_DAYS), { grants: s });
   assert.deepEqual([s.calls.length, (order(d8)!.facts!.programs as { id: string }[]).map((x) => x.id)], [2, [ids.c]]);
+  // An application drafted under a search is still the founder's to submit after a newer search stopped keeping it.
+  await tell(p, { drafts: [application('g-c', ids.c)] }, on(GRANTS_EVERY_DAYS, 1));
+  await sql()`UPDATE brain_projects SET grants = jsonb_set(grants, '{programs}', '[]'::jsonb) WHERE id = ${p.id}`;
+  const late = await tell(p, { taps: [{ gate: 'batch', quote: 'Submitted.', sent: ['g-c'] }] }, on(GRANTS_EVERY_DAYS, 2));
+  assert.deepEqual([late.stored, late.rejected], [{ taps: 1, submitted: 1 }, undefined]);
 });
 
 test('the real search in process: only open catalog programs are kept, each under its catalog title, and the day does not search twice', { skip }, async () => {

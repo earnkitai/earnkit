@@ -63,7 +63,7 @@ import { DAY_COLUMNS, USAGE_LINE, clockOf, loadFacts, readMoney, streakOf, type 
 import { CONTENT_ORDER, FIRST_MAX, GRANTS_ORDER, NEXT_STAGE, OTHER_MAX, PEOPLE_ORDER, SUGGEST_PER_DAY, exitMet, exitWarning } from './orders';
 import { ONE_SOURCE, PEOPLE_GATE, draftProblem, markDrafted, markSent, personRow, sentProblem, setStatus, sourceOff, suggest, suggestedHeld, tapPeople } from './people';
 import { KILLED_MATERIAL, type MaterialKind, type Materials } from './materials';
-import { ONE_APPLICATION, applicationProblem } from './grants';
+import { ONE_APPLICATION, applicationProblem, closedProblem } from './grants';
 import { readUsage } from './usage';
 import { inputDetail } from '../v5/tool-input';
 import { badInput, lockedProject, optionalText, signInRefusal, type BrainContext, type BrainRefusal } from './access';
@@ -300,7 +300,7 @@ async function storeTap(d: DayScope, at: number, raw: unknown): Promise<void> {
       else if (row.state === 'failed') no('already recorded as not sent', key);
       else if (!isSalesKind(row.payload.kind)) {
         // Brain v2.2: a post or a comment the founder posted, an application he submitted. No person, no sales limit.
-        const problem = row.payload.kind === APPLICATION ? await applicationProblem(d.project, String(row.payload.program), d.now) : null;
+        const problem = row.payload.kind === APPLICATION ? await closedProblem(String(row.payload.program), d.now) : null;
         if (problem !== null) { no(problem, key); continue; }
         await d.tx`UPDATE brain_events SET state = 'done', payload = payload || ${d.tx.json({ done_at: d.now.toISOString() } as never)} WHERE id = ${row.id}`;
         row.state = 'done';
