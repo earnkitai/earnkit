@@ -8,12 +8,12 @@ import { sql } from '../v5/db';
 import { day, type DayReply } from './day';
 import { CARRY_DRY_RUN, CARRY_STATEMENTS, V1_STAGES, seedV1, type V1Stage, PEOPLE_COPY } from './fixtures/v1-project';
 import { report, type ReportReply } from './report';
-import { SAMPLE_NOW, type Seeded, coreOrders } from './samples';
+import { SAMPLE_NOW, confirmed, kitLinks, type Seeded, coreOrders } from './samples';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
 
-const serve = async (p: Seeded): Promise<DayReply> => (await day({ builderId: p.builderId, installationId: 1, now: SAMPLE_NOW }, { project: p.slug, usage_pct: 10 })) as DayReply;
+const serve = async (p: Seeded, now: Date = SAMPLE_NOW): Promise<DayReply> => (await day({ builderId: p.builderId, installationId: 1, now }, { project: p.slug, usage_pct: 10 })) as DayReply;
 const ids = (r: DayReply): string[] => coreOrders(r.orders).map((o) => o.id);
 const open = async (p: Seeded): Promise<number> => (await sql()`SELECT count(*)::int AS c FROM brain_runs WHERE project_id = ${p.id} AND status IN ('due', 'running', 'overdue')`)[0].c as number;
 /** What the dry run says, for the seeded projects only. */
@@ -63,13 +63,19 @@ test('the carry-over: the dry run only reads, the statements change the v1 rows 
   // The first v2 day of each: the orders of its stage, from the facts v1 left.
   const first = Object.fromEntries(await Promise.all(V1_STAGES.map(async (s) => [s, await serve(seeded[s])]))) as Record<V1Stage, DayReply>;
   assert.deepEqual(ids(first.discover), ['intake-ideas']);
+  // Brain v2.3: a project carried over has no record. Past discover its one order is the record, whatever its stage.
+  for (const s of V1_STAGES.filter((x) => x !== 'discover' && x !== 'killed')) assert.deepEqual(ids(first[s]), ['record'], s);
+  // With the record confirmed, the next date has the orders of each stage, from the facts v1 left.
+  for (const s of V1_STAGES) await sql()`UPDATE brain_projects SET record = ${sql().json(confirmed() as never)}, materials = ${sql().json(kitLinks() as never)} WHERE id = ${seeded[s].id}`;
+  const NEXT = new Date(SAMPLE_NOW.getTime() + 86_400_000);
+  for (const s of V1_STAGES) first[s] = await serve(seeded[s], NEXT);
   // The two done intake checks are not issued again; the third and the offer card are.
   assert.deepEqual(ids(first.intake), ['intake-growth-count', 'intake-chief-card']);
   // Past intake the project is ready to sell from v1's facts: the offer, the test payment, the terms page, the legal review.
-  // Nobody is approved yet, so there is no first-message order.
-  assert.deepEqual(ids(first.validate), ['sell-replies', 'sell-follow']);
-  assert.deepEqual(ids(first.build), ['sell-replies', 'sell-follow', 'build-cto-plan', 'build-ship']);
-  assert.deepEqual(ids(first.sell), ['sell-replies', 'sell-follow', 'build-ship']);
+  // Nobody is approved yet, so there is no first-message order. The people order asks for the first suggestions.
+  assert.deepEqual(ids(first.validate), ['sell-replies', 'sell-follow', 'sell-people']);
+  assert.deepEqual(ids(first.build), ['sell-replies', 'sell-follow', 'sell-people', 'build-cto-plan', 'build-ship']);
+  assert.deepEqual(ids(first.sell), ['sell-replies', 'sell-follow', 'sell-people', 'build-ship']);
   assert.deepEqual(ids(first.deliver), ['sell-replies', 'sell-follow', 'build-ship']);
   assert.deepEqual([first.killed.orders, first.killed.then], [undefined, 'This project is stopped. Nothing is due.']);
   // v1's three sends are 7 to 9 days old: each person is due the one follow-up.

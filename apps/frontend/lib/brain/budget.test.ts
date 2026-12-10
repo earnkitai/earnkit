@@ -5,7 +5,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
 import { BUDGETS, overBudget, tokensOf, type BudgetName } from './budget';
-import { SAMPLES } from './samples';
+import { SAMPLES, SAMPLE_RECORD } from './samples';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -29,6 +29,8 @@ test('the budgets are the plan\'s', () => {
     lanes_day: { chars: 3500 },
     lanes_day_worst: { chars: 3500 },
     lanes_record: { chars: 7000 },
+    record_day: { chars: 4200 },
+    kit_day: { chars: 3500 },
     idea_to_first_payment: { chars: 28000, calls: 15 },
   });
 });
@@ -56,6 +58,9 @@ test('every sample is inside its budget', { skip }, async () => {
     const chars = replies.reduce((sum, r) => sum + r.length, 0);
     sizes[name] = `${chars} characters, ${tokensOf('a'.repeat(chars))} tokens, ${replies.length} call(s); budget ${BUDGETS[name].chars}`;
   }
+  // Brain v2.3: a steady day carries the confirmed record once, and no order repeats it.
+  const steady = JSON.parse((await SAMPLES.day!())[0]) as { record: unknown; orders: unknown[] };
+  assert.deepEqual([steady.record, JSON.stringify(steady.orders).includes(SAMPLE_RECORD.name)], [SAMPLE_RECORD, false]);
   // Printed for the ledger.
   console.log('brain reply sizes', JSON.stringify(sizes, null, 1));
 });

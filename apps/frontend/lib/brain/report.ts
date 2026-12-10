@@ -62,7 +62,7 @@ import { comeBackAt, dayOf } from './calendar';
 import { DAY_COLUMNS, USAGE_LINE, clockOf, loadFacts, readMoney, streakOf, type DayRow } from './day';
 import { CONTENT_ORDER, FIRST_MAX, GRANTS_ORDER, NEXT_STAGE, OTHER_MAX, PEOPLE_ORDER, SUGGEST_PER_DAY, exitMet, exitWarning } from './orders';
 import { ONE_SOURCE, PEOPLE_GATE, draftProblem, markDrafted, markSent, personRow, sentProblem, setStatus, sourceOff, suggest, suggestedHeld, tapPeople } from './people';
-import { KILLED_MATERIAL, type MaterialKind, type Materials } from './materials';
+import { KILLED_MATERIAL, NO_KIT, kitMissing, type MaterialKind, type Materials } from './materials';
 import { ONE_APPLICATION, appliedPrograms, applicationProblem, closedProblem } from './grants';
 import { readUsage } from './usage';
 import { inputDetail } from '../v5/tool-input';
@@ -72,6 +72,7 @@ import { ALREADY_RECORDED_PAYMENT, STRIPE_UNREACHABLE, keyNames, recordPayment, 
 import { changedPageFields, offerLine, offerStatus, type OfferFields, type OfferStatus } from './offer';
 import type { ReadOptions } from './stripe-read';
 import { isOwnerGithubId, resolveProject, type Project, type Stage } from './projects';
+import { KILLED_RECORD, NOT_SHOWN, NO_RECORD, RECORD_GATE, confirmedOf, proposedOf, recordConfirmedLine, sameRec, type Rec, type RecordKept } from './record';
 
 export { EVENT_STATES, SIDE_EFFECT_TYPES, SOURCES, isSideEffect, type EventState, type Source };
 export const YES_IS_A_TAP = "the founder's yes is reported in taps, with gate and quote";
@@ -82,7 +83,7 @@ export const SKIP_IS_A_TAP = 'a skip is a tap for the gate people, with skipped'
 /** Types that are never an event, and the one line each gets. */
 export const NOT_EVENTS: Readonly<Record<string, string>> = {
   send: SEND_NEEDS_BATCH, send_dm: SEND_NEEDS_BATCH, founder_yes: YES_IS_A_TAP,
-  list_mark: SKIP_IS_A_TAP, post: POST_IS_A_DRAFT, comment: POST_IS_A_DRAFT, application: POST_IS_A_DRAFT, refund_request: NOT_IN_V2, settings: NOT_IN_V2, gate_asked: NOT_IN_V2, report: OWN, day: OWN,
+  list_mark: SKIP_IS_A_TAP, post: POST_IS_A_DRAFT, comment: POST_IS_A_DRAFT, application: POST_IS_A_DRAFT, refund_request: NOT_IN_V2, settings: NOT_IN_V2, gate_asked: NOT_IN_V2, report: OWN, day: OWN, record_confirmed: OWN,
 };
 export const EVENT_TYPE = /^[a-z][a-z0-9_]{1,39}$/;
 export const EVENTS_MAX = 50;
@@ -234,7 +235,7 @@ export type Scope = {
 };
 
 /** What the day parts of one report are stored under. */
-type DayScope = { tx: postgres.TransactionSql; project: Project; now: Date; call: string; row: DayRow; stored: NonNullable<ReportReply['stored']>; duplicates: number; rejected: Rejected[] };
+type DayScope = { tx: postgres.TransactionSql; project: Project; now: Date; call: string; row: DayRow; lines: string[]; stored: NonNullable<ReportReply['stored']>; duplicates: number; rejected: Rejected[] };
 function reject(d: DayScope, part: Part, at: number, reason: string, key?: string): void {
   let r = d.rejected.find((x) => x.in === part && x.reason === reason);
   if (!r) d.rejected.push((r = { in: part, at: [], reason }));
@@ -280,6 +281,19 @@ async function storeTap(d: DayScope, at: number, raw: unknown): Promise<void> {
   if (gate === PEOPLE_GATE && approved.length === 0 && skipped.length === 0) return no(PEOPLE_NEED_NAMES);
   // A yes counts only when the founder could have seen a day of this stage: one served since the stage began.
   if (gate !== 'batch' && (d.project.day_called_at === null || d.project.day_called_at.getTime() < d.project.stage_entered_at.getTime())) return no(DAY_FIRST);
+  if (gate === RECORD_GATE) {
+    // Brain v2.3: the founder's yes makes the proposal the record, only for a proposal a day reply showed, made by an
+    // earlier report. The proposal is consumed: one yes, one record. The one it replaces is kept in the event.
+    const p = proposedOf(d.project);
+    if (p === null || p.shown === undefined || p.call === d.call) return no(NOT_SHOWN);
+    const record: RecordKept = { confirmed: { rec: p.rec, on: d.row.day } };
+    await d.tx`UPDATE brain_projects SET record = ${d.tx.json(record as never)} WHERE id = ${d.project.id}`;
+    await d.tx`
+      INSERT INTO brain_events (project_id, type, state, source, payload, created_at)
+      VALUES (${d.project.id}, 'record_confirmed', 'done', 'trusted', ${d.tx.json({ record: p.rec, was: confirmedOf(d.project), call: d.call } as never)}, ${d.now})`;
+    d.project = { ...d.project, record };
+    d.lines.push(recordConfirmedLine);
+  }
   if (gate === 'batch') {
     const days = [d.row.day, ...(d.row.carried_from === null ? [] : [d.row.carried_from])];
     const keys = [...new Set([...sent, ...skipped])];
@@ -443,12 +457,16 @@ async function storeDraft(d: DayScope, at: number, raw: unknown): Promise<void> 
   if (!parsed.success) return no(inputDetail(parsed.error));
   const { key, person, channel } = parsed.data;
   const kind = parsed.data.kind ?? 'first';
+  // Brain v2.3: nothing is prepared about a founder and a company the founder has not confirmed.
+  if (confirmedOf(d.project) === null) return no(NO_RECORD);
   const shape = prepare({ type: 'send', state: 'intended', source: 'trusted', channel, payload: { recipient: person, program: parsed.data.program, kind } });
   if (!shape.ok) return no(shape.reason);
   const [prior] = await d.tx<{ type: string }[]>`SELECT type FROM brain_events WHERE project_id = ${d.project.id} AND idempotency_key = ${key}`;
   if (prior) return prior.type === 'send' ? void d.duplicates++ : no(`this key is already used by a ${prior.type} event`);
   if (d.row.batch_tapped_at !== null) return no(BATCH_CLOSED);
   if (!isSalesKind(kind)) return storePrepared(d, key, kind, channel, shape.payload, no);
+  // Brain v2.3: no first message before the sales kit is complete, whatever the day ordered.
+  if (kind === 'first' && kitMissing(d.project.materials).length > 0) return no(NO_KIT);
   if (!d.row.orders.some((o) => (kind === 'first' ? o.id === 'sell-first' : o.lane === 'sell' && o.id !== PEOPLE_ORDER))) return no(NO_SELL_ORDER);
   if (person === undefined) return no(BAD_PERSON);
   const facts = await sendFacts(d.tx, d.project, shape.payload, d.now);
@@ -547,6 +565,13 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     const kept = s.project.materials?.[allowed.payload.kind as MaterialKind];
     if (kept && kept.url === allowed.payload.url) return { index, type, result: 'duplicate', duplicate: true, reason: ALREADY_RECORDED };
   }
+  if (e.type === 'record_set') {
+    if (s.project.stage === 'killed') return rejected(KILLED_RECORD);
+    const rec = allowed.payload as Rec;
+    const kept = s.project.record ?? {};
+    // The same proposal again, or the confirmed record with nothing proposed, changes nothing.
+    if (kept.proposed ? sameRec(kept.proposed.rec, rec) : sameRec(kept.confirmed?.rec, rec)) return { index, type, result: 'duplicate', duplicate: true, reason: ALREADY_RECORDED };
+  }
   if (e.type === 'source_unreadable') {
     if (s.sourceMarked) return rejected(ONE_SOURCE);
     s.sourceMarked = true;
@@ -587,16 +612,19 @@ async function storeEvent(s: Scope, index: number, raw: unknown): Promise<EventR
     await s.tx`UPDATE brain_projects SET materials = ${s.tx.json(materials as never)} WHERE id = ${s.project.id}`;
     s.project = { ...s.project, materials };
   }
+  if (e.type === 'record_set') {
+    // A proposal, for the founder's yes. The confirmed record sent again withdraws a proposal that waits.
+    const rec = allowed.payload as Rec;
+    const { proposed: _old, ...kept } = s.project.record ?? {};
+    const record: RecordKept = sameRec(kept.confirmed?.rec, rec) ? kept : { ...kept, proposed: { rec, call: s.call, on: dayOf(s.now, clockOf(s.project).zone) } };
+    await s.tx`UPDATE brain_projects SET record = ${s.tx.json(record as never)} WHERE id = ${s.project.id}`;
+    s.project = { ...s.project, record };
+  }
   if (e.type === 'source_unreadable') s.project = { ...s.project, people_off: await sourceOff(s.tx, s.project, String(allowed.payload.source), s.now) };
   let offer: OfferStatus | undefined;
   if (e.type === 'offer_set') {
     // Only the fields readOffer returned: its keys are the offer columns, never a Stripe key-name column.
-    const { customer, ...fields } = allowed.payload as OfferFields;
-    if (customer !== undefined) {
-      const first_offer = { ...(s.project.first_offer && typeof s.project.first_offer === 'object' ? s.project.first_offer : {}), customer };
-      await s.tx`UPDATE brain_projects SET first_offer = ${s.tx.json(first_offer as never)} WHERE id = ${s.project.id}`;
-      s.project = { ...s.project, first_offer };
-    }
+    const fields = allowed.payload as OfferFields;
     // The page's date moves only when something the page shows changed.
     const offer_set_at = changedPageFields(fields, s.project).length > 0 ? s.now : s.project.offer_set_at;
     if (Object.keys(fields).length > 0) await s.tx`UPDATE brain_projects SET ${s.tx(fields as Record<string, unknown>)}, offer_set_at = ${offer_set_at} WHERE id = ${s.project.id}`;
@@ -691,7 +719,7 @@ export async function report(ctx: ReportContext, args: unknown, db: Db = sql()):
     const payments = looked.projectId !== null && String(looked.projectId) === String(project.id) ? looked.byIndex : new Map<number, Verification>();
     const call = randomBytes(8).toString('hex');
     const scope: Scope = { tx, project, now: ctx.now, lines: [], warnings: [], payments, call };
-    const d: DayScope = { tx, project, now: ctx.now, call, row, stored: {}, duplicates: 0, rejected: [] };
+    const d: DayScope = { tx, project, now: ctx.now, call, row, lines: scope.lines, stored: {}, duplicates: 0, rejected: [] };
     const { zone, briefTime } = clockOf(project);
     // A usage figure is for the day in progress: one sent after its date is not stored.
     const stale = usage !== null && dayOf(ctx.now, zone) !== row.day;

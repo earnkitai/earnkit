@@ -528,7 +528,7 @@ test('after the first send, each change to the offer needs its own tap for offer
   const changes: Record<string, unknown>[] = [
     { product_name: 'Ledger Lint Three' }, { promise: 'Something else entirely.' }, { price_cents: 99900 }, { currency: 'eur' }, { delivery_days: 30 },
     { seller_legal_name: 'Someone Else LLC' }, { seller_country: 'Canada' }, { seller_contact: 'other@example.com' }, { governing_law: 'Ontario, Canada' },
-    { payment_link_url: 'https://buy.stripe.com/other' }, { sensitive_data: true }, { customer: 'Someone else.' },
+    { payment_link_url: 'https://buy.stripe.com/other' }, { sensitive_data: true },
   ];
   for (const change of changes) await rejected(p, change, NO_OFFER_CHANGE_YES);
   let r = await row(p);

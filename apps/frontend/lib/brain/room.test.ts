@@ -1,12 +1,14 @@
 /**
  * Brain v2.2: the three new lanes share the day with Sell. When usage is tight they are cut first, in a written
- * order; when the reply has no room, a new lane waits for the next date. Sell is never left out for either.
+ * order; when the reply has no room, a new lane waits for the next date. Brain v2.3: the record and the links take
+ * room on every reply, so on a full day one of Content and Grants waits, and at the very worst the order for more
+ * people and then Build wait too. The orders that draft messages are never left out.
  */
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
 import { BUDGETS } from './budget';
-import { NO_ROOM_LINE, ROOM_ORDER, day, type DayReply } from './day';
+import { NO_ROOM_LINE, NO_ROOM_PEOPLE, ROOM_ORDER, day, type DayReply } from './day';
 import { CONTENT_ORDER, GRANTS_ORDER } from './orders';
 import { NO_SELL_ORDER, report, type ReportReply } from './report';
 import { SAMPLE_NOW, SAMPLE_OFFER, coreOrders, seedEvent, seedLanes, seedMoney, seedPeopleDay, seedProject, seedSteady, type Seeded } from './samples';
@@ -26,29 +28,29 @@ test('one day carries a material order, a grants order of 3 programs and the con
   const d = await serve(p, 20);
   assert.ok(JSON.stringify(d).length <= BUDGETS.day.chars, String(JSON.stringify(d).length));
   assert.deepEqual(d.held, undefined);
-  assert.deepEqual(d.orders!.filter((o) => o.lane !== 'sell' && o.lane !== 'build').map((o) => o.id), [CONTENT_ORDER, GRANTS_ORDER, 'material-deck']);
+  assert.deepEqual(d.orders!.filter((o) => o.lane !== 'sell' && o.lane !== 'build').map((o) => o.id), ['material-demo_video', CONTENT_ORDER, GRANTS_ORDER]);
   assert.equal(d.orders!.some((o) => o.lane === 'sell'), true);
   assert.deepEqual((d.orders!.find((o) => o.id === GRANTS_ORDER)!.facts!.programs as { id: string }[]).map((g) => g.id), programs);
-  // The links ride in the orders that use them, not on the reply.
-  assert.equal('materials' in d, false);
-  assert.deepEqual(Object.keys((d.orders!.find((o) => o.id === GRANTS_ORDER)!.facts!.links ?? {}) as object), ['one_pager', 'website']);
-  assert.deepEqual(Object.keys((d.orders!.find((o) => o.id === CONTENT_ORDER)!.facts!.links ?? {}) as object), ['website']);
+  // The links travel once, on the reply. No order repeats one.
+  assert.deepEqual(Object.keys(d.links!), ['one_pager', 'website', 'deck', 'contract']);
+  assert.equal(d.orders!.some((o) => 'links' in (o.facts ?? {})), false);
 });
 
-test('a full steady day: four Sell orders, Build, Content and Grants together; the material order waits for the next date', { skip }, async () => {
+test('a full steady day: the record, the links, four Sell orders, Build and Grants; the video and the post wait for the next date', { skip }, async () => {
   const p = await seedSteady();
   await seedLanes(p);
   const d = await serve(p, 30);
   assert.ok(JSON.stringify(d).length <= BUDGETS.day.chars, String(JSON.stringify(d).length));
-  assert.deepEqual(d.held, [{ lane: 'materials', why: NO_ROOM_LINE }]);
-  assert.deepEqual(d.orders!.map((o) => o.id), ['sell-replies', 'sell-first', 'sell-follow', 'sell-people', CONTENT_ORDER, GRANTS_ORDER, 'build-ship']);
-  // The grants order is done today, so the material order has room on the next date.
+  assert.deepEqual(d.held, [{ lane: 'materials', why: NO_ROOM_LINE }, { lane: 'content', why: NO_ROOM_LINE }]);
+  assert.deepEqual(d.orders!.map((o) => o.id), ['sell-replies', 'sell-first', 'sell-follow', 'sell-people', GRANTS_ORDER, 'build-ship']);
+  assert.equal(d.record !== undefined && d.links !== undefined, true);
+  // The grants order is done today, so the post has room on the next date.
   await report({ builderId: p.builderId, installationId: 1, now: at(0, 1) }, { project: p.slug, results: d.orders!.map((o) => ({ order: o.id, outcome: 'done' })) });
   const next = await serve(p, 32, at(1));
-  assert.deepEqual([next.held, next.orders!.filter((o) => o.lane === 'materials').map((o) => o.id)], [undefined, ['material-deck']]);
+  assert.deepEqual([next.held, next.orders!.some((o) => o.id === CONTENT_ORDER)], [undefined, true]);
 });
 
-test('no room: with ten people waiting and every text at its longest, new lanes wait for the next date and Sell is whole', { skip }, async () => {
+test('no room: with ten people waiting and every text at its longest, new lanes wait, then the order for more people, then Build; the message orders are whole', { skip }, async () => {
   const p = await seedPeopleDay();
   await seedLanes(p, true);
   const plain = await seedPeopleDay();
@@ -56,17 +58,18 @@ test('no room: with ten people waiting and every text at its longest, new lanes 
   const base = await serve(plain, 41);
   assert.ok(JSON.stringify(d).length <= BUDGETS.day.chars, String(JSON.stringify(d).length));
   assert.deepEqual(ROOM_ORDER, ['materials', 'content', 'grants']);
-  assert.equal(NO_ROOM_LINE, 'No room in the reply today.');
+  assert.deepEqual([NO_ROOM_LINE, NO_ROOM_PEOPLE], ['No room today.', 'No room to ask for more people today.']);
   // The lanes left are the first of the order, in the order, each named with its reason.
   const left = d.held!.filter((h) => h.why === NO_ROOM_LINE).map((h) => h.lane);
-  assert.ok(left.length >= 1 && d.held!.every((h) => h.why === NO_ROOM_LINE || h.why === TIGHT));
-  const gone = d.held!.map((h) => h.lane);
-  assert.deepEqual([...gone].sort(), ROOM_ORDER.slice(0, gone.length).slice().sort());
+  assert.ok(left.length >= 1);
+  // With the longest record and the longest links, everything that may wait does, in the written order.
+  assert.deepEqual(d.held!.map((h) => [h.lane, h.why]), [['materials', TIGHT], ['content', NO_ROOM_LINE], ['grants', NO_ROOM_LINE], ['sell', NO_ROOM_PEOPLE], ['build', NO_ROOM_LINE]]);
+  const gone = ['materials', 'content', 'grants', 'build'];
   for (const lane of gone) assert.equal(lanes(d).includes(lane), false, lane);
-  // Sell and Build are as on a day without the new lanes, and people are still shown.
-  assert.deepEqual(d.orders!.filter((o) => o.lane === 'sell' || o.lane === 'build').map((o) => o.id), coreOrders(base.orders).map((o) => o.id));
+  // The orders that draft messages are as on a day without the new lanes, and a person is still shown.
+  assert.deepEqual(d.orders!.map((o) => o.id), coreOrders(base.orders).filter((o) => o.lane === 'sell' && o.id !== 'sell-people').map((o) => o.id));
   const shown = Object.values(d.brief!.people!.suggested ?? {}).flat().length;
-  assert.ok(shown >= 3, String(shown));
+  assert.ok(shown >= 1, String(shown));
   // A lane left out takes no result and no draft today, and the same day read again says the same.
   const again = await serve(p, 41, at(0, 1));
   assert.deepEqual([again.held, lanes(again)], [d.held, lanes(d)]);
@@ -87,8 +90,8 @@ test('tight usage: Materials, Content and Grants go before Build and Sell; a gra
     const d = await serve(p, usage);
     return { kept: lanes(d).sort(), held: (d.held ?? []).map((h) => `${h.lane}:${h.why === TIGHT ? 'tight' : h.why}`) };
   };
-  // Allowance 7.5: everything.
-  assert.deepEqual(await run(37.5, false), { kept: ['build', 'content', 'grants', 'sell'], held: [`materials:${NO_ROOM_LINE}`] });
+  // Allowance 7.5: every lane fits the usage. The reply has room for Grants, not for the video or the post.
+  assert.deepEqual(await run(37.5, false), { kept: ['build', 'grants', 'sell'], held: [`materials:${NO_ROOM_LINE}`, `content:${NO_ROOM_LINE}`] });
   // Allowance 6.4: sell 2 + build 3 + grants 1 fit; content and materials are cut.
   assert.deepEqual(await run(43, false), { kept: ['build', 'grants', 'sell'], held: ['content:tight', 'materials:tight'] });
   // Allowance 5: sell and build.

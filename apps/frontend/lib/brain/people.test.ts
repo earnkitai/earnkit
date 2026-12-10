@@ -14,7 +14,7 @@ import { SUGGEST_PER_DAY, UNANSWERED_MAX } from './orders';
 import { ALREADY_PAID, APPROVED_NOW, BRIEF_PEOPLE_CHARS, LIST_FULL, RECORD_PEOPLE_MAX, NOT_REACHED, NO_VERIFIED_PAYMENT, PAYMENT_TAKEN, NOT_APPROVED, NOT_LISTED, NOT_SENT, NOT_SUGGESTED, ONE_REPLY, ONE_SOURCE, REPLY_NOT_SENT, SUGGESTED_DRAFTS_FULL, NO_PEOPLE_ORDER, ONE_FIRST, SOURCE_OFF, WHY_MAX, dayFull, whyLine } from './people';
 import type { RecordReply } from './read';
 import { KEYS_NEED_BATCH, NO_SELL_ORDER, PEOPLE_NEED_NAMES, SKIP_IS_A_TAP, report, type ReportReply } from './report';
-import { SAMPLE_NOW, SAMPLE_OFFER, seedApproved, seedEvent, seedMoney, seedPerson, seedProject, seedSend, seedSteady, type Seeded } from './samples';
+import { SAMPLE_NOW, SAMPLE_OFFER, SAMPLE_RECORD, seedApproved, seedEvent, seedMoney, seedPerson, seedProject, seedSend, seedSteady, type Seeded } from './samples';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -33,7 +33,7 @@ const tell = async (p: Seeded, args: Record<string, unknown>, now: Date = on(0, 
   assert.equal(isRefused(r), false, JSON.stringify(r));
   return r as ReportReply;
 };
-/** A project ready to sell, in `sell`, with the customer line set. */
+/** A project ready to sell, in `sell`, with its record confirmed and its kit complete. */
 async function ready(more: Record<string, unknown> = {}): Promise<Seeded> {
   const p = await seedProject('sell', { ...SAMPLE_OFFER, ...more });
   await seedEvent(p, 'legal_review_logged', {}, { at: on(-13) });
@@ -57,14 +57,14 @@ test('whyLine: one line, secrets scrubbed, cut to 90 characters', () => {
   assert.equal(whyLine(`key ${['sk', 'live', 'x'.repeat(24)].join('_')} here`).includes('x'.repeat(24)), false);
 });
 
-test('the people order is issued with the customer line, and a suggestion becomes a row scoped to the project and the founder', { skip }, async () => {
+test('the people order is issued for a project with a record, and a suggestion becomes a row scoped to the project and the founder', { skip }, async () => {
   const p = await ready();
   const d = await serve(p);
   assert.deepEqual(order(d, 'sell-people'), {
     id: 'sell-people', lane: 'sell', role: 'growth',
-    goal: 'Suggest people the founder already knows who fit the ideal customer, one source after the other.',
+    goal: 'Suggest people the founder already knows who fit the buyers in the record, one source after the other.',
     done: 'The people are in the report. A source that cannot be read is sent as source_unreadable.',
-    facts: { max: SUGGEST_PER_DAY, sources: ['x', 'linkedin', 'email'], customer: SAMPLE_OFFER.first_offer.customer },
+    facts: { max: SUGGEST_PER_DAY, sources: ['x', 'linkedin', 'email'] },
   });
   const r = await tell(p, {
     people: [
@@ -95,10 +95,8 @@ test('the people order is issued with the customer line, and a suggestion become
 });
 
 test('suggestions are taken only when the day issued the people order, within its max, and the order pauses at 50 unanswered', { skip }, async () => {
-  // No customer line: no people order, and nothing is taken.
-  const { first_offer: _c, ...noCustomer } = SAMPLE_OFFER;
-  void _c;
-  const bare = await seedProject('sell', noCustomer);
+  // No confirmed record: no people order, and nothing is taken.
+  const bare = await seedProject('sell', { ...SAMPLE_OFFER, record: {} });
   await seedEvent(bare, 'legal_review_logged');
   await seedMoney(bare, 'verified_test', 4900);
   assert.equal(order(await serve(bare), 'sell-people'), undefined);
@@ -238,7 +236,7 @@ test('a first draft is for a suggested or approved person, once; the batch tap s
   await seedPerson(p, 'linkedin.com/in/bo', { known: 'cold', channel: 'linkedin', source: 'linkedin' });
   await seedPerson(p, 'cy@example.com', { channel: 'email', source: 'email' });
   const d = await serve(p);
-  // The order lists the approved people; the suggested ones are in the brief. The customer line travels in the people order.
+  // The order lists the approved people; the suggested ones are in the brief. Who buys is in the record, on the reply.
   assert.deepEqual(order(d, 'sell-first'), {
     id: 'sell-first', lane: 'sell', role: 'growth',
     goal: 'Draft a first message to each person below and to each suggested person in the brief.',
@@ -296,13 +294,12 @@ test('with nobody suggested or approved there is no first-message order; a reply
   assert.deepEqual(next.brief!.people!.suggested, { inbound: [{ person: 'writer@example.com', via: 'inbound', why: 'Runs a studio and asked about this. writer@example.com' }], warm: [{ person: 'warm_wes', via: 'x', why: 'Asked about this last month.' }] });
   assert.deepEqual(order(next, 'sell-first')!.facts!.max, 2);
   assert.deepEqual((await tell(p, { drafts: [draft('k-w', 'writer@example.com', { channel: 'email' })] }, on(1, 1))).stored, { drafts: 1 });
-  // With the people order paused, an inbound person is still taken, a person from a source is not, and the
-  // first-message order carries the customer line.
+  // With the people order paused, an inbound person is still taken and a person from a source is not.
   const q = await ready();
   await seedApproved(q, 1);
   await sql()`UPDATE brain_projects SET people_off = '{"x":"","linkedin":"","email":""}'::jsonb WHERE id = ${q.id}`;
   const dq = await serve(q);
-  assert.deepEqual([order(dq, 'sell-people'), order(dq, 'sell-first')!.facts!.customer], [undefined, SAMPLE_OFFER.first_offer.customer]);
+  assert.deepEqual([order(dq, 'sell-people'), order(dq, 'sell-first')!.facts!.max, dq.record!.buyers], [undefined, 1, SAMPLE_RECORD.buyers]);
   const rq = await tell(q, { people: [who('ina', { source: 'inbound' }), who('xavi')] });
   assert.deepEqual([rq.stored, rq.rejected], [{ people: 1 }, [{ in: 'people', at: [1], reason: NO_PEOPLE_ORDER }]]);
 });

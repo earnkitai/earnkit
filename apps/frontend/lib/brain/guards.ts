@@ -39,6 +39,7 @@ import { UNTRUSTED_PAYMENT, readPayment } from './money';
 import { KILLED_OFFER, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, SENSITIVE_STAYS, readOffer } from './offer';
 import { PEOPLE_SOURCES } from './orders';
 import { LIVE_MAX, STAGES, isStage, type Project, type Stage } from './projects';
+import { readRec } from './record';
 
 export const EVENT_STATES = ['intended', 'done', 'failed'] as const;
 export type EventState = (typeof EVENT_STATES)[number];
@@ -54,6 +55,8 @@ export const APPROVAL_TYPES: readonly string[] = [
   'source_unreadable', 'person_status',
   // Brain v2.2: a link the founder is shown is never taken from untrusted text.
   'material',
+  // Brain v2.3: a proposal for the record is never taken from untrusted text.
+  'record_set',
 ];
 /** A project stopped in intake has no checked offer to come back to. */
 export const NEVER_VALIDATED = 'this project was stopped before it passed intake: start a new project with the idea';
@@ -122,7 +125,7 @@ export const ONE_MOVE = 'one stage change in a report';
 /** Why a thing that needs the founder's yes is not recorded. */
 export const noYes = (gate: string): string => `no unused founder yes for the gate "${gate}" from an earlier report in this stage: report the tap, then report this in the next report`;
 export const NO_CHANNEL = `send needs channel: one of ${CHANNELS.join(', ')}`;
-export const INTAKE_NOT_DONE = 'intake>validate needs the three intake checks reported done and the offer set';
+export const INTAKE_NOT_DONE = 'intake>validate needs the record confirmed, the three intake checks reported done and the offer set';
 export const NO_PRIVACY_REVIEW = 'this project holds sensitive data: report privacy_review_logged before the change to build';
 export const TOO_MANY_LIVE = `the founder already has ${LIVE_MAX} projects running, the most one account can run: stop one before this one starts again`;
 
@@ -258,6 +261,11 @@ export function prepare(e: GuardEvent, by: By = {}): Prepared {
       if (!(MATERIALS as readonly unknown[]).includes(p.kind)) return no(BAD_KIND);
       const link = linkOf(p.url);
       return link ? { ok: true, payload: { kind: p.kind, url: link.url, host: link.host } } : no(BAD_LINK);
+    }
+    case 'record_set': {
+      // A bot's claim: the whole record, each value one clean line. It is the record only after the founder's tap.
+      const read = readRec(p);
+      return read.ok ? { ok: true, payload: { ...read.rec } } : no(read.reason);
     }
     case 'deploy':
       return { ok: true, payload: p };
@@ -433,7 +441,7 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
     // the page: each change needs a fresh yes of its own.
     if (project.first_send_at === null) return (await yes(OFFER_GATES)) === null ? no(NO_OFFER_YES) : prepared;
     // A report that repeats what is stored changes nothing and needs no yes.
-    const stored = { ...project, customer: (project.first_offer as { customer?: unknown } | null)?.customer } as Record<string, unknown>;
+    const stored = project as unknown as Record<string, unknown>;
     if (Object.entries(prepared.payload).every(([k, v]) => v === undefined || v === stored[k])) return prepared;
     const id = await yes([OFFER_CHANGE_GATE], OFFER_CHANGE_MAX_AGE_MS);
     return id === null ? no(NO_OFFER_CHANGE_YES) : { ...prepared, yes: id };

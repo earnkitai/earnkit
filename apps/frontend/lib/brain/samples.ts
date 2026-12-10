@@ -12,9 +12,10 @@ import { programFixture } from '../v5/fixtures/program';
 import { upsertProgram } from '../v5/programs';
 import type { BudgetName } from './budget';
 import { GAP_MAX, MONEY_MAX, NAME_MAX } from './grants';
-import { LINK_MAX, MATERIALS } from './materials';
+import { KIT, LINK_MAX, MATERIALS } from './materials';
 import { day } from './day';
 import { newPaymentTag, type Stage } from './projects';
+import type { Rec } from './record';
 import { report } from './report';
 import type { ReadOptions } from './stripe-read';
 
@@ -40,16 +41,32 @@ export const SAMPLE_OFFER = {
   seller_country: 'India',
   seller_contact: 'founder@example.com',
   governing_law: 'India',
-  first_offer: { customer: 'Solo founders with a working product and no paying customer yet.' },
 };
+/** Brain v2.3: a record as a founder would confirm it. */
+export const SAMPLE_RECORD: Rec = {
+  name: 'Asha Rao',
+  about: 'Solo founder. Built and sold two developer tools before this one.',
+  company: 'EarnKit sets up a bot team that runs a one person company day by day.',
+  idea: 'A bot team for solo founders that drafts the day and leaves the founder only the taps.',
+  buyers: ['Solo founders with a working product and no paying customer yet.'],
+  site: 'https://example.com',
+  x: 'https://x.com/asha_builds',
+};
+/** A record at its fullest: every text at its longest, 600 characters in all. */
+const long = (text: string, n: number) => text.padEnd(n, ' longer').slice(0, n).trim().padEnd(n, 'r');
+export const LONG_RECORD: Rec = { name: long('Asha Rao', 60), about: long('Solo founder.', 120), company: long('EarnKit runs a company.', 120), idea: long('A bot team for solo founders.', 160), buyers: [long('Solo founders with no sales.', 100), long('Small studios.', 40)] };
+/** The four links of the sales kit, each named by the brief on an earlier date. `long`: every link at its longest. */
+export const kitLinks = (long = false) => Object.fromEntries(KIT.map((k) => [k, { url: long ? `https://docs.example.com/${k}/`.padEnd(LINK_MAX, 'a') : `https://example.com/${k}`, host: long ? 'docs.example.com' : 'example.com', on: '2026-12-10', said: '2026-12-10' }]));
+/** `rec` as a project keeps it once the founder confirmed it. */
+export const confirmed = (rec: Rec = SAMPLE_RECORD, on = '2026-11-26') => ({ confirmed: { rec, on } });
 
-/** A founder and one project at `stage`, entered 20 days before `now`, with `columns` set on it. */
+/** A founder and one project at `stage`, entered 20 days before `now`, with `columns` set on it. Its record is confirmed and its sales kit complete unless `columns.record` or `columns.materials` says otherwise (`{}` for none). */
 export async function seedProject(stage: Stage, columns: Record<string, unknown> = {}, now: Date = SAMPLE_NOW): Promise<Seeded> {
   const db = sql();
   const n = randomInt(1, 2_000_000_000);
   const [b] = await db`INSERT INTO builders (github_id, login) VALUES (${n}, ${'brain-sample-' + n}) RETURNING id`;
-  const { first_offer, ...plain } = columns;
-  const row = { builder_id: b.id, slug: `sample-${n}`, payment_tag: newPaymentTag(), stage, stage_entered_at: ago(20, now), idea_raw: 'A bot team for solo founders', ...plain, ...(first_offer === undefined ? {} : { first_offer: db.json(first_offer as never) }) };
+  const { record = confirmed(), materials = kitLinks(), ...plain } = columns;
+  const row = { builder_id: b.id, slug: `sample-${n}`, payment_tag: newPaymentTag(), stage, stage_entered_at: ago(20, now), idea_raw: 'A bot team for solo founders', ...plain, record: db.json(record as never), materials: db.json(materials as never) };
   const [p] = await db`INSERT INTO brain_projects ${db(row as never)} RETURNING id, slug, payment_tag`;
   return { builderId: b.id as number, id: p.id as string, slug: p.slug as string, tag: p.payment_tag as string };
 }
@@ -186,7 +203,7 @@ export async function seedPeopleRecord(): Promise<Seeded> {
 }
 /**
  * Brain v2.2: the three new lanes on `p`. Three open catalog programs of this run's own kept from a search made
- * today, two material links, and a shipped note. `worst`: every text at its longest and a new material to name.
+ * today, the four kit links, and a shipped note. `worst`: every text at its longest and a new material to name.
  */
 export async function seedLanes(p: Seeded, worst = false): Promise<{ programs: string[] }> {
   const fill = (text: string, max: number) => (worst ? text.padEnd(max, ' longer').slice(0, max).trim() : text);
@@ -196,18 +213,17 @@ export async function seedLanes(p: Seeded, worst = false): Promise<{ programs: s
     { id: `sample-grants-c-${p.id}`, name: fill('Tempo Credits', NAME_MAX), money: fill('$2,000 in credits', MONEY_MAX), ...(worst ? { closes: '2027-01-15', gap: fill('a deck', GAP_MAX) } : {}) },
   ];
   for (const g of programs) await upsertProgram(programFixture({ id: g.id, title: g.name }), 'file', ago(1));
-  const link = (path: string) => (worst ? `https://docs.example.com/${path}/`.padEnd(LINK_MAX, 'a') : `https://example.com/${path}`);
-  const materials = {
-    one_pager: { url: link('one-pager'), host: worst ? 'docs.example.com' : 'example.com', on: '2026-12-10', said: '2026-12-10' },
-    website: { url: link('site'), host: worst ? 'docs.example.com' : 'example.com', on: '2026-12-12', said: worst ? '' : '2026-12-12' },
-  };
+  const kit = kitLinks(worst);
+  const materials = { ...kit, website: { ...kit.website, on: '2026-12-12', said: worst ? '' : '2026-12-12' } };
   await sql()`UPDATE brain_projects SET grants = ${sql().json({ on: '2026-12-16', tried: '2026-12-16', programs } as never)}, materials = ${sql().json(materials as never)} WHERE id = ${p.id}`;
+  if (worst) await sql()`UPDATE brain_projects SET record = ${sql().json(confirmed(LONG_RECORD) as never)} WHERE id = ${p.id}`;
   await sql()`UPDATE brain_runs SET note = ${fill('Shipped the onboarding page and the payment page.', 200)} WHERE project_id = ${p.id} AND step_id = 'build-ship'`;
   return { programs: programs.map((g) => g.id) };
 }
-/** The record at its fullest for v2.2: the people record with five materials, 25 applications and 30 days of posts. */
+/** The record at its fullest: the people record with the longest record, six materials, 25 applications and 30 days of posts. */
 export async function seedLanesRecord(): Promise<Seeded> {
   const p = await seedPeopleRecord();
+  await sql()`UPDATE brain_projects SET record = ${sql().json(confirmed(LONG_RECORD) as never)} WHERE id = ${p.id}`;
   const materials = Object.fromEntries(MATERIALS.map((k) => [k, { url: `https://docs.example.com/${k}/`.padEnd(LINK_MAX, 'a'), host: 'docs.example.com', on: '2026-12-10', said: '2026-12-10' }]));
   await sql()`UPDATE brain_projects SET materials = ${sql().json(materials as never)} WHERE id = ${p.id}`;
   for (let i = 0; i < 25; i++) await seedEvent(p, 'send', { kind: 'application', program: `sample-program-${'n'.repeat(40)}-${i}`, day: '2026-12-10' }, { key: `app-${i}`, state: i < 22 ? 'done' : 'intended' });
@@ -216,6 +232,20 @@ export async function seedLanesRecord(): Promise<Seeded> {
     await seedEvent(p, 'send', { kind: 'post', day: on, ...(i % 7 === 0 ? { skipped: true } : {}) }, { key: `post-${i}`, state: i % 7 === 0 ? 'failed' : 'done', channel: 'x' });
     await seedEvent(p, 'send', { kind: 'comment', day: on }, { key: `comment-${i}`, state: 'done', channel: 'linkedin' });
   }
+  return p;
+}
+/** Brain v2.3: a project in intake whose record, at its longest, was proposed yesterday and waits for the founder's yes. */
+export const seedProposed = () => seedProject('intake', { record: { proposed: { rec: LONG_RECORD, call: 'seeded', on: '2026-12-15' } } });
+/**
+ * Brain v2.3: a day held by the kit. A validate project that is ready to sell, with the longest record, approved and
+ * suggested people waiting and no kit link: four material orders, no first-message order, and the brief's line.
+ */
+export async function seedKitDay(): Promise<Seeded> {
+  const p = await seedProject('validate', { ...SAMPLE_OFFER, record: confirmed(LONG_RECORD), materials: {} });
+  await seedEvent(p, 'legal_review_logged', {}, { at: ago(13) });
+  await seedMoney(p, 'verified_test', 4900, { at: ago(14) });
+  await seedApproved(p, 15);
+  for (const [i, why] of WHYS.entries()) await seedPerson(p, `waiting_${i}`, { why, shown: null });
   return p;
 }
 const ctx = (p: Seeded, now: Date = SAMPLE_NOW) => ({ builderId: p.builderId, installationId: 1, now });
@@ -263,9 +293,10 @@ function journeyStripe(ids: { test: string; live: string }, tag: () => string): 
 
 /**
  * Idea to the first verified payment, over four dates, every call the real tool against Stripe fixtures:
- * date 1 the idea, the three checks, the founder's taps and then the offer; date 2 the payment link, its test payment
- * and Growth's first suggested people; date 3 the brief shows ten and the founder approves them; date 4 the batch to
- * the approved people, its tap, the first live payment and the person it is from; then the record.
+ * date 1 the idea as a note, the record proposed, shown and confirmed; date 2 the three checks, the founder's taps and
+ * then the offer; date 3 the payment link, its test payment and Growth's first suggested people; date 4 the brief
+ * shows the people, the founder approves them and sends the batch, the first live payment and the person it is from;
+ * then the record read.
  */
 export async function journey(): Promise<{ builderId: number; slug: string; replies: Reply[] }> {
   const db = sql();
@@ -283,10 +314,15 @@ export async function journey(): Promise<{ builderId: number; slug: string; repl
     return reply;
   };
   const done = (d: Reply) => d.orders!.map((o) => ({ order: o.id, outcome: 'done' }));
-  const { first_offer, ...offer } = SAMPLE_OFFER;
+  const offer = SAMPLE_OFFER;
 
-  // Date 1: the idea; the three checks and the offer card, with the founder's two yeses.
-  const d1 = await say(day(on(0), { idea: 'A bot team for solo founders', usage_pct: 5 }));
+  // Date 1: the idea, kept as a note. The one order is the record: Chief proposes it, day shows it, the founder confirms.
+  const d0 = await say(day(on(-1), { idea: 'A bot team for solo founders', usage_pct: 3 }));
+  await say(report(on(-1, 1), { results: done(d0), events: [{ type: 'record_set', payload: SAMPLE_RECORD }] }));
+  await say(day(on(-1, 2), {}));
+  await say(report(on(-1, 3), { taps: [{ gate: 'record', quote: 'Yes, that is me and the company.' }] }));
+  // Date 2: the three checks and the offer card, with the founder's two yeses.
+  const d1 = await say(day(on(0), { usage_pct: 5 }));
   const slug = (d1.project as { slug: string }).slug;
   tag = (await db`SELECT payment_tag FROM brain_projects WHERE builder_id = ${builderId}`)[0].payment_tag as string;
   await say(report(on(0, 1), {
@@ -295,13 +331,15 @@ export async function journey(): Promise<{ builderId: number; slug: string; repl
   }));
   // What the taps allow goes in the next report.
   await say(report(on(0, 2), {
-    events: [{ type: 'offer_set', payload: { ...offer, product_name: 'Founder bot team', customer: first_offer.customer } }, { type: 'legal_review_logged', payload: { note: 'Read by the founder.' } }, { type: 'stage_change', payload: { to: 'validate' } }],
+    events: [{ type: 'offer_set', payload: { ...offer, product_name: 'Founder bot team' } }, { type: 'legal_review_logged', payload: { note: 'Read by the founder.' } }, { type: 'stage_change', payload: { to: 'validate' } }],
   }));
-  // Date 2: the payment link, proved with a test payment. Growth suggests the first people.
+  // Date 3: the payment link, proved with a test payment. Growth suggests the first people. The kit is ordered.
   const d2 = await say(day(on(1), { usage_pct: 12 }));
   const people = Array.from({ length: 20 }, (_, i) => ({ person: `@person_${i}`, channel: 'x_dm', source: 'x', known: i < 12 ? 'warm' : 'cold', why: 'Follows the founder and runs a product with no paying customer yet.' }));
-  await say(report(on(1, 1), { results: done(d2), people, events: [{ type: 'payment_reported', payload: { stripe_id: ids.test } }] }));
-  // Date 3: the brief shows the suggested people and Growth drafts a first message for each. The founder approves
+  // The sales kit is made the same day: four links. No first message is ordered before it is complete.
+  const kit = KIT.map((kind) => ({ type: 'material', payload: { kind, url: `https://example.com/${kind}` } }));
+  await say(report(on(1, 1), { results: done(d2), people, events: [{ type: 'payment_reported', payload: { stripe_id: ids.test } }, ...kit] }));
+  // Date 4: the brief shows the suggested people and Growth drafts a first message for each. The founder approves
   // and sends in one answer; Chief reports it in two reports: who he approved, then the batch he sent, with the
   // first live payment and who it is from.
   const d3 = await say(day(on(2), { usage_pct: 15 }));
@@ -346,4 +384,6 @@ export const SAMPLES: Partial<Record<BudgetName, Sample>> = {
   lanes_record: async () => [text(await day(ctx(await seedLanesRecord()), { read: 'record' }))],
   people_day: async () => [text(await day(ctx(await seedPeopleDay()), { usage_pct: 41 }))],
   people_record: async () => [text(await day(ctx(await seedPeopleRecord()), { read: 'record' }))],
+  record_day: async () => [text(await day(ctx(await seedProposed()), { usage_pct: 5 }))],
+  kit_day: async () => [text(await day(ctx(await seedKitDay()), { usage_pct: 20 }))],
 };

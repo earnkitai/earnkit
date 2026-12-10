@@ -47,7 +47,7 @@ export const BRIEF_PEOPLE_OVERHEAD = 150;
 /** People named in the record read, at most. */
 export const RECORD_PEOPLE_MAX = 60;
 /** The characters the named people of the record read may take together. */
-export const RECORD_PEOPLE_CHARS = 2500;
+export const RECORD_PEOPLE_CHARS = 2000;
 /** A source marked as not readable counts as cleared after this many days: the order asks for it again. */
 export const SOURCE_OFF_DAYS = 7;
 

@@ -45,8 +45,7 @@ export async function seedV1(stage: V1Stage, now: Date): Promise<Seeded> {
   const n = randomInt(1, 2_000_000_000);
   const [b] = await db`INSERT INTO builders (github_id, login) VALUES (${n}, ${'brain-v1-' + n}) RETURNING id`;
   const early = stage === 'discover' || stage === 'intake';
-  const { first_offer: _customer, ...offer } = SAMPLE_OFFER;
-  void _customer;
+  const offer = SAMPLE_OFFER;
   const row = {
     builder_id: b.id, slug: `v1-${stage}-${n}`, payment_tag: newPaymentTag(), stage, stage_entered_at: ago(6),
     idea_raw: stage === 'discover' ? null : 'A bot team for solo founders',

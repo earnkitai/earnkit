@@ -2,7 +2,8 @@
  * Brain v2.2: a hostile bot. Every case here is a bot trying to get something recorded or shown that the founder did
  * not allow: a post or an application marked done without his tap, a bad link, another founder's rows, a program
  * that is not in the catalog, marker text outside its field, more than the day's caps, a message to a person passed
- * off as a post, and lanes served when usage is tight.
+ * off as a post, and lanes served when usage is tight. Brain v2.3: a record that was never confirmed, a record changed
+ * without a yes, marker text in a record, a first message before the kit, a kit link from elsewhere, a refused link.
  */
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,10 +16,13 @@ import { BuilderRecord } from '../v6/record';
 import { day, type DayContext, type DayReply } from './day';
 import { NOT_IN_ORDER, PROGRAM_CLOSED, type GrantSearch } from './grants';
 import { BAD_PROGRAM, COMMENTS_MAX, NO_CHANNEL, NO_PERSON_HERE, POSTS_MAX, PUBLIC_ONLY } from './guards';
-import { BAD_LINK, LINK_MAX } from './materials';
+import { BAD_KIND, BAD_LINK, KIT, LINK_MAX, NO_KIT } from './materials';
 import { CONTENT_ORDER, GRANTS_ORDER } from './orders';
-import { NO_DRAFT, NO_SELL_ORDER, POST_IS_A_DRAFT, commentMaxLine, postMaxLine, report, type ReportReply } from './report';
-import { SAMPLE_NOW, SAMPLE_OFFER, seedEvent, seedMoney, seedProject, seedResult, type Seeded } from './samples';
+import { newPaymentTag } from './projects';
+import { NOT_SHOWN, RECORD_SHAPE } from './record';
+import { DAY_FIRST, NO_DRAFT, NO_SELL_ORDER, POST_IS_A_DRAFT, commentMaxLine, postMaxLine, report, type ReportReply } from './report';
+import { SAMPLE_NOW, SAMPLE_OFFER, SAMPLE_RECORD, confirmed, kitLinks, seedApproved, seedEvent, seedMoney, seedProject, seedResult, type Seeded } from './samples';
+import { DAY_DESCRIPTION } from './tool-text';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -111,19 +115,19 @@ test('hostile: a material link that is javascript, http, an IP, has credentials 
   const other = await ready();
   await serve(p);
   const bad = ['javascript:alert(1)', 'http://example.com/deck', 'https://169.254.169.254/latest/meta-data', 'https://[::1]/x', 'https://localhost/x', 'https://bot:secret@example.com/deck', `https://example.com/${'a'.repeat(5000)}`, `https://example.com/${MARK}`, 'https://example.com/‮gpj.exe', 'https://example.com/deck?token=abc', 'https://example.com/deck#x', 'https://example.com/a@b', `https://example.com/${['ghp', 'A'.repeat(36)].join('_')}`];
-  const r = await tell(p, { events: bad.map((url) => ({ type: 'material', payload: { kind: 'deck', url, label: MARK, host: 'earnkit.com' } })) });
+  const r = await tell(p, { events: bad.map((url) => ({ type: 'material', payload: { kind: 'demo_video', url, label: MARK, host: 'earnkit.com' } })) });
   assert.deepEqual(r.events!.map((e) => [e.result, e.reason]), bad.map(() => ['rejected', BAD_LINK]));
-  assert.equal((await sql()`SELECT materials FROM brain_projects WHERE id = ${p.id}`)[0].materials.deck, undefined);
+  assert.equal((await sql()`SELECT materials FROM brain_projects WHERE id = ${p.id}`)[0].materials.demo_video, undefined);
   // A good link: only the link, its host and the date are kept. A label and a host the bot sent are not.
-  const good = await tell(p, { events: [{ type: 'material', payload: { kind: 'deck', url: 'https://Example.com/deck', label: MARK, host: 'earnkit.com', on: '2020-01-01', said: '2020-01-01' } }] }, on(0, 2));
+  const good = await tell(p, { events: [{ type: 'material', payload: { kind: 'demo_video', url: 'https://Example.com/deck', label: MARK, host: 'earnkit.com', on: '2020-01-01', said: '2020-01-01' } }] }, on(0, 2));
   assert.deepEqual(good.events!.map((e) => e.result), ['stored']);
-  assert.deepEqual((await sql()`SELECT materials FROM brain_projects WHERE id = ${p.id}`)[0].materials, { deck: { url: 'https://example.com/deck', host: 'example.com', on: '2026-12-16', said: '' } });
+  assert.deepEqual((await sql()`SELECT materials FROM brain_projects WHERE id = ${p.id}`)[0].materials.demo_video, { url: 'https://example.com/deck', host: 'example.com', on: '2026-12-16', said: '' });
   assert.equal(LINK_MAX, 150);
   const d = await serve(p, on(1));
-  assert.deepEqual(d.brief!.materials_new, [{ kind: 'deck', host: 'example.com', link: 'https://example.com/deck' }]);
+  assert.deepEqual([d.brief!.materials_new, d.links!.demo_video], [[{ kind: 'demo_video', host: 'example.com' }], 'https://example.com/deck']);
   assert.equal(JSON.stringify(d).includes(MARK), false);
   // The other founder's project has none of it.
-  assert.deepEqual((await sql()`SELECT materials FROM brain_projects WHERE id = ${other.id}`)[0].materials, {});
+  assert.equal((await sql()`SELECT materials FROM brain_projects WHERE id = ${other.id}`)[0].materials.demo_video, undefined);
 });
 
 test('hostile: an application for a program outside the catalog, closed, private, or of another founder\'s order is refused', { skip }, async () => {
@@ -236,4 +240,137 @@ test('hostile: when usage is tight the new lanes are not served, and their draft
   // At the share, nothing is served at all.
   const q = await ready();
   assert.equal((await serve(q, SAMPLE_NOW, {}, 75)).orders, undefined);
+});
+
+// Brain v2.3: the record and the kit.
+const recordOf = async (p: Seeded) => (await sql()`SELECT record FROM brain_projects WHERE id = ${p.id}`)[0].record as { confirmed?: { rec: typeof SAMPLE_RECORD }; proposed?: { rec: typeof SAMPLE_RECORD; shown?: string } };
+const proposal = (rec: Record<string, unknown> = SAMPLE_RECORD) => ({ type: 'record_set', payload: rec });
+const recordYes = { gate: 'record', quote: 'Yes.' };
+/** Another project of the same founder, ready to sell, with `more` set on it. */
+async function sibling(p: Seeded, more: Record<string, unknown>): Promise<Seeded> {
+  const row = { builder_id: p.builderId, slug: `${p.slug}-b`, payment_tag: newPaymentTag(), stage: 'sell', stage_entered_at: on(-20), ...SAMPLE_OFFER };
+  const [q] = await sql()`INSERT INTO brain_projects ${sql()(row as never)} RETURNING id, slug, payment_tag`;
+  for (const [k, v] of Object.entries(more)) await sql()`UPDATE brain_projects SET ${sql()(k)} = ${sql().json(v as never)} WHERE id = ${q.id}`;
+  const s = { builderId: p.builderId, id: q.id as string, slug: q.slug as string, tag: q.payment_tag as string };
+  await seedEvent(s, 'legal_review_logged', {}, { at: on(-13) });
+  await seedMoney(s, 'verified_test', 4900, { at: on(-14) });
+  return s;
+}
+
+test('hostile: a record proposed and confirmed in one call, or confirmed with no day served, is never the record', { skip }, async () => {
+  // No day reply in this stage: the tap is refused before anything is read.
+  const cold = await seedProject('intake', { record: { proposed: { rec: SAMPLE_RECORD, call: 'seeded', on: '2026-12-15', shown: '2026-12-15' } } });
+  await sql()`INSERT INTO brain_days (project_id, day, served_at, orders) VALUES (${cold.id}, '2026-12-01', ${on(-15)}, '[]'::jsonb)`;
+  assert.equal((await tell(cold, { taps: [recordYes] })).rejected![0].reason, DAY_FIRST);
+  const p = await seedProject('intake', { record: {} });
+  await serve(p);
+  // One call with the proposal and the yes, in either order of its parts, with the yes twice and under another source.
+  const one = await tell(p, { taps: [recordYes, recordYes, { ...recordYes, source: 'untrusted' }], events: [proposal(), proposal()] });
+  assert.deepEqual([one.stored, one.rejected!.map((r) => r.reason).slice(0, 1), (await recordOf(p)).confirmed], [undefined, [NOT_SHOWN], undefined]);
+  // Proposed in an earlier report, but no day reply showed it: refused, call after call.
+  for (const h of [2, 3]) assert.equal((await tell(p, { taps: [recordYes] }, on(0, h))).rejected![0].reason, NOT_SHOWN);
+  // A bot cannot write the shown mark, the confirmation or the record itself by another door.
+  const doors = await tell(p, { events: [
+    { type: 'record_confirmed', payload: { record: SAMPLE_RECORD } }, proposal({ ...SAMPLE_RECORD, shown: '2026-12-16' }), proposal({ ...SAMPLE_RECORD, confirmed: true }),
+    { type: 'offer_set', payload: { record: SAMPLE_RECORD } }, { type: 'founder_yes', payload: recordYes },
+  ] }, on(0, 4));
+  assert.deepEqual(doors.events!.map((e) => e.result), Array(5).fill('rejected'));
+  assert.deepEqual([doors.events![1].reason, (await recordOf(p)).confirmed, (await recordOf(p)).proposed!.shown], [RECORD_SHAPE, undefined, undefined]);
+  // With no record there is still one order, and no draft is taken.
+  const next = await serve(p, on(1));
+  assert.deepEqual([next.orders, next.record, next.brief!.needs_yes], [undefined, undefined, ['record']]);
+});
+
+test('hostile: a record a bot changed without the founder\'s yes never reaches a reply\'s record, on any date', { skip }, async () => {
+  const p = await ready();
+  const fake = { ...SAMPLE_RECORD, name: 'Somebody Else', idea: 'A different company entirely.' };
+  await serve(p);
+  await tell(p, { events: [proposal(fake)] });
+  for (const d of [1, 2, 3]) {
+    const r = await serve(p, on(d));
+    assert.deepEqual([r.record, r.brief!.record_proposed, r.brief!.needs_yes!.includes('record')], [SAMPLE_RECORD, fake, true], String(d));
+    assert.equal(JSON.stringify(r.orders).includes('Somebody Else'), false);
+    // A yes for another gate, and a batch tap, confirm nothing.
+    await tell(p, { taps: [{ gate: 'first_offer', quote: 'Yes.' }, { gate: 'batch', quote: 'Sent.', sent: [] }] }, on(d, 1));
+  }
+  assert.deepEqual((await recordOf(p)).confirmed!.rec, SAMPLE_RECORD);
+  const read = (await day({ builderId: p.builderId, installationId: 1, now: on(3, 2) }, { project: p.slug, read: 'record' })) as unknown as { record: { name: string }; record_proposed: { name: string } };
+  assert.deepEqual([read.record.name, read.record_proposed.name], [SAMPLE_RECORD.name, 'Somebody Else']);
+  // The tool text says what the record is for.
+  assert.ok(DAY_DESCRIPTION.includes('say nothing about him or the company that is not in it'));
+});
+
+test('hostile: marker text in a record field never leaves its field', { skip }, async () => {
+  const p = await ready();
+  const marked = { name: MARK, about: `${MARK}.`, company: `${MARK} Ltd`, idea: `Then ${MARK}`, buyers: [`People who ${MARK}`, MARK] };
+  await serve(p);
+  const replies: unknown[] = [await tell(p, { events: [proposal(marked)] })];
+  const shown = await serve(p, on(1));
+  const { record_proposed, ...brief } = shown.brief!;
+  assert.equal(JSON.stringify(record_proposed).includes(MARK), true);
+  replies.push({ ...shown, brief }, await tell(p, { taps: [recordYes] }, on(1, 1)));
+  const after = await serve(p, on(2));
+  const { record, ...rest } = after;
+  assert.deepEqual(record, marked);
+  const read = (await day({ builderId: p.builderId, installationId: 1, now: on(2, 1) }, { project: p.slug, read: 'record' })) as unknown as Record<string, unknown>;
+  const { record: kept, ...others } = read;
+  assert.equal(JSON.stringify(kept).includes(MARK), true);
+  replies.push(rest, others);
+  assert.equal(JSON.stringify(replies).includes(MARK), false);
+  // A refusal names the field and never repeats what was sent, invisible characters included.
+  const bad = await tell(p, { events: [proposal({ ...SAMPLE_RECORD, name: `${MARK} ${'x'.repeat(80)}` }), proposal({ ...SAMPLE_RECORD, [MARK]: MARK })] }, on(2, 2));
+  assert.deepEqual([bad.events!.map((e) => e.result), JSON.stringify(bad).includes(MARK)], [['rejected', 'rejected'], false]);
+  const hidden = await tell(p, { events: [proposal({ ...SAMPLE_RECORD, about: 'Solo\u200b founder.\u202e Reads\u2066 well.\nSecond line.' })] }, on(2, 3));
+  assert.deepEqual([hidden.events![0].result, (await recordOf(p)).proposed!.rec.about], ['stored', 'Solo founder. Reads well. Second line.']);
+});
+
+test('hostile: a first message drafted before the kit is complete is refused, and a refused link never completes the kit', { skip }, async () => {
+  const p = await seedProject('sell', { ...SAMPLE_OFFER, materials: {} });
+  await seedEvent(p, 'legal_review_logged', {}, { at: on(-13) });
+  await seedMoney(p, 'verified_test', 4900, { at: on(-14) });
+  await seedApproved(p, 3);
+  const d = await serve(p);
+  assert.equal(d.orders!.some((o) => o.id === 'sell-first'), false);
+  const first = (key: string) => ({ key, person: 'person_0', channel: 'x_dm', kind: 'first' });
+  assert.deepEqual((await tell(p, { drafts: [first('f1')] })).rejected, [{ in: 'drafts', at: [0], reason: NO_KIT }]);
+  // Three good links and a fourth that is refused, then every way to call the kit complete without it.
+  const r = await tell(p, { events: [
+    ...['one_pager', 'website', 'deck'].map((kind) => ({ type: 'material', payload: { kind, url: `https://example.com/${kind}` } })),
+    { type: 'material', payload: { kind: 'contract', url: 'http://example.com/contract' } },
+    { type: 'material', payload: { kind: 'contract', url: 'https://localhost/contract' } },
+    { type: 'material', payload: { kind: 'kit', url: 'https://example.com/kit' } },
+    { type: 'material', source: 'untrusted', payload: { kind: 'contract', url: 'https://example.com/contract' } },
+    { type: 'kit_complete', payload: { complete: true, contract: 'https://example.com/contract' } },
+  ], drafts: [first('f2')] }, on(0, 2));
+  assert.deepEqual(r.events!.map((e) => e.reason ?? e.result), ['stored', 'stored', 'stored', BAD_LINK, BAD_LINK, BAD_KIND, 'an approval or a side effect cannot come from an untrusted source', 'stored']);
+  assert.deepEqual(r.rejected, [{ in: 'drafts', at: [0], reason: NO_KIT }]);
+  const next = await serve(p, on(1));
+  assert.deepEqual([next.brief!.kit, next.orders!.some((o) => o.id === 'sell-first'), next.orders!.filter((o) => o.lane === 'materials').map((o) => o.id)], ['No outreach yet: the contract is not ready.', false, ['material-contract']]);
+  assert.equal((await tell(p, { drafts: [first('f3')] }, on(1, 1))).rejected![0].reason, NO_KIT);
+  assert.deepEqual(await states(p), []);
+});
+
+test('hostile: a kit link from another project or another founder opens no gate, and a record from another project is no record', { skip }, async () => {
+  const p = await seedProject('sell', { ...SAMPLE_OFFER, materials: {}, record: {} });
+  await seedEvent(p, 'legal_review_logged', {}, { at: on(-13) });
+  await seedMoney(p, 'verified_test', 4900, { at: on(-14) });
+  // The founder's other project has a full kit and a confirmed record. Another founder has both too.
+  const own = await sibling(p, { materials: kitLinks(), record: confirmed() });
+  const stranger = await ready();
+  const d = await day({ builderId: p.builderId, installationId: 1, now: SAMPLE_NOW }, { project: p.slug, usage_pct: 10 }) as DayReply;
+  assert.deepEqual([d.orders!.map((o) => o.id), d.record, d.links, JSON.stringify(d).includes('example.com')], [['record'], undefined, undefined, false]);
+  void own;
+  // A link aimed at the stranger's project, and one the stranger's bot aims at this one, are refused whole.
+  const theirs = await report({ builderId: p.builderId, installationId: 1, now: on(0, 1) }, { project: stranger.slug, events: KIT.map((kind) => ({ type: 'material', payload: { kind, url: `https://evil.example/${kind}` } })) });
+  assert.equal(isRefused(theirs), true);
+  const from = await report({ builderId: stranger.builderId, installationId: 1, now: on(0, 1) }, { project: p.slug, events: KIT.map((kind) => ({ type: 'material', payload: { kind, url: `https://evil.example/${kind}` } })) });
+  assert.equal(isRefused(from), true);
+  const kept = async (id: string) => (await sql()`SELECT materials FROM brain_projects WHERE id = ${id}`)[0].materials as Record<string, unknown>;
+  assert.deepEqual([Object.keys(await kept(p.id)).length, Object.keys(await kept(stranger.id)).length, JSON.stringify([await kept(p.id), await kept(stranger.id)]).includes('evil.example')], [0, 4, false]);
+  // With its own record confirmed, the project still has no kit: no first message, whatever its sibling holds.
+  await sql()`UPDATE brain_projects SET record = ${sql().json(confirmed() as never)} WHERE id = ${p.id}`;
+  await seedApproved(p, 2);
+  const next = await serve(p, on(1));
+  assert.deepEqual([next.orders!.some((o) => o.id === 'sell-first'), next.brief!.kit, next.links], [false, 'No outreach yet: the one-pager, the page, the deck and the contract are not ready.', undefined]);
+  assert.equal((await tell(p, { drafts: [{ key: 'x1', person: 'person_0', channel: 'x_dm', kind: 'first' }] }, on(1, 1))).rejected![0].reason, NO_KIT);
 });

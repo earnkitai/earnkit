@@ -8,6 +8,8 @@
  */
 export const LANE_CUT_ORDER = ['materials', 'content', 'grants', 'build', 'start', 'grants_due', 'sell'] as const;
 export type AnyLane = (typeof LANE_CUT_ORDER)[number];
+/** Brain v2.3: while the sales kit is incomplete Materials is the last lane cut, after Sell. */
+export const KIT_CUT_ORDER: readonly AnyLane[] = [...LANE_CUT_ORDER.filter((l) => l !== 'materials'), 'materials'];
 /** The lanes an order names. */
 export type Lane = Exclude<AnyLane, 'grants_due'>;
 /** What a lane is guessed to cost: percent of the week's usage, per day. The day rows store real usage to correct these. */
@@ -32,8 +34,8 @@ export type Sized = { kept: AnyLane[]; held: { lane: AnyLane; why: string }[]; s
  * too. The last lane to cut is always kept while `used < share`. At `used >= share` the week is spent and nothing is
  * kept. With no usage figure (`usedPct` null) every lane is kept.
  */
-export function sizeDay(input: { usedPct: number | null; sharePct: number; daysLeft: number; lanes: readonly AnyLane[] }): Sized {
-  const keepOrder = [...LANE_CUT_ORDER].reverse().filter((l) => input.lanes.includes(l));
+export function sizeDay(input: { usedPct: number | null; sharePct: number; daysLeft: number; lanes: readonly AnyLane[]; /** The cut order, first cut first. */ order?: readonly AnyLane[] }): Sized {
+  const keepOrder = [...(input.order ?? LANE_CUT_ORDER)].reverse().filter((l) => input.lanes.includes(l));
   if (input.usedPct === null) return { kept: keepOrder, held: [], spent: false, allowance: null };
   if (input.usedPct >= input.sharePct) return { kept: [], held: [], spent: true, allowance: 0 };
   const allowance = (input.sharePct - input.usedPct) / Math.max(1, input.daysLeft);

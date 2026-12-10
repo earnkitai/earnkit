@@ -66,8 +66,6 @@ export type OfferFields = {
   currency?: string;
   period?: Period;
   delivery_days?: number;
-  /** The ideal customer in one line. Kept in `first_offer`, not a column; the first-message order shows it. */
-  customer?: string;
   payment_link_url?: string;
   seller_legal_name?: string;
   seller_country?: string;
@@ -77,7 +75,7 @@ export type OfferFields = {
 };
 export const OFFER_FIELDS = [
   'product_name', 'promise', 'price_cents', 'currency', 'period', 'delivery_days', 'payment_link_url',
-  'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law', 'sensitive_data', 'customer',
+  'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law', 'sensitive_data',
 ] as const satisfies readonly (keyof OfferFields)[];
 /** What the terms page cannot render without. */
 export const TERMS_REQUIRED = [
@@ -102,7 +100,7 @@ export const DELIVERY_DAYS_MAX = 30;
 export const URL_MAX = 500;
 export const CONTACT_MAX = 200;
 /** The longest each text field may be. */
-export const TEXT_MAX = { product_name: 80, promise: 500, seller_legal_name: 120, seller_country: 60, governing_law: 80, customer: 300 } as const;
+export const TEXT_MAX = { product_name: 80, promise: 500, seller_legal_name: 120, seller_country: 60, governing_law: 80 } as const;
 export type TextField = keyof typeof TEXT_MAX;
 const TEXT_FIELDS = Object.keys(TEXT_MAX) as TextField[];
 
