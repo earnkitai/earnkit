@@ -20,7 +20,8 @@ import { answerOldTools } from '../v5/old-tools';
 import { NO_TOOL, TOOL_NAMES, answerParams } from '../v5/tool-input';
 import base from './fixtures/tools-067a2cec.json';
 import { BUDGETS } from './budget';
-import { CHANNELS, FIRST_SENDS_PER_DAY, FOLLOW_UPS_PER_DAY } from './guards';
+import { APPLICATIONS_MAX, CHANNELS, COMMENTS_MAX, FIRST_SENDS_PER_DAY, FOLLOW_UPS_PER_DAY, POSTS_MAX, PUBLIC_CHANNELS } from './guards';
+import { MATERIALS } from './materials';
 import { OFFER_FIELDS } from './offer';
 import { FIRST_MAX, OTHER_MAX } from './orders';
 import { BRAIN_INSTRUCTIONS, DAY_DESCRIPTION, REPORT_DESCRIPTION } from './tool-text';
@@ -175,13 +176,13 @@ test('the brain server lists exactly day and report, inside the tool list budget
 });
 
 test('every number in the brain tools\' text is built from the constant the code checks', () => {
-  const allowed = new Set([FIRST_MAX, OTHER_MAX, FIRST_SENDS_PER_DAY, FOLLOW_UPS_PER_DAY, 24].map(String));
+  const allowed = new Set([FIRST_MAX, OTHER_MAX, POSTS_MAX, COMMENTS_MAX, APPLICATIONS_MAX, FIRST_SENDS_PER_DAY, FOLLOW_UPS_PER_DAY, 24].map(String));
   for (const t of [BRAIN_INSTRUCTIONS, DAY_DESCRIPTION, REPORT_DESCRIPTION]) for (const n of t.match(/\d+/g) ?? []) assert.ok(allowed.has(n), `${n} in: ${t.slice(0, 40)}`);
-  assert.ok(REPORT_DESCRIPTION.includes(`at most ${FIRST_MAX} first messages and ${OTHER_MAX} others`));
+  assert.ok(REPORT_DESCRIPTION.includes(`at most ${FIRST_MAX} first messages, ${OTHER_MAX} others, ${POSTS_MAX} post, ${COMMENTS_MAX} comments and ${APPLICATIONS_MAX} applications`));
   assert.ok(REPORT_DESCRIPTION.includes(`At most ${FIRST_SENDS_PER_DAY} first messages and ${FOLLOW_UPS_PER_DAY} follow-ups`));
   // A yes counts in a later report, and the text says so.
   assert.ok(REPORT_DESCRIPTION.includes('A tap allows nothing in the report that carries it.') && !/in or after the report/.test(REPORT_DESCRIPTION));
-  for (const word of [...CHANNELS, ...OFFER_FIELDS]) assert.ok(REPORT_DESCRIPTION.includes(word), word);
+  for (const word of [...CHANNELS, ...PUBLIC_CHANNELS, ...MATERIALS, 'post', 'comment', 'application', 'program', ...OFFER_FIELDS]) assert.ok(REPORT_DESCRIPTION.includes(word), word);
 });
 
 test('the rate limit applies to the brain tools at /mcp/brain', { skip }, async () => {
