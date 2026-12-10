@@ -332,6 +332,20 @@ export async function skippedPeople(tx: Tx, builderId: number): Promise<Set<stri
   return new Set(rows.map((r) => person(r.who)).filter((w) => w !== ''));
 }
 
+/**
+ * Brain v2.2: how many of `kind` are already prepared for `day`: drafted and waiting, done, or skipped by the founder.
+ * A post and a comment are counted over every project of the founder (one post a date is the founder's, like the
+ * limits of messages); an application over this project. The order's room (day.ts) and the draft check (report.ts)
+ * both read this, so an order never asks for what the report then refuses. Reads only.
+ */
+export async function preparedOn(tx: Tx, project: { id: string; builder_id: number }, kind: string, day: string): Promise<number> {
+  const [c] = await tx<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM brain_events e JOIN brain_projects p ON p.id = e.project_id
+    WHERE ${kind === APPLICATION ? tx`e.project_id = ${project.id}` : tx`p.builder_id = ${project.builder_id}`} AND e.type = 'send' AND e.payload->>'kind' = ${kind} AND e.payload->>'day' = ${day}
+      AND (e.state <> 'failed' OR e.payload->'skipped' = 'true'::jsonb)`;
+  return c.n;
+}
+
 /** First messages and follow-ups done in the last 24 hours, over every project of the founder, on the time the brain stamped. Reads only. */
 export async function doneIn24h(tx: Tx, builderId: number, now: Date): Promise<{ first: number; follow: number }> {
   const [done] = await tx<{ first: number; follow: number }[]>`

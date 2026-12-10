@@ -207,7 +207,7 @@ test('hostile: the content and grants orders do not raise a daily cap or reach a
   const more = await tell(p, { drafts: [post('p-3'), { key: 'c-9', kind: 'comment', channel: 'x' }] }, on(0, 2));
   assert.deepEqual(more.rejected!.map((x) => x.reason), [postMaxLine, commentMaxLine]);
   const d1 = await serve(p, on(1), { grants: { find: g.find } });
-  assert.deepEqual([d1.brief!.carried, d1.orders!.find((o) => o.id === CONTENT_ORDER)], [{ messages: POSTS_MAX + COMMENTS_MAX, from: '2026-12-16' }, undefined]);
+  assert.deepEqual([d1.brief!.carried, d1.orders!.find((o) => o.id === CONTENT_ORDER)], [{ prepared: POSTS_MAX + COMMENTS_MAX, from: '2026-12-16' }, undefined]);
   const next = await tell(p, { drafts: [post('p-4'), { key: 'c-10', kind: 'comment', channel: 'x' }] }, on(1, 1));
   assert.equal(next.stored, undefined);
   // Posting all of them counts no message as sent and starts no review clock.

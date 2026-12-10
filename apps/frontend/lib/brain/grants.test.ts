@@ -170,7 +170,7 @@ test('an application is taken only for a program of this project\'s order that i
   assert.deepEqual(again.rejected, [{ in: 'drafts', at: [0], reason: NO_SELL_ORDER }]);
   // The record read counts them and names the programs submitted.
   const rec = (await day({ builderId: p.builderId, installationId: 1, now: on(1, 2) }, { project: p.slug, read: 'record' })) as unknown as { applications: unknown };
-  assert.deepEqual(rec.applications, { submitted: 1, programs: [ids.a] });
+  assert.deepEqual(rec.applications, { submitted: 1, waiting: 1, programs: [ids.a] });
   assert.equal(APPLICATIONS_MAX, 3);
   assert.equal(typeof applicationMaxLine, 'string');
 });

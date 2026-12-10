@@ -52,7 +52,7 @@ const lean = <T extends Record<string, unknown>>(o: T): T =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0) && !(typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0))) as T;
 
 /** The record of one project. Reads only. `streak` is given by the caller (day.ts owns it). */
-export async function readRecord(tx: Tx, project: Project, zone: string, streak: number | undefined, now: Date = new Date(), postStreakOf: (tx: Tx, projectId: string) => Promise<number | undefined> = async () => undefined): Promise<RecordReply> {
+export async function readRecord(tx: Tx, project: Project, zone: string, streak: number | undefined, now: Date = new Date(), postStreakOf: (tx: Tx, projectId: string, today: string) => Promise<number | undefined> = async () => undefined): Promise<RecordReply> {
   const on = (d: Date): string => dayOf(d, zone);
   const gates = await tx<{ gate: string; at: Date }[]>`
     SELECT payload->>'gate' AS gate, max(created_at) AS at FROM brain_events
@@ -76,7 +76,7 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
            (count(*) FILTER (WHERE state = 'intended'))::int AS waiting
     FROM brain_events WHERE project_id = ${project.id} AND type = 'send' AND payload->>'kind' IN ${tx([...PREPARED_KINDS])} GROUP BY 1`;
   const of = (kind: string) => prepared.find((r) => r.kind === kind);
-  const postStreak = await postStreakOf(tx, project.id);
+  const postStreak = await postStreakOf(tx, project.id, dayOf(now, zone));
   const submitted = await tx<{ program: string }[]>`
     SELECT payload->>'program' AS program FROM brain_events WHERE project_id = ${project.id} AND type = 'send' AND state = 'done' AND payload->>'kind' = 'application' ORDER BY id DESC LIMIT ${RECORD_APPLICATIONS}`;
   const positive = <T extends Record<string, unknown>>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== 0 && !(Array.isArray(v) && v.length === 0))) as T;

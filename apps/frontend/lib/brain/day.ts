@@ -56,8 +56,8 @@ import { GRANTS_DUE_DAYS, GRANTS_OFF_LINE, grantFacts, refreshGrants, type Grant
 import { MATERIALS, linksOf, materialDue, newOn, type MaterialKind } from './materials';
 import { recheckPayments } from './money';
 import { missingTermsFields, termsUrl } from './offer';
-import { APPLICATIONS_MAX, COMMENTS_MAX, INVISIBLE, LEGAL_GATE, POSTS_MAX, SEND_KINDS, person, skippedPeople } from './guards';
-import { FOLLOW_UP_AFTER_DAYS, NEXT_STAGE, OTHER_MAX, PEOPLE_ORDER, exitMet, moneyText, orderOf, ordersFor, type ContentFacts, type DayFacts, type Order } from './orders';
+import { APPLICATION, APPLICATIONS_MAX, COMMENTS_MAX, preparedOn, INVISIBLE, LEGAL_GATE, POSTS_MAX, SEND_KINDS, person, skippedPeople } from './guards';
+import { CONTENT_ORDER, GRANTS_ORDER, FOLLOW_UP_AFTER_DAYS, NEXT_STAGE, OTHER_MAX, PEOPLE_ORDER, exitMet, moneyText, orderOf, ordersFor, type ContentFacts, type DayFacts, type Order } from './orders';
 import { BUDGETS } from './budget';
 import { BRIEF_PEOPLE_OVERHEAD, PEOPLE_GATE, peopleBrief, peopleWaiting, peopleFacts, type BriefPeople } from './people';
 import { IDEA_NOT_STORED, openProject, resolveProject, type Project, type Stage } from './projects';
@@ -105,7 +105,7 @@ export type Brief = {
   money: MoneyLine;
   /** The last served day: its batch of messages (when it had messages) and its post (when one was drafted). */
   yesterday?: { batch?: 'sent' | 'skipped' | 'unsent'; sent?: number; skipped?: number; post?: 'posted' | 'skipped' | 'not_posted' };
-  carried?: { messages: number; from: string };
+  carried?: { messages?: number; prepared?: number; from: string };
   dropped?: { messages: number; from: string };
   streak?: number;
   /** Brain v2.2: the days in a row, back from the latest post drafted, on which the post was posted. */
@@ -214,15 +214,15 @@ export const SHIPPED_MAX = 200;
  * What the content order reads: the room for a post and comments, the numbers the brain checked or recorded, and the
  * bots' claims apart (people reported as replied or on a call, and the note of the latest done `build-ship` result).
  */
-async function contentFacts(tx: Tx, project: Project, money: MoneyRead, sent: number, carried: Carried): Promise<ContentFacts> {
+async function contentFacts(tx: Tx, project: Project, money: MoneyRead, sent: number, carried: Carried, today: string): Promise<ContentFacts> {
   const [c] = await tx<{ replied: number; calls: number }[]>`
     SELECT (count(*) FILTER (WHERE replied_at IS NOT NULL))::int AS replied, (count(*) FILTER (WHERE call_at IS NOT NULL))::int AS calls FROM brain_people WHERE project_id = ${project.id} AND skipped_at IS NULL`;
   const [ship] = await tx<{ note: string | null }[]>`
     SELECT note FROM brain_runs WHERE project_id = ${project.id} AND step_id = 'build-ship' AND status = 'done' AND COALESCE(outcome, 'done') <> 'blocked' ORDER BY COALESCE(finished_at, created_at) DESC, id DESC LIMIT 1`;
   return {
-    post: Math.max(0, POSTS_MAX - (carried.post ?? 0)),
-    comment: Math.max(0, COMMENTS_MAX - (carried.comment ?? 0)),
-    checked: { payments: money.payments, verified: money.line.verified, sent, streak: await streakOf(tx, project.id), post_streak: await postStreakOf(tx, project.id) },
+    post: Math.max(0, POSTS_MAX - (carried.post ?? 0) - (await preparedOn(tx, project, 'post', today))),
+    comment: Math.max(0, COMMENTS_MAX - (carried.comment ?? 0) - (await preparedOn(tx, project, 'comment', today))),
+    checked: { payments: money.payments, verified: money.line.verified, sent, streak: await streakOf(tx, project.id), post_streak: await postStreakOf(tx, project.id, today) },
     reported: { replied: c.replied, calls: c.calls, shipped: claimLine(ship?.note, SHIPPED_MAX) },
   };
 }
@@ -267,8 +267,8 @@ export async function loadFacts(tx: Tx, project: Project, zone: string, today: s
     carriedFirst: carried.first,
     carriedOther: carried.other,
     people: await peopleFacts(tx, project, now, carried.first),
-    content: await contentFacts(tx, project, money, sent.c, carried),
-    grants: { ...(await grantFacts(tx, project, today, now)), room: Math.max(0, APPLICATIONS_MAX - (carried.application ?? 0)) },
+    content: await contentFacts(tx, project, money, sent.c, carried, today),
+    grants: { ...(await grantFacts(tx, project, today, now)), room: Math.max(0, APPLICATIONS_MAX - (carried.application ?? 0) - (await preparedOn(tx, project, APPLICATION, today))) },
     materialDue: await materialToday(tx, project, today, offerSet, money.payments),
     lines: {
       customer: customerOf(project.first_offer),
@@ -313,7 +313,7 @@ async function stuckOrders(tx: Tx, project: Project, today: string, ids: readonl
  * its post, when one was drafted (posted; skipped by the founder; or not posted: left with no tap).
  */
 async function yesterdayOf(tx: Tx, project: Project, prev: DayRow | undefined): Promise<Brief['yesterday'] | undefined> {
-  if (!prev || prev.drafts + prev.extras === 0) return undefined;
+  if (!prev) return undefined;
   const rows = await tx<{ kind: string; state: string; skipped: boolean; c: number }[]>`
     SELECT COALESCE(payload->>'kind', 'first') AS kind, state, COALESCE(payload->'skipped' = 'true'::jsonb, false) AS skipped, count(*)::int AS c FROM brain_events
     WHERE project_id = ${project.id} AND type = 'send' AND payload->>'day' = ${prev.day} GROUP BY 1, 2, 3`;
@@ -328,16 +328,18 @@ async function yesterdayOf(tx: Tx, project: Project, prev: DayRow | undefined): 
 }
 
 /**
- * Brain v2.2: the post streak. The days in a row, back from the latest day a post was drafted for, on which the post
- * was posted. A post still waiting for its tap is passed over. Undefined while no post was ever drafted. Reads only.
+ * Brain v2.2: the post streak on `today`: the dates in a row, each the one before the next, on which the post was
+ * posted, ending today or yesterday. A date with no post, or with a post skipped or left, ends it; today's post that
+ * still waits is passed over. Undefined while no post was ever drafted. Reads only.
  */
-export async function postStreakOf(tx: Tx, projectId: string): Promise<number | undefined> {
-  const rows = await tx<{ posted: boolean; waiting: boolean }[]>`
-    SELECT bool_or(state = 'done') AS posted, bool_or(state = 'intended') AS waiting FROM brain_events
-    WHERE project_id = ${projectId} AND type = 'send' AND payload->>'kind' = 'post' AND payload ? 'day' GROUP BY payload->>'day' ORDER BY payload->>'day' DESC LIMIT 400`;
+export async function postStreakOf(tx: Tx, projectId: string, today: string): Promise<number | undefined> {
+  const rows = await tx<{ day: string; posted: boolean }[]>`
+    SELECT payload->>'day' AS day, bool_or(state = 'done') AS posted FROM brain_events
+    WHERE project_id = ${projectId} AND type = 'send' AND payload->>'kind' = 'post' AND payload->>'day' <= ${today} GROUP BY 1 ORDER BY 1 DESC LIMIT 400`;
   if (rows.length === 0) return undefined;
+  const posted = new Set(rows.filter((r) => r.posted).map((r) => r.day));
   let n = 0;
-  for (let i = !rows[0].posted && rows[0].waiting ? 1 : 0; i < rows.length && rows[i].posted; i++) n++;
+  for (let d = posted.has(today) ? today : addDays(today, -1); posted.has(d); d = addDays(d, -1)) n++;
   return n;
 }
 
@@ -441,7 +443,9 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
       RETURNING ${DAY_COLUMNS(tx)}`;
   } else {
     // The same day again: the orders it was made with that have no result yet, with today's facts.
-    orders = row.orders.filter((o) => !reported.has(o.id)).flatMap((o) => orderOf(o.id, facts) ?? []);
+    orders = row.orders.filter((o) => !reported.has(o.id)).flatMap((o) => orderOf(o.id, facts) ?? [])
+      // An order for a post, comments or applications is over once the day holds all it has room for.
+      .filter((o) => (o.id !== CONTENT_ORDER || facts.content.post + facts.content.comment > 0) && (o.id !== GRANTS_ORDER || (facts.grants.room > 0 && facts.grants.programs.length > 0)));
     held = row.held ?? [];
     spent = used !== null && used >= project.usage_share_pct && row.orders.length === 0;
   }
@@ -466,7 +470,8 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
     const briefWith = (people: BriefPeople | undefined): Brief => lean({
       money: money.line,
       yesterday,
-      carried: carriedFrom !== null && carriedAll > 0 ? { messages: carriedAll, from: carriedFrom } : undefined,
+      // Messages to people are `messages`; a carried post, comment or application is `prepared`.
+      carried: carriedFrom !== null && carriedAll > 0 ? { ...(carriedSales > 0 ? { messages: carriedSales } : {}), ...(carriedAll > carriedSales ? { prepared: carriedAll - carriedSales } : {}), from: carriedFrom } : undefined,
       dropped: dropped.c > 0 && dropped.day !== null ? { messages: dropped.c, from: dropped.day } : undefined,
       streak,
       post_streak: facts.content.checked.post_streak,

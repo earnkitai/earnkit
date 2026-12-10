@@ -67,7 +67,7 @@ import { ONE_APPLICATION, appliedPrograms, applicationProblem, closedProblem } f
 import { readUsage } from './usage';
 import { inputDetail } from '../v5/tool-input';
 import { badInput, lockedProject, optionalText, signInRefusal, type BrainContext, type BrainRefusal } from './access';
-import { APPLICATION, APPLICATIONS_MAX, COMMENTS_MAX, POSTS_MAX, isSalesKind, EVENT_STATES, MARKED_SKIP, REPLIES_PER_DAY, REPLY_LIMIT, NO_LEGAL_REVIEW, ONE_FOLLOW_UP, ONE_MOVE, REVIEW_AFTER_MS, SEND_KINDS, SEND_NEEDS_BATCH, BAD_PERSON, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, person, prepare, sendFacts, sendProblem, storedSource, type EventState, type GuardEvent, type Source } from './guards';
+import { APPLICATION, APPLICATIONS_MAX, COMMENTS_MAX, POSTS_MAX, isSalesKind, preparedOn, EVENT_STATES, MARKED_SKIP, REPLIES_PER_DAY, REPLY_LIMIT, NO_LEGAL_REVIEW, ONE_FOLLOW_UP, ONE_MOVE, REVIEW_AFTER_MS, SEND_KINDS, SEND_NEEDS_BATCH, BAD_PERSON, SIDE_EFFECT_TYPES, SOURCES, excerpt, guard, isSideEffect, person, prepare, sendFacts, sendProblem, storedSource, type EventState, type GuardEvent, type Source } from './guards';
 import { ALREADY_RECORDED_PAYMENT, STRIPE_UNREACHABLE, keyNames, recordPayment, verifyPayment, type MoneyFacts, type PaymentClaim, type Verification } from './money';
 import { changedPageFields, offerLine, offerStatus, type OfferFields, type OfferStatus } from './offer';
 import type { ReadOptions } from './stripe-read';
@@ -289,6 +289,8 @@ async function storeTap(d: DayScope, at: number, raw: unknown): Promise<void> {
     const drafts = new Map(rows.map((r) => [r.key, r]));
     // What the tap recorded: `sales` when it touched a message to a person, `any` when it touched any draft.
     const touched = { sales: false, any: false };
+    // Posts, comments and applications this tap answered: they no longer wait, so `extras` goes down by them.
+    let settled = 0;
     const touch = (row: { payload: Record<string, unknown> }) => {
       touched.any = true;
       if (isSalesKind(row.payload.kind)) touched.sales = true;
@@ -305,6 +307,7 @@ async function storeTap(d: DayScope, at: number, raw: unknown): Promise<void> {
         await d.tx`UPDATE brain_events SET state = 'done', payload = payload || ${d.tx.json({ done_at: d.now.toISOString() } as never)} WHERE id = ${row.id}`;
         row.state = 'done';
         touch(row);
+        settled++;
         const what = row.payload.kind === APPLICATION ? 'submitted' : 'posted';
         batch[what] = (batch[what] ?? 0) + 1;
       } else {
@@ -335,18 +338,30 @@ async function storeTap(d: DayScope, at: number, raw: unknown): Promise<void> {
         await d.tx`UPDATE brain_events SET state = 'failed', payload = payload || ${d.tx.json({ failed_at: d.now.toISOString(), skipped: true } as never)} WHERE id = ${row.id}`;
         row.state = 'failed';
         touch(row);
+        if (!isSalesKind(row.payload.kind)) settled++;
         batch.skipped = (batch.skipped ?? 0) + 1;
       }
     }
-    // A tap that records a message of the batch as sent or skipped closes it; one whose every key is refused does
-    // not. Brain v2.2: a tap that names only a post, a comment or an application closes the batch only when no
-    // message to a person still waits in it, so unsent messages stay owed and are carried. The streak needs one
-    // message sent.
+    // `batch_tapped_at` is the tap on the day's messages to people. A tap that recorded one of them as sent or skipped
+    // sets it; one whose every key is refused does not. Brain v2.2: a tap that names only a post, a comment or an
+    // application sets it only when no message waits and no Sell order of the day still awaits its drafts, so
+    // messages drafted later the same day are still taken. `extras` counts the posts, comments and applications that
+    // still wait. The streak needs one message sent.
+    if (settled > 0) {
+      await d.tx`UPDATE brain_days SET extras = GREATEST(extras - ${settled}, 0) WHERE id = ${d.row.id}`;
+      d.row = { ...d.row, extras: Math.max(0, d.row.extras - settled) };
+    }
     if (touched.any) {
-      const [left] = await d.tx<{ n: number }[]>`
-        SELECT count(*)::int AS n FROM brain_events WHERE project_id = ${d.project.id} AND type = 'send' AND state = 'intended' AND payload->>'day' IN ${d.tx(days)}
-          AND COALESCE(payload->>'kind', 'first') IN ${d.tx([...SEND_KINDS])}`;
-      if (touched.sales || left.n === 0) {
+      let close = touched.sales;
+      if (!close) {
+        const [left] = await d.tx<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM brain_events WHERE project_id = ${d.project.id} AND type = 'send' AND state = 'intended' AND payload->>'day' IN ${d.tx(days)}
+            AND COALESCE(payload->>'kind', 'first') IN ${d.tx([...SEND_KINDS])}`;
+        const selling = d.row.orders.filter((o) => o.lane === 'sell' && o.id !== PEOPLE_ORDER).map((o) => o.id);
+        const answered = selling.length === 0 ? [] : await d.tx<{ step_id: string }[]>`SELECT DISTINCT step_id FROM brain_runs WHERE project_id = ${d.project.id} AND day = ${d.row.day}::date AND step_id IN ${d.tx(selling)}`;
+        close = left.n === 0 && answered.length === selling.length;
+      }
+      if (close) {
         await d.tx`UPDATE brain_days SET batch_tapped_at = COALESCE(batch_tapped_at, ${d.now}), batch_sent_at = COALESCE(batch_sent_at, ${batch.sent ? d.now : null}) WHERE id = ${d.row.id}`;
         d.row = { ...d.row, batch_tapped_at: d.row.batch_tapped_at ?? d.now };
       }
@@ -398,11 +413,12 @@ async function storePerson(d: DayScope, at: number, raw: unknown): Promise<void>
 async function storePrepared(d: DayScope, key: string, kind: string, channel: string | undefined, payload: Record<string, unknown>, no: (reason: string) => void): Promise<void> {
   const order = kind === APPLICATION ? GRANTS_ORDER : CONTENT_ORDER;
   if (!d.row.orders.some((o) => o.id === order)) return no(NO_SELL_ORDER);
-  const days = [d.row.day, ...(d.row.carried_from === null ? [] : [d.row.carried_from])];
-  const [held] = await d.tx<{ n: number }[]>`
-    SELECT count(*)::int AS n FROM brain_events WHERE project_id = ${d.project.id} AND type = 'send' AND payload->>'kind' = ${kind} AND payload->>'day' IN ${d.tx(days)} AND state <> 'failed'`;
+  // The cap: what is prepared for today (the founder's, for a post or a comment) and what still waits from the carried
+  // day. A carried draft that was posted, submitted or skipped takes no room.
+  const [waits] = d.row.carried_from === null ? [{ n: 0 }] : await d.tx<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM brain_events WHERE project_id = ${d.project.id} AND type = 'send' AND payload->>'kind' = ${kind} AND payload->>'day' = ${d.row.carried_from} AND state = 'intended'`;
   const cap = PREPARED_CAPS[kind];
-  if (held.n >= cap.max) return no(cap.line);
+  if (waits.n + (await preparedOn(d.tx, d.project, kind, d.row.day)) >= cap.max) return no(cap.line);
   if (kind === APPLICATION) {
     // One application per program per founder, ever, across his projects: drafted, submitted or skipped by him.
     // A dropped one may be drafted again.

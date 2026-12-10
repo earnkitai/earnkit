@@ -111,7 +111,8 @@ test('nothing is posted without the founder\'s tap, and never in the report that
   assert.deepEqual([two.stored, two.rejected, two.needs_yes], [{ posted: 1, skipped: 1, taps: 1 }, undefined, undefined]);
   assert.deepEqual([await state(p, 'p-1'), await state(p, 'c-1')], ['done', 'failed']);
   const row = await dayRow(p, '2026-12-16');
-  assert.deepEqual([row.batch_sent_at, row.batch_tapped_at !== null], [null, true]);
+  // The Sell order of the day has no result yet, so the day's batch is still open for messages.
+  assert.deepEqual([row.batch_sent_at, row.batch_tapped_at, row.extras], [null, null, 0]);
   assert.equal((await sql()`SELECT first_send_at FROM brain_projects WHERE id = ${p.id}`)[0].first_send_at, null);
   // An event can never mark one posted.
   const ev = await tell(p, { events: [{ type: 'post', payload: { key: 'p-1' } }, { type: 'send', payload: { kind: 'post' } }] }, on(0, 3));
@@ -135,7 +136,7 @@ test('a missed post is carried once, opens the brief and never holds Build; unse
   await tell(p, { drafts: [post('p-1')] });
   // The next date: yesterday's post was not posted. It is carried, the order asks for comments only, Build goes on.
   const d1 = await serve(p, on(1));
-  assert.deepEqual([d1.brief!.yesterday, d1.brief!.carried, d1.brief!.post_streak], [{ post: 'not_posted' }, { messages: 1, from: '2026-12-16' }, 0]);
+  assert.deepEqual([d1.brief!.yesterday, d1.brief!.carried, d1.brief!.post_streak], [{ post: 'not_posted' }, { prepared: 1, from: '2026-12-16' }, 0]);
   assert.deepEqual(order(d1, CONTENT_ORDER)!.facts!.max, { comment: 3 });
   assert.equal(d1.orders!.some((o) => o.lane === 'build'), true);
   assert.equal((d1.held ?? []).some((h) => h.why === HOLD_LINE), false);
@@ -179,4 +180,102 @@ test('the post streak counts days in a row with the post posted; a skipped post 
   const rec = (await day({ builderId: p.builderId, installationId: 1, now: on(4, 1) }, { project: p.slug, read: 'record' })) as unknown as { posts: unknown; sends: unknown; streak?: number };
   assert.deepEqual([rec.posts, rec.sends, rec.streak], [{ posted: 3, skipped: 1, streak: 1 }, { drafted: 0, sent: 0, not_sent: 0 }, undefined]);
   void seedPerson;
+});
+
+// Brain v2.2 review.
+
+test('review 3: a tap that names only a post does not close the batch for messages: first-message drafts after it are taken', { skip }, async () => {
+  const p = await ready();
+  await seedApproved(p, 2);
+  const d = await serve(p);
+  assert.equal(order(d, 'sell-first') !== undefined, true);
+  await tell(p, { drafts: [post('p-1')] });
+  const t = await tell(p, { taps: [{ gate: 'batch', quote: 'Posted.', sent: ['p-1'] }] }, on(0, 2));
+  assert.deepEqual(t.stored, { taps: 1, posted: 1 });
+  assert.deepEqual(await dayRow(p, '2026-12-16'), { drafts: 0, extras: 0, batch_sent_at: null, batch_tapped_at: null });
+  // Nothing waits, so no tap is asked for.
+  assert.equal((await serve(p, on(0, 2.5))).brief!.needs_yes?.includes('batch') ?? false, order(await serve(p, on(0, 2.5)), 'sell-first') !== undefined);
+  // The messages come later the same day and are taken; so is a comment. A second post is not.
+  const late = await tell(p, { drafts: [first('f-1', 'person_0'), comment('c-1'), post('p-2')] }, on(0, 3));
+  assert.deepEqual([late.stored, late.rejected], [{ drafts: 2 }, [{ in: 'drafts', at: [2], reason: postMaxLine }]]);
+  // The tap on a message is the batch tap.
+  const sent = await tell(p, { taps: [{ gate: 'batch', quote: 'Sent.', sent: ['f-1'] }] }, on(0, 4));
+  assert.equal(sent.stored!.sent, 1);
+  assert.notEqual((await dayRow(p, '2026-12-16')).batch_tapped_at, null);
+});
+
+test('review 3: with every Sell order answered and no message waiting, a tap on the post alone closes the day', { skip }, async () => {
+  const p = await ready();
+  await seedApproved(p, 2);
+  const d = await serve(p);
+  await tell(p, { drafts: [post('p-1')], results: d.orders!.filter((o) => o.lane === 'sell').map((o) => ({ order: o.id, outcome: 'done' })) });
+  await tell(p, { taps: [{ gate: 'batch', quote: 'Posted.', sent: ['p-1'] }] }, on(0, 2));
+  assert.notEqual((await dayRow(p, '2026-12-16')).batch_tapped_at, null);
+  assert.equal((await dayRow(p, '2026-12-16')).batch_sent_at, null);
+});
+
+test('review 4 and 8: a carried batch leaves room only for what still waits, and the order asks for exactly what the report takes', { skip }, async () => {
+  const p = await ready();
+  await seedApproved(p, 2);
+  await serve(p);
+  await tell(p, { drafts: [post('p-0'), comment('c-0'), comment('c-1'), comment('c-2'), first('f-0', 'person_0')] });
+  // He posts the post and one comment. The message and two comments wait and are carried.
+  await tell(p, { taps: [{ gate: 'batch', quote: 'Posted two.', sent: ['p-0', 'c-0'] }] }, on(0, 2));
+  assert.deepEqual(await dayRow(p, '2026-12-16'), { drafts: 1, extras: 2, batch_sent_at: null, batch_tapped_at: null });
+  const d1 = await serve(p, on(1));
+  // A carried comment is not a message: it is counted apart.
+  assert.deepEqual(d1.brief!.carried, { messages: 1, prepared: 2, from: '2026-12-16' });
+  assert.deepEqual(d1.brief!.yesterday, { batch: 'unsent', sent: 0, skipped: 0, post: 'posted' });
+  assert.deepEqual(order(d1, CONTENT_ORDER)!.facts!.max, { post: 1, comment: 1 });
+  const r = await tell(p, { drafts: [post('p-1'), comment('c-3'), comment('c-4')] }, on(1, 1));
+  assert.deepEqual([r.stored, r.rejected], [{ drafts: 2 }, [{ in: 'drafts', at: [2], reason: commentMaxLine }]]);
+  // The same day read again asks for nothing more.
+  assert.equal(order(await serve(p, on(1, 2)), CONTENT_ORDER), undefined);
+});
+
+test('review 8: one post and 3 comments a date for the founder, over all his projects', { skip }, async () => {
+  const p = await ready();
+  const q = await ready();
+  await sql()`UPDATE brain_projects SET builder_id = ${p.builderId} WHERE id = ${q.id}`;
+  const second: Seeded = { ...q, builderId: p.builderId };
+  await serve(p);
+  await tell(p, { drafts: [post('p-1'), comment('c-1'), comment('c-2')] });
+  // The other project's order asks only for the one comment that is left.
+  const d = await serve(second);
+  assert.deepEqual(order(d, CONTENT_ORDER)!.facts!.max, { comment: 1 });
+  const r = await tell(second, { drafts: [post('p-1'), comment('c-1'), comment('c-2')] });
+  assert.deepEqual([r.stored, r.rejected], [{ drafts: 1 }, [{ in: 'drafts', at: [0], reason: postMaxLine }, { in: 'drafts', at: [2], reason: commentMaxLine }]]);
+  // Another founder is not counted.
+  const other = await ready();
+  await serve(other);
+  assert.deepEqual((await tell(other, { drafts: [post('p-1')] })).stored, { drafts: 1 });
+});
+
+test('review 8: the post streak counts dates in a row only; a gap resets it', { skip }, async () => {
+  const p = await ready();
+  const postOn = async (n: number, tap = true) => {
+    await serve(p, on(n));
+    await tell(p, { drafts: [post(`p-${n}`)] }, on(n, 1));
+    if (tap) await tell(p, { taps: [{ gate: 'batch', quote: 'Posted.', sent: [`p-${n}`] }] }, on(n, 2));
+  };
+  await postOn(0);
+  await postOn(1);
+  assert.equal((await serve(p, on(2))).brief!.post_streak, 2);
+  // Twenty dates with no post, then one: the streak is 1, not 3.
+  await postOn(22);
+  const rec = (await day({ builderId: p.builderId, installationId: 1, now: on(22, 3) }, { project: p.slug, read: 'record' })) as unknown as { posts: { posted: number; streak: number } };
+  assert.deepEqual([rec.posts.posted, rec.posts.streak], [3, 1]);
+  assert.equal((await serve(p, on(23))).brief!.post_streak, 1);
+  // A date passes with no post: the streak is over.
+  assert.equal((await serve(p, on(25))).brief!.post_streak, 0);
+});
+
+test('review 10: a comment carries no person and no handle of any name', { skip }, async () => {
+  const p = await ready();
+  await serve(p);
+  const r = await tell(p, { drafts: [comment('c-1', { person: '@ada' }), comment('c-2', { handle: '@ada' }), comment('c-3', { to: 'ada' }), comment('c-4', { url: 'https://x.com/ada/status/1' }), comment('c-5', { recipient: 'ada' }), comment('c-6')] });
+  assert.deepEqual(r.stored, { drafts: 1 });
+  assert.deepEqual(r.rejected!.map((x) => x.at), [[0], [1], [2], [3], [4]]);
+  assert.equal(r.rejected![0].reason, NO_PERSON_HERE);
+  assert.equal(JSON.stringify(await sql()`SELECT payload FROM brain_events WHERE project_id = ${p.id}`).includes('ada'), false);
 });
