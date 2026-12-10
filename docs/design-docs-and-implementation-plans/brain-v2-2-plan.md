@@ -137,3 +137,12 @@ Tests first for each. `DATABASE_URL=postgresql://localhost:5432/earnkit_test`.
 | Founder minutes a day | 10 to 15, not measured | plus about 2 to post and paste comments; plus 5 to 10 on the one day a week applications are due |
 | Decisions asked a day | 2 on a day with suggestions (people, batch) | the same 2: the post, the comments and the applications ride the batch tap. Opening a new material needs no answer |
 | Setup steps | 5 | 5. Grants needs a project in the grant record, which the owner has; with none the lane is off, with one line |
+
+## After the independent review (2026-12-10)
+
+Ten fixes, listed in the ledger's review section. The ones that change a decision above: the search does not call
+`find` (it uses the read-only pieces); no fallback to the only project of the grant record; one application per
+program per founder; caps for a post and a comment are per founder per date; the post streak is dates in a row; a
+tap on a post alone does not close the batch for messages; links travel in the facts of the orders that use them,
+not at the top of the reply; a link has no query and no fragment; the legacy two-form skip lookup is removed.
+

@@ -283,3 +283,14 @@ Plan `brain-v2-2-plan.md`, ledger `brain-v2-2-sdd-ledger.md`.
 - Security fixes of v2.1 found in review: `paid` is never an approval (an approval is `approved_at` and
   `approved_call` from an earlier report); a host prefix (`www.`, `m.`, `mobile.`) is cut only from a URL or host
   form, never from an email or a handle, and a skip or send stored in the old form still matches.
+- After the independent review (2026-12-10). The grants search no longer calls `find`: it reads the open catalog
+  and the public code facts and judges and ranks with the same pure pieces, so nothing of the grant product is
+  written. The try is claimed first, the search has 4 seconds, and a failure never fails `day`. With no project of
+  the same name in the grant record the lane is off (no fallback to the only project). One application per program
+  per founder. `batch_tapped_at` is the tap on messages: a tap on a post alone closes the batch only when no message
+  waits and every Sell order of the day has its result; `extras` counts what still waits. One post and 3 comments
+  a date per founder. The post streak is dates in a row. A carried post is `carried.prepared`, not
+  `carried.messages`. A link has no `?`, no `#` and nothing the secret scrubber would change, and travels in
+  `facts.links` of the orders that use it, not on the reply. The two-form skip lookup is removed; an email with a
+  path and a one-slash scheme are refused.
+

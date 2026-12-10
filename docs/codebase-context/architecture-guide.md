@@ -3085,30 +3085,38 @@ Design: `brain-v2-design.md` ("Changed during the build (v2.2)"), plan `brain-v2
 with a key, and his tap.
 
 - Kinds (`guards.ts`). A draft's `kind` is a sales message (`first`, `follow_up`, `reply`: person and channel), a
-  `post` or a `comment` (channel `x` or `linkedin`, no person), or an `application` (`program`, a catalog id, no
-  person). All are `brain_events` rows of type `send`, state `intended`, with `payload.day`. `report.ts`
-  `storePrepared` takes the non-sales kinds: the day must have issued `content-post` or `grants-apply`, and the
-  batch holds at most 1 post, 3 comments and 3 applications, carried ones counted in.
-- The batch. `brain_days.drafts` counts messages to people (the streak and the Build hold read it); `extras` counts
-  the rest. The batch tap marks a post or comment `posted` and an application `submitted`. `batch_tapped_at` is set
-  when the tap recorded a sales key or no sales draft waits; `batch_sent_at` only by a sales send. The reply counts
-  `posted` and `submitted`.
+  `post` or a `comment` (channel `x` or `linkedin`, no person, no other field), or an `application` (`program`, a
+  catalog id, no person). All are `brain_events` rows of type `send`, state `intended`, with `payload.day`.
+  `report.ts` `storePrepared` takes the non-sales kinds: the day must have issued `content-post` or `grants-apply`.
+- Caps (`guards.ts` `preparedOn`). 1 post and 3 comments a date for the founder over all his projects; 3
+  applications a date per project. Counted: what is prepared for today (waiting, done or skipped by him) plus what
+  still waits from the carried day. The order's room (`day.ts`) and the draft check read the same count.
+- The batch. `brain_days.drafts` counts messages to people; `extras` counts the posts, comments and applications
+  that still wait. `batch_tapped_at` is the tap on messages: set by a tap that recorded a message, or by a tap on
+  other drafts when no message waits and every Sell order of the day has a result. `batch_sent_at` only by a sales
+  send. The reply counts `posted` and `submitted`. `brief.carried` has `messages` and `prepared` apart.
 - Content (`orders.ts` `content-post`, `day.ts` `contentFacts`, `postStreakOf`). Facts: `max`, `checked`,
-  `reported`. The brief gains `post_streak` and `yesterday.post` (`posted`, `skipped`, `not_posted`).
+  `reported`, `links`. The brief gains `post_streak` (dates in a row, ending today or yesterday) and
+  `yesterday.post` (`posted`, `skipped`, `not_posted`).
 - Materials (`materials.ts`). `brain_projects.materials`: kind to `{ url, host, on, said }`. `linkOf` is the only
-  check of a link; nothing fetches it. The event `material` (payload `kind`, `url`) stores it. `materialDue` picks
-  the one kind to order today. The day reply carries `materials` (kind to link) and `brief.materials_new`.
-- Grants (`grants.ts`). `refreshGrants` runs `find` from `lib/v5/find.ts` before the day's transaction when the
-  kept result is 7 days old, for the project of the builder's record whose id or name matches (else the only one),
-  and writes `brain_projects.grants` (`on`, `tried`, `programs`, or `off: no_project`). It writes nothing else of
-  the brain; `find` itself stamps the installation as any find does. `grantFacts` reads the kept programs that are
-  open and have no application. `applicationProblem` (at the draft) and `closedProblem` (at the tap) ask the
-  catalog. `find` and `track` are not changed, and `track` is not called.
+  check of a link: https, a public host name, then only `A-Z a-z 0-9 / . _ ~ % -`, no query, no fragment, nothing
+  `scrubSecrets` would change, 150 characters. Nothing fetches it. The event `material` stores it. `materialDue`
+  picks the one kind to order today. The brief names a new link once (`materials_new`: kind, host, link). After that
+  a link travels only in `facts.links` of an order that uses it (`MATERIALS_FOR`: Sell the one-pager, Content the
+  website and demo, Grants all) and in the record read.
+- Grants (`grants.ts`). `refreshGrants` runs before the day's transaction when the kept result is 7 days old. It
+  claims the try in one UPDATE (parallel calls run one search), reads the builder's record and runs
+  `searchPrograms` under one 4 second timeout and one catch. `searchPrograms` is read only: `listOpenPrograms`,
+  `repoFacts`, `evaluate`, `rankReady`, `rankGaps`. It does not call `find`, stamps no installation, saves no
+  report and touches no claim. It writes only `brain_projects.grants` (`on`, `tried`, `programs`, or
+  `off: no_project` when the record has no project under the brain project's slug or name). `grantFacts` reads the
+  kept programs that are open and have no application of the founder's. `applicationProblem` (draft) and
+  `closedProblem` (tap) ask the catalog. `find` and `track` are not changed and not called.
 - Sizing (`usage.ts`). `LANE_CUT_ORDER`: materials, content, grants, build, start, grants_due, sell. `grants_due`
   is the grants order when a kept program closes within 7 days.
 - Room (`day.ts`). A day made now whose reply would pass `BUDGETS.day` leaves a lane of `ROOM_ORDER` (materials,
-  content, grants) and lists it in `held` with `NO_ROOM_LINE`. Room for suggested people (`PEOPLE_RESERVE`) is kept
-  while any wait.
+  content, grants) and lists it in `held` with `NO_ROOM_LINE`. With nobody waiting the reply is measured whole;
+  with people waiting, room for some of them (`PEOPLE_RESERVE`) is kept.
 - The record read gains `materials`, `posts` (posted, skipped, comments, streak) and `applications` (submitted,
   skipped, waiting, the last 5 programs). `sends` counts messages to people only.
 - Tests: `materials.test.ts`, `content.test.ts`, `grants.test.ts`, `room.test.ts`, `hostile.test.ts`.
