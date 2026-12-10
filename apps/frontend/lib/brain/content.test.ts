@@ -53,7 +53,7 @@ test('the content order goes to Growth every day with only checked numbers and l
   assert.deepEqual({ ...o, facts: { ...o.facts, reported: { ...(o.facts!.reported as object), shipped: undefined } } }, {
     id: 'content-post', lane: 'content', role: 'growth',
     goal: "Draft today's post and up to 3 comments on other people's posts.",
-    done: 'Each is a draft in the batch, kind post or comment, with no person. The founder posts them.',
+    done: 'Drafts in the batch, kind post or comment, no person. The founder posts them.',
     facts: { max: { post: 1, comment: 3 }, checked: { payments: 1, verified: '49.00 usd', sent: 2 }, reported: { replied: 1, shipped: undefined } },
   });
   // What shipped is the bot's own note: one line, invisible characters out, cut to 200, in its one labelled field.

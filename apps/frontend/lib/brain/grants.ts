@@ -42,9 +42,9 @@ export const GRANTS_EVERY_DAYS = 7;
 /** A grant that closes within this many days is kept longer when usage is tight. */
 export const GRANTS_DUE_DAYS = 7;
 export const GRANTS_OFF_LINE = 'No grant programs are matched: the grant record has no project. Add one once and grants start.';
-export const NAME_MAX = 80;
-export const MONEY_MAX = 60;
-export const GAP_MAX = 120;
+export const NAME_MAX = 60;
+export const MONEY_MAX = 40;
+export const GAP_MAX = 80;
 /** The stages the lane runs in. */
 const GRANT_STAGES: readonly string[] = ['validate', 'build', 'sell', 'deliver'];
 

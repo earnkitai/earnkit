@@ -20,6 +20,10 @@ export const BUDGETS = {
   /** Brain v2.1: a day with ten suggested people, and the record with a list of 60. The budgets are v2.0's. */
   people_day: { chars: 3500 },
   people_record: { chars: 7000 },
+  /** Brain v2.2: a day with a material order, a grants order of 3 programs and the content order together; the same day at its worst (ten people waiting, every text at its longest), where a lane waits for the next date; the record with materials, applications and posts. The budgets are v2.0's. */
+  lanes_day: { chars: 3500 },
+  lanes_day_worst: { chars: 3500 },
+  lanes_record: { chars: 7000 },
   idea_to_first_payment: { chars: 28000, calls: 15 },
 } as const satisfies Record<string, Budget>;
 export type BudgetName = keyof typeof BUDGETS;

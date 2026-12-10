@@ -8,7 +8,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sql } from '../v5/db';
 import { mcpInstructions, mcpListTools } from '../v5/fixtures/mcp-call';
+import { programFixture } from '../v5/fixtures/program';
+import { upsertProgram } from '../v5/programs';
 import type { BudgetName } from './budget';
+import { GAP_MAX, MONEY_MAX, NAME_MAX } from './grants';
+import { LINK_MAX, MATERIALS } from './materials';
 import { day } from './day';
 import { newPaymentTag, type Stage } from './projects';
 import { report } from './report';
@@ -180,6 +184,40 @@ export async function seedPeopleRecord(): Promise<Seeded> {
   }
   return p;
 }
+/**
+ * Brain v2.2: the three new lanes on `p`. Three open catalog programs of this run's own kept from a search made
+ * today, two material links, and a shipped note. `worst`: every text at its longest and a new material to name.
+ */
+export async function seedLanes(p: Seeded, worst = false): Promise<{ programs: string[] }> {
+  const fill = (text: string, max: number) => (worst ? text.padEnd(max, ' longer').slice(0, max).trim() : text);
+  const programs = [
+    { id: `sample-grants-a-${p.id}`, name: fill('Base Builder Grants', NAME_MAX), money: fill('Up to $5,000', MONEY_MAX), closes: '2026-12-20' },
+    { id: `sample-grants-b-${p.id}`, name: fill('Arc Launch Fund', NAME_MAX), money: fill('$10,000 to $25,000', MONEY_MAX), gap: fill('a public demo link', GAP_MAX) },
+    { id: `sample-grants-c-${p.id}`, name: fill('Tempo Credits', NAME_MAX), money: fill('$2,000 in credits', MONEY_MAX), ...(worst ? { closes: '2027-01-15', gap: fill('a deck', GAP_MAX) } : {}) },
+  ];
+  for (const g of programs) await upsertProgram(programFixture({ id: g.id, title: g.name }), 'file', ago(1));
+  const link = (path: string) => (worst ? `https://docs.example.com/${path}/`.padEnd(LINK_MAX, 'a') : `https://example.com/${path}`);
+  const materials = {
+    one_pager: { url: link('one-pager'), host: worst ? 'docs.example.com' : 'example.com', on: '2026-12-10', said: '2026-12-10' },
+    website: { url: link('site'), host: worst ? 'docs.example.com' : 'example.com', on: '2026-12-12', said: worst ? '' : '2026-12-12' },
+  };
+  await sql()`UPDATE brain_projects SET grants = ${sql().json({ on: '2026-12-16', tried: '2026-12-16', programs } as never)}, materials = ${sql().json(materials as never)} WHERE id = ${p.id}`;
+  await sql()`UPDATE brain_runs SET note = ${fill('Shipped the onboarding page and the payment page.', 200)} WHERE project_id = ${p.id} AND step_id = 'build-ship'`;
+  return { programs: programs.map((g) => g.id) };
+}
+/** The record at its fullest for v2.2: the people record with five materials, 25 applications and 30 days of posts. */
+export async function seedLanesRecord(): Promise<Seeded> {
+  const p = await seedPeopleRecord();
+  const materials = Object.fromEntries(MATERIALS.map((k) => [k, { url: `https://docs.example.com/${k}/`.padEnd(LINK_MAX, 'a'), host: 'docs.example.com', on: '2026-12-10', said: '2026-12-10' }]));
+  await sql()`UPDATE brain_projects SET materials = ${sql().json(materials as never)} WHERE id = ${p.id}`;
+  for (let i = 0; i < 25; i++) await seedEvent(p, 'send', { kind: 'application', program: `sample-program-${'n'.repeat(40)}-${i}`, day: '2026-12-10' }, { key: `app-${i}`, state: i < 22 ? 'done' : 'intended' });
+  for (let i = 1; i <= 30; i++) {
+    const on = new Date(SAMPLE_NOW.getTime() - i * DAY_MS).toISOString().slice(0, 10);
+    await seedEvent(p, 'send', { kind: 'post', day: on, ...(i % 7 === 0 ? { skipped: true } : {}) }, { key: `post-${i}`, state: i % 7 === 0 ? 'failed' : 'done', channel: 'x' });
+    await seedEvent(p, 'send', { kind: 'comment', day: on }, { key: `comment-${i}`, state: 'done', channel: 'linkedin' });
+  }
+  return p;
+}
 const ctx = (p: Seeded, now: Date = SAMPLE_NOW) => ({ builderId: p.builderId, installationId: 1, now });
 const text = (reply: unknown): string => JSON.stringify(reply);
 
@@ -295,6 +333,17 @@ export const SAMPLES: Partial<Record<BudgetName, Sample>> = {
   steady_day: async () => (await steadyDay()).replies.map(text),
   idea_to_first_payment: async () => (await journey()).replies.map(text),
   record_read: async () => [text(await day(ctx(await seedRecord()), { read: 'record' }))],
+  lanes_day: async () => {
+    const p = await seedSteady();
+    await seedLanes(p);
+    return [text(await day(ctx(p), { usage_pct: 41 }))];
+  },
+  lanes_day_worst: async () => {
+    const p = await seedPeopleDay();
+    await seedLanes(p, true);
+    return [text(await day(ctx(p), { usage_pct: 41 }))];
+  },
+  lanes_record: async () => [text(await day(ctx(await seedLanesRecord()), { read: 'record' }))],
   people_day: async () => [text(await day(ctx(await seedPeopleDay()), { usage_pct: 41 }))],
   people_record: async () => [text(await day(ctx(await seedPeopleRecord()), { read: 'record' }))],
 };

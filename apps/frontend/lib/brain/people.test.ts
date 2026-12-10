@@ -324,7 +324,7 @@ test('a skip drops the draft that waits for the person; a batch with nothing lef
   const all = await tell(p, { taps: [{ gate: 'people', quote: 'None of them.', skipped: Array.from({ length: 9 }, (_, i) => `sug_${i + 1}`) }] }, on(0, 4));
   assert.deepEqual([all.stored, all.needs_yes], [{ people_skipped: 9, drafts_dropped: 9, taps: 1 }, undefined]);
   const next = await serve(p, on(1));
-  assert.deepEqual([next.brief!.carried, next.held], [undefined, undefined]);
+  assert.deepEqual([next.brief!.carried, next.held?.some((h) => h.lane === 'build') ?? false], [undefined, false]);
 });
 
 test('a status never moves back: a person whose draft was skipped in the batch is listed for a draft again', { skip }, async () => {
@@ -450,11 +450,11 @@ test('a silent founder: the first-message order never asks for drafts that would
   assert.deepEqual((await tell(p, { drafts: Array.from({ length: 10 }, (_, i) => draft(`s-${i}`, `sug_${i}`)) })).stored, { drafts: 10 });
   // Day 2, no answer: the 10 drafts are carried and still wait, so no more are asked for.
   const d2 = await serve(p, on(1));
-  assert.deepEqual([d2.brief!.carried, order(d2, 'sell-first'), d2.held], [{ messages: 10, from: '2026-12-16' }, undefined, [{ lane: 'build', why: HOLD_LINE }]]);
+  assert.deepEqual([d2.brief!.carried, order(d2, 'sell-first'), d2.held!.filter((h) => h.lane === 'build')], [{ messages: 10, from: '2026-12-16' }, undefined, [{ lane: 'build', why: HOLD_LINE }]]);
   assert.deepEqual((await tell(p, { drafts: [draft('s-10', 'sug_10')] }, on(1, 1))).rejected, [{ in: 'drafts', at: [0], reason: NO_SELL_ORDER }]);
   // Day 3: the carried drafts are dropped. Nothing is owed for them: Build is back, and the order asks again.
   const d3 = await serve(p, on(2));
-  assert.deepEqual([d3.brief!.dropped, d3.held, d3.orders!.some((o) => o.lane === 'build'), order(d3, 'sell-first')!.facts!.max], [{ messages: 10, from: '2026-12-16' }, undefined, true, 10]);
+  assert.deepEqual([d3.brief!.dropped, d3.held?.find((h) => h.lane === 'build'), d3.orders!.some((o) => o.lane === 'build'), order(d3, 'sell-first')!.facts!.max], [{ messages: 10, from: '2026-12-16' }, undefined, true, 10]);
 });
 
 test('the brief shows the suggested people, warm before cold and then by source, at most ten, and counts the rest', { skip }, async () => {

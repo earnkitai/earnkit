@@ -59,7 +59,7 @@ import { missingTermsFields, termsUrl } from './offer';
 import { APPLICATIONS_MAX, COMMENTS_MAX, INVISIBLE, LEGAL_GATE, POSTS_MAX, SEND_KINDS, person, skippedPeople } from './guards';
 import { FOLLOW_UP_AFTER_DAYS, NEXT_STAGE, OTHER_MAX, PEOPLE_ORDER, exitMet, moneyText, orderOf, ordersFor, type ContentFacts, type DayFacts, type Order } from './orders';
 import { BUDGETS } from './budget';
-import { BRIEF_PEOPLE_OVERHEAD, PEOPLE_GATE, peopleBrief, peopleFacts, type BriefPeople } from './people';
+import { BRIEF_PEOPLE_OVERHEAD, PEOPLE_GATE, peopleBrief, peopleWaiting, peopleFacts, type BriefPeople } from './people';
 import { IDEA_NOT_STORED, openProject, resolveProject, type Project, type Stage } from './projects';
 import { readRecord, type RecordReply } from './read';
 import type { ReadOptions } from './stripe-read';
@@ -75,6 +75,11 @@ export const REVIEW_NOTICE_DAYS = 7;
 /** An order is stuck after this many served days in a row with no done result. */
 export const STUCK_AFTER_DAYS = 3;
 export const THEN_TAPS = 'The results are in. Send the founder the brief and report his taps.';
+/** Brain v2.2: the lanes a day leaves for the next date when its reply has no room, first to go first. */
+export const ROOM_ORDER = ['materials', 'content', 'grants'] as const;
+export const NO_ROOM_LINE = 'No room in the reply today.';
+/** The room kept for suggested people while a new lane is in the day. */
+export const PEOPLE_RESERVE = 1000;
 export const HOLD_LINE = "Yesterday's batch is not sent.";
 export const THEN_STOPPED = 'This project is stopped. Nothing is due.';
 export const IDEA_NOT_USED = 'The idea was not used: a call that names a project starts none.';
@@ -410,6 +415,7 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
   let orders: Order[];
   let held: Held[];
   let spent = false;
+  const made = !row;
   if (!row) {
     const all = ordersFor(project.stage, facts);
     // A grant that closes this week is sized as `grants_due`: kept longer than Build when usage is tight.
@@ -440,55 +446,69 @@ async function serve(tx: Tx, project: Project, now: Date, given: number | null, 
     held = row.held ?? [];
     spent = used !== null && used >= project.usage_share_pct && row.orders.length === 0;
   }
-  const owed = tapOwed || (row.drafts + row.extras > 0 && row.batch_tapped_at === null);
-  // The people order asks for no drafts. A content or a grants order asks for some.
-  const batch = orders.some((o) => (o.lane === 'sell' && o.id !== PEOPLE_ORDER) || o.lane === 'content' || o.lane === 'grants') || owed;
-  const next = NEXT_STAGE[project.stage];
-  const yesterday = await yesterdayOf(tx, project, prev);
-  const streak = await streakOf(tx, project.id);
-  const stuck = await stuckOrders(tx, project, today, orders.map((o) => o.id));
-  // Brain v2.2: a new material is named once, on one date: a bot's claim, for the founder to open. No yes is needed.
-  const fresh = newOn(project.materials, today);
-  if (fresh.some((m) => project.materials[m.kind]!.said === '')) {
-    const said = Object.fromEntries(Object.entries(project.materials).map(([k, m]) => [k, m.said === '' ? { ...m, said: today } : m]));
-    await tx`UPDATE brain_projects SET materials = ${tx.json(said as never)} WHERE id = ${project.id}`;
+  for (;;) {
+    const owed = tapOwed || (row.drafts + row.extras > 0 && row.batch_tapped_at === null);
+    // The people order asks for no drafts. A content or a grants order asks for some.
+    const batch = orders.some((o) => (o.lane === 'sell' && o.id !== PEOPLE_ORDER) || o.lane === 'content' || o.lane === 'grants') || owed;
+    const next = NEXT_STAGE[project.stage];
+    const yesterday = await yesterdayOf(tx, project, prev);
+    const streak = await streakOf(tx, project.id);
+    const stuck = await stuckOrders(tx, project, today, orders.map((o) => o.id));
+    // Brain v2.2: a new material is named once, on one date: a bot's claim, for the founder to open. No yes is needed.
+    const fresh = newOn(project.materials, today);
+    if (fresh.some((m) => project.materials[m.kind]!.said === '')) {
+      const said = Object.fromEntries(Object.entries(project.materials).map(([k, m]) => [k, m.said === '' ? { ...m, said: today } : m]));
+      await tx`UPDATE brain_projects SET materials = ${tx.json(said as never)} WHERE id = ${project.id}`;
+    }
+    // Brain v2.2: the Grants lane is skipped for want of a project in the grant record: said in one day's brief, never asked.
+    const g = project.grants ?? {};
+    const grantsOff = g.off !== undefined && (g.said === '' || g.said === undefined || g.said === today) ? GRANTS_OFF_LINE : undefined;
+    if (grantsOff !== undefined && g.said !== today) await tx`UPDATE brain_projects SET grants = ${tx.json({ ...g, said: today } as never)} WHERE id = ${project.id}`;
+    const briefWith = (people: BriefPeople | undefined): Brief => lean({
+      money: money.line,
+      yesterday,
+      carried: carriedFrom !== null && carriedAll > 0 ? { messages: carriedAll, from: carriedFrom } : undefined,
+      dropped: dropped.c > 0 && dropped.day !== null ? { messages: dropped.c, from: dropped.day } : undefined,
+      streak,
+      post_streak: facts.content.checked.post_streak,
+      people,
+      materials_new: fresh,
+      grants_off: grantsOff,
+      needs_yes: [
+        ...(facts.offerSet && !facts.legalReviewed && project.stage !== 'intake' ? [LEGAL_GATE] : []),
+        ...(next && exitMet(project.stage, facts) ? [`${project.stage}>${next}`] : []),
+        ...(people?.suggested ? [PEOPLE_GATE] : []),
+        ...(batch ? ['batch'] : []),
+      ],
+      dates: datesOf(project, zone, today, money),
+      usage: used === null ? { share_pct: project.usage_share_pct, resets, ask: ASK_USAGE } : { used_pct: used, share_pct: project.usage_share_pct, resets },
+      stuck,
+    });
+    // What to do with a day's orders is said once, in the server instructions: no reply repeats it.
+    const then = spent ? spentLine(resets) : orders.length === 0 && owed ? THEN_TAPS : undefined;
+    // Nothing is owed on a day made with no orders: the reply says when to come back.
+    const over = orders.length === 0 && !owed;
+    // The founder's words, on the project's first day only, cut, in a field of their own: no order repeats them.
+    const first = project.stage === 'intake' && project.idea_raw !== null && orders.length > 0
+      && (await tx`SELECT 1 FROM brain_days WHERE project_id = ${project.id} AND day < ${today}::date LIMIT 1`).length === 0;
+    const says = first ? { founder_says: { idea: project.idea_raw!.slice(0, IDEA_MAX) } } : {};
+    const reply = (brief: Brief): DayReply => lean({ ...head, ...says, brief, materials: linksOf(project.materials), orders, held, then, ...(over ? { come_back_at: comeBackAt(today, zone, briefTime, now) } : {}) });
+    // Brain v2.2, room: a day made now that would not fit the reply's budget leaves a new lane for the next date:
+    // Materials first, then Content, then Grants. Sell, Start and Build are never left out for room. Room for some
+    // suggested people is kept while any wait.
+    const size = JSON.stringify(reply(briefWith(undefined))).length + BRIEF_PEOPLE_OVERHEAD;
+    const reserve = made && orders.some((o) => (ROOM_ORDER as readonly string[]).includes(o.lane)) && (await peopleWaiting(tx, project.id)) ? PEOPLE_RESERVE : 0;
+    const leave = made && size + reserve > BUDGETS.day.chars ? ROOM_ORDER.find((lane) => orders.some((o) => o.lane === lane)) : undefined;
+    if (leave === undefined) {
+      // The suggested people take what the day's budget has left after everything else in the reply.
+      return reply(briefWith(await peopleBrief(tx, project, today, BUDGETS.day.chars - size)));
+    }
+    orders = orders.filter((o) => o.lane !== leave);
+    held = [...held, { lane: leave, why: NO_ROOM_LINE }];
+    const issued = row.orders.filter((o) => o.lane !== leave);
+    await tx`UPDATE brain_days SET orders = ${tx.json(issued as never)}, held = ${tx.json(held as never)} WHERE id = ${row.id}`;
+    row = { ...row, orders: issued, held };
   }
-  // Brain v2.2: the Grants lane is skipped for want of a project in the grant record: said in one day's brief, never asked.
-  const g = project.grants ?? {};
-  const grantsOff = g.off !== undefined && (g.said === '' || g.said === undefined || g.said === today) ? GRANTS_OFF_LINE : undefined;
-  if (grantsOff !== undefined && g.said !== today) await tx`UPDATE brain_projects SET grants = ${tx.json({ ...g, said: today } as never)} WHERE id = ${project.id}`;
-  const briefWith = (people: BriefPeople | undefined): Brief => lean({
-    money: money.line,
-    yesterday,
-    carried: carriedFrom !== null && carriedAll > 0 ? { messages: carriedAll, from: carriedFrom } : undefined,
-    dropped: dropped.c > 0 && dropped.day !== null ? { messages: dropped.c, from: dropped.day } : undefined,
-    streak,
-    post_streak: facts.content.checked.post_streak,
-    people,
-    materials_new: fresh,
-    grants_off: grantsOff,
-    needs_yes: [
-      ...(facts.offerSet && !facts.legalReviewed && project.stage !== 'intake' ? [LEGAL_GATE] : []),
-      ...(next && exitMet(project.stage, facts) ? [`${project.stage}>${next}`] : []),
-      ...(people?.suggested ? [PEOPLE_GATE] : []),
-      ...(batch ? ['batch'] : []),
-    ],
-    dates: datesOf(project, zone, today, money),
-    usage: used === null ? { share_pct: project.usage_share_pct, resets, ask: ASK_USAGE } : { used_pct: used, share_pct: project.usage_share_pct, resets },
-    stuck,
-  });
-  // What to do with a day's orders is said once, in the server instructions: no reply repeats it.
-  const then = spent ? spentLine(resets) : orders.length === 0 && owed ? THEN_TAPS : undefined;
-  // Nothing is owed on a day made with no orders: the reply says when to come back.
-  const over = orders.length === 0 && !owed;
-  // The founder's words, on the project's first day only, cut, in a field of their own: no order repeats them.
-  const first = project.stage === 'intake' && project.idea_raw !== null && orders.length > 0
-    && (await tx`SELECT 1 FROM brain_days WHERE project_id = ${project.id} AND day < ${today}::date LIMIT 1`).length === 0;
-  const says = first ? { founder_says: { idea: project.idea_raw!.slice(0, IDEA_MAX) } } : {};
-  const reply = (brief: Brief): DayReply => lean({ ...head, ...says, brief, materials: linksOf(project.materials), orders, held, then, ...(over ? { come_back_at: comeBackAt(today, zone, briefTime, now) } : {}) });
-  // The suggested people take what the day's budget has left after everything else in the reply.
-  const room = BUDGETS.day.chars - JSON.stringify(reply(briefWith(undefined))).length - BRIEF_PEOPLE_OVERHEAD;
-  return reply(briefWith(await peopleBrief(tx, project, today, room)));
 }
 
 /** One `day` call. `args` is the tool's input as the caller sent it. */

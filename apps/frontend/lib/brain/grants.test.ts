@@ -97,9 +97,8 @@ test('the search runs once in 7 days, keeps at most 3 programs with catalog fact
     goal: 'Draft an application to each program below. Use the materials.',
     done: 'One draft per program in the batch, kind application, program its id. The founder submits.',
     facts: {
-      max: 3, as_of: '2026-12-16',
       programs: [
-        { id: ids.a, name: `Alpha Grants ${'x'.repeat(67)}`, money: `Up to $5,000 ${'y'.repeat(47)}`, closes: '2026-12-20' },
+        { id: ids.a, name: `Alpha Grants ${'x'.repeat(47)}`, money: `Up to $5,000 ${'y'.repeat(27)}`, closes: '2026-12-20' },
         { id: ids.b, name: 'Beta Fund', money: 'Up to $5,000' },
         { id: ids.c, name: 'Gamma Credits', money: 'Up to $5,000', gap: 'a public demo link' },
       ],
@@ -108,7 +107,7 @@ test('the search runs once in 7 days, keeps at most 3 programs with catalog fact
   // Chief gets no grant tool and no search text: only the order. The same date and the next dates do not search again.
   await serve(p, on(0, 2), { grants: s });
   const d1 = await serve(p, on(1), { grants: s });
-  assert.deepEqual([s.calls.length, order(d1)!.facts!.as_of], [1, '2026-12-16']);
+  assert.deepEqual([s.calls.length, (order(d1)!.facts!.programs as unknown[]).length], [1, 3]);
   // After 7 days it runs again. A search that fails keeps what was kept and is tried again the next date.
   fail = true;
   await serve(p, on(GRANTS_EVERY_DAYS), { grants: s });

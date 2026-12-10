@@ -86,7 +86,7 @@ test('one material order a day, the first kind that is missing and needed; a don
   assert.deepEqual(d0.orders!.find((o) => o.id === 'material-one_pager'), {
     id: 'material-one_pager', lane: 'materials', role: 'growth',
     goal: 'Make the one-pager: one page a buyer or a grant reviewer reads in a minute.',
-    done: 'Its link is reported as the event material, with kind one_pager.',
+    done: 'Report its link as the event material, kind one_pager.',
     facts: { offer: SAMPLE_OFFER.promise, price: '49.00 usd, once', customer: SAMPLE_OFFER.first_offer.customer },
   });
   // Made: the next kind is asked the next day. One order a day.

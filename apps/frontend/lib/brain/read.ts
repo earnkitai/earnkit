@@ -20,7 +20,7 @@ export const RECORD_MONEY_ROWS = 10;
 export const RECORD_DAYS = 7;
 export const RECORD_GATES = 20;
 /** Programs named in the record read, newest first, at most. */
-export const RECORD_APPLICATIONS = 20;
+export const RECORD_APPLICATIONS = 5;
 
 export type RecordReply = {
   project: { slug: string; stage: Stage; since: string; idea?: string };

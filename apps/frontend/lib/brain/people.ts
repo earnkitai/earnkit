@@ -324,6 +324,11 @@ export type BriefPeople = {
 };
 const positive = <T extends Record<string, unknown>>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== 0 && !(Array.isArray(v) && v.length === 0))) as T;
 
+/** Whether any suggested person waits for the founder's yes. Reads only. */
+export async function peopleWaiting(tx: Tx, projectId: string): Promise<boolean> {
+  return (await tx`SELECT 1 FROM brain_people p WHERE p.project_id = ${projectId} AND ${WAITING(tx)} LIMIT 1`).length > 0;
+}
+
 /**
  * The people block for `today`'s reply, or undefined when there is nothing in it. It stamps what it shows. `chars` is
  * the room the suggested people may take: day.ts gives what the day's budget has left, so the reply stays inside it.
