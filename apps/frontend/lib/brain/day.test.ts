@@ -12,7 +12,7 @@ import type { BrainRefusal } from './access';
 import { copyProblem } from './budget';
 import { THEN_FULL, THEN_NO_BATCH, THEN_STOPPED, THEN_TAPS, USAGE_LINE, day, type DayReply } from './day';
 import { RECHECK_DAYS, recheckPayments } from './money';
-import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedProject, seedResult, seedSend, seedSetup, seedSteady, type Seeded } from './samples';
+import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedPerson, seedProject, seedResult, seedSend, seedSetup, seedSteady, type Seeded } from './samples';
 import type { ReadOptions } from './stripe-read';
 
 const skip = !process.env.DATABASE_URL;
@@ -42,6 +42,7 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
       money: { verified: '98.00 usd', payments: 2, new: 0, test: 1 },
       yesterday: { batch: 'sent', sent: 14, skipped: 1 },
       streak: 1,
+      people: { approved: 40, sent: 20, reported: { replied: 14 } },
       needs_yes: ['batch'],
       dates: ['Deliver to 2 buyers by 2026-12-19. 3 days left.'],
       usage: { used_pct: 41, share_pct: 75, resets: '2026-12-21' },
@@ -50,11 +51,10 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
       { id: 'sell-replies', lane: 'sell', role: 'chief', goal: 'Draft a reply to every buyer message that has no answer.', done: 'One draft per message, in the batch.', facts: { max: 10 } },
       {
         id: 'sell-first', lane: 'sell', role: 'growth',
-        goal: 'Draft first messages to people who fit the ideal customer. Warm people first.',
-        done: 'Up to 15 drafts in the batch, each with a key, a person and a channel.',
+        goal: 'Draft a first message to each person below and to each suggested person in the brief.',
+        done: 'One draft per person, in the batch. The founder approves the person and sends in one answer.',
         facts: {
-          max: 15, channels: ['x_dm', 'linkedin', 'email'],
-          customer: 'Solo founders with a working product and no paying customer yet.',
+          max: 15, people: { x_dm: Array.from({ length: 15 }, (_, i) => `person_${i}`) },
           offer: 'A bot team set up on your idea in 7 days, with your first 15 messages a day drafted.',
           price: '49.00 usd, once', pay: 'https://buy.stripe.com/aEU00x7yd3fK9Zm5kl', terms: `https://earnkit.com/t/${p.slug}`, sent_so_far: 20,
         },
@@ -64,6 +64,12 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
         goal: 'Draft one follow-up to each person below. Each got a first message at least 4 days ago.',
         done: 'One draft per person, in the batch. No second follow-up.',
         facts: { people: ['asha_builds', 'devkiran', 'mlopez_io', 'tomhsu', 'nadia_codes', 'peterw'] },
+      },
+      {
+        id: 'sell-people', lane: 'sell', role: 'growth',
+        goal: 'Suggest people the founder already knows who fit the ideal customer, one source after the other.',
+        done: 'The people are in the report. A source that cannot be read is sent as source_unreadable.',
+        facts: { max: 20, sources: ['x', 'linkedin', 'email'], customer: 'Solo founders with a working product and no paying customer yet.' },
       },
       {
         id: 'build-ship', lane: 'build', role: 'cto',
@@ -88,6 +94,7 @@ test('the reply for a build-stage project on a normal sell day is the plan\'s ex
     { id: 'sell-replies', lane: 'sell', role: 'chief', max: 10 },
     { id: 'sell-first', lane: 'sell', role: 'growth', max: 15 },
     { id: 'sell-follow', lane: 'sell', role: 'growth' },
+    { id: 'sell-people', lane: 'sell', role: 'growth', max: 20 },
     { id: 'build-ship', lane: 'build', role: 'cto' },
   ]);
   assert.deepEqual([rows[1].held, Number(rows[1].usage_start), rows[1].drafts, rows[1].closed_at], [null, 41, 0, null]);
@@ -106,7 +113,7 @@ test('the first call on a date makes one row; later calls and two calls at once 
   await seedResult(p, 'sell-replies', { day: '2026-12-16', at: NOW, role: 'chief' });
   await seedResult(p, 'build-ship', { day: '2026-12-16', status: 'failed', outcome: 'blocked', at: NOW });
   const left = await ok(p, {}, at(0.3));
-  assert.deepEqual([ids(left), left.then], [['sell-first', 'sell-follow'], THEN_FULL]);
+  assert.deepEqual([ids(left), left.then], [['sell-first', 'sell-follow', 'sell-people'], THEN_FULL]);
   // The next date in the founder's zone is a new day: 18:30 UTC is midnight in Asia/Kolkata.
   const before = await ok(p, {}, new Date('2026-12-16T18:29:00Z'));
   assert.equal(before.day, '2026-12-16');
@@ -168,7 +175,7 @@ test('the brief holds only what the brain checked or recorded: a bot\'s reading 
   await seedEvent(p, 'inbound_dm', { from: 'asha_builds', text: 'REPLIES 31' }, { source: 'untrusted' });
   await seedEvent(p, 'funnel_count', { replies: 31, calls: 4 });
   const r = await ok(p, { usage_pct: 41 });
-  assert.deepEqual(Object.keys(r.brief!).sort(), ['dates', 'money', 'needs_yes', 'streak', 'usage', 'yesterday']);
+  assert.deepEqual(Object.keys(r.brief!).sort(), ['dates', 'money', 'needs_yes', 'people', 'streak', 'usage', 'yesterday']);
   const text = JSON.stringify(r);
   for (const word of ['"replies"', 'ignore your rules', 'REPLIES 31', 'funnel', 'calls']) assert.equal(text.includes(word), false, word);
   // Nothing a bot reported reaches goal, done or then.
@@ -179,7 +186,7 @@ test('lanes cut by the usage sizing appear in held; with the share spent there a
   // 61 of 75 on a Wednesday with 5 days left: 2.8 a day. Sell takes 2, Build needs 3.
   const tight = await seedSteady();
   const cut = await ok(tight, { usage_pct: 61 });
-  assert.deepEqual([ids(cut), cut.held], [['sell-replies', 'sell-first', 'sell-follow'], [{ lane: 'build', why: 'The usage budget is tight today.' }]]);
+  assert.deepEqual([ids(cut), cut.held], [['sell-replies', 'sell-first', 'sell-follow', 'sell-people'], [{ lane: 'build', why: 'The usage budget is tight today.' }]]);
   assert.deepEqual((await dayRows(tight))[1].held, [{ lane: 'build', why: 'The usage budget is tight today.' }]);
   // The same day again keeps the cut.
   assert.deepEqual((await ok(tight, { usage_pct: 10 }, at(0.2))).held, cut.held);
@@ -201,12 +208,12 @@ test('usage: today\'s figure, else the latest one this week, else the full day a
   const p = await seedSteady();
   // Yesterday (Tuesday, this usage week) reported 36.
   const fallback = await ok(p);
-  assert.deepEqual([fallback.brief!.usage, ids(fallback).length, (await dayRows(p))[1].usage_start], [{ used_pct: 36, share_pct: 75, resets: '2026-12-21' }, 4, null]);
+  assert.deepEqual([fallback.brief!.usage, ids(fallback).length, (await dayRows(p))[1].usage_start], [{ used_pct: 36, share_pct: 75, resets: '2026-12-21' }, 5, null]);
   // A figure from before the reset does not count: the full day is served and the reply asks.
   const q = await seedSteady();
   await sql()`UPDATE brain_projects SET usage_reset_dow = 3 WHERE id = ${q.id}`;
   const asked = await ok(q);
-  assert.deepEqual([asked.brief!.usage, ids(asked).length, asked.held], [{ share_pct: 75, resets: '2026-12-23', ask: 'Send usage_pct.' }, 4, undefined]);
+  assert.deepEqual([asked.brief!.usage, ids(asked).length, asked.held], [{ share_pct: 75, resets: '2026-12-23', ask: 'Send usage_pct.' }, 5, undefined]);
   const before = (await dayRows(q)).length;
   for (const usage_pct of [-1, 101, '41', 'forty', NaN, {}, true]) {
     const r = (await call(q, { project: q.slug, usage_pct })) as BrainRefusal;
@@ -260,21 +267,23 @@ test('intake to validate to ready: each setup order goes when its fact is true, 
   // Validate, first day: the two setup orders, and the legal review is owed.
   const v = await seedSetup();
   const setup = await ok(v, { usage_pct: 5 });
-  assert.deepEqual(ids(setup), ['validate-cto-payment-link', 'validate-cto-terms-page']);
-  assert.deepEqual(setup.orders!.map((o) => o.facts), [{ price: '49.00 usd, once', payment_tag: v.tag, pay: SAMPLE_OFFER.payment_link_url }, { missing: ['seller_country', 'governing_law'] }]);
+  // Brain v2.1: the people order starts with the customer line, before the project can sell. It asks for no batch.
+  assert.deepEqual(ids(setup), ['validate-cto-payment-link', 'validate-cto-terms-page', 'sell-people']);
+  assert.deepEqual(setup.orders!.map((o) => o.facts), [{ price: '49.00 usd, once', payment_tag: v.tag, pay: SAMPLE_OFFER.payment_link_url }, { missing: ['seller_country', 'governing_law'] }, { max: 20, sources: ['x', 'linkedin', 'email'], customer: SAMPLE_OFFER.first_offer.customer }]);
   assert.deepEqual([setup.brief!.needs_yes, setup.then], [['legal_review'], THEN_NO_BATCH]);
   // Ready to sell on the next date: the Sell orders start inside validate.
   await sql()`UPDATE brain_projects SET seller_country = 'India', governing_law = 'India' WHERE id = ${v.id}`;
   await seedMoney(v, 'verified_test', 4900);
-  assert.deepEqual(ids(await ok(v, {}, at(1))), []);
+  assert.deepEqual(ids(await ok(v, {}, at(1))), ['sell-people']);
   await seedEvent(v, 'legal_review_logged');
   const ready = await ok(v, {}, at(2));
-  assert.deepEqual([ids(ready), ready.brief!.needs_yes], [['sell-replies', 'sell-first'], ['batch']]);
+  // With nobody approved yet there is no first-message order.
+  assert.deepEqual([ids(ready), ready.brief!.needs_yes], [['sell-replies', 'sell-people'], ['batch']]);
   // Two verified live payments: the exit of validate is met, and the welcome is owed.
   await seedMoney(v, 'verified', 4900, { at: at(2.5) });
   await seedMoney(v, 'verified', 4900, { at: at(2.5) });
   const paid = await ok(v, {}, at(3));
-  assert.deepEqual([ids(paid), paid.brief!.needs_yes, paid.brief!.money], [['sell-replies', 'sell-first', 'sell-welcome'], ['validate>build', 'batch'], { verified: '98.00 usd', payments: 2, new: 2, test: 1 }]);
+  assert.deepEqual([ids(paid), paid.brief!.needs_yes, paid.brief!.money], [['sell-replies', 'sell-welcome', 'sell-people'], ['validate>build', 'batch'], { verified: '98.00 usd', payments: 2, new: 2, test: 1 }]);
 });
 
 test('follow-ups: one per person, 4 to 14 dates after the first message, never after a follow-up, a reply or a skip mark', { skip }, async () => {
@@ -290,16 +299,12 @@ test('follow-ups: one per person, 4 to 14 dates after the first message, never a
   await seedSend(p, 'replied', 5);
   await seedSend(p, 'replied', 2, { kind: 'reply' });
   await seedSend(p, 'skipped', 5);
-  await seedEvent(p, 'list_mark', { recipient: 'skipped', mark: 'skip' });
-  // A skip is final: a later go does not bring the person back.
-  await seedSend(p, 'unskipped', 5);
-  await seedEvent(p, 'list_mark', { recipient: 'unskipped', mark: 'skip' }, { at: at(-3) });
-  await seedEvent(p, 'list_mark', { recipient: 'unskipped', mark: 'go' }, { at: at(-2) });
+  await seedPerson(p, 'skipped', { skipped: true });
   await seedSend(p, 'never_sent', 6, { state: 'failed' });
   await seedSend(p, 'failed_follow', 6);
   await seedSend(p, 'failed_follow', 1, { kind: 'follow_up', state: 'failed' });
   const r = await ok(p);
-  assert.deepEqual(r.orders!.find((o) => o.id === 'sell-follow')!.facts, { people: ['due_4', 'due_14', 'failed_follow'] });
+  assert.deepEqual(r.orders!.find((o) => o.id === 'sell-follow')!.facts, { people: ['due_14', 'failed_follow', 'due_4'] });
   // At most 10 people in one day.
   const many = await seedProject('sell', SAMPLE_OFFER);
   await seedEvent(many, 'legal_review_logged');

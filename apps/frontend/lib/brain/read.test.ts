@@ -43,7 +43,7 @@ test('the record: stage and gates, offer and customer, settings, money totals an
       product: 'EarnKit bot team', promise: SAMPLE_OFFER.promise, price: '49.00 usd, once', delivery_days: 7, pay: SAMPLE_OFFER.payment_link_url,
       terms: `https://earnkit.com/t/${p.slug}`, customer: SAMPLE_OFFER.first_offer.customer, legal_review: true,
     },
-    settings: { time_zone: 'Asia/Kolkata', brief_time: '09:30', usage_share_pct: 75, usage_reset_dow: 1 },
+    settings: { time_zone: 'Asia/Kolkata', routine_at: '08:45', founder_reads_brief_at: '09:30', usage_share_pct: 75, usage_reset_dow: 1 },
     money: {
       verified: '49.00 usd', payments: 1, test: 1, reversed: 1,
       rows: [

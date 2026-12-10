@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
 import { day, type DayReply } from './day';
-import { CARRY_DRY_RUN, CARRY_STATEMENTS, V1_STAGES, seedV1, type V1Stage } from './fixtures/v1-project';
+import { CARRY_DRY_RUN, CARRY_STATEMENTS, V1_STAGES, seedV1, type V1Stage, PEOPLE_COPY } from './fixtures/v1-project';
 import { report, type ReportReply } from './report';
 import { SAMPLE_NOW, type Seeded } from './samples';
 
@@ -51,20 +51,30 @@ test('the carry-over: the dry run only reads, the statements change the v1 rows 
   for (const p of all) assert.equal(await open(p), 0, p.slug);
   assert.equal((await sql()`SELECT stage FROM brain_projects WHERE id = ${seeded.discover.id}`)[0].stage, 'intake');
 
+  // Brain v2.1: the sent first messages of v1 become people of the list, once. The go marks are not copied.
+  assert.match(PEOPLE_COPY, /^INSERT INTO brain_people[\s\S]*ON CONFLICT \(project_id, person\) DO NOTHING;\s*$/);
+  const listed = async () => JSON.stringify(await sql()`SELECT project_id, person, status, skipped_at FROM brain_people WHERE project_id IN ${sql()(all.map((p) => p.id))} ORDER BY project_id, person`);
+  await sql().unsafe(PEOPLE_COPY);
+  const copied = await listed();
+  assert.deepEqual((await sql()`SELECT person, status FROM brain_people WHERE project_id = ${seeded.build.id} ORDER BY person`).map((r) => [r.person, r.status]), [['ana', 'sent'], ['ben', 'sent'], ['cal', 'sent']]);
+  await sql().unsafe(PEOPLE_COPY);
+  assert.equal(await listed(), copied);
+
   // The first v2 day of each: the orders of its stage, from the facts v1 left.
   const first = Object.fromEntries(await Promise.all(V1_STAGES.map(async (s) => [s, await serve(seeded[s])]))) as Record<V1Stage, DayReply>;
   assert.deepEqual(ids(first.discover), ['intake-ideas']);
   // The two done intake checks are not issued again; the third and the offer card are.
   assert.deepEqual(ids(first.intake), ['intake-growth-count', 'intake-chief-card']);
   // Past intake the project is ready to sell from v1's facts: the offer, the test payment, the terms page, the legal review.
-  assert.deepEqual(ids(first.validate), ['sell-replies', 'sell-first', 'sell-follow']);
-  assert.deepEqual(ids(first.build), ['sell-replies', 'sell-first', 'sell-follow', 'build-cto-plan', 'build-ship']);
-  assert.deepEqual(ids(first.sell), ['sell-replies', 'sell-first', 'sell-follow', 'build-ship']);
+  // Nobody is approved yet, so there is no first-message order.
+  assert.deepEqual(ids(first.validate), ['sell-replies', 'sell-follow']);
+  assert.deepEqual(ids(first.build), ['sell-replies', 'sell-follow', 'build-cto-plan', 'build-ship']);
+  assert.deepEqual(ids(first.sell), ['sell-replies', 'sell-follow', 'build-ship']);
   assert.deepEqual(ids(first.deliver), ['sell-replies', 'sell-follow', 'build-ship']);
   assert.deepEqual([first.killed.orders, first.killed.then], [undefined, 'This project is stopped. Nothing is due.']);
   // v1's three sends are 7 to 9 days old: each person is due the one follow-up.
   assert.deepEqual(first.build.orders!.find((o) => o.id === 'sell-follow')!.facts, { people: ['ana', 'ben', 'cal'] });
-  assert.equal(first.build.orders!.find((o) => o.id === 'sell-first')!.facts!.sent_so_far, 3);
+  assert.equal(first.build.brief!.people!.sent, 3);
   for (const s of ['intake', 'validate', 'build', 'sell', 'deliver'] as const) {
     const b = first[s].brief!;
     // Nothing is carried, no batch was ever prepared, nothing is held, and the settings are the defaults.

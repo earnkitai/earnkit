@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DEFAULT_BRIEF_TIME, DEFAULT_ZONE, LEAD_MINUTES, addDays, comeBackAt, dayOf, daysBetween, daysUntilReset, isBriefTime, isDay, isZone, nextReset, weekStart } from './calendar';
+import { DEFAULT_BRIEF_TIME, DEFAULT_ZONE, LEAD_MINUTES, addDays, comeBackAt, dayOf, daysBetween, daysUntilReset, isBriefTime, isDay, isZone, nextReset, weekStart, routineTime } from './calendar';
 
 test('dayOf: the date in the zone, across midnight in Asia/Kolkata', () => {
   assert.equal(dayOf(new Date('2026-12-16T18:29:59Z'), 'Asia/Kolkata'), '2026-12-16');
@@ -71,4 +71,8 @@ test('an unknown zone and a malformed time or date are refused', () => {
 
 test('calendar.ts imports nothing', () => {
   assert.equal(/^\s*import\s/m.test(readFileSync(join(process.cwd(), 'apps', 'frontend', 'lib', 'brain', 'calendar.ts'), 'utf8')), false);
+});
+
+test('routineTime is the brief time less the lead, on the clock', () => {
+  assert.deepEqual([routineTime('09:30'), routineTime('00:10'), routineTime('07:00')], ['08:45', '23:25', '06:15']);
 });

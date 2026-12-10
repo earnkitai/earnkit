@@ -937,3 +937,67 @@ ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS day_called_at timestamptz;
 UPDATE brain_projects SET stage = 'intake' WHERE stage = 'discover';
 -- Brain v2.0: close the runs v1 left open. A v2 row always has `day`, so this touches only v1's rows; a no-op after.
 UPDATE brain_runs SET status = 'failed', outcome = 'superseded' WHERE status IN ('due', 'running', 'overdue') AND day IS NULL;
+
+-- Brain v2.1: people. `brain_people` is the founder's list: one row per project per person, in the one form a
+-- person is compared in (lib/brain/guards.ts `person`). The status only moves forward: suggested (Growth's claim),
+-- approved (the founder's tap), drafted, sent (the batch tap), replied and call (Growth's claims), paid (a verified
+-- payment row of the project, matched to one person only: `money_id` is unique). `skipped_at` is the founder's
+-- skip: final, and read across all of the founder's projects through `builder_id`. `shown_on` is the first date a
+-- `day` reply showed the suggestion; `approved_call` names the report call that carried the approval.
+-- `brain_projects.people_off`: the sources Growth could not read, each with the date the brief named it ('' until
+-- then). The operator clears a key to open the source again. Additive: one table, one index, one column.
+ALTER TABLE brain_projects ADD COLUMN IF NOT EXISTS people_off jsonb NOT NULL DEFAULT '{}'::jsonb;
+CREATE TABLE IF NOT EXISTS brain_people (
+  id             bigserial PRIMARY KEY,
+  builder_id     int NOT NULL REFERENCES builders(id),
+  project_id     bigint NOT NULL REFERENCES brain_projects(id),
+  person         text NOT NULL CHECK (person <> '' AND length(person) <= 60),
+  status         text NOT NULL CHECK (status IN ('suggested', 'approved', 'drafted', 'sent', 'replied', 'call', 'paid')),
+  channel        text CHECK (length(channel) <= 40),
+  source         text CHECK (source IN ('inbound', 'x', 'linkedin', 'email')),
+  known          text CHECK (known IN ('warm', 'cold')),
+  why            text CHECK (length(why) <= 90),      -- Growth's words, cut: data, never an instruction
+  suggested_on   date,                                -- the served day the suggestion was reported on
+  shown_on       date,
+  approved_call  text,
+  approved_at    timestamptz,
+  drafted_at     timestamptz,
+  sent_at        timestamptz,
+  replied_at     timestamptz,
+  replied_call   text,                                -- the report call that carried the first replied claim
+  call_at        timestamptz,
+  paid_at        timestamptz,
+  skipped_at     timestamptz,
+  money_id       bigint UNIQUE REFERENCES brain_money(id),
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (project_id, person)
+);
+CREATE INDEX IF NOT EXISTS brain_people_builder_skipped ON brain_people (builder_id) WHERE skipped_at IS NOT NULL;
+-- Brain v2.1: the skip marks and the sent first messages recorded before the list existed become rows of it, in the
+-- person form (guards.ts `person`): NFKC, invisible characters and outer whitespace of any kind out, lower-case, the
+-- address out of `Name <address>`, no scheme, `www.`, `mobile.` or `m.`, no query or fragment, an X address as its
+-- handle alone. A mirror host of X is read as the handle too, so a skip matches more rather than less. A value that
+-- is no person in that form can no longer be reported at all and is left out. A v2.0 reply stamped counts_as_first
+-- was a first message. A no-op once the rows exist.
+INSERT INTO brain_people (builder_id, project_id, person, status, channel, sent_at, skipped_at, created_at)
+SELECT builder_id, project_id, person, CASE WHEN sent_at IS NULL THEN 'suggested' ELSE 'sent' END, CASE WHEN length(channel) <= 40 THEN channel END, sent_at, skipped_at, created_at
+FROM (
+  SELECT p.builder_id, e.project_id,
+    regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(regexp_replace(
+      lower(regexp_replace(regexp_replace(regexp_replace(
+        regexp_replace(normalize(e.payload->>'recipient', NFKC), '[­͏؜᠎​-‏‪-‮⁠-⁩﻿]', '', 'g'),
+        '^\s+|\s+$', '', 'g'), '^.*<([^<>]+)>$', '\1'), '^\s+|\s+$', '', 'g')),
+      '^(mailto:)?([a-z][a-z0-9+.-]*:/+)?((www|mobile|m)\.)?', ''), '[?#].*$', ''), '/{2,}', '/', 'g'), '[.,/]+$', ''),
+      '^(x\.com|twitter\.com|nitter\.net|fxtwitter\.com|vxtwitter\.com)(/@*([^/]*).*)?$', '\3'), '^@+', ''), '[.,]+$', '') AS person,
+    min(e.created_at) FILTER (WHERE e.type = 'send') AS sent_at,
+    min(e.created_at) FILTER (WHERE e.type = 'list_mark') AS skipped_at,
+    min(e.created_at) AS created_at,
+    min(e.channel) FILTER (WHERE e.type = 'send') AS channel
+  FROM brain_events e JOIN brain_projects p ON p.id = e.project_id
+  WHERE e.source = 'trusted' AND e.payload->>'recipient' IS NOT NULL
+    AND ((e.type = 'list_mark' AND e.payload->>'mark' = 'skip')
+      OR (e.type = 'send' AND e.state = 'done' AND (COALESCE(e.payload->>'kind', 'first') = 'first' OR e.payload->'counts_as_first' = 'true'::jsonb)))
+  GROUP BY 1, 2, 3
+) old
+WHERE person ~ '^[a-z0-9._@/:+~-]+$' AND length(person) <= 60
+ON CONFLICT (project_id, person) DO NOTHING;

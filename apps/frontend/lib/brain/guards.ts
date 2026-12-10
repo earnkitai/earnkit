@@ -4,7 +4,7 @@
  * check that failed. The decisions are pure functions (`prepare`, `stageProblem`, `sendProblem`); `guard` is the thin
  * loader that reads the facts they need inside the report's transaction, under the project's lock.
  *
- * 1. Approvals are never untrusted: a tap, `list_mark`, `legal_review_logged`, `privacy_review_logged`, `offer_set`,
+ * 1. Approvals are never untrusted: a tap, `source_unreadable`, `person_status`, `legal_review_logged`, `privacy_review_logged`, `offer_set`,
  *    `stage_change` and `deploy` are refused with `source: untrusted`.
  * 2. Plain events are data: after the secret scrub the MCP route uses, every string longer than 500 characters is
  *    cut to 500 and the payload gets `truncated: true`, whatever the source. An event whose type reads as inbound
@@ -17,13 +17,14 @@
  * 4. `stage_change` carries `to`. Intake to validate also needs the exit met: the three checks reported done and the
  *    offer set. A project with `sensitive_data` moving to `build` needs a `privacy_review_logged` event. A move out
  *    of `killed` is refused while the founder already has 3 live projects, and for a project never validated.
- * 5. A send is a draft and then the founder's tap on the day's batch (report.ts); it is never an event.
+ * 5. A send is a draft and then the founder's tap on the day's batch (report.ts); it is never an event. A first
+ *    message, a follow-up and a reply are drafted only for a person on the founder's list (people.ts `draftProblem`).
  *    `sendProblem` holds the checks that stay whatever the tap says: the legal review is logged, the person is not
  *    marked skip, at most 25 first messages and 10 follow-ups done in any 24 hours across all of the founder's
  *    projects, and one follow-up per person ever. A draft does not count toward the 24 hour limits.
  * 6. People are compared and stored in one form (`person`).
- * 7. `list_mark` carries `recipient` and `mark` (`go` or `skip`). Only `skip` is a rule, and it is final: a `go` for
- *    a person marked skip is refused.
+ * 7. A skip is the founder's tap for the gate `people` (people.ts): a row of the people list with `skipped_at`. It is
+ *    final and holds in every project of the founder.
  * 8. `payment_reported` (money.ts) carries a Stripe id to look up; it is never accepted as untrusted.
  * 9. `offer_set` carries the offer and seller fields (offer.ts). Before the first send it needs a yes for
  *    `first_offer` given in the current stage (not used up: an offer is reported in parts). After the first send any
@@ -35,6 +36,7 @@ import { scrubSecrets } from '../v5/secrets';
 import { GATE_NAME } from './access';
 import { UNTRUSTED_PAYMENT, readPayment } from './money';
 import { KILLED_OFFER, NO_OFFER_CHANGE_YES, NO_OFFER_YES, OFFER_CHANGE_GATE, OFFER_CHANGE_MAX_AGE_MS, OFFER_GATES, SENSITIVE_STAYS, readOffer } from './offer';
+import { PEOPLE_SOURCES } from './orders';
 import { LIVE_MAX, STAGES, isStage, type Project, type Stage } from './projects';
 
 export const EVENT_STATES = ['intended', 'done', 'failed'] as const;
@@ -46,18 +48,22 @@ export const SIDE_EFFECT_TYPES = ['deploy'] as const;
 export const isSideEffect = (type: string): boolean => (SIDE_EFFECT_TYPES as readonly string[]).includes(type);
 /** Events that record the founder's decision or a review: with the side effects, never accepted as untrusted. */
 export const APPROVAL_TYPES: readonly string[] = [
-  'founder_yes', 'send', 'list_mark', 'legal_review_logged', 'privacy_review_logged', 'offer_set', 'stage_change',
+  'founder_yes', 'send', 'legal_review_logged', 'privacy_review_logged', 'offer_set', 'stage_change',
+  // Brain v2.1: what changes the people list or the people order is never taken from untrusted text.
+  'source_unreadable', 'person_status',
 ];
 /** A project stopped in intake has no checked offer to come back to. */
 export const NEVER_VALIDATED = 'this project was stopped before it passed intake: start a new project with the idea';
 export const CHANNELS = ['x_dm', 'x_reply', 'email', 'whatsapp', 'linkedin', 'other'] as const;
-export const MARKS = ['go', 'skip'] as const;
-export type MarkName = (typeof MARKS)[number];
 export const SEND_KINDS = ['first', 'follow_up', 'reply'] as const;
+/** Brain v2.1: the statuses a bot reports for a person with `person_status`. replied and call are its claims; paid needs a checked payment. */
+export const REPORTED_STATUSES = ['replied', 'call', 'paid'] as const;
 export const EXCERPT_MAX = 500;
 export const QUOTE_MAX = 500;
 export const NOTE_MAX = 500;
-export const PERSON_MAX = 100;
+export const PERSON_MAX = 60;
+/** Replies recorded as sent to one person in 24 hours, at most. */
+export const REPLIES_PER_DAY = 3;
 export const REVIEW_AFTER_MS = 30 * 24 * 3_600_000;
 /** First messages done in any 24 hours across all of a founder's projects, at most. */
 export const FIRST_SENDS_PER_DAY = 25;
@@ -77,14 +83,14 @@ export const gateFor = (from: Stage, to: Stage): string => `${from}>${to}`;
 
 export const UNTRUSTED_APPROVAL = 'an approval or a side effect cannot come from an untrusted source';
 export const NO_LEGAL_REVIEW = 'no legal_review_logged event for this project: log the legal review first';
-export const MARKED_SKIP = 'the recipient is marked skip on the buyer list';
+export const MARKED_SKIP = 'the founder skipped this person: a skip is final';
 /** A send is the founder's to mark: it is recorded from the day's batch, never as a plain event. */
 export const SEND_NEEDS_BATCH = 'a send is recorded from the day\'s batch: report it as a draft, then report the founder\'s tap on the batch';
 export const DAY_LIMIT = `the limit of ${FIRST_SENDS_PER_DAY} first messages in 24 hours is reached`;
+export const REPLY_LIMIT = `the limit of ${REPLIES_PER_DAY} replies to one person in 24 hours is reached`;
 export const FOLLOW_LIMIT = `the limit of ${FOLLOW_UPS_PER_DAY} follow-ups in 24 hours is reached`;
 export const ONE_FOLLOW_UP = 'this person already has a follow-up: one per person';
-export const SKIP_IS_FINAL = 'this person is marked skip: skip is final';
-export const BAD_PERSON = `person: one handle, profile address or email, no spaces, at most ${PERSON_MAX} characters`;
+export const BAD_PERSON = `person: one handle, profile address or email in plain letters and digits, at most ${PERSON_MAX} characters`;
 export const LEGAL_GATE = 'legal_review';
 export const ONE_MOVE = 'one stage change in a report';
 /** Why a thing that needs the founder's yes is not recorded. */
@@ -103,18 +109,34 @@ export type By = { owner?: boolean };
 export type Prepared = { ok: true; payload: Payload; yes?: string } | { ok: false; reason: string };
 const no = (reason: string): Prepared => ({ ok: false, reason });
 
+/** Characters that show nothing or turn the text around: zero-width, soft hyphen, bidi marks. Taken out before any compare. */
+export const INVISIBLE = /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+/** Hosts that only show an X profile: not a person's address. */
+const X_MIRRORS = /^(nitter\.net|fxtwitter\.com|vxtwitter\.com)(\/|$)/;
+/** Paths on X that are no profile. */
+const X_RESERVED = new Set(['', 'intent', 'i', 'home', 'search', 'hashtag', 'share', 'explore', 'messages', 'notifications', 'settings']);
 /**
- * A person in the one form they are compared and stored in: the address out of `Name <address>`, lower-case, without
- * `mailto:`, a scheme, `www.` or `mobile.`, a query string or fragment, a trailing slash, a leading `x.com/` or
- * `twitter.com/`, or a leading @. '' for anything else: no string, spaces inside, or more than PERSON_MAX. Pure.
+ * A person in the one form they are compared and stored in. NFKC, invisible characters out, lower-case; the address
+ * out of `Name <address>`; without `mailto:`, a scheme, `www.`, `mobile.` or `m.`, a query string or fragment, doubled
+ * or trailing slashes, a trailing `.` or `,`, a leading @. An X or Twitter address is its first path segment alone.
+ * '' (refused) for anything else: no string, a character outside `a-z 0-9 . _ @ / : + ~ -`, a mirror host of X, a
+ * reserved X path, an email at x.com, or more than PERSON_MAX characters. A look-alike is the same person or refused. Pure.
  */
 export function person(v: unknown): string {
   if (typeof v !== 'string') return '';
-  const inner = /<([^<>]+)>\s*$/.exec(v.trim());
-  const s = (inner ? inner[1] : v).trim().toLowerCase()
-    .replace(/^mailto:/, '').replace(/^[a-z][a-z0-9+.-]*:\/\//, '').replace(/^(www|mobile)\./, '')
-    .replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/^(x|twitter)\.com\//, '').replace(/^@+/, '');
-  return s === '' || /\s/.test(s) || s.length > PERSON_MAX ? '' : s;
+  const flat = v.normalize('NFKC').replace(INVISIBLE, '').trim();
+  const inner = /<([^<>]+)>$/.exec(flat);
+  let s = (inner ? inner[1].trim() : flat).toLowerCase()
+    .replace(/^mailto:/, '').replace(/^[a-z][a-z0-9+.-]*:\/\/+/, '').replace(/^(www|mobile|m)\./, '')
+    .replace(/[?#].*$/, '').replace(/\/{2,}/g, '/').replace(/[.,/]+$/, '');
+  if (X_MIRRORS.test(s) || /@(x|twitter)\.com$/.test(s)) return '';
+  const x = /^(x|twitter)\.com(?:\/(.*))?$/.exec(s);
+  if (x) {
+    s = (x[2] ?? '').split('/')[0].replace(/^@+/, '');
+    if (X_RESERVED.has(s)) return '';
+  }
+  s = s.replace(/^@+/, '').replace(/[.,]+$/, '');
+  return s === '' || s.length > PERSON_MAX || !/^[a-z0-9._@/:+~-]+$/.test(s) ? '' : s;
 }
 const isGate = (v: unknown): v is string => typeof v === 'string' && GATE_NAME.test(v);
 const shortNoteProblem = (v: unknown): boolean => v !== undefined && v !== null && (typeof v !== 'string' || v.length > NOTE_MAX);
@@ -166,12 +188,6 @@ export function prepare(e: GuardEvent, by: By = {}): Prepared {
       if (typeof p.quote !== 'string' || p.quote.trim() === '' || p.quote.length > QUOTE_MAX) return no(`founder_yes needs payload.quote: the founder's own words, 1 to ${QUOTE_MAX} characters`);
       return { ok: true, payload: p };
     }
-    case 'list_mark': {
-      const recipient = person(p.recipient);
-      if (recipient === '') return no(`list_mark needs payload.recipient. ${BAD_PERSON}`);
-      if (!(MARKS as readonly unknown[]).includes(p.mark)) return no(`list_mark needs payload.mark: one of ${MARKS.join(', ')}`);
-      return { ok: true, payload: { ...p, recipient } };
-    }
     case 'legal_review_logged':
     case 'privacy_review_logged':
       return shortNoteProblem(p.note) ? no(`payload.note is at most ${NOTE_MAX} characters`) : { ok: true, payload: p };
@@ -185,6 +201,15 @@ export function prepare(e: GuardEvent, by: By = {}): Prepared {
       if (!(SEND_KINDS as readonly unknown[]).includes(p.kind)) return no(`kind is one of ${SEND_KINDS.join(', ')}`);
       return { ok: true, payload: { recipient, kind: p.kind } };
     }
+    case 'person_status': {
+      const who = person(p.person);
+      if (who === '') return no(`person_status needs payload.person. ${BAD_PERSON}`);
+      if (!(REPORTED_STATUSES as readonly unknown[]).includes(p.status)) return no(`person_status needs payload.status: one of ${REPORTED_STATUSES.join(', ')}`);
+      if (p.status !== 'paid') return { ok: true, payload: { person: who, status: p.status } };
+      return typeof p.stripe_id === 'string' && /^[A-Za-z0-9_]{1,255}$/.test(p.stripe_id) ? { ok: true, payload: { person: who, status: 'paid', stripe_id: p.stripe_id } } : no('person_status paid needs payload.stripe_id: the id of a payment already verified on this project');
+    }
+    case 'source_unreadable':
+      return (PEOPLE_SOURCES as readonly unknown[]).includes(p.source) ? { ok: true, payload: { source: p.source } } : no(`source_unreadable needs payload.source: one of ${PEOPLE_SOURCES.join(', ')}`);
     case 'deploy':
       return { ok: true, payload: p };
     case 'payment_reported': {
@@ -222,13 +247,15 @@ export type SendFacts = {
   firstToday: number;
   /** Follow-ups done in the last 24 hours, across the founder's projects. */
   followToday: number;
-  /** Whether the project already has a done send to the recipient. */
-  sentBefore: boolean;
   /** Whether the project already holds another follow-up to the recipient, drafted or sent. */
   followedUp: boolean;
+  /** Whether the project already holds a first message to the recipient, drafted or sent. */
+  firstHeld: boolean;
+  /** Whether another reply to the recipient waits in a batch. */
+  replyHeld: boolean;
+  /** Replies to the recipient done in the last 24 hours. */
+  repliesToday: number;
 };
-/** Whether a send counts toward the day's first messages: a first message, or a follow-up or reply to a person never sent to. Pure. */
-export const countsAsFirst = (payload: Payload, f: Pick<SendFacts, 'sentBefore'>): boolean => payload.kind === 'first' || !f.sentBefore;
 /**
  * Why a send is not recorded whatever the founder's tap says, or null: no legal review, a person marked skip, a
  * second follow-up, or a 24 hour limit. `payload` is the prepared one. Pure.
@@ -238,7 +265,8 @@ export function sendProblem(payload: Payload, f: SendFacts): string | null {
   if (f.skipped) return MARKED_SKIP;
   if (payload.kind === 'follow_up' && f.followedUp) return ONE_FOLLOW_UP;
   if (payload.kind === 'follow_up' && f.followToday >= FOLLOW_UPS_PER_DAY) return FOLLOW_LIMIT;
-  if (countsAsFirst(payload, f) && f.firstToday >= FIRST_SENDS_PER_DAY) return DAY_LIMIT;
+  if ((payload.kind ?? 'first') === 'first' && f.firstToday >= FIRST_SENDS_PER_DAY) return DAY_LIMIT;
+  if (payload.kind === 'reply' && f.repliesToday >= REPLIES_PER_DAY) return REPLY_LIMIT;
   return null;
 }
 
@@ -246,14 +274,24 @@ type Tx = postgres.TransactionSql;
 const exists = async (tx: Tx, projectId: string, type: string): Promise<boolean> =>
   (await tx`SELECT 1 FROM brain_events WHERE project_id = ${projectId} AND type = ${type} AND source = 'trusted' LIMIT 1`).length > 0;
 /**
- * The people the founder marked skip, in any of the founder's projects: a skip holds for the person. Each stored
- * value is read through `person`, so a mark stored in an older form still matches. Reads only.
+ * The people the founder skipped, in any of the founder's projects: a skip holds for the person. They are the rows of
+ * the people list with `skipped_at` (Brain v2.1: the list and the skip marks are one thing). Each stored value is read
+ * through `person`. Reads only.
  */
 export async function skippedPeople(tx: Tx, builderId: number): Promise<Set<string>> {
-  const rows = await tx<{ who: string | null }[]>`
-    SELECT DISTINCT e.payload->>'recipient' AS who FROM brain_events e JOIN brain_projects p ON p.id = e.project_id
-    WHERE p.builder_id = ${builderId} AND e.type = 'list_mark' AND e.source = 'trusted' AND e.payload->>'mark' = 'skip'`;
+  const rows = await tx<{ who: string | null }[]>`SELECT DISTINCT person AS who FROM brain_people WHERE builder_id = ${builderId} AND skipped_at IS NOT NULL`;
   return new Set(rows.map((r) => person(r.who)).filter((w) => w !== ''));
+}
+
+/** First messages and follow-ups done in the last 24 hours, over every project of the founder, on the time the brain stamped. Reads only. */
+export async function doneIn24h(tx: Tx, builderId: number, now: Date): Promise<{ first: number; follow: number }> {
+  const [done] = await tx<{ first: number; follow: number }[]>`
+    SELECT (count(*) FILTER (WHERE COALESCE(e.payload->>'kind', 'first') = 'first'))::int AS first,
+           (count(*) FILTER (WHERE e.payload->>'kind' = 'follow_up'))::int AS follow
+    FROM brain_events e JOIN brain_projects p ON p.id = e.project_id
+    WHERE p.builder_id = ${builderId} AND e.type = 'send' AND e.state = 'done'
+      AND e.payload->>'done_at' > ${new Date(now.getTime() - 24 * 3_600_000).toISOString()}`;
+  return done;
 }
 
 /**
@@ -262,23 +300,21 @@ export async function skippedPeople(tx: Tx, builderId: number): Promise<Set<stri
  */
 export async function sendFacts(tx: Tx, project: { id: string; builder_id: number }, payload: Payload, now: Date, self: string | null = null): Promise<SendFacts> {
   const who = String(payload.recipient);
-  const [done] = await tx<{ first: number; follow: number }[]>`
-    SELECT (count(*) FILTER (WHERE COALESCE(e.payload->>'kind', 'first') = 'first' OR e.payload->'counts_as_first' = 'true'::jsonb))::int AS first,
-           (count(*) FILTER (WHERE e.payload->>'kind' = 'follow_up'))::int AS follow
-    FROM brain_events e JOIN brain_projects p ON p.id = e.project_id
-    WHERE p.builder_id = ${project.builder_id} AND e.type = 'send' AND e.state = 'done'
-      AND e.payload->>'done_at' > ${new Date(now.getTime() - 24 * 3_600_000).toISOString()}`;
+  const done = await doneIn24h(tx, project.builder_id, now);
   // Matched in code through `person`: a row stored in an older form is the same person.
-  const sends = (await tx<{ id: string; state: string; kind: string | null; who: string | null }[]>`
-    SELECT id, state, payload->>'kind' AS kind, payload->>'recipient' AS who FROM brain_events
+  const since = new Date(now.getTime() - 24 * 3_600_000).toISOString();
+  const sends = (await tx<{ id: string; state: string; kind: string | null; who: string | null; done_at: string | null }[]>`
+    SELECT id, state, payload->>'kind' AS kind, payload->>'recipient' AS who, payload->>'done_at' AS done_at FROM brain_events
     WHERE project_id = ${project.id} AND type = 'send' AND state <> 'failed'`).filter((r) => person(r.who) === who);
   return {
     legalReviewed: await exists(tx, project.id, 'legal_review_logged'),
     skipped: (await skippedPeople(tx, project.builder_id)).has(who),
     firstToday: done.first,
     followToday: done.follow,
-    sentBefore: sends.some((r) => r.state === 'done'),
     followedUp: sends.some((r) => r.kind === 'follow_up' && String(r.id) !== String(self)),
+    firstHeld: sends.some((r) => (r.kind ?? 'first') === 'first' && String(r.id) !== String(self)),
+    replyHeld: sends.some((r) => r.kind === 'reply' && r.state === 'intended' && String(r.id) !== String(self)),
+    repliesToday: sends.filter((r) => r.kind === 'reply' && r.state === 'done' && (r.done_at ?? '') > since).length,
   };
 }
 
@@ -326,7 +362,6 @@ export async function guard(tx: Tx, project: GuardProject, e: GuardEvent, now: D
     const id = await yes([LEGAL_GATE]);
     return id === null ? no(noYes(LEGAL_GATE)) : { ...prepared, yes: id };
   }
-  if (e.type === 'list_mark' && prepared.payload.mark === 'go' && (await skippedPeople(tx, project.builder_id)).has(String(prepared.payload.recipient))) return no(SKIP_IS_FINAL);
   if (e.type === 'offer_set') {
     if (project.stage === 'killed') return no(KILLED_OFFER);
     // Once a project holds sensitive data, the mark comes off only after the privacy review is logged.

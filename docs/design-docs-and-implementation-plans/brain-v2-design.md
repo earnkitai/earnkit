@@ -220,3 +220,30 @@ Table shapes, the reply format, the migration from v1 runs, and how v1's steps m
 - The minutes do not fall: Grok Bot shows one Send card per message. EarnKit records one tap for the batch.
 - Measured: tool list 1,331 tokens, steady day 643 tokens in 3 calls, nothing due 40 tokens, idea to first
   payment 2,056 tokens in 12 calls. Every ruling is in `brain-v2-0-sdd-ledger.md`.
+
+## Changed during the build (v2.1, 2026-12-10)
+
+- One table, `brain_people`: one row per project per person. The skip mark of v2.0 is a row of it, so the list and
+  the skips are one thing. `list_mark` is deleted.
+- The ideal customer stays the one `customer` line on the offer (300 characters).
+- A new order, `sell-people`, asks Growth for up to 20 suggestions a day and pauses at 50 unanswered. `sell-first`
+  no longer asks Growth to find people: it lists the approved people to draft for, by channel.
+- Suggested on one day; shown, drafted, approved and sent the next. `sell-first` is issued when suggested people
+  wait, so a first draft waits with each person the brief shows. The founder approves and sends in one answer; Chief
+  reports the `people` tap first and the `batch` tap in the next report.
+- An approval is taken only for a person a `day` reply showed. The batch tap records a first message as sent only
+  for a person approved in an earlier report. A skip drops the draft that waits for the person.
+- Every draft needs a person on the list: a first message one suggested or approved, a follow-up and a reply one
+  who was sent a message. A person who wrote in first is suggested with source `inbound` and shown first.
+- Replied and call are Growth's claims and are shown under `reported`. Paid is Growth's match of a person to a
+  payment row EarnKit checked in Stripe: the amount is checked, who paid is claimed. One payment, one person.
+- "A source the agent cannot read" is the event `source_unreadable`; the operator clears it in the database.
+- The brief shows as many suggested people as the day's 3,500 characters have room for, ten at most. On a full
+  sell day that is about seven.
+- A new project takes its time zone, brief time, usage share and reset day from the founder's latest project.
+  The record read names `routine_at` and `founder_reads_brief_at` apart.
+- After the review: people are approved by name only; a person is compared in a strict form (a look-alike is the
+  same person or refused); a reply needs a person reported as replied in an earlier report, one at a time, 3 in 24
+  hours; a source mark is one a report and ends after 7 days; a reversed payment lets go of its person; a dropped
+  batch no longer holds Build.
+- Every ruling is in `brain-v2-1-sdd-ledger.md`.

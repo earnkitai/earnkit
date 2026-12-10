@@ -84,3 +84,10 @@ export function daysUntilReset(day: string, dow: number): number {
 export const nextReset = (day: string, dow: number): string => addDays(day, daysUntilReset(day, dow));
 /** The date the usage week that holds `day` began. */
 export const weekStart = (day: string, dow: number): string => addDays(day, daysUntilReset(day, dow) - 7);
+
+/** When Chief's routine runs, `HH:MM` in the founder's zone: the brief time less the lead. Pure. */
+export function routineTime(briefTime: string): string {
+  const [h, m] = briefTime.split(':').map(Number);
+  const t = (((h * 60 + m - LEAD_MINUTES) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+}

@@ -7,7 +7,7 @@
 import type { Role, Stage } from './projects';
 import type { Lane } from './usage';
 
-/** First messages in one day's batch, at most. Carried drafts count in. */
+/** First messages in one day's batch, at most. Carried drafts count in. The first-message order lists that many people at most. */
 export const FIRST_MAX = 15;
 /** Follow-ups and replies in one day's batch, at most, together. Carried drafts count in. */
 export const OTHER_MAX = 10;
@@ -22,6 +22,32 @@ export const PAYMENTS_FOR_DELIVER = 10;
 export const DAYS_FOR_DELIVER = 70;
 /** The order of channels a first message is tried on. */
 export const DRAFT_CHANNELS = ['x_dm', 'linkedin', 'email'] as const;
+
+/** Brain v2.1: the order that asks Growth for people, the sources it goes through in order, and its limits. */
+export const PEOPLE_ORDER = 'sell-people';
+export const PEOPLE_SOURCES = ['x', 'linkedin', 'email'] as const;
+/** Suggested people in one day, at most. */
+/** A person who wrote in first: suggested like anyone else, shown first in the brief. No order reads this source. */
+export const INBOUND = 'inbound';
+export const SUGGEST_SOURCES = [INBOUND, ...PEOPLE_SOURCES] as const;
+/** First drafts that may wait for people the founder has not answered on: as many as one brief shows. */
+export const SUGGESTED_DRAFTS_MAX = 10;
+export const SUGGEST_PER_DAY = 20;
+/** The order pauses while this many suggested people wait for the founder's answer. */
+export const UNANSWERED_MAX = 50;
+/** What the people orders read (people.ts `peopleFacts`). */
+export type PeopleFacts = {
+  /** Suggestions today's order asks for: 0 while the list is full. */
+  wanted: number;
+  /** The sources still open, in order. */
+  sources: readonly string[];
+  /** Approved people with no first message yet, by channel. */
+  draftFor: Readonly<Record<string, readonly string[]>>;
+  /** Suggested people who wait for the founder's answer. A first draft may wait with them. */
+  waiting: number;
+  /** First drafts today's batch has room for. */
+  room: number;
+};
 
 /** What `ordersFor` and `exitMet` read. day.ts fills it from rows the brain wrote or checked. */
 export type DayFacts = {
@@ -49,6 +75,7 @@ export type DayFacts = {
   /** Drafts carried into today from an unsent batch: they lower today's `max`. */
   carriedFirst: number;
   carriedOther: number;
+  people: PeopleFacts;
   /** The lines an order shows. Each is the founder's own text as stored, or a value the brain made. */
   lines: {
     customer?: string;
@@ -82,7 +109,7 @@ type OrderDef = {
 const once = (id: string) => (f: DayFacts): boolean => !f.done.has(id);
 /** Drops keys with nothing in them, so a reply never carries null or an empty list. */
 const filled = (o: Record<string, unknown>): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && v.length === 0)));
+  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '' && !(typeof v === 'object' && Object.keys(v).length === 0)));
 const SELL_STAGES = ['validate', 'build', 'sell', 'deliver'] as const;
 
 export const ORDERS: readonly OrderDef[] = [
@@ -139,10 +166,11 @@ export const ORDERS: readonly OrderDef[] = [
   },
   {
     id: 'sell-first', stages: ['validate', 'build', 'sell'], lane: 'sell', role: 'growth',
-    goal: 'Draft first messages to people who fit the ideal customer. Warm people first.',
-    done: `Up to ${FIRST_MAX} drafts in the batch, each with a key, a person and a channel.`,
-    due: readyToSell,
-    facts: (f) => filled({ max: Math.max(0, FIRST_MAX - f.carriedFirst), channels: [...DRAFT_CHANNELS], customer: f.lines.customer, offer: f.lines.promise, price: f.lines.price, pay: f.lines.pay, terms: f.lines.terms, sent_so_far: f.lines.sent_so_far }),
+    goal: 'Draft a first message to each person below and to each suggested person in the brief.',
+    done: 'One draft per person, in the batch. The founder approves the person and sends in one answer.',
+    due: (f) => readyToSell(f) && f.people.room > 0 && (Object.keys(f.people.draftFor).length > 0 || f.people.waiting > 0),
+    // The customer line travels once a day: in the people order when it is issued, else here.
+    facts: (f) => filled({ max: f.people.room, people: f.people.draftFor, customer: f.people.wanted > 0 && f.people.sources.length > 0 ? undefined : f.lines.customer, offer: f.lines.promise, price: f.lines.price, pay: f.lines.pay, terms: f.lines.terms, sent_so_far: f.lines.sent_so_far }),
   },
   {
     id: 'sell-follow', stages: SELL_STAGES, lane: 'sell', role: 'growth',
@@ -157,6 +185,13 @@ export const ORDERS: readonly OrderDef[] = [
     done: 'One draft per new buyer, in the batch.',
     due: (f) => f.newBuyers > 0,
     facts: (f) => filled({ new_buyers: f.newBuyers, deliver_by: f.lines.deliver_by }),
+  },
+  {
+    id: PEOPLE_ORDER, stages: ['validate', 'build', 'sell'], lane: 'sell', role: 'growth',
+    goal: 'Suggest people the founder already knows who fit the ideal customer, one source after the other.',
+    done: 'The people are in the report. A source that cannot be read is sent as source_unreadable.',
+    due: (f) => f.lines.customer !== undefined && f.people.wanted > 0 && f.people.sources.length > 0,
+    facts: (f) => filled({ max: f.people.wanted, sources: [...f.people.sources], customer: f.lines.customer }),
   },
   {
     id: 'build-cto-plan', stages: ['build'], lane: 'build', role: 'cto',

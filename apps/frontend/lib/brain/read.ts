@@ -1,14 +1,16 @@
 /**
  * Brain v2.0: the record read. `day` with `read: "record"` returns EarnKit's side of the company and nothing else:
  * the stage and the gates the founder passed, the offer and customer lines, the settings, the money totals and the
- * last 10 money rows, the sends by status, the streak and the last 7 served days with their usage. Chief answers the
+ * last 10 money rows, the sends by status, the people list (counts, and the people from paid down to approved, at
+ * most 60), the streak and the last 7 served days with their usage. Chief answers the
  * founder from it, and a fresh bot starts from it. It writes nothing. A money row shows the last 4 characters of its
  * Stripe id and never the id; no key name and no payment tag is in the reply.
  */
 import type postgres from 'postgres';
-import { dayOf } from './calendar';
+import { DEFAULT_BRIEF_TIME, dayOf, isBriefTime, routineTime } from './calendar';
 import { termsUrl, missingTermsFields } from './offer';
 import { moneyText } from './orders';
+import { peopleRecord, type RecordPeople } from './people';
 import type { Project, Stage } from './projects';
 
 type Tx = postgres.TransactionSql;
@@ -18,12 +20,15 @@ export const RECORD_GATES = 20;
 
 export type RecordReply = {
   project: { slug: string; stage: Stage; since: string; idea?: string };
-  /** Each gate the founder said yes to, and the date of the latest yes. The batch is not listed. */
+  /** Each gate the founder said yes to, and the date of the latest yes. The batch and the people answer are not listed. */
   gates?: Record<string, string>;
   offer?: { product?: string; promise?: string; price?: string; delivery_days?: number; pay?: string; terms?: string; customer?: string; legal_review: boolean };
-  settings: { time_zone: string; brief_time: string; usage_share_pct: number; usage_reset_dow: number };
+  /** `routine_at`: when Chief's routine runs. `founder_reads_brief_at`: when the founder reads the brief it prepares. Both on the clock of `time_zone`. */
+  settings: { time_zone: string; routine_at: string; founder_reads_brief_at: string; usage_share_pct: number; usage_reset_dow: number };
   money: { verified?: string; payments: number; test: number; reversed: number; rows?: { on: string; status: string; amount: string; id?: string }[] };
   sends: { drafted: number; sent: number; not_sent: number; first_on?: string };
+  /** Brain v2.1: the founder's people list. `counts` are recorded or checked; `reported` are Growth's claims. */
+  people?: RecordPeople;
   streak?: number;
   /** The last served days, newest first. `usage`: the figure at the day call and at the last report. */
   days?: { day: string; orders: number; done: number; drafts: number; batch?: 'sent' | 'skipped' | 'unsent'; usage?: (number | null)[] }[];
@@ -37,11 +42,11 @@ const lean = <T extends Record<string, unknown>>(o: T): T =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0) && !(typeof v === 'object' && !Array.isArray(v) && Object.keys(v as object).length === 0))) as T;
 
 /** The record of one project. Reads only. `streak` is given by the caller (day.ts owns it). */
-export async function readRecord(tx: Tx, project: Project, zone: string, streak: number | undefined): Promise<RecordReply> {
+export async function readRecord(tx: Tx, project: Project, zone: string, streak: number | undefined, now: Date = new Date()): Promise<RecordReply> {
   const on = (d: Date): string => dayOf(d, zone);
   const gates = await tx<{ gate: string; at: Date }[]>`
     SELECT payload->>'gate' AS gate, max(created_at) AS at FROM brain_events
-    WHERE project_id = ${project.id} AND type = 'founder_yes' AND source = 'trusted' AND payload->>'gate' <> 'batch'
+    WHERE project_id = ${project.id} AND type = 'founder_yes' AND source = 'trusted' AND payload->>'gate' NOT IN ('batch', 'people')
     GROUP BY 1 ORDER BY 2 DESC LIMIT ${RECORD_GATES}`;
   const legal = await tx`SELECT 1 FROM brain_events WHERE project_id = ${project.id} AND type = 'legal_review_logged' AND source = 'trusted' LIMIT 1`;
   const totals = await tx<{ status: string; currency: string; reversed: boolean; amount: string; c: number }[]>`
@@ -74,7 +79,7 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
       customer: customerOf(project.first_offer),
       legal_review: legal.length > 0,
     }),
-    settings: { time_zone: project.time_zone, brief_time: project.brief_time, usage_share_pct: project.usage_share_pct, usage_reset_dow: project.usage_reset_dow },
+    settings: { time_zone: project.time_zone, routine_at: routineTime(isBriefTime(project.brief_time) ? project.brief_time : DEFAULT_BRIEF_TIME), founder_reads_brief_at: project.brief_time, usage_share_pct: project.usage_share_pct, usage_reset_dow: project.usage_reset_dow },
     money: lean({
       verified: live.map((t) => moneyText(Number(t.amount), t.currency)).join(', ') || undefined,
       payments: n((t) => t.status === 'verified' && !t.reversed),
@@ -83,6 +88,7 @@ export async function readRecord(tx: Tx, project: Project, zone: string, streak:
       rows: rows.map((r) => lean({ on: on(r.created_at), status: r.reversed ?? r.status, amount: moneyText(Number(r.amount), r.currency), id: r.last4 ?? undefined })),
     }),
     sends: lean({ ...sends, first_on: project.first_send_at === null ? undefined : on(project.first_send_at) }),
+    people: await peopleRecord(tx, project, on(now)),
     streak,
     days: days.map((d) => lean({
       day: d.day, orders: d.orders, done: d.done, drafts: d.drafts,

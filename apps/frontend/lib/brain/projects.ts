@@ -68,12 +68,14 @@ export type Project = {
   money_checked_on: Date | null;
   /** The last `day` call for the project. */
   day_called_at: Date | null;
+  /** Brain v2.1: the sources Growth could not read, each with the date the brief named it ('' until then). */
+  people_off: Record<string, string>;
 };
 const COLUMNS = [
   'id', 'builder_id', 'slug', 'payment_tag', 'stage', 'stage_entered_at', 'idea_raw', 'first_offer', 'roadmap', 'product_name', 'price_cents', 'currency', 'promise',
   'period', 'delivery_days', 'payment_link_url', 'offer_set_at', 'seller_legal_name', 'seller_country', 'seller_contact', 'governing_law', 'sensitive_data',
   'first_send_at', 'review_at', 'extensions_used', 'merchant_of_record', 'flags', 'created_at',
-  'time_zone', 'brief_time', 'usage_share_pct', 'usage_reset_dow', 'money_checked_on', 'day_called_at',
+  'time_zone', 'brief_time', 'usage_share_pct', 'usage_reset_dow', 'money_checked_on', 'day_called_at', 'people_off',
 ];
 
 /**
@@ -296,7 +298,7 @@ function candidates(base: string): string[] {
  * A new project for the founder. It starts at `intake`: with `idea_raw` set, or with none for "none".
  * The slug comes from `name` when given (refused when malformed or reserved), else it is generated; a slug that is
  * taken, by anyone, gets a suffix. Only the builder, slug, a new payment tag, stage, the time it entered that stage
- * (`now`) and the idea are written: every other column keeps its schema default. No cap is checked here; `openProject` checks them.
+ * (`now`), the idea and the four settings of the founder's latest project (when he has one) are written: every other column keeps its schema default. No cap is checked here; `openProject` checks them.
  * Brain v1.1: the founder's GitHub account id is read once; an EarnKit owner account may use EarnKit's own names.
  */
 export async function createProject(builderId: number | null, input: unknown, db: Db = sql(), now: Date = new Date()): Promise<CreateResult> {
@@ -314,11 +316,14 @@ export async function createProject(builderId: number | null, input: unknown, db
   }
   const problem = slugProblem(base, { owner });
   if (problem) return { ok: false, reason: 'bad_name', problem };
+  // The founder's settings follow him: a new project takes them from his latest project, not from the column defaults.
+  const [settings = {}] = await db<Partial<Pick<Project, 'time_zone' | 'brief_time' | 'usage_share_pct' | 'usage_reset_dow'>>[]>`
+    SELECT time_zone, brief_time, usage_share_pct, usage_reset_dow FROM brain_projects WHERE builder_id = ${builderId} ORDER BY id DESC LIMIT 1`;
   for (const slug of candidates(base)) {
     if (slugProblem(slug, { owner })) continue;
+    const row = { builder_id: builderId, slug, payment_tag: newPaymentTag(), stage: 'intake', stage_entered_at: now, idea_raw: none ? null : idea, ...settings };
     const rows = await db<Project[]>`
-      INSERT INTO brain_projects (builder_id, slug, payment_tag, stage, stage_entered_at, idea_raw)
-      VALUES (${builderId}, ${slug}, ${newPaymentTag()}, 'intake', ${now}, ${none ? null : idea})
+      INSERT INTO brain_projects ${db(row as never)}
       ON CONFLICT (slug) DO NOTHING
       RETURNING ${db(COLUMNS)}`;
     if (rows.length > 0) return { ok: true, project: rows[0] };

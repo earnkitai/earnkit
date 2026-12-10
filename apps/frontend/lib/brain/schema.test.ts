@@ -3,6 +3,7 @@
  * file's test database comes from the template, which has already run schema.sql twice; the tests prove the tables
  * are there, the two UNIQUE rules and every enum CHECK hold, and a further run of the file raises nothing.
  */
+import { person } from './guards';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,7 +13,7 @@ import { newPaymentTag } from './projects';
 import { checkSchema, describeViolations } from '../v6/schema-guard';
 
 const SCHEMA = readFileSync(join(import.meta.dirname, '..', '..', 'db', 'schema.sql'), 'utf8');
-const TABLES = ['brain_projects', 'brain_runs', 'brain_events', 'brain_money', 'brain_days'];
+const TABLES = ['brain_projects', 'brain_runs', 'brain_events', 'brain_money', 'brain_days', 'brain_people'];
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
 
@@ -343,4 +344,83 @@ test('v2.0: the two carry-over statements: a discover row becomes intake; an ope
   const by = new Map(rows.map((r) => [r.id, [r.status, r.outcome]]));
   for (const id of open) assert.deepEqual(by.get(id), ['failed', 'superseded']);
   assert.deepEqual([by.get(done), by.get(failed), by.get(v2)], [['done', 'done'], ['failed', null], ['running', null]]);
+});
+
+test('Brain v2.1: a person is once on a project, a payment is matched to one person, and the checks hold', { skip }, async () => {
+  const p = await project();
+  const db = sql();
+  const add = (person: string, more: Record<string, unknown> = {}) => refused(() => db`INSERT INTO brain_people ${db({ builder_id: p.builderId, project_id: p.id, person, status: 'suggested', ...more } as never)}`);
+  await db`INSERT INTO brain_people (builder_id, project_id, person, status) VALUES (${p.builderId}, ${p.id}, 'ada', 'suggested')`;
+  assert.deepEqual([(await add('ada')).code, (await add('ada')).constraint], [UNIQUE, 'brain_people_project_id_person_key']);
+  assert.equal((await add('')).constraint, 'brain_people_person_check');
+  assert.equal((await add('x'.repeat(101))).constraint, 'brain_people_person_check');
+  assert.equal((await add('bob', { status: 'skipped' })).constraint, 'brain_people_status_check');
+  assert.equal((await add('bob', { source: 'phone' })).constraint, 'brain_people_source_check');
+  assert.equal((await add('bob', { known: 'hot' })).constraint, 'brain_people_known_check');
+  assert.equal((await add('bob', { why: 'w'.repeat(91) })).constraint, 'brain_people_why_check');
+  const [m] = await db`INSERT INTO brain_money (project_id, stripe_object_id, kind, amount, currency, livemode, status, counts_as_proof) VALUES (${p.id}, ${'ch_PEOPLE_' + p.id}, 'payment', 4900, 'usd', true, 'verified', true) RETURNING id`;
+  await db`INSERT INTO brain_people (builder_id, project_id, person, status, money_id) VALUES (${p.builderId}, ${p.id}, 'cy', 'paid', ${m.id})`;
+  assert.deepEqual([(await add('dee', { status: 'paid', money_id: m.id })).code, (await add('dee', { status: 'paid', money_id: m.id })).constraint], [UNIQUE, 'brain_people_money_id_key']);
+  const [col] = await db`SELECT people_off FROM brain_projects WHERE id = ${p.id}`;
+  assert.deepEqual(col.people_off, {});
+});
+
+test('Brain v2.1: the copy reads an old value the way person() does, keeps a skip whatever the send beside it, and counts a v2.0 reply stamped as a first message', { skip }, async () => {
+  const p = await project();
+  const db = sql();
+  const old = (type: string, payload: Record<string, unknown>, channel: string | null = null) =>
+    db`INSERT INTO brain_events (project_id, type, state, source, channel, payload, created_at) VALUES (${p.id}, ${type}, 'done', 'trusted', ${channel}, ${db.json(payload as never)}, '2026-12-01T05:00:00Z')`;
+  const raws = ['https://X.com/Bob/', 'x.com/dave?s=20', 'Frank <frank@example.com>', '  @Ada ', 'MAILTO:Eve@Example.com', 'bob2\n', "\tcarl", 'two words', 'https://www.linkedin.com/in/Zed/?x=1', 'http://mobile.twitter.com/@@gil/', 'a'.repeat(61), 'Name <x.com/hank/> ',
+    'ida ', 'x.com/Jo#frag', 'twitter.com/kim/', '@', 'x.com/', "\u00A0lee\u00A0", 'm\u200Bia', 'ne\u00ADd', '\uFF41my', '\u0430da', 'm.twitter.com/Oz', 'x.com/pat/status/1', 'x.com//quin', 'ray.', 'sue,', 'x.com/tom.', '\u202Euma', 'vic%20', 'a'.repeat(60)];
+  for (const r of raws) await old('list_mark', { recipient: r, mark: 'skip' });
+  // A skip beside a send with a channel too long to keep, and a reply that v2.0 counted as a first message.
+  await old('list_mark', { recipient: 'longchan', mark: 'skip' });
+  await old('send', { recipient: 'longchan', kind: 'first' }, 'c'.repeat(41));
+  await old('send', { recipient: 'replied_first', kind: 'reply', counts_as_first: true }, 'email');
+  await old('send', { recipient: 'plain_reply', kind: 'reply' }, 'email');
+  await db.unsafe(SCHEMA);
+  const rows = await db<{ person: string; skipped: boolean; sent: boolean; channel: string | null }[]>`SELECT person, skipped_at IS NOT NULL AS skipped, sent_at IS NOT NULL AS sent, channel FROM brain_people WHERE project_id = ${p.id}`;
+  const skipped = new Set(rows.filter((r) => r.skipped).map((r) => r.person));
+  // Every old skip that person() still reads as a person is a skip row under exactly that value.
+  const expected = new Set(raws.map((r) => person(r)).filter((x) => x !== ''));
+  expected.add('longchan');
+  assert.deepEqual([...skipped].sort(), [...expected].sort());
+  assert.equal(expected.has('ada') && expected.has('lee') && expected.has('mia') && expected.has('amy') && expected.has('oz') && expected.has('pat') && expected.has('tom') && expected.has('uma'), true);
+  const by = Object.fromEntries(rows.map((r) => [r.person, r]));
+  assert.deepEqual([by.longchan.sent, by.longchan.channel, by.replied_first.sent, by.replied_first.channel, by.plain_reply], [true, null, true, 'email', undefined]);
+  await db.unsafe(SCHEMA);
+  assert.equal((await db`SELECT count(*)::int AS n FROM brain_people WHERE project_id = ${p.id}`)[0].n, rows.length);
+});
+
+test('Brain v2.1: old skip marks and sent first messages become people rows in the person form, once', { skip }, async () => {
+  const p = await project();
+  const db = sql();
+  const old = (type: string, payload: Record<string, unknown>, state = 'done', source = 'trusted') =>
+    db`INSERT INTO brain_events (project_id, type, state, source, channel, payload, created_at) VALUES (${p.id}, ${type}, ${state}, ${source}, ${type === 'send' ? 'x_dm' : null}, ${db.json(payload as never)}, '2026-12-01T05:00:00Z')`;
+  await old('list_mark', { recipient: 'https://X.com/Bob/', mark: 'skip' });
+  await old('list_mark', { recipient: 'Frank <frank@example.com>', mark: 'skip' });
+  await old('list_mark', { recipient: 'went', mark: 'go' });
+  await old('list_mark', { recipient: 'two words', mark: 'skip' });
+  await old('list_mark', { recipient: 'notmine', mark: 'skip' }, 'done', 'untrusted');
+  await old('send', { recipient: 'x.com/dave?s=20', kind: 'first' });
+  await old('send', { recipient: '@Dave', kind: 'follow_up' });
+  await old('send', { recipient: 'mailto:Gina@Example.com' });
+  await old('send', { recipient: 'https://www.twitter.com/Bob', kind: 'first' });
+  await old('send', { recipient: 'failed_one', kind: 'first' }, 'failed');
+  await old('send', { recipient: 'drafted_one', kind: 'first' }, 'intended');
+  const rows = () => db<{ person: string; status: string; sent: boolean; skipped: boolean; channel: string | null; builder_id: number }[]>`
+    SELECT person, status, sent_at IS NOT NULL AS sent, skipped_at IS NOT NULL AS skipped, channel, builder_id FROM brain_people WHERE project_id = ${p.id} ORDER BY person`;
+  await db.unsafe(SCHEMA);
+  const first = await rows();
+  assert.deepEqual(first.map((r) => [r.person, r.status, r.sent, r.skipped, r.channel]), [
+    ['bob', 'sent', true, true, 'x_dm'],
+    ['dave', 'sent', true, false, 'x_dm'],
+    ['frank@example.com', 'suggested', false, true, null],
+    ['gina@example.com', 'sent', true, false, 'x_dm'],
+  ]);
+  assert.ok(first.every((r) => r.builder_id === p.builderId));
+  // A row the list already holds is never written over.
+  await db`UPDATE brain_people SET status = 'replied' WHERE project_id = ${p.id} AND person = 'dave'`;
+  await db.unsafe(SCHEMA);
+  assert.deepEqual((await rows()).map((r) => r.status), ['sent', 'replied', 'suggested', 'sent']);
 });

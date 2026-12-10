@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sql } from '../v5/db';
 import { HOLD_LINE, day, type DayReply } from './day';
-import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedProject, seedResult, seedSend, type Seeded } from './samples';
+import { SAMPLE_NOW, SAMPLE_OFFER, seedDay, seedEvent, seedMoney, seedProject, seedResult, seedSend, type Seeded, seedApproved } from './samples';
 
 const skip = !process.env.DATABASE_URL;
 after(() => sql().end());
@@ -28,6 +28,9 @@ const drafts = (p: Seeded) => sql()<{ key: string; state: string; payload: Recor
 
 test('an unsent batch is carried once, opens the brief, lowers max and holds the build; the day after it is dropped and its keys stay', { skip }, async () => {
   const p = await ready();
+  // Brain v2.1: 20 approved people wait; the first-message order lists as many as the batch has room for.
+  await seedApproved(p, 20);
+  const listed = (d: DayReply) => (order(d, 'sell-first')!.facts!.people as { x_dm: string[] }).x_dm.length;
   await seedDay(p, '2026-12-15', { drafts: 3, orders: SELL });
   await seedSend(p, 'ann', 1, { state: 'intended', day: '2026-12-15' });
   await seedSend(p, 'bo', 1, { state: 'intended', day: '2026-12-15' });
@@ -35,7 +38,7 @@ test('an unsent batch is carried once, opens the brief, lowers max and holds the
   const r = await call(p);
   assert.deepEqual(Object.keys(r.brief!).slice(0, 3), ['money', 'yesterday', 'carried']);
   assert.deepEqual([r.brief!.carried, r.brief!.dropped, r.brief!.streak, r.brief!.yesterday], [{ messages: 3, from: '2026-12-15' }, undefined, 0, { batch: 'unsent', sent: 0, skipped: 0 }]);
-  assert.deepEqual([order(r, 'sell-first')!.facts!.max, order(r, 'sell-replies')!.facts!.max], [13, 9]);
+  assert.deepEqual([listed(r), order(r, 'sell-replies')!.facts!.max], [13, 9]);
   assert.deepEqual([(r.orders ?? []).filter((o) => o.lane === 'build'), r.held], [[], [{ lane: 'build', why: HOLD_LINE }]]);
   assert.ok(r.brief!.needs_yes!.includes('batch'));
   const [row] = await sql()`SELECT drafts, carried_from::text AS carried_from FROM brain_days WHERE project_id = ${p.id} AND day = '2026-12-16'`;
@@ -49,9 +52,9 @@ test('an unsent batch is carried once, opens the brief, lowers max and holds the
   assert.deepEqual([next.brief!.carried, next.brief!.dropped], [undefined, { messages: 3, from: '2026-12-15' }]);
   const after_ = await drafts(p);
   assert.deepEqual(after_.map((d) => [d.key, d.state, d.payload.dropped_on]), before.map((d) => [d.key, 'failed', '2026-12-17']));
-  assert.equal(order(next, 'sell-first')!.facts!.max, 15);
-  // The hold stays until a batch is sent.
-  assert.deepEqual(next.held, [{ lane: 'build', why: HOLD_LINE }]);
+  assert.equal(listed(next), 15);
+  // Nothing is owed for a batch that no longer exists: the hold ends the day its drafts are dropped.
+  assert.deepEqual([next.held, (next.orders ?? []).some((o) => o.lane === 'build')], [undefined, true]);
   assert.deepEqual((await call(p, at(1))).brief!.dropped, { messages: 3, from: '2026-12-15' });
 });
 

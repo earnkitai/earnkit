@@ -152,7 +152,7 @@ test('the brain server lists exactly day and report, inside the tool list budget
   assert.deepEqual([...BRAIN_TOOL_NAMES], ['day', 'report']);
   assert.deepEqual(tools.map((t) => Object.keys((t.inputSchema as { properties: object }).properties)), [
     ['project', 'usage_pct', 'read', 'idea', 'name', 'new_project'],
-    ['project', 'key', 'usage_pct', 'results', 'drafts', 'taps', 'events'],
+    ['project', 'key', 'usage_pct', 'results', 'drafts', 'people', 'taps', 'events'],
   ]);
   const instructions = (await mcpInstructions(c)) ?? '';
   assert.equal(instructions, BRAIN_INSTRUCTIONS);
@@ -171,7 +171,7 @@ test('the brain server lists exactly day and report, inside the tool list budget
   // A real call goes through: a founder with no project is told how one starts.
   const r = await mcpCall(c, 'day', {});
   assert.deepEqual([r.isError, r.reply!.reason], [true, 'no_project']);
-  assert.match((await mcpCall(c, 'report', {})).reply!.agent_note as string, /results, drafts, taps or events/);
+  assert.match((await mcpCall(c, 'report', {})).reply!.agent_note as string, /results, drafts, people, taps or events/);
 });
 
 test('every number in the brain tools\' text is built from the constant the code checks', () => {

@@ -53,11 +53,31 @@ export const seedMoney = (p: Seeded, status: 'verified' | 'verified_test', amoun
   sql()`INSERT INTO brain_money (project_id, stripe_object_id, kind, amount, currency, livemode, status, counts_as_proof, reversed, created_at)
         VALUES (${p.id}, ${more.id ?? `ch_SAMPLE_${randomInt(1, 2_000_000_000)}`}, 'payment', ${amount}, ${more.currency ?? 'usd'}, ${status === 'verified'},
                 ${status}, ${status === 'verified' && !more.reversed}, ${more.reversed ?? null}, ${more.at ?? ago(4)})`;
-/** A done send to `who`, drafted on `day` and sent `daysAgo` days before `now`. */
-export const seedSend = (p: Seeded, who: string, daysAgo: number, more: { kind?: string; state?: string; day?: string; now?: Date } = {}) => {
+/** A send to `who`, drafted on `day` and sent `daysAgo` days before `now`. A done first message also puts the person on the list as sent. */
+export const seedSend = async (p: Seeded, who: string, daysAgo: number, more: { kind?: string; state?: string; day?: string; now?: Date } = {}) => {
   const at = ago(daysAgo, more.now ?? SAMPLE_NOW);
   const state = more.state ?? 'done';
-  return seedEvent(p, 'send', { recipient: who, kind: more.kind ?? 'first', ...(more.day ? { day: more.day } : {}), ...(state === 'done' ? { done_at: at.toISOString() } : {}) }, { state, key: `send-${who}-${more.kind ?? 'first'}-${randomInt(1, 2_000_000_000)}`, at, channel: 'x_dm' });
+  const kind = more.kind ?? 'first';
+  await seedEvent(p, 'send', { recipient: who, kind, ...(more.day ? { day: more.day } : {}), ...(state === 'done' ? { done_at: at.toISOString() } : {}) }, { state, key: `send-${who}-${kind}-${randomInt(1, 2_000_000_000)}`, at, channel: 'x_dm' });
+  if (state === 'done' && kind === 'first')
+    await sql()`INSERT INTO brain_people (builder_id, project_id, person, status, channel, sent_at, created_at) VALUES (${p.builderId}, ${p.id}, ${who}, 'sent', 'x_dm', ${at}, ${at})
+                ON CONFLICT (project_id, person) DO UPDATE SET sent_at = COALESCE(brain_people.sent_at, EXCLUDED.sent_at), status = 'sent'`;
+};
+/** `n` people the founder approved in an earlier report: `person_<from>` onward, warm, on X. */
+export const seedApproved = (p: Seeded, n: number, from = 0) => sql()`
+  INSERT INTO brain_people (builder_id, project_id, person, status, channel, source, known, why, suggested_on, shown_on, approved_call, approved_at, created_at)
+  SELECT ${p.builderId}, ${p.id}, 'person_' || i, 'approved', 'x_dm', 'x', 'warm', 'Asked about this last month.', '2026-12-14', '2026-12-15', 'seeded', ${ago(1)}, ${ago(2)}
+  FROM generate_series(${from}::int, ${from + n - 1}::int) AS i ON CONFLICT (project_id, person) DO NOTHING`;
+/** A person on the project's list. `skipped`: the founder skipped them. */
+export const seedPerson = (p: Seeded, who: string, more: { status?: string; channel?: string; source?: string | null; known?: string | null; why?: string; shown?: string | null; skipped?: boolean; sentDaysAgo?: number; now?: Date; projectId?: string } = {}) => {
+  const status = more.status ?? 'suggested';
+  const sent = ['sent', 'replied', 'call', 'paid'].includes(status) || more.sentDaysAgo !== undefined ? ago(more.sentDaysAgo ?? 1, more.now ?? SAMPLE_NOW) : null;
+  return sql()`
+    INSERT INTO brain_people (builder_id, project_id, person, status, channel, source, known, why, suggested_on, shown_on, approved_call, approved_at, sent_at, replied_at, call_at, skipped_at)
+    VALUES (${p.builderId}, ${more.projectId ?? p.id}, ${who}, ${status}, ${more.channel ?? 'x_dm'}, ${more.source === undefined ? 'x' : more.source}, ${more.known === undefined ? 'warm' : more.known}, ${more.why ?? 'Asked about this last month.'},
+            '2026-12-14', ${more.shown === undefined ? '2026-12-15' : more.shown}, ${status === 'suggested' ? null : 'seeded'}, ${status === 'suggested' ? null : ago(1)}, ${sent},
+            ${['replied', 'call'].includes(status) ? ago(0.5) : null}, ${status === 'call' ? ago(0.5) : null}, ${more.skipped ? ago(1) : null})
+    ON CONFLICT (project_id, person) DO UPDATE SET skipped_at = COALESCE(brain_people.skipped_at, EXCLUDED.skipped_at)`;
 };
 export const seedResult = (p: Seeded, order: string, more: { day?: string | null; status?: string; outcome?: string; at?: Date; role?: string } = {}) =>
   sql()`INSERT INTO brain_runs (project_id, role, step_id, status, outcome, day, finished_at, created_at)
@@ -90,6 +110,10 @@ export async function seedSteady(): Promise<Seeded> {
   await seedDay(p, '2026-12-15', { drafts: 15, sent: true, usage: 36, orders: [{ id: 'sell-first', lane: 'sell', role: 'growth', max: 15 }] });
   for (let i = 0; i < 14; i++) await seedSend(p, `buyer_${i}`, 1, { day: '2026-12-15' });
   await seedSend(p, 'buyer_skipped', 1, { day: '2026-12-15', state: 'failed' });
+  // Brain v2.1: the people the founder approved, waiting for a first message. The buyers of yesterday's batch
+  // were reported as replied, so a reply may be drafted for them.
+  await seedApproved(p, 40);
+  await sql()`UPDATE brain_people SET status = 'replied', replied_at = sent_at, replied_call = 'seeded' WHERE project_id = ${p.id} AND person LIKE 'buyer%'`;
   return p;
 }
 /** A validate-stage project on its first day: the offer is set, the payment link is not tested, two terms fields are missing. */
@@ -110,12 +134,54 @@ export async function seedRecord(): Promise<Seeded> {
   for (let i = 1; i <= 30; i++) await seedDay(p, new Date(SAMPLE_NOW.getTime() - i * DAY_MS).toISOString().slice(0, 10), { drafts: 15, sent: true, usage: 40, orders: [{ id: 'sell-first', lane: 'sell', role: 'growth', max: 15 }] });
   return p;
 }
+/** Why lines as Growth writes them: one line on the fit and how the founder knows the person. */
+const WHYS = [
+  'Replied to your launch post. Runs a two person studio with no paying customer yet.',
+  'Mutual follow since 2024. Shipped an agent tool last month and asked how to price it.',
+  'Met at Devconnect. Building a wallet plugin alone, said selling is the hard part.',
+  'Former teammate. Left to start a data product, has users and no revenue.',
+  'Comments on your threads weekly. Solo founder, product live, zero sales.',
+];
+/** The steady day with 14 suggested people waiting for the founder's answer: as many as the day's budget has room for are shown, the rest are counted. */
+export async function seedPeopleDay(): Promise<Seeded> {
+  const p = await seedSteady();
+  const names = ['ritika_ships', 'devkiran_x', 'marco_io', 'tomhsu_dev', 'linkedin.com/in/nadia-rahman', 'linkedin.com/in/peter-wu-42', 'sam@northwind.example', 'ira@lumen.example', 'cold_carl', 'cold_dana', 'cold_eli', 'cold_fay', 'cold_gus', 'cold_hal'];
+  for (const [i, who] of names.entries()) {
+    const source = who.includes('@') ? 'email' : who.startsWith('linkedin') ? 'linkedin' : 'x';
+    await seedPerson(p, who, { known: who.startsWith('cold') ? 'cold' : 'warm', source, channel: source === 'x' ? 'x_dm' : source, why: WHYS[i % WHYS.length], shown: null });
+  }
+  await seedPerson(p, 'mira@harbor.example', { source: 'inbound', channel: 'email', why: 'Wrote in yesterday asking what the 7 day setup includes.', shown: null });
+  return p;
+}
+/**
+ * The worst record with a people list: 20 suggested, 5 skipped and 75 in the active statuses, most under values of
+ * the longest size a person may have. The named people are cut by characters before they reach 60.
+ */
+export async function seedPeopleRecord(): Promise<Seeded> {
+  const p = await seedRecord();
+  for (let i = 0; i < 20; i++) await seedPerson(p, `waiting_${i}`, { shown: null });
+  for (let i = 0; i < 5; i++) await seedPerson(p, `skipped_${i}`, { skipped: true });
+  await seedApproved(p, 15);
+  for (let i = 0; i < 6; i++) await seedPerson(p, `drafted_${i}`, { status: 'drafted' });
+  const long = (what: string, i: number) => `linkedin.com/in/${what}-${'n'.repeat(60 - 16 - what.length - 1 - String(i).length - 1)}-${i}`;
+  for (let i = 0; i < 30; i++) await seedPerson(p, long('reached', i), { status: 'sent' });
+  for (let i = 0; i < 14; i++) await seedPerson(p, long('replied', i), { status: 'replied' });
+  for (let i = 0; i < 6; i++) await seedPerson(p, long('call', i), { status: 'call' });
+  await sql()`UPDATE brain_projects SET people_off = '{"linkedin":""}'::jsonb WHERE id = ${p.id}`;
+  const money = await sql()<{ id: string }[]>`SELECT id FROM brain_money WHERE project_id = ${p.id} AND status = 'verified' ORDER BY id LIMIT 4`;
+  for (const [i, m] of money.entries()) {
+    await seedPerson(p, `buyer${i}@example.com`, { status: 'sent', channel: 'email', source: 'email' });
+    await sql()`UPDATE brain_people SET status = 'paid', money_id = ${m.id} WHERE project_id = ${p.id} AND person = ${`buyer${i}@example.com`}`;
+  }
+  return p;
+}
 const ctx = (p: Seeded, now: Date = SAMPLE_NOW) => ({ builderId: p.builderId, installationId: 1, now });
 const text = (reply: unknown): string => JSON.stringify(reply);
 
-const draftsOf = (prefix: string, first: number, other = 0) => [
-  ...Array.from({ length: first }, (_, i) => ({ key: `${prefix}-f${i}`, person: `@${prefix}_person_${i}`, channel: 'x_dm', kind: 'first' })),
-  ...Array.from({ length: other }, (_, i) => ({ key: `${prefix}-r${i}`, person: `@${prefix}_buyer_${i}`, channel: 'email', kind: 'reply' })),
+/** `first` first messages to the approved people `person_<from>` onward, and `other` replies to the people `buyer_<i>` who were sent a message. */
+const draftsOf = (prefix: string, first: number, other = 0, from = 0) => [
+  ...Array.from({ length: first }, (_, i) => ({ key: `${prefix}-f${i}`, person: `@person_${from + i}`, channel: 'x_dm', kind: 'first' })),
+  ...Array.from({ length: other }, (_, i) => ({ key: `${prefix}-r${i}`, person: `@buyer_${i}`, channel: 'email', kind: 'reply' })),
 ];
 type Reply = Record<string, unknown> & { orders?: { id: string }[] };
 /** The steady day in its three calls: day, the report with results and drafts, the report with the taps. */
@@ -154,8 +220,9 @@ function journeyStripe(ids: { test: string; live: string }, tag: () => string): 
 
 /**
  * Idea to the first verified payment, over four dates, every call the real tool against Stripe fixtures:
- * date 1 the idea, the three checks, the founder's taps and then the offer; date 2 the payment link and its test payment; date 3 the first
- * batch and its tap; date 4 the second batch, its tap and the first live payment; then the record.
+ * date 1 the idea, the three checks, the founder's taps and then the offer; date 2 the payment link, its test payment
+ * and Growth's first suggested people; date 3 the brief shows ten and the founder approves them; date 4 the batch to
+ * the approved people, its tap, the first live payment and the person it is from; then the record.
  */
 export async function journey(): Promise<{ builderId: number; slug: string; replies: Reply[] }> {
   const db = sql();
@@ -187,20 +254,23 @@ export async function journey(): Promise<{ builderId: number; slug: string; repl
   await say(report(on(0, 2), {
     events: [{ type: 'offer_set', payload: { ...offer, product_name: 'Founder bot team', customer: first_offer.customer } }, { type: 'legal_review_logged', payload: { note: 'Read by the founder.' } }, { type: 'stage_change', payload: { to: 'validate' } }],
   }));
-  // Date 2: the payment link, proved with a test payment.
+  // Date 2: the payment link, proved with a test payment. Growth suggests the first people.
   const d2 = await say(day(on(1), { usage_pct: 12 }));
-  await say(report(on(1, 1), { results: done(d2), events: [{ type: 'payment_reported', payload: { stripe_id: ids.test } }] }));
-  // Date 3: ready to sell. The first batch, then the founder's tap.
+  const people = Array.from({ length: 20 }, (_, i) => ({ person: `@person_${i}`, channel: 'x_dm', source: 'x', known: i < 12 ? 'warm' : 'cold', why: 'Follows the founder and runs a product with no paying customer yet.' }));
+  await say(report(on(1, 1), { results: done(d2), people, events: [{ type: 'payment_reported', payload: { stripe_id: ids.test } }] }));
+  // Date 3: the brief shows the suggested people and Growth drafts a first message for each. The founder approves
+  // and sends in one answer; Chief reports it in two reports: who he approved, then the batch he sent, with the
+  // first live payment and who it is from.
   const d3 = await say(day(on(2), { usage_pct: 15 }));
-  const first = draftsOf('a', 15);
+  const shown = Object.values((d3.brief as { people: { suggested: Record<string, { person: string }[]> } }).people.suggested).flat();
+  const first = shown.map((x, i) => ({ key: `a-f${i}`, person: x.person, channel: 'x_dm', kind: 'first' }));
   await say(report(on(2, 1), { usage_pct: 18, results: done(d3), drafts: first }));
-  await say(report(on(2, 3), { taps: [{ gate: 'batch', quote: 'Sent.', sent: first.map((x) => x.key) }] }));
-  // Date 4: the second batch, its tap, and the first live payment.
-  const d4 = await say(day(on(3), { usage_pct: 21 }));
-  const second = draftsOf('b', 15, 2);
-  await say(report(on(3, 1), { usage_pct: 24, results: done(d4), drafts: second }));
-  await say(report(on(3, 3), { taps: [{ gate: 'batch', quote: 'Sent.', sent: second.map((x) => x.key) }], events: [{ type: 'payment_reported', payload: { stripe_id: ids.live } }] }));
-  await say(day(on(3, 4), { read: 'record' }));
+  await say(report(on(2, 3), { taps: [{ gate: 'people', quote: 'Yes to all.', approved: shown.map((x) => x.person) }] }));
+  await say(report(on(2, 3.1), {
+    taps: [{ gate: 'batch', quote: 'Sent.', sent: first.map((x) => x.key) }],
+    events: [{ type: 'payment_reported', payload: { stripe_id: ids.live } }, { type: 'person_status', payload: { person: 'person_3', status: 'paid', stripe_id: ids.live } }],
+  }));
+  await say(day(on(2, 4), { read: 'record' }));
   return { builderId, slug, replies };
 }
 
@@ -220,4 +290,6 @@ export const SAMPLES: Partial<Record<BudgetName, Sample>> = {
   steady_day: async () => (await steadyDay()).replies.map(text),
   idea_to_first_payment: async () => (await journey()).replies.map(text),
   record_read: async () => [text(await day(ctx(await seedRecord()), { read: 'record' }))],
+  people_day: async () => [text(await day(ctx(await seedPeopleDay()), { usage_pct: 41 }))],
+  people_record: async () => [text(await day(ctx(await seedPeopleRecord()), { read: 'record' }))],
 };

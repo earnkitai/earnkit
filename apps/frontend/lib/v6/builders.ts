@@ -293,6 +293,7 @@ export async function deleteBuilder(id: number, now: Date = new Date()): Promise
     await tx`DELETE FROM backtest_scores WHERE entry_id IN (SELECT id FROM backtest_entries WHERE builder_id = ${id})`;
     await tx`DELETE FROM backtest_entries WHERE builder_id = ${id}`;
     // Brain v1: their brain projects and everything under them (children first; the rows were locked at the top).
+    await tx`DELETE FROM brain_people WHERE builder_id = ${id} OR project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;
     await tx`DELETE FROM brain_money WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;
     await tx`DELETE FROM brain_events WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;
     await tx`DELETE FROM brain_days WHERE project_id IN (SELECT id FROM brain_projects WHERE builder_id = ${id})`;
