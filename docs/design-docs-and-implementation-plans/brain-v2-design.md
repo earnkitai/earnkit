@@ -294,3 +294,25 @@ Plan `brain-v2-2-plan.md`, ledger `brain-v2-2-sdd-ledger.md`.
   `facts.links` of the orders that use it, not on the reply. The two-form skip lookup is removed; an email with a
   path and a one-slash scheme are refused.
 
+## Changed during the build (v2.3, 2026-12-10)
+
+Plan `brain-v2-3-plan.md`, ledger `brain-v2-3-sdd-ledger.md`. Two failures of the first live use drive it: a bot
+saved a stray chat line as the idea, and nothing existed to send a buyer who asked for more.
+
+- The record: one column, `brain_projects.record`. Name, about, company, idea, buyers (1 or 2), and the links site, x
+  and github; one clean line each, 600 characters in all. A bot proposes the whole record with `record_set`; `day`
+  shows it in `brief.record_proposed` and stamps it shown; the founder's tap for the gate `record` confirms a shown
+  proposal and consumes it. Each confirmation writes `record_confirmed` with the record it replaced.
+- With no confirmed record the only order is `record` (or `intake-ideas` for a project with no idea), no draft is
+  taken and the project does not leave intake. The idea given at creation is a raw note, in no reply.
+- The confirmed record travels once on every `day` reply with orders (`record`). The material links travel once
+  too (`links`); no order repeats one. The offer field `customer` is deleted: `record.buyers` replaces it.
+- The kit: one_pager, website, deck and the new kind `contract`. One rule: no first message before all four have a
+  link. `sell-first` is not issued and a first draft is refused. Follow-ups and replies are not gated.
+- While the kit is incomplete each missing kind is ordered every day, before Sell; Materials is the last lane cut
+  for usage and is never left out for room; `brief.kit` says what is missing. The videos keep the v2.2 rule.
+- Room: the record and the links cost up to about 1,300 characters at their longest. A day that does not fit leaves
+  Materials (kit complete only), Content, Grants, then the order for more people, then Build. The orders that draft
+  messages are never left out. On a full steady day one of Content and Grants waits a date.
+- The operator may write a kit link in the database: the one statement is in the ledger.
+

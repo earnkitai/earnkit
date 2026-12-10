@@ -56,7 +56,8 @@ B. The founder cannot reach out: nothing exists to send a buyer who says "tell m
    room. Once it is complete the v2.2 order holds.
 6. The brief says what is missing in one line: "No outreach yet: the one-pager and the page are not ready."
 7. `sell-people` still runs while the kit is built: finding people is not outreach.
-8. `sell-replies` carries the four kit links. `sell-first` carries the one-pager.
+8. The links travel once, on the reply (`links`), when an order of Sell, Content or Grants is issued. No order
+   repeats a link. (Changed during the build: links in each order did not fit the day budget beside the record.)
 9. The two videos keep their v2.2 rules (one a day, by need, asked again after 7 days), after the kit is complete.
 10. The operator may record a link in the database. The one SQL line is in the ledger.
 
@@ -70,6 +71,7 @@ B. The founder cannot reach out: nothing exists to send a buyer who says "tell m
   wait for kit kinds.
 - The offer and customer facts repeated in each material order.
 - Two stale sentences of the tool text (`founder_says`, top-level `materials`).
+- Links in order facts (`MATERIALS_FOR`, `linksFor`, `MATERIAL_ORDER`) and the link in `brief.materials_new`.
 
 ## Tasks
 
@@ -83,6 +85,11 @@ Tests first for each. `DATABASE_URL=postgresql://localhost:5432/earnkit_test`.
 | 4 | Samples, budgets, tool text, the record read | budget, mcp, read | Every size inside its budget |
 | 5 | The hostile bot, as tests | hostile | Every case of the brief is a test |
 | 6 | Docs, the Chief routine, the gates | | Gates run once, clean git status |
+
+As built: tasks 2 to 5 landed in one commit, because the record and the kit change the same files (`orders.ts`,
+`day.ts`, `report.ts`, `samples.ts`). The founder's tap for the gate `record` confirms by itself; there is no
+separate confirm event from a bot. Room: when the record and the links are at their longest, the order for more
+people and then Build may wait a date; the orders that draft messages never do.
 
 ## The owner's six questions, for v2.3
 
