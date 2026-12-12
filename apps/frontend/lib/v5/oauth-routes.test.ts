@@ -390,3 +390,36 @@ test('L40-C1 (v6.1.18): the document fetch caps key by the host with trailing do
   // The install ceiling per document host reads the host the same way.
   assert.equal(registrationLimitKey('https://l40-dot.test./client.json'), registrationLimitKey('https://l40-dot.test/client.json'));
 });
+
+// v6.1.25: Claude Code's client document lists `http://localhost/callback` and signs in from a random port (RFC 8252 7.3).
+const LOOPBACK_DOC = { redirect_uris: ['http://localhost/callback', 'http://127.0.0.1/callback'], client_name: 'Claude Code' };
+
+test('a loopback redirect signs in from any port when the document lists it without one', async () => {
+  for (const from of ['http://localhost:53682/callback', 'http://127.0.0.1:8123/callback', 'http://localhost/callback']) {
+    await clearAll();
+    const f = cimdFixture({ body: doc(LOOPBACK_DOC) });
+    const auth = await authorize(DOC_URL, f, from);
+    assert.equal(auth.status, 302, from);
+    const back = new URL(auth.headers.get('location')!);
+    assert.equal(back.origin + back.pathname, from, from);
+    const tok = await token(DOC_URL, back.searchParams.get('code')!, f, ip(), from);
+    assert.equal(tok.status, 200, from);
+  }
+});
+
+test('the any-port rule covers the loopback port only: another path, host, scheme or user is still refused', async () => {
+  for (const from of [
+    'http://localhost:53682/other',
+    'http://localhost:53682/callback?x=1',
+    'http://[::1]:53682/callback',
+    'http://localhost.evil.example:53682/callback',
+    'https://localhost:53682/callback',
+    'http://user@localhost:53682/callback',
+  ]) {
+    await clearAll();
+    await assertFailed(await authorize(DOC_URL, cimdFixture({ body: doc(LOOPBACK_DOC) }), from), from);
+  }
+  // A public https callback never gains a port.
+  await clearAll();
+  await assertFailed(await authorize(DOC_URL, cimdFixture({ body: doc() }), 'https://claude.ai:8443/api/mcp/auth_callback'), 'https with a port');
+});

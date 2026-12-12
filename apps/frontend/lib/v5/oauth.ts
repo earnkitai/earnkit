@@ -59,6 +59,9 @@ const MAX_REDIRECT_URIS = 10;
 
 const BLOCKED_SCHEMES = ['javascript:', 'data:', 'file:', 'vbscript:'];
 
+/** The loopback hosts a native agent's http redirect may use. */
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
 /** https, http on loopback (native apps), or a custom app scheme. Pure. */
 export function isAllowedRedirectUri(uri: string) {
   let url: URL;
@@ -69,8 +72,27 @@ export function isAllowedRedirectUri(uri: string) {
   }
   if (url.hash) return false;
   if (url.protocol === 'https:') return true;
-  if (url.protocol === 'http:') return ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if (url.protocol === 'http:') return LOOPBACK_HOSTS.includes(url.hostname);
   return !BLOCKED_SCHEMES.includes(url.protocol);
+}
+
+/**
+ * Whether a client's listed redirect URIs cover the one asked for (v6.1.25). An exact match, or, for a loopback
+ * redirect (http on localhost, 127.0.0.1 or [::1]), the same host, path and query on any port: a native agent listens
+ * on a port it picks at sign-in, so its listing carries none (RFC 8252 7.3). Claude Code's client document lists
+ * `http://localhost/callback` and signs in from `http://localhost:<port>/callback`. Nothing else is loosened. Pure.
+ */
+export function redirectListed(listed: readonly string[], uri: string): boolean {
+  if (listed.includes(uri)) return true;
+  if (!URL.canParse(uri)) return false;
+  const u = new URL(uri);
+  const loopback = (x: URL) => x.protocol === 'http:' && LOOPBACK_HOSTS.includes(x.hostname) && !x.username && !x.password && !x.hash;
+  if (!loopback(u)) return false;
+  return listed.some((l) => {
+    if (!URL.canParse(l)) return false;
+    const k = new URL(l);
+    return loopback(k) && k.hostname === u.hostname && k.pathname === u.pathname && k.search === u.search;
+  });
 }
 
 /** `r`: the redirect URIs; `n`: the registration nonce; `cn`: the registered name, cleaned. */
@@ -513,7 +535,7 @@ export async function checkAuthorize(params: URLSearchParams, deps: ClientDeps =
   const redirectUri = params.get('redirect_uri') ?? '';
   const client = await clientOf(clientId, deps);
   if (!client) throw new OAuthError('invalid_client', 'Unknown client_id. Register first.');
-  if (!client.r.includes(redirectUri)) {
+  if (!redirectListed(client.r, redirectUri)) {
     // A document that does not list the redirect fails like any other document check.
     if (isCimdClientId(clientId)) throw new OAuthError('invalid_client', CIMD_FAILED);
     throw new OAuthError('invalid_redirect_uri', 'redirect_uri was not registered');
@@ -546,7 +568,7 @@ export async function checkAuthorize(params: URLSearchParams, deps: ClientDeps =
 /** The redirect with a code (and RFC 9207's iss). `who` is null for the anonymous approval, else the builder who signed in at the install (v6.1.21). */
 export async function issueCode(req: PendingAuthorize, who: { builderId: number } | null, issuer?: string, deps: ClientDeps = {}): Promise<URL> {
   const client = await clientOf(req.client_id, deps);
-  if (!client || !client.r.includes(req.redirect_uri)) throw new OAuthError('invalid_client', 'Unknown client_id. Register first.');
+  if (!client || !redirectListed(client.r, req.redirect_uri)) throw new OAuthError('invalid_client', 'Unknown client_id. Register first.');
   const back = new URL(req.redirect_uri);
   if (req.state) back.searchParams.set('state', req.state);
   if (issuer) back.searchParams.set('iss', issuer);

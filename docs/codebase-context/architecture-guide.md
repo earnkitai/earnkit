@@ -656,7 +656,10 @@ copy (exempt from the caps, served on a transport error); a withdrawal deletes i
 of a URL that still has a good copy is exempt, so a URL with a failed entry counts again after its 5 minute wait. A refetch that hits a transport error (DNS, connect, timeout, 5xx,
 `TransportError` in safe-fetch) keeps serving the last good copy for up to 6 hours from its last good read; any
 definitive answer (4xx, redirect, non-JSON or invalid body, failed check) drops it and caches the failure. Any failed check
-shows only "Connecting EarnKit failed. Your agent's client document could not be read." (`CIMD_FAILED`). Its
+shows only "Connecting EarnKit failed. Your agent's client document could not be read." (`CIMD_FAILED`).
+A loopback redirect (http on localhost, 127.0.0.1 or [::1]) matches a listed one on any port (v6.1.25, `redirectListed`
+in oauth.ts, RFC 8252 7.3): Claude Code's document lists `http://localhost/callback` and signs in from
+`http://localhost:<port>/callback`; host, path and query must still match, and no other redirect is loosened. Its
 installs count against `client:host:{document host}:{address block}` after the per-address and per-block floors (no ceiling shared by every user of one document); the metadata advertises `client_id_metadata_document_supported`. A
 many-builder hosted registration gets no client key. Every register and token request counts on the one per-IP floor
 (an hour) and on its address block's daily cap (v6.1.13 B1: IPv4 /16, IPv6 /48, `blockOf` in `rate-limit.ts`; 5,000
