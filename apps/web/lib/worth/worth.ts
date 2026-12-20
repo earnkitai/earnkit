@@ -21,6 +21,7 @@ function median(values: number[]): number {
 function recent(posts: PostMetrics[], now: Date): PostMetrics[] {
   const cutoff = now.getTime() - WORTH.windowDays * DAY_MS;
   return posts
+    .filter((p) => Number.isFinite(p.impressions))
     .filter((p) => p.createdAt.getTime() >= cutoff)
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
     .slice(0, WORTH.postsConsidered);
@@ -32,10 +33,13 @@ export function typicalReach(posts: PostMetrics[], now: Date): number | null {
   return Math.round(median(used.map((p) => p.impressions)));
 }
 
-/** Median of interactions / impressions as a fraction (0.0312 = 3.12%). */
+/**
+ * Median of interactions / impressions as a fraction (0.0312 = 3.12%).
+ * Callers should pre-filter to the same posts typicalReach used (window and latest 20).
+ */
 export function engagement(posts: PostMetrics[]): number | null {
   const rates = posts
-    .filter((p) => p.impressions > 0)
+    .filter((p) => Number.isFinite(p.impressions) && p.impressions > 0)
     .map((p) => (p.likes + p.reposts + p.replies + p.quotes) / p.impressions);
   if (rates.length === 0) return null;
   return median(rates);
@@ -47,7 +51,8 @@ export function niceRound(n: number): number {
 }
 
 export function prices(reach: number): { post: number; video: number; podcast: number } {
-  const raw = Math.max((reach / 1000) * WORTH.cpm, WORTH.minPostPrice);
+  const safe = Number.isFinite(reach) && reach > 0 ? reach : 0;
+  const raw = Math.max((safe / 1000) * WORTH.cpm, WORTH.minPostPrice);
   const clamp = (n: number) => Math.max(niceRound(n), WORTH.minPostPrice);
   return {
     post: clamp(raw),
@@ -77,12 +82,15 @@ const matchers = TOPICS.map((topic) => ({
 }));
 
 export function inferTopics(bio: string, texts: string[]): string[] {
-  const text = [bio, ...texts].join("\n");
+  const all = [bio, ...texts];
   return matchers
     .map(({ topic, res }, order) => ({
       topic,
       order,
-      hits: res.reduce((sum, re) => sum + (text.match(re)?.length ?? 0), 0),
+      hits: res.reduce(
+        (sum, re) => sum + all.reduce((s2, t) => s2 + (t.match(re)?.length ?? 0), 0),
+        0,
+      ),
     }))
     .filter((t) => t.hits > 0)
     .sort((a, b) => b.hits - a.hits || a.order - b.order)
@@ -91,7 +99,8 @@ export function inferTopics(bio: string, texts: string[]): string[] {
 }
 
 export function formatReach(n: number): string {
-  if (n >= 1_000_000) return `${Math.round(n / 100_000) / 10}M`;
+  if (!Number.isFinite(n) || n <= 0) return "0";
+  if (n >= 999_950) return `${Math.round(n / 100_000) / 10}M`;
   if (n >= 1000) return `${Math.round(n / 100) / 10}k`;
   return String(Math.round(n));
 }

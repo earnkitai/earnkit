@@ -34,9 +34,9 @@ test("typicalReach needs 5 posts", () => {
 test("typicalReach ignores old posts and uses latest 20", () => {
   const old = [1, 2, 3, 4, 5].map(() => post(999, 100));
   assert.equal(typicalReach([...old, post(1), post(2), post(3), post(4)], now), null);
-  // 25 recent posts: newest 20 have 100, oldest 5 have 1,000,000
+  // newest 20 have 100, 25 older have 1,000,000
   const newest = Array.from({ length: 20 }, (_, i) => post(100, i));
-  const older = Array.from({ length: 5 }, (_, i) => post(1_000_000, 30 + i));
+  const older = Array.from({ length: 25 }, (_, i) => post(1_000_000, 30 + i));
   assert.equal(typicalReach([...older, ...newest], now), 100);
 });
 
@@ -45,7 +45,7 @@ test("median of even count is rounded mean of middle two", () => {
 });
 
 test("engagement is a fraction, skips zero impressions", () => {
-  assert.equal(engagement([post(1000, 1, 30), post(0, 1, 5), post(2000, 1, 60)]), 0.03);
+  assert.equal(engagement([post(1000, 1, 10), post(0, 1, 5), post(1000, 1, 30), post(1000, 1, 100)]), 0.03);
   assert.equal(engagement([post(0)]), null);
 });
 
@@ -54,6 +54,30 @@ test("inferTopics", () => {
   assert.deepEqual(inferTopics("", ["he said the database is fine"]), []);
   assert.deepEqual(inferTopics("I love Open Source", []), ["Dev tools"]);
   assert.deepEqual(inferTopics("founder, design, figma, ui", []), ["Design", "Startups"]);
+});
+
+test("non-finite and negative reach give minimum prices", () => {
+  const min = { post: 20, video: 60, podcast: 35 };
+  for (const r of [NaN, Infinity, -Infinity, -5, 0]) assert.deepEqual(prices(r), min);
+});
+
+test("non-finite impressions are dropped", () => {
+  const bad = [NaN, Infinity].map((n) => post(n));
+  assert.equal(typicalReach([...bad, ...[1, 2, 3, 4].map((n) => post(n))], now), null);
+  assert.equal(typicalReach([...bad, ...[100, 200, 300, 400, 500].map((n) => post(n))], now), 300);
+  assert.equal(engagement([...bad, post(1000, 1, 30)]), 0.03);
+});
+
+test("inferTopics caps at 3 topics and does not span texts", () => {
+  assert.deepEqual(inferTopics("ai crypto design startup dev", []), ["AI", "Crypto", "Dev tools"]);
+  assert.deepEqual(inferTopics("open", ["source"]), []);
+});
+
+test("formatReach edges", () => {
+  assert.equal(formatReach(999_950), "1M");
+  assert.equal(formatReach(999_999), "1M");
+  assert.equal(formatReach(NaN), "0");
+  assert.equal(formatReach(Infinity), "0");
 });
 
 test("formatReach", () => {
