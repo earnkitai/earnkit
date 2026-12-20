@@ -6,8 +6,9 @@
     "dev": "next dev -p 3107",
     "build": "next build",
     "start": "next start",
-    "test": "echo \"no unit tests yet\"",
-    "e2e": "playwright test"
+    "test": "tsx --test \"lib/**/*.test.ts\"",
+    "e2e": "playwright test",
+    "migrate": "tsx scripts/migrate.mts"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",
@@ -21,6 +22,7 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "tsx": "4.23.15",
     "typescript": "^5"
   }
 }
