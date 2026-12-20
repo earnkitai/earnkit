@@ -26,16 +26,16 @@ export function Nav({
       </div>
       <div className="r">
         {signedIn ? (
-          <Link href="/bookings" className={`avlink${active === 'bookings' ? ' on' : ''}`} aria-label={`@${signedIn.handle}`}>
+          <Link href="/home" className={`avlink${active === 'bookings' ? ' on' : ''}`} aria-label={`@${signedIn.handle}`}>
             {signedIn.avatarUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={signedIn.avatarUrl} alt="" width={44} height={44} className="av" />
             ) : (
-              <span className="av a1" style={{ width: 44, height: 44, display: 'block' }} />
+              <span className="av a1" aria-hidden="true">{signedIn.handle.charAt(0).toUpperCase()}</span>
             )}
           </Link>
         ) : (
-          <Button size="nav" className="signin">
+          <Button size="nav" className="signin" href="/x/start?next=/home">
             Continue with <XGlyph />
           </Button>
         )}

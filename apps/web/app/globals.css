@@ -18,6 +18,8 @@ button{font:inherit;border:0;cursor:pointer}
 .btn.navbtn{height:44px;padding:0 22px;font-size:14.5px}
 .xg{width:.92em;height:.92em;fill:currentColor;position:relative;top:.5px}
 .av{border-radius:50%;flex:none;object-fit:cover}
+.avlink{display:flex}
+.av.a1{width:44px;height:44px;display:flex;background:linear-gradient(135deg,#D3DEFF,#ECE0FF);color:var(--ink);font-weight:600;font-size:16px;align-items:center;justify-content:center}
 .logo{height:20px;width:108px;display:block}
 .nav{position:absolute;top:0;left:0;right:0;height:76px;display:flex;align-items:center;justify-content:space-between;padding:0 44px;z-index:5}
 .nav .l{display:flex;align-items:center;gap:44px}
