@@ -380,3 +380,10 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `.github/workflows/earnkit-cron.yml`: The one daily job (POST /api/cron): v6.1.16 Task 16 fails the job when curl fails or the answer's `failed` is not empty (one `::error::` line each); v6.1.17 Task 3 (L30-14): a 4xx or 5xx fails it, a 5xx or a timeout is tried once more after 10 minutes (`RETRY_AFTER_S`, job timeout 30 minutes), a missing `CRON_SECRET` fails it unless the repo variable `EARNKIT_CRON_PAUSED` is `true`; v6.1.19 L44-14: `post()` removes `body.json` first, so a failed retry never prints the first try's body
 - `README.md`: What EarnKit is and how to connect an agent
 - `docs/screening-pilot.md`: The screening pilot for a program in one page: the CSV, the command, the tiers, what is read, the message to send
+
+## v7 web app (apps/web), Find creators
+
+- `apps/web/lib/search.ts`: `searchCreators` (live creators with a post price and reach; ILIKE over name, handle, bio, topics with % and _ escaped; exact topic match; sorted price per reach then reach)
+- `apps/web/app/api/creators/route.ts`: GET ?q&topic&max_price, no-store, validated
+- `apps/web/app/creators/page.tsx` + `app/ui/CreatorSearch.tsx`: server-rendered list, client refinement (200ms debounce, abort stale, "/" focus); styles `.fblock/.fsearch/.fchips/.fcard` in globals.css
+- `apps/web/e2e/helpers/seed.ts`: truncates and seeds creators for e2e (test DB only)
