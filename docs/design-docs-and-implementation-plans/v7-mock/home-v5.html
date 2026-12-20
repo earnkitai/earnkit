@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EarnKit · Home v5</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Unbounded:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--ink:#0F1115;--ink2:#565B68;--ink3:#8B909C;--hair:rgba(15,17,21,.08);--green:#1F8A5B}
+body{font-family:Inter,system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;background:#E6E8EE;padding:40px 0 160px}
+.wrap{max-width:1300px;margin:0 auto;padding:0 28px}
+h1{font:600 24px Inter;letter-spacing:-.015em}
+.sub{color:var(--ink2);margin-top:8px;font-size:15px;line-height:1.55;max-width:880px}
+.lbl{font:600 16px Inter;margin:56px 0 6px}
+.why{color:var(--ink2);font-size:14px;line-height:1.55;max-width:880px;margin-bottom:20px}
+.sky{background:radial-gradient(800px 480px at 10% 0%,#D3DEFF 0%,transparent 62%),radial-gradient(800px 520px at 95% 20%,#ECE0FF 0%,transparent 62%),radial-gradient(1000px 520px at 50% 115%,#D9F3E8 0%,transparent 62%),#F6F7FB}
+.desk{border-radius:22px;overflow:hidden;position:relative;box-shadow:0 20px 60px rgba(20,30,70,.10)}
+.g{background:rgba(255,255,255,.62);border:1px solid rgba(255,255,255,.95);backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5)}
+.ext{font-family:Unbounded,sans-serif;font-weight:500;letter-spacing:-.04em}
+.mut{color:var(--ink2)}.fnt{color:var(--ink3)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;background:var(--ink);color:#fff;border-radius:999px;font-weight:500;font-size:15px;padding:13px 22px;white-space:nowrap}
+.btn.sm{font-size:13.5px;padding:9px 16px}
+.xg{width:.92em;height:.92em;fill:currentColor;position:relative;top:.5px}
+.av{border-radius:50%;flex:none;background:linear-gradient(135deg,#8FA8FF,#B892FF)}
+.nav{position:absolute;top:0;left:0;right:0;height:76px;display:flex;align-items:center;justify-content:space-between;padding:0 44px;z-index:5}
+.nav .l{display:flex;align-items:center;gap:44px}
+.nav .links{display:flex;gap:30px;font-size:14.5px;color:var(--ink2)}
+.logo{height:20px;width:108px;display:block}
+.handle{display:flex;align-items:center;gap:10px;margin:40px auto 0;max-width:520px;padding:8px 8px 8px 24px;border-radius:999px;box-shadow:0 10px 40px rgba(30,40,90,.08)}
+.handle .at{font-size:17px;color:var(--ink3)}
+.handle .in{flex:1;text-align:left;font-size:17px}
+.result{margin:22px auto 0;max-width:520px;border-radius:28px;padding:22px 24px;display:flex;align-items:center;justify-content:space-between;text-align:left;box-shadow:0 20px 60px rgba(30,40,90,.10)}
+.cur{display:inline-block;width:2px;height:20px;background:var(--ink);vertical-align:-4px;margin-left:1px;animation:b 1s steps(1) infinite}
+@keyframes b{50%{opacity:0}}
+/* premium how it works */
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:44px}
+.tile{border-radius:32px;overflow:hidden;background:#fff;box-shadow:0 1px 0 rgba(255,255,255,.8) inset,0 24px 60px rgba(20,30,70,.08);border:1px solid rgba(15,17,21,.05)}
+.stage{height:250px;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.st1{background:radial-gradient(260px 200px at 30% 20%,#DCE4FF,transparent 70%),radial-gradient(260px 220px at 90% 90%,#EEE3FF,transparent 70%),#F7F8FC}
+.st2{background:radial-gradient(260px 200px at 80% 10%,#E6DDFF,transparent 70%),radial-gradient(240px 220px at 10% 90%,#DDF3EA,transparent 70%),#F7F8FC}
+.st3{background:radial-gradient(260px 220px at 50% 0%,#D6F1E5,transparent 70%),radial-gradient(240px 200px at 100% 100%,#DCE4FF,transparent 70%),#F7F8FC}
+.copy{padding:26px 30px 32px}
+.num{font-size:12px;font-weight:600;color:var(--ink3);letter-spacing:.02em}
+.copy h3{font-size:21px;font-weight:600;letter-spacing:-.02em;margin-top:8px}
+.copy p{font-size:15px;color:var(--ink2);line-height:1.5;margin-top:8px}
+.float{border-radius:22px;background:rgba(255,255,255,.75);border:1px solid #fff;backdrop-filter:blur(14px);box-shadow:0 18px 40px rgba(20,30,70,.12)}
+.chipf{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;padding:5px 10px;border-radius:999px;background:rgba(31,138,91,.1);color:var(--green)}
+.coin{width:38px;height:38px;border-radius:50%;background:#2775CA;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;box-shadow:0 6px 16px rgba(39,117,202,.35)}
+.nav .btn{height:44px;padding:0 22px;font-size:14.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Home v5</h1>
+<p class="sub">The floating cards are gone. The hero is now the answer to "what's mine?": type a handle and see the number, no sign-in. "How it works" tiles now show the actual moment, not an icon.</p>
+
+<div class="lbl">Hero, empty</div>
+<div class="desk sky" style="height:620px">
+  <div class="nav"><div class="l"><svg class="logo" viewBox="0 0 124 23"><use href="#wm"/></svg><div class="links"><span>Find creators</span><span>Docs</span></div></div><div class="btn sm">Continue with <svg class="xg" viewBox="0 0 24 24"><use href="#xl"/></svg></div></div>
+  <div style="text-align:center;padding:190px 40px 0">
+    <div class="ext" style="font-size:80px;letter-spacing:-.05em;line-height:1">Know your worth.</div>
+    <p class="mut" style="font-size:19px;margin-top:24px">See what a post from you is worth, then get booked for it.</p>
+    <div class="handle g"><span class="at">@</span><span class="in"><span class="cur"></span><span class="fnt">yourhandle</span></span><span class="btn">See my worth</span></div>
+  </div>
+</div>
+
+<div class="lbl">Hero, two seconds after typing</div>
+<div class="desk sky" style="height:660px">
+  <div class="nav"><div class="l"><svg class="logo" viewBox="0 0 124 23"><use href="#wm"/></svg><div class="links"><span>Find creators</span><span>Docs</span></div></div><div class="btn sm">Continue with <svg class="xg" viewBox="0 0 24 24"><use href="#xl"/></svg></div></div>
+  <div style="text-align:center;padding:190px 40px 0">
+    <div class="ext" style="font-size:80px;letter-spacing:-.05em;line-height:1">Know your worth.</div>
+    <p class="mut" style="font-size:19px;margin-top:24px">See what a post from you is worth, then get booked for it.</p>
+    <div class="handle g"><span class="at">@</span><span class="in">maya_builds</span><span class="btn">See my worth</span></div>
+    <div class="result g">
+      <div style="display:flex;align-items:center;gap:14px"><div class="av" style="width:46px;height:46px"></div><div><div class="ext" style="font-size:34px;letter-spacing:-.05em;line-height:1">$180</div><div class="mut" style="font-size:13px;margin-top:6px">a post · 38,200 see a typical one</div></div></div>
+      <div class="btn">Claim it with <svg class="xg" viewBox="0 0 24 24"><use href="#xl"/></svg></div>
+    </div>
+  </div>
+</div>
+
+<div class="lbl">Hero, someone who isn't on EarnKit yet</div>
+<div class="why">Anyone can look up any handle. People who haven't joined get only a rough range and no Book button. "Invite them" opens a ready post on X tagging them with a link to claim their page.</div>
+<div class="desk sky" style="height:420px">
+  <div style="text-align:center;padding:70px 40px 0">
+    <div class="handle g" style="margin-top:0"><span class="at">@</span><span class="in">samokoro</span><span class="btn">See my worth</span></div>
+    <div class="result g">
+      <div style="display:flex;align-items:center;gap:14px"><div class="av" style="width:46px;height:46px;background:linear-gradient(135deg,#FFD36E,#F08C3A)"></div><div><div class="ext" style="font-size:28px;letter-spacing:-.05em;line-height:1">$280–340</div><div class="mut" style="font-size:13px;margin-top:6px">a post · not on EarnKit yet</div></div></div>
+      <div class="btn" style="background:rgba(255,255,255,.8);color:var(--ink);border:1px solid rgba(15,17,21,.08)">Invite them</div>
+    </div>
+  </div>
+</div>
+
+<div class="lbl">How it works, premium</div>
+<div class="why">Each tile is a stage with the real product moment floating on it, then a number, a two-word title and one line. Bigger radius, more air, soft colour that matches the rest.</div>
+<div class="desk sky" style="padding:90px 64px 100px">
+  <div class="ext" style="font-size:40px;text-align:center;letter-spacing:-.045em">How it works</div>
+  <div class="tiles">
+    <div class="tile">
+      <div class="stage st1">
+        <div class="float" style="padding:22px 26px;text-align:center;width:220px">
+          <div class="mut" style="font-size:12px">A post from you is worth</div>
+          <div class="ext" style="font-size:52px;letter-spacing:-.055em;margin-top:8px">$180</div>
+        </div>
+      </div>
+      <div class="copy"><div class="num">01</div><h3>See your worth</h3><p>Worked out from who actually sees your posts.</p></div>
+    </div>
+    <div class="tile">
+      <div class="stage st2">
+        <div class="float" style="padding:18px 20px;width:250px">
+          <div style="display:flex;align-items:center;gap:10px"><div style="width:32px;height:32px;border-radius:9px;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px">D</div><div style="font-size:13px;font-weight:600">Draftbase</div><span class="chipf" style="margin-left:auto"><i class="ph-fill ph-lock-simple"></i>Funded</span></div>
+          <div class="ext" style="font-size:36px;margin-top:16px;letter-spacing:-.05em">$540</div>
+          <div class="mut" style="font-size:12px;margin-top:4px">Video · by Dec 29</div>
+        </div>
+      </div>
+      <div class="copy"><div class="num">02</div><h3>Get booked</h3><p>The money is locked on Base before you say yes.</p></div>
+    </div>
+    <div class="tile">
+      <div class="stage st3">
+        <div class="float" style="padding:16px 18px;width:250px;display:flex;align-items:center;gap:12px">
+          <div class="coin">$</div>
+          <div><div style="font-size:13.5px;font-weight:600">You got $540</div><div class="mut" style="font-size:12px;margin-top:2px">USDC on Base · just now</div></div>
+        </div>
+      </div>
+      <div class="copy"><div class="num">03</div><h3>Get paid</h3><p>The moment it's live. No fees for creators.</p></div>
+    </div>
+  </div>
+</div>
+
+<div class="lbl">Closing section, talking to creators</div>
+<div class="why">Replaces "Need eyes on what you're building?". Whoever scrolls this far is weighing it up, so it ends where the page started: the handle box. Founders keep their door in the nav (Find creators).</div>
+<div class="desk sky" style="padding:110px 40px 120px;text-align:center">
+  <div class="ext" style="font-size:52px;letter-spacing:-.05em;line-height:1.05">Your audience is<br>already worth something.</div>
+  <p class="mut" style="font-size:18px;margin-top:22px">Find out how much, then let founders pay you for it.</p>
+  <div class="handle g"><span class="at">@</span><span class="in"><span class="fnt">yourhandle</span></span><span class="btn">See my worth</span></div>
+</div>
+</div>
+<svg width="0" height="0" style="position:absolute"><defs>
+<path id="xl" d="M18.9 2H22l-7.6 8.7L23 22h-6.8l-5.3-6.9L4.8 22H1.7l8.1-9.3L1 2h7l4.8 6.3L18.9 2zm-1.2 18h1.7L7.4 3.9H5.6L17.7 20z"/>
+<path id="wm" fill-rule="evenodd" clip-rule="evenodd" d="M5.37168 11.7803C5.37168 8.82407 7.76817 6.42758 10.7244 6.42758C13.6806 6.42758 16.0771 8.82407 16.0771 11.7803H21.4095C21.4095 5.87909 16.6256 1.09521 10.7244 1.09521C4.82319 1.09521 0.039314 5.87909 0.039314 11.7803H5.37168ZM0 17.1676C2.97529 17.1676 5.38723 14.7557 5.38723 11.7804H10.7196C10.7196 17.7007 5.92027 22.5 0 22.5V17.1676ZM16.0613 11.7803C16.0613 14.7304 18.4529 17.122 21.403 17.122V22.4543C15.5079 22.4543 10.729 17.6754 10.729 11.7803H16.0613ZM111.439 5.60699C112.656 5.60699 113.642 4.62083 113.642 3.40434C113.642 2.18785 112.656 1.2017 111.439 1.2017C110.223 1.2017 109.237 2.18785 109.237 3.40434C109.237 4.62083 110.223 5.60699 111.439 5.60699ZM119.721 11.6079V14.5958C119.731 16.5085 121.209 17.9798 123.763 17.9884L123.748 22.3936C119.42 22.3791 115.337 19.5449 115.316 14.6099L115.316 14.6008L115.316 3.1863H119.721V7.20256H123.755V11.6079H119.721ZM109.237 22.2053V6.90054H113.642V22.2053H109.237ZM60.9593 21.4843V22.2053H65.3646V6.9005H60.9593V7.70528C59.9918 7.25771 58.914 7.00798 57.7778 7.00798C53.5877 7.00798 50.191 10.4047 50.191 14.5948C50.191 18.7849 53.5877 22.1816 57.7778 22.1816C58.914 22.1816 59.9918 21.9319 60.9593 21.4843ZM54.5963 14.5948C54.5963 12.8377 56.0207 11.4133 57.7778 11.4133C59.5349 11.4133 60.9593 12.8377 60.9593 14.5948C60.9593 16.3519 59.5349 17.7763 57.7778 17.7763C56.0207 17.7763 54.5963 16.3519 54.5963 14.5948ZM83.6103 11.4133C81.8532 11.4133 80.4288 12.8377 80.4288 14.5948V22.1744H76.0235V14.5948C76.0235 10.4047 79.4202 7.00801 83.6103 7.00801C87.8004 7.00801 91.1971 10.4047 91.1971 14.5948V22.1744H86.7918V14.5948C86.7918 12.8377 85.3674 11.4133 83.6103 11.4133ZM75.2094 11.4131L75.1573 7.00816L74.2627 7.01873C70.0962 7.02631 66.6683 10.3923 66.6683 14.5948V22.1698H71.0736V14.5948C71.0736 12.8549 72.5024 11.424 74.2768 11.424H74.2898L75.2094 11.4131ZM44.8872 1.6867L44.8457 1.68679L44.7502 1.68679V1.6876C39.1316 1.76092 34.5994 6.33843 34.5994 11.9745C34.5994 17.6105 39.1316 22.188 44.7502 22.2614V22.2623L49.172 22.2622L49.172 17.857L44.8787 17.857C42.4124 17.8534 40.3019 16.3322 39.431 14.1772L47.0371 14.1772V9.77191L39.431 9.7719C40.2991 7.62347 42.3993 6.10492 44.8558 6.09208L49.172 6.09208L49.172 1.68678L44.8872 1.6867ZM92.5515 22.1214V2.87718H96.9568V22.1214H92.5515ZM102.798 2.9487C102.778 5.79026 101.503 9.17073 98.6714 11.2355L97.0126 12.4452L103.112 22.1774H108.311L102.844 13.4538C105.88 10.4527 107.18 6.39581 107.203 2.97904L102.798 2.9487Z"/>
+</defs></svg>
+</body>
+</html>

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EarnKit · share card on X</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Unbounded:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--ink:#0F1115;--ink2:#565B68;--ink3:#8B909C;--hair:rgba(15,17,21,.08);--green:#1F8A5B}
+body{font-family:Inter,system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;background:#E6E8EE;padding:40px 0 160px}
+.wrap{max-width:1400px;margin:0 auto;padding:0 28px}
+h1{font:600 24px Inter;letter-spacing:-.015em}
+.sub{color:var(--ink2);margin-top:8px;font-size:15px;line-height:1.55;max-width:900px}
+.sec{margin-top:60px}
+.h{font:600 16px Inter;margin-bottom:6px}
+.why{color:var(--ink2);font-size:14px;line-height:1.55;max-width:900px;margin-bottom:22px}
+.sky{background:radial-gradient(800px 480px at 10% 0%,#D3DEFF 0%,transparent 62%),radial-gradient(800px 520px at 95% 20%,#ECE0FF 0%,transparent 62%),radial-gradient(1000px 520px at 50% 115%,#D9F3E8 0%,transparent 62%),#F6F7FB}
+.ext{font-family:Unbounded,sans-serif;font-weight:500;letter-spacing:-.035em}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;background:var(--ink);color:#fff;border-radius:999px;font-weight:500;font-size:13.5px;padding:9px 18px}
+.btn.ghost{background:rgba(255,255,255,.7);color:var(--ink);border:1px solid rgba(15,17,21,.08)}
+.mut{color:var(--ink2)}
+.av{border-radius:50%;flex:none;background:linear-gradient(135deg,#8FA8FF,#B892FF)}
+/* booked */
+.sheet{width:380px;border-radius:30px;padding:32px 28px 26px;background:rgba(255,255,255,.9);border:1px solid #fff;box-shadow:0 30px 90px rgba(14,20,60,.18);text-align:center}
+.tick{width:56px;height:56px;border-radius:50%;background:var(--green);color:#fff;display:flex;align-items:center;justify-content:center;font-size:26px;margin:0 auto;box-shadow:0 8px 24px rgba(31,138,91,.3)}
+.steps{display:flex;align-items:flex-start;justify-content:center;margin-top:28px}
+.st{display:flex;flex-direction:column;align-items:center;gap:8px;width:92px}
+.st .c{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:19px}
+.st.done .c{background:var(--ink);color:#fff}
+.st.next .c{background:rgba(15,17,21,.06);color:var(--ink3)}
+.st .t{font-size:12.5px;font-weight:500}
+.st .d{font-size:11.5px;color:var(--ink3);margin-top:-5px}
+.st.next .t{color:var(--ink3)}
+.ln{width:22px;height:2px;border-radius:999px;background:rgba(15,17,21,.1);margin-top:19px}
+/* X feeds */
+.feeds{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.feed{border-radius:20px;overflow:hidden;padding:18px 18px 22px}
+.feed .tag{font-size:12px;margin-bottom:14px;opacity:.6}
+.light{background:#fff;color:#0F1419}
+.dim{background:#15202B;color:#F7F9F9}
+.dark{background:#000;color:#E7E9EA}
+.tw{display:flex;gap:10px}
+.tw .body{flex:1;min-width:0}
+.tw .nm{font-size:14px}.tw .nm span{opacity:.55}
+.tw .tx{font-size:14px;margin:4px 0 10px;line-height:1.4}
+.xcard{border-radius:16px;overflow:hidden;border:1px solid}
+.light .xcard{border-color:#CFD9DE}.dim .xcard{border-color:#38444D}.dark .xcard{border-color:#2F3336}
+.dom{font-size:12px;opacity:.55;margin-top:6px}
+.acts{display:flex;justify-content:space-between;margin-top:10px;opacity:.5;font-size:15px;max-width:280px}
+/* the cards (1.91:1) */
+.og{aspect-ratio:1.91/1;position:relative;overflow:hidden;padding:7%;}
+.og .who{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600}
+.og .num{font-family:Unbounded;font-weight:500;letter-spacing:-.05em;line-height:1;font-size:52px;margin-top:9%}
+.og .lab{font-size:12px;position:absolute;left:7%;bottom:9%}
+.og svg.wm{position:absolute;right:7%;bottom:10%;width:62px;height:12px}
+/* black: glow so it never melts into X dark */
+.ogB{background:#08090C;color:#fff}
+.ogB:before{content:'';position:absolute;inset:0;background:radial-gradient(70% 90% at 100% 0%,rgba(92,118,255,.55),transparent 60%),radial-gradient(60% 80% at 0% 100%,rgba(165,120,255,.35),transparent 60%)}
+.ogB:after{content:'';position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+.ogB>*{position:relative;z-index:1}.ogB .lab{opacity:.65}
+/* white: soft tint so it never melts into X light */
+.ogW{background:linear-gradient(135deg,#EEF2FF 0%,#F6F1FF 55%,#EEF8F3 100%);color:var(--ink)}
+.ogW .lab{color:var(--ink2)}
+.pick{display:flex;gap:10px;align-items:center;margin:26px 0 12px}
+.pick b{font-size:15px}
+.pick span{font-size:13.5px;color:var(--ink2)}
+.options .option{cursor:pointer;border:2px solid transparent;border-radius:24px;padding:12px}
+.options .option.selected{border-color:#2F5BEA}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Two fixes</h1>
+<p class="sub">1. "Booked" centred with a green tick. 2. The share card in black and in white, each shown inside a real X post in all three X themes (light, dim, dark), so you can see how it sits in the feed. X adds its own thin border around link cards.</p>
+
+<div class="sec">
+  <div class="h">1 · Booked</div>
+  <div class="sky" style="border-radius:22px;padding:60px;display:flex;justify-content:center;max-width:760px">
+    <div class="sheet">
+      <div class="tick"><i class="ph-bold ph-check"></i></div>
+      <div style="font-weight:600;font-size:20px;margin-top:16px;letter-spacing:-.01em">Booked</div>
+      <div class="steps">
+        <div class="st done"><div class="c"><i class="ph-fill ph-lock-simple"></i></div><div class="t">$594 held</div><div class="d">on Base</div></div>
+        <div class="ln"></div>
+        <div class="st next"><div class="c"><i class="ph ph-hand-tap"></i></div><div class="t">Maya accepts</div><div class="d">by Dec 22</div></div>
+        <div class="ln"></div>
+        <div class="st next"><div class="c"><i class="ph ph-video-camera"></i></div><div class="t">Video live</div><div class="d">by Dec 29</div></div>
+      </div>
+      <div class="mut" style="font-size:13px;margin-top:24px">If not, it comes back to you.</div>
+      <div style="display:flex;gap:8px;justify-content:center;margin-top:18px"><span class="btn ghost">Basescan <i class="ph ph-arrow-up-right"></i></span><span class="btn">Done</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="sec options">
+  <div class="h">2 · The share card inside X. Click the one you want.</div>
+  <div class="why">Black gets a soft blue and violet glow and a faint inner edge, so it stands apart on X's black. White gets a pale tint from the same colours, so it stands apart on X's white. Both share the brand colours, so either one is recognisably EarnKit.</div>
+
+  <div class="option" data-choice="black" onclick="toggleSelect(this)">
+    <div class="pick"><b>Black</b><span>Feels premium; the glow does the work in dark mode.</span></div>
+    <div class="feeds" id="fb"></div>
+  </div>
+  <div class="option" data-choice="white" onclick="toggleSelect(this)">
+    <div class="pick"><b>White</b><span>Feels calm and light; the tint does the work in light mode.</span></div>
+    <div class="feeds" id="fw"></div>
+  </div>
+</div>
+</div>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+<path id="wm" fill-rule="evenodd" clip-rule="evenodd" d="M5.37168 11.7803C5.37168 8.82407 7.76817 6.42758 10.7244 6.42758C13.6806 6.42758 16.0771 8.82407 16.0771 11.7803H21.4095C21.4095 5.87909 16.6256 1.09521 10.7244 1.09521C4.82319 1.09521 0.039314 5.87909 0.039314 11.7803H5.37168ZM0 17.1676C2.97529 17.1676 5.38723 14.7557 5.38723 11.7804H10.7196C10.7196 17.7007 5.92027 22.5 0 22.5V17.1676ZM16.0613 11.7803C16.0613 14.7304 18.4529 17.122 21.403 17.122V22.4543C15.5079 22.4543 10.729 17.6754 10.729 11.7803H16.0613ZM111.439 5.60699C112.656 5.60699 113.642 4.62083 113.642 3.40434C113.642 2.18785 112.656 1.2017 111.439 1.2017C110.223 1.2017 109.237 2.18785 109.237 3.40434C109.237 4.62083 110.223 5.60699 111.439 5.60699ZM119.721 11.6079V14.5958C119.731 16.5085 121.209 17.9798 123.763 17.9884L123.748 22.3936C119.42 22.3791 115.337 19.5449 115.316 14.6099L115.316 14.6008L115.316 3.1863H119.721V7.20256H123.755V11.6079H119.721ZM109.237 22.2053V6.90054H113.642V22.2053H109.237ZM60.9593 21.4843V22.2053H65.3646V6.9005H60.9593V7.70528C59.9918 7.25771 58.914 7.00798 57.7778 7.00798C53.5877 7.00798 50.191 10.4047 50.191 14.5948C50.191 18.7849 53.5877 22.1816 57.7778 22.1816C58.914 22.1816 59.9918 21.9319 60.9593 21.4843ZM54.5963 14.5948C54.5963 12.8377 56.0207 11.4133 57.7778 11.4133C59.5349 11.4133 60.9593 12.8377 60.9593 14.5948C60.9593 16.3519 59.5349 17.7763 57.7778 17.7763C56.0207 17.7763 54.5963 16.3519 54.5963 14.5948ZM83.6103 11.4133C81.8532 11.4133 80.4288 12.8377 80.4288 14.5948V22.1744H76.0235V14.5948C76.0235 10.4047 79.4202 7.00801 83.6103 7.00801C87.8004 7.00801 91.1971 10.4047 91.1971 14.5948V22.1744H86.7918V14.5948C86.7918 12.8377 85.3674 11.4133 83.6103 11.4133ZM75.2094 11.4131L75.1573 7.00816L74.2627 7.01873C70.0962 7.02631 66.6683 10.3923 66.6683 14.5948V22.1698H71.0736V14.5948C71.0736 12.8549 72.5024 11.424 74.2768 11.424H74.2898L75.2094 11.4131ZM44.8872 1.6867L44.8457 1.68679L44.7502 1.68679V1.6876C39.1316 1.76092 34.5994 6.33843 34.5994 11.9745C34.5994 17.6105 39.1316 22.188 44.7502 22.2614V22.2623L49.172 22.2622L49.172 17.857L44.8787 17.857C42.4124 17.8534 40.3019 16.3322 39.431 14.1772L47.0371 14.1772V9.77191L39.431 9.7719C40.2991 7.62347 42.3993 6.10492 44.8558 6.09208L49.172 6.09208L49.172 1.68678L44.8872 1.6867ZM92.5515 22.1214V2.87718H96.9568V22.1214H92.5515ZM102.798 2.9487C102.778 5.79026 101.503 9.17073 98.6714 11.2355L97.0126 12.4452L103.112 22.1774H108.311L102.844 13.4538C105.88 10.4527 107.18 6.39581 107.203 2.97904L102.798 2.9487Z"/>
+</defs></svg>
+<script>
+const themes=[['light','X · Light'],['dim','X · Dim'],['dark','X · Dark']];
+function card(kind){
+  const fill=kind==='b'?'#fff':'#0F1115';
+  return `<div class="og ${kind==='b'?'ogB':'ogW'}"><div class="who"><div class="av" style="width:22px;height:22px"></div>@maya_builds</div><div class="num">$180</div><div class="lab">a post</div><svg class="wm" viewBox="0 0 124 23" fill="${fill}"><use href="#wm"/></svg></div>`;
+}
+function fill(id,kind){
+  document.getElementById(id).innerHTML=themes.map(([t,l])=>`<div class="feed ${t}"><div class="tag">${l}</div><div class="tw"><div class="av" style="width:38px;height:38px"></div><div class="body"><div class="nm"><b>Maya Chen</b> <span>@maya_builds · 2m</span></div><div class="tx">A post from me is worth $180, apparently.</div><div class="xcard">${card(kind)}</div><div class="dom">From earnkit.com</div><div class="acts"><i class="ph ph-chat-circle"></i><i class="ph ph-repeat"></i><i class="ph ph-heart"></i><i class="ph ph-chart-bar"></i><i class="ph ph-upload-simple"></i></div></div></div></div>`).join('');
+}
+fill('fb','b');fill('fw','w');
+</script>
+</body>
+</html>

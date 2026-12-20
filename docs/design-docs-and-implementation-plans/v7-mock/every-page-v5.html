@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EarnKit · every page v5</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Unbounded:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--ink:#0F1115;--ink2:#565B68;--ink3:#8B909C;--hair:rgba(15,17,21,.08);--green:#1F8A5B}
+body{font-family:Inter,system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;background:#E6E8EE;padding:40px 0 160px}
+.wrap{max-width:1380px;margin:0 auto;padding:0 28px}
+.intro h1{font:600 26px Inter;letter-spacing:-.02em}
+.intro p{color:var(--ink2);margin-top:8px;font-size:15px;line-height:1.55;max-width:900px}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.toc a{font-size:13px;color:var(--ink);text-decoration:none;background:#fff;padding:7px 13px;border-radius:999px;border:1px solid var(--hair)}
+.sec{margin-top:84px;scroll-margin-top:20px}
+.sec .h{font:600 17px Inter;letter-spacing:-.01em;margin-bottom:6px}
+.sec .why{color:var(--ink2);font-size:14px;line-height:1.55;max-width:900px;margin-bottom:22px}
+.pair{display:flex;gap:28px;align-items:flex-start}
+.sky{background:radial-gradient(800px 480px at 10% 0%,#D3DEFF 0%,transparent 62%),radial-gradient(800px 520px at 95% 20%,#ECE0FF 0%,transparent 62%),radial-gradient(1000px 520px at 50% 115%,#D9F3E8 0%,transparent 62%),#F6F7FB}
+.desk{flex:1;border-radius:22px;overflow:hidden;position:relative;min-height:720px;box-shadow:0 20px 60px rgba(20,30,70,.10)}
+.g{background:rgba(255,255,255,.62);border:1px solid rgba(255,255,255,.95);backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5)}
+.ext{font-family:Unbounded,sans-serif;font-weight:500;letter-spacing:-.035em}
+.mut{color:var(--ink2)}.fnt{color:var(--ink3)}.grn{color:var(--green)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;background:var(--ink);color:#fff;border-radius:999px;font-weight:500;font-size:15px;padding:13px 22px;white-space:nowrap}
+.btn.sm{font-size:13.5px;padding:9px 16px}
+.btn.ghost{background:rgba(255,255,255,.72);color:var(--ink);border:1px solid rgba(15,17,21,.08)}
+.xg{width:.92em;height:.92em;fill:currentColor;position:relative;top:.5px}
+.av{border-radius:50%;flex:none}
+.a1{background:linear-gradient(135deg,#8FA8FF,#B892FF)}.a2{background:linear-gradient(135deg,#F2B880,#E26D5C)}.a3{background:linear-gradient(135deg,#9BE3C5,#3FA37A)}.a4{background:linear-gradient(135deg,#FFD36E,#F08C3A)}.a5{background:linear-gradient(135deg,#7FD1F7,#3E7BE0)}.a6{background:linear-gradient(135deg,#F7A1C4,#C25BA0)}
+.logo{height:20px;width:108px;display:block}
+.nav{position:absolute;top:0;left:0;right:0;height:76px;display:flex;align-items:center;justify-content:space-between;padding:0 44px;z-index:5}
+.nav .l{display:flex;align-items:center;gap:44px}
+.nav .links{display:flex;gap:30px;font-size:14.5px;color:var(--ink2)}
+.nav .links .on{color:var(--ink)}
+.phone{width:320px;height:680px;border-radius:50px;padding:11px;background:#0D0F13;box-shadow:0 24px 60px rgba(20,30,70,.2);flex:none}
+.scr{width:100%;height:100%;border-radius:40px;overflow:hidden;position:relative;display:flex;flex-direction:column}
+.isl{width:92px;height:26px;border-radius:999px;background:#0D0F13;margin:10px auto 0;flex:none;position:relative;z-index:3}
+.pin{padding:20px 22px 26px;flex:1;display:flex;flex-direction:column;position:relative}
+.pnav{display:flex;justify-content:space-between;align-items:center;padding:14px 22px 0}
+.pnav .logo{width:86px;height:16px}
+.burger{font-size:22px}
+.cap{font-size:12.5px;color:var(--ink3);text-align:center;margin-top:12px}
+.brief{background:#fff;border-radius:18px;padding:14px 16px;font-size:13.5px;line-height:1.55;border:1px solid var(--hair)}
+.seg{display:flex;gap:4px;padding:4px;border-radius:999px;background:rgba(15,17,21,.06)}
+.seg div{flex:1;text-align:center;padding:9px 0;border-radius:999px;font-size:13.5px;color:var(--ink2)}
+.seg .on{background:#fff;color:var(--ink);font-weight:500;box-shadow:0 1px 5px rgba(0,0,0,.08)}
+.sum div{display:flex;justify-content:space-between;padding:5px 0;font-size:14px}
+.sum .tot{border-top:1px solid var(--hair);margin-top:8px;padding-top:12px;font-weight:600}
+.paybtn{display:flex;align-items:center;justify-content:center;gap:9px;background:#000;color:#fff;border-radius:999px;padding:15px;font-weight:600;font-size:15.5px}
+.bw{width:15px;height:15px;background:#fff;border-radius:3px}
+.bb{width:14px;height:14px;background:#0000FF;border-radius:3px}
+.chip{font-size:13px;padding:7px 14px;border-radius:999px;color:var(--ink2);border:1px solid var(--hair);background:rgba(255,255,255,.55)}
+.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.chipf{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;padding:6px 11px;border-radius:999px;background:rgba(31,138,91,.1);color:var(--green)}
+.ic{width:40px;height:40px;border-radius:12px;background:rgba(15,17,21,.05);display:flex;align-items:center;justify-content:center;font-size:20px;flex:none}
+.offers{border-radius:26px;padding:6px}
+.of{display:flex;align-items:center;justify-content:space-between;padding:18px;border-radius:20px}
+.of+.of{border-top:1px solid var(--hair)}
+.steps{display:flex;align-items:flex-start;justify-content:center}
+.st{display:flex;flex-direction:column;align-items:center;gap:8px;width:92px;text-align:center}
+.st .c{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:19px}
+.st.done .c{background:var(--ink);color:#fff}
+.st.now .c{background:#fff;color:var(--ink);box-shadow:0 0 0 2px var(--ink)}
+.st.next .c{background:rgba(15,17,21,.06);color:var(--ink3)}
+.st .t{font-size:12.5px;font-weight:500}
+.st .d{font-size:11.5px;color:var(--ink3);margin-top:-5px}
+.st.next .t{color:var(--ink3)}
+.ln{flex:1;max-width:60px;height:2px;border-radius:999px;background:var(--ink);margin-top:19px;min-width:16px}
+.ln.off{background:rgba(15,17,21,.1)}
+.tick{width:56px;height:56px;border-radius:50%;background:var(--green);color:#fff;display:flex;align-items:center;justify-content:center;font-size:26px;margin:0 auto;box-shadow:0 8px 24px rgba(31,138,91,.3)}
+.sheet{border-radius:30px;padding:26px;background:rgba(255,255,255,.9);border:1px solid #fff;backdrop-filter:blur(30px);box-shadow:0 30px 90px rgba(14,20,60,.2)}
+.dim{position:absolute;inset:0;background:rgba(14,18,34,.22);z-index:6}
+.over{position:absolute;z-index:7;left:50%;top:50%;transform:translate(-50%,-50%)}
+.post{background:#fff;border-radius:20px;padding:16px 18px;border:1px solid var(--hair)}
+.ppl{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--ink2);background:rgba(15,17,21,.05);padding:3px 9px;border-radius:999px}
+.vid{height:170px;border-radius:14px;margin-top:12px;background:linear-gradient(135deg,#D3DEFF,#ECE0FF 60%,#D9F3E8);display:flex;align-items:center;justify-content:center;font-size:34px;color:rgba(15,17,21,.35)}
+.rowi{display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-radius:18px}
+.rowi+.rowi{border-top:1px solid var(--hair)}
+.term{background:#0E1016;border-radius:22px;color:#D8DCE6;font-family:'JetBrains Mono',monospace;font-size:13px;line-height:1.7;padding:26px 28px;box-shadow:0 20px 60px rgba(20,30,70,.18)}
+.term .u{color:#fff}.term .u:before{content:'> ';color:#7C8BFF}
+.term .tool{color:#8F96A8}.term .ok{color:#6FD3A3}.term .d2{color:#8F96A8}
+.term td{padding:1px 22px 1px 0}
+/* share card */
+.og{aspect-ratio:1.91/1;position:relative;overflow:hidden;padding:7%;background:#08090C;color:#fff;border-radius:16px}
+.og:before{content:'';position:absolute;inset:0;background:radial-gradient(70% 90% at 100% 0%,rgba(92,118,255,.55),transparent 60%),radial-gradient(60% 80% at 0% 100%,rgba(165,120,255,.35),transparent 60%)}
+.og>*{position:relative;z-index:1}
+.og .who{display:flex;align-items:center;gap:8px;font-weight:600}
+.og .num{font-family:Unbounded;font-weight:500;letter-spacing:-.05em;line-height:1}
+.og .lab{position:absolute;left:7%;bottom:9%;opacity:.65}
+.og svg.wm{position:absolute;right:7%;bottom:10%;fill:#fff}
+/* landing lower */
+.how{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.how .c{border-radius:24px;padding:26px}
+.how .n{width:44px;height:44px;border-radius:14px;background:var(--ink);color:#fff;display:flex;align-items:center;justify-content:center;font-size:21px}
+.foot{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--ink2);padding:28px 44px;border-top:1px solid var(--hair)}
+.doc{display:grid;grid-template-columns:220px 1fr;gap:56px;padding:120px 56px 50px}
+.doc .side div{font-size:14px;color:var(--ink2);padding:7px 0}
+.doc .side .on{color:var(--ink);font-weight:500}
+.doc h4{font-size:15px;font-weight:600;margin:26px 0 8px}
+.doc p{font-size:14.5px;color:var(--ink2);line-height:1.65;max-width:600px}
+.feeds{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;flex:1}
+.feed{border-radius:20px;padding:18px}
+.feed.light{background:#fff;color:#0F1419}.feed.dim2{background:#15202B;color:#F7F9F9}.feed.dark{background:#000;color:#E7E9EA}
+.xcard{border-radius:16px;overflow:hidden;border:1px solid #CFD9DE}
+.feed.dim2 .xcard{border-color:#38444D}.feed.dark .xcard{border-color:#2F3336}
+.nav .btn{height:44px;padding:0 22px;font-size:14.5px}
+
+.handle{display:flex;align-items:center;gap:10px;margin:40px auto 0;max-width:520px;padding:8px 8px 8px 24px;border-radius:999px;box-shadow:0 10px 40px rgba(30,40,90,.08)}
+.handle .at{font-size:17px;color:var(--ink3)}.handle .in{flex:1;text-align:left;font-size:17px}
+.result{margin:22px auto 0;max-width:520px;border-radius:28px;padding:22px 24px;display:flex;align-items:center;justify-content:space-between;text-align:left;box-shadow:0 20px 60px rgba(30,40,90,.10)}
+.cur{display:inline-block;width:2px;height:20px;background:var(--ink);vertical-align:-4px;margin-left:1px;animation:blink 1s steps(1) infinite}@keyframes blink{50%{opacity:0}}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;margin-top:44px}
+.tile{border-radius:32px;overflow:hidden;background:#fff;box-shadow:0 24px 60px rgba(20,30,70,.08);border:1px solid rgba(15,17,21,.05)}
+.stg{height:230px;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.stg1{background:radial-gradient(260px 200px at 30% 20%,#DCE4FF,transparent 70%),radial-gradient(260px 220px at 90% 90%,#EEE3FF,transparent 70%),#F7F8FC}
+.stg2{background:radial-gradient(260px 200px at 80% 10%,#E6DDFF,transparent 70%),radial-gradient(240px 220px at 10% 90%,#DDF3EA,transparent 70%),#F7F8FC}
+.stg3{background:radial-gradient(260px 220px at 50% 0%,#D6F1E5,transparent 70%),radial-gradient(240px 200px at 100% 100%,#DCE4FF,transparent 70%),#F7F8FC}
+.tcopy{padding:24px 28px 30px}.tnum{font-size:12px;font-weight:600;color:var(--ink3)}
+.tcopy h3{font-size:20px;font-weight:600;letter-spacing:-.02em;margin-top:8px}.tcopy p{font-size:14.5px;color:var(--ink2);line-height:1.5;margin-top:8px}
+.flt{border-radius:22px;background:rgba(255,255,255,.75);border:1px solid #fff;box-shadow:0 18px 40px rgba(20,30,70,.12)}
+.coin{width:38px;height:38px;border-radius:50%;background:#2775CA;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px}
+.fblock{width:640px;max-width:100%;margin:0 auto;display:flex;flex-direction:column;align-items:center}
+.fsearch{width:100%;height:60px;display:flex;align-items:center;gap:12px;padding:0 24px;border-radius:999px;margin-top:34px;box-shadow:0 10px 40px rgba(30,40,90,.07)}
+.fsearch i{font-size:19px;color:var(--ink3)}.fsearch .in{flex:1;font-size:16px;color:var(--ink3)}
+.fsearch kbd{font-family:Inter;font-size:12px;color:var(--ink3);border:1px solid var(--hair);border-radius:7px;padding:2px 7px}
+.fchips{display:flex;gap:8px;margin-top:16px;justify-content:center}
+.fchip{height:36px;display:flex;align-items:center;padding:0 16px;border-radius:999px;font-size:13.5px;color:var(--ink2);white-space:nowrap;flex:none}
+.fchip.on{background:var(--ink);color:#fff}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="intro">
+  <h1>EarnKit · every page (v5)</h1>
+  <p>Every screen, laptop and phone. Three public pages (Home, Find creators, Docs), each person's page, and the signed-in screens. Black share card chosen. Names and numbers are placeholders.</p>
+  <div class="toc">
+    <a href="#s1">1 Home</a><a href="#s2">2 Reveal</a><a href="#s3">3 Share</a><a href="#s4">4 Creator page</a><a href="#s5">5 Find creators</a><a href="#s6">6 Book and pay</a><a href="#s7">7 Booking arrives</a><a href="#s8">8 Change</a><a href="#s9">9 Creator home</a><a href="#s10">10 Get paid</a><a href="#s11">11 Founder booking</a><a href="#s12">12 Docs</a><a href="#s13">13 Agents</a>
+  </div>
+</div>
+
+<!-- 1 HOME -->
+<div class="sec" id="s1">
+  <div class="h">1 · Home</div>
+  <div class="why">For creators. The hero answers "what's mine?" before any sign-in: type any handle, see the number. Trust is said once, in How it works. The page ends where it began, with the handle box. Founders use Find creators in the nav.</div>
+  <div class="pair">
+    <div class="desk sky" style="min-height:0">
+      <div class="nav"><div class="l"><svg class="logo" viewBox="0 0 124 23"><use href="#wm"/></svg><div class="links"><span>Find creators</span><span>Docs</span></div></div><div class="btn sm">Continue with <svg class="xg" viewBox="0 0 24 24"><use href="#xl"/></svg></div></div>
+      <div style="text-align:center;padding:200px 40px 0">
+        <div class="ext" style="font-size:80px;letter-spacing:-.05em;line-height:1">Know your worth.</div>
+        <p class="mut" style="font-size:19px;margin-top:24px">See what a post from you is worth, then get booked for it.</p>
+        <div class="handle g"><span class="at">@</span><span class="in"><span class="cur"></span><span class="fnt">yourhandle</span></span><span class="btn">See my worth</span></div>
+      </div>
+      <div style="padding:170px 64px 90px">
+        <div class="ext" style="font-size:40px;text-align:center;letter-spacing:-.045em">How it works</div>
+        <div class="tiles">
+          <div class="tile"><div class="stg stg1"><div class="flt" style="padding:22px 26px;text-align:center;width:210px"><div class="mut" style="font-size:12px">A post from you is worth</div><div class="ext" style="font-size:50px;letter-spacing:-.055em;margin-top:8px">$180</div></div></div><div class="tcopy"><div class="tnum">01</div><h3>See your worth</h3><p>Worked out from who actually sees your posts.</p></div></div>
+          <div class="tile"><div class="stg stg2"><div class="flt" style="padding:18px 20px;width:240px"><div style="display:flex;align-items:center;gap:10px"><div style="width:32px;height:32px;border-radius:9px;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px">D</div><div style="font-size:13px;font-weight:600">Draftbase</div><span class="chipf" style="margin-left:auto;font-size:11.5px;padding:5px 9px"><i class="ph-fill ph-lock-simple"></i>Funded</span></div><div class="ext" style="font-size:34px;margin-top:16px;letter-spacing:-.05em">$540</div><div class="mut" style="font-size:12px;margin-top:4px">Video · by Dec 29</div></div></div><div class="tcopy"><div class="tnum">02</div><h3>Get booked</h3><p>The money is locked on Base before you say yes.</p></div></div>
+          <div class="tile"><div class="stg stg3"><div class="flt" style="padding:16px 18px;width:240px;display:flex;align-items:center;gap:12px"><div class="coin">$</div><div><div style="font-size:13.5px;font-weight:600">You got $540</div><div class="mut" style="font-size:12px;margin-top:2px">USDC on Base · just now</div></div></div></div><div class="tcopy"><div class="tnum">03</div><h3>Get paid</h3><p>The moment it's live. No fees for creators.</p></div></div>
+        </div>
+      </div>
+      <div style="padding:60px 40px 120px;text-align:center">
+        <div class="ext" style="font-size:50px;letter-spacing:-.05em;line-height:1.05">Your audience is<br>already worth something.</div>
+        <p class="mut" style="font-size:18px;margin-top:22px">Find out how much, then let founders pay you for it.</p>
+        <div class="handle g"><span class="at">@</span><span class="in"><span class="fnt">yourhandle</span></span><span class="btn">See my worth</span></div>
+      </div>
+      <div class="foot"><svg style="width:86px;height:16px" viewBox="0 0 124 23"><use href="#wm"/></svg><div style="display:flex;gap:22px"><span>Docs</span><span>Terms</span><span>Privacy</span></div><div style="display:flex;gap:16px;font-size:17px;color:var(--ink)"><svg class="xg" style="width:15px;height:15px" viewBox="0 0 24 24"><use href="#xl"/></svg><i class="ph-fill ph-linkedin-logo"></i></div></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:24px">
+      <div class="phone"><div class="scr sky"><div class="isl"></div>
+        <div class="pnav"><svg class="logo" viewBox="0 0 124 23"><use href="#wm"/></svg><i class="ph ph-list burger"></i></div>
+        <div class="pin" style="text-align:center">
+          <div style="flex:.7"></div>
+          <div class="ext" style="font-size:40px;line-height:1.04;letter-spacing:-.05em">Know your<br>worth.</div>
+          <p class="mut" style="font-size:15.5px;line-height:1.5;margin-top:16px">See what a post from you is worth, then get booked for it.</p>
+          <div class="g" style="border-radius:999px;margin-top:28px;padding:15px 20px;text-align:left;font-size:16px"><span class="fnt">@yourhandle</span></div>
+          <div class="btn" style="width:100%;padding:16px;margin-top:10px">See my worth</div>
+          <div style="flex:1"></div>
+        </div></div></div>
+    </div>
+  </div>
+  <div style="display:flex;gap:28px;margin-top:28px">
+    <div class="desk sky" style="min-height:300px;padding:60px 40px;text-align:center">
+      <div class="mut" style="font-size:13px;margin-bottom:6px">Two seconds after typing</div>
+      <div class="handle g" style="margin-top:10px"><span class="at">@</span><span class="in">maya_builds</span><span class="btn">See my worth</span></div>
+      <div class="result g"><div style="display:flex;align-items:center;gap:14px"><div class="av a1" style="width:46px;height:46px"></div><div><div class="ext" style="font-size:34px;letter-spacing:-.05em;line-height:1">$180</div><div class="mut" style="font-size:13px;margin-top:6px">a post · 38,200 see a typical one</div></div></div><div class="btn">Claim it with <svg class="xg" viewBox="0 0 24 24"><use href="#xl"/></svg></div></div>
+    </div>
+    <div class="desk sky" style="min-height:300px;padding:60px 40px;text-align:center">
+      <div class="mut" style="font-size:13px;margin-bottom:6px">Someone not on EarnKit yet</div>
+      <div class="handle g" style="margin-top:10px"><span class="at">@</span><span class="in">samokoro</span><span class="btn">See my worth</span></div>
+      <div class="result g"><div style="display:flex;align-items:center;gap:14px"><div class="av a4" style="width:46px;height:46px"></div><div><div class="ext" style="font-size:28px;letter-spacing:-.05em;line-height:1">$280–340</div><div class="mut" style="font-size:13px;margin-top:6px">a post · not on EarnKit yet</div></div></div><div class="btn ghost">Invite them</div></div>
+    </div>
+  </div>
+</div>
+
+<!-- 2 REVEAL -->
+<div class="sec" id="s2">
+  <div class="h">2 · The reveal</div>
+  <div class="why">Straight after X sign-in. Their number first, prices already set from it. One tap to go live.</div>
+  <div class="pair">
+    <div class="desk sky">
+      <div class="nav"><div class="l"><svg class="logo" viewBox="0 0 124 23"><use href="#wm"/></svg></div><div class="av a1" style="width:32px;height:32px"></div></div>
+      <div style="max-width:520px;margin:0 auto;padding:140px 0 0;text-align:center">
+        <div class="mut" style="font-size:15px">A post from you is worth</div>
+        <div class="ext" style="font-size:120px;letter-spacing:-.055em;line-height:1;margin-top:14px">$180</div>
+        <div class="mut" style="font-size:14px;margin-top:16px">38,200 people see a typical post of yours</div>
+        <div class="offers g" style="margin-top:44px;text-align:left">
+          <div class="of"><div style="display:flex;align-items:center;gap:14px"><div class="ic"><i class="ph ph-chat-centered-text"></i></div><div style="font-size:15px;font-weight:500">Post</div></div><div style="display:flex;align-items:center;gap:10px"><i class="ph ph-minus-circle fnt" style="font-size:24px"></i><span class="ext" style="font-size:19px;min-width:72px;text-align:center">$180</span><i class="ph ph-plus-circle fnt" style="font-size:24px"></i></div></div>
+          <div class="of"><div style="display:flex;align-items:center;gap:14px"><div class="ic"><i class="ph ph-video-camera"></i></div><div style="font-size:15px;font-weight:500">Video</div></div><div style="display:flex;align-items:center;gap:10px"><i class="ph ph-minus-circle fnt" style="font-size:24px"></i><span class="ext" style="font-size:19px;min-width:72px;text-align:center">$540</span><i class="ph ph-plus-circle fnt" style="font-size:24px"></i></div></div>
+          <div class="of"><div style="display:flex;align-items:center;gap:14px"><div class="ic"><i class="ph ph-microphone"></i></div><div style="font-size:15px;font-weight:500">Podcast or Space</div></div><div style="display:flex;align-items:center;gap:10px"><i class="ph ph-minus-circle fnt" style="font-size:24px"></i><span class="ext" style="font-size:19px;min-width:72px;text-align:center">$300</span><i class="ph ph-plus-circle fnt" style="font-size:24px"></i></div></div>
+        </div>
+        <div class="btn" style="margin-top:32px;padding:16px 34px">Go live</div>
+      </div>
+    </div>
+    <div><div class="phone"><div class="scr sky"><div class="isl"></div>
+      <div class="pin" style="text-align:center">
+        <div class="mut" style="font-size:14.5px;margin-top:40px">A post from you is worth</div>
+        <div class="ext" style="font-size:80px;letter-spacing:-.055em;line-height:1;margin-top:10px">$180</div>
+        <div class="mut" style="font-size:12.5px;margin-top:12px">38,200 people see a typical post</div>
+        <div class="offers g" style="margin-top:28px;padding:2px;text-align:left">
+          <div class="of" style="padding:13px 12px"><div style="display:flex;align-items:center;gap:10px"><div class="ic" style="width:34px;height:34px;font-size:17px"><i class="ph ph-chat-centered-text"></i></div><span style="font-size:14px">Post</span></div><div style="display:flex;align-items:center;gap:6px"><i class="ph ph-minus-circle fnt" style="font-size:21px"></i><span class="ext" style="font-size:15px;min-width:52px;text-align:center">$180</span><i class="ph ph-plus-circle fnt" style="font-size:21px"></i></div></div>
+          <div class="of" style="padding:13px 12px"><div style="display:flex;align-items:center;gap:10px"><div class="ic" style="width:34px;height:34px;font-size:17px"><i class="ph ph-video-camera"></i></div><span style="font-size:14px">Video</span></div><div style="display:flex;align-items:center;gap:6px"><i class="ph ph-minus-circle fnt" style="font-size:21px"></i><span class="ext" style="font-size:15px;min-width:52px;text-align:center">$540</span><i class="ph ph-plus-circle fnt" style="font-size:21px"></i></div></div>
+          <div class="of" style="padding:13px 12px"><div style="display:flex;align-items:center;gap:10px"><div class="ic" style="width:34px;height:34px;font-size:17px"><i class="ph ph-microphone"></i></div><span style="font-size:14px">Podcast</span></div><div style="display:flex;align-items:center;gap:6px"><i class="ph ph-minus-circle fnt" style="font-size:21px"></i><span class="ext" style="font-size:15px;min-width:52px;text-align:center">$300</span><i class="ph ph-plus-circle fnt" style="font-size:21px"></i></div></div>
+        </div>
+        <div style="flex:1"></div>
+        <div class="btn" style="width:100%;padding:16px">Go live</div>
+      </div></div></div></div>
+  </div>
+</div>
+
+<!-- 3 SHARE -->
+<div class="sec" id="s3">
+  <div class="h">3 · You're live, and the share</div>
+  <div class="why">Offered once, skippable. The card is the post's link preview, so it looks the same in every X theme.</div>
+  <div class="pair">
+    <div><div class="phone"><div class="scr sky"><div class="isl"></div>
+      <div class="pin" style="text-align:center">
+        <div class="tick" style="margin-top:30px;width:48px;height:48px;font-size:22px"><i class="ph-bold ph-check"></i></div>
+        <div style="font-weight:600;font-size:20px;margin-top:14px">You're live</div>
+        <div class="mut" style="font-size:13.5px;margin-top:6px">earnkit.com/@maya_builds</div>
+        <div class="og" style="margin-top:28px;text-align:left;padding:20px"><div class="who" style="font-size:12px"><div class="av a1" style="width:20px;height:20px"></div>@maya_builds</div><div class="num" style="font-size:48px;margin-top:16px">$180</div><div class="lab" style="font-size:11.5px">a post</div><svg class="wm" style="width:56px;height:11px" viewBox="0 0 124 23"><use href="#wm"/></svg></div>
+        <div style="flex:1"></div>
+        <div class="btn" style="width:100%;padding:16px">Share on <svg class="xg" viewBox="0 0 24 24"><use href="#xl"/></svg></div>
+        <div class="mut" style="font-size:14px;margin-top:16px">Later</div>
+      </div></div></div></div>
+    <div class="feeds" id="feeds"></div>
+  </div>
+</div>
+
+<!-- 4 CREATOR PAGE -->
+<div class="sec" id="s4">
+  <div class="h">4 · A creator's page: earnkit.com/@maya_builds</div>
+  <div class="why">Who, how many people see them, what you can book. Nothing else.</div>
+  <div class="pair">
+    <div class="desk sky">
+      <div class="nav"><div class="l"><svg class="logo" viewBox="0 0 124 23"><use href="#wm"/></svg><div class="links"><span>Find creators</span><span>Docs</span></div></div><div class="btn sm">Continue with <svg class="xg" viewBox="0 0 24 24"><use href="#xl"/></svg></div></div>
+      <div style="max-width:720px;margin:0 auto;padding:140px 0 60px">
+        <div style="display:flex;align-items:center;gap:20px"><div class="av a1" style="width:80px;height:80px"></div><div><div style="font-size:24px;font-weight:600;letter-spacing:-.015em">Maya Chen</div><div class="mut" style="font-size:15px;margin-top:4px">@maya_builds · Building AI tools in public</div></div></div>
+        <div style="display:flex;gap:56px;margin:48px 0 40px">
+          <div><div class="ext" style="font-size:34px">38.2k</div><div class="mut" style="font-size:13.5px;margin-top:6px">See a typical post</div></div>
+          <div><div class="ext" style="font-size:34px">3.1%</div><div class="mut" style="font-size:13.5px;margin-top:6px">Engage with it</div></div>
+        </div>
+        <div class="offers g">
+          <div class="of"><div style="display:flex;align-items:center;gap:14px"><div class="ic"><i class="ph ph-chat-centered-text"></i></div><div><div style="font-size:16px;font-weight:500">Post</div><div class="mut" style="font-size:13px;margin-top:2px">A post or quote post</div></div></div><div style="display:flex;align-items:center;gap:18px"><div class="ext" style="font-size:22px">$180</div><div class="btn sm" style="padding:9px 20px">Book</div></div></div>
+          <div class="of"><div style="display:flex;align-items:center;gap:14px"><div class="ic"><i class="ph ph-video-camera"></i></div><div><div style="font-size:16px;font-weight:500">Video</div><div class="mut" style="font-size:13px;margin-top:2px">She records and posts it</div></div></div><div style="display:flex;align-items:center;gap:18px"><div class="ext" style="font-size:22px">$540</div><div class="btn sm" style="padding:9px 20px">Book</div></div></div>
+          <div class="of"><div style="display:flex;align-items:center;gap:14px"><div class="ic"><i class="ph ph-microphone"></i></div><div><div style="font-size:16px;font-weight:500">Podcast or Space</div><div class="mut" style="font-size:13px;margin-top:2px">A mention on her show</div></div></div><div style="display:flex;align-items:center;gap:18px"><div class="ext" style="font-size:22px">$300</div><div class="btn sm" style="padding:9px 20px">Book</div></div></div>
+        </div>
+      </div>
+    </div>
+    <div><div class="phone"><div class="scr sky"><div class="isl"></div>
+      <div class="pnav"><svg class="logo" viewBox="0 0 124 23"><use href="#wm"/></svg><i class="ph ph-list burger"></i></div>
+      <div class="pin">
+        <div class="av a1" style="width:68px;height:68px;margin-top:14px"></div>
+        <div style="font-size:21px;font-weight:600;margin-top:14px">Maya Chen</div>
+        <div class="mut" style="font-size:13.5px;margin-top:2px">@maya_builds</div>
+        <div style="display:flex;gap:30px;margin:26px 0 24px"><div><div class="ext" style="font-size:24px">38.2k</div><div class="mut" style="font-size:12px;margin-top:4px">See a typical post</div></div><div><div class="ext" style="font-size:24px">3.1%</div><div class="mut" style="font-size:12px;margin-top:4px">Engage</div></div></div>
+        <div class="offers g" style="padding:2px">
+          <div class="of" style="padding:14px 12px"><div style="display:flex;align-items:center;gap:10px"><div class="ic" style="width:34px;height:34px;font-size:17px"><i class="ph ph-chat-centered-text"></i></div><span style="font-size:14.5px">Post</span></div><div style="display:flex;align-items:center;gap:10px"><span class="ext" style="font-size:16px">$180</span><span class="btn sm" style="padding:8px 14px">Book</span></div></div>
+          <div class="of" style="padding:14px 12px"><div style="display:flex;align-items:center;gap:10px"><div class="ic" style="width:34px;height:34px;font-size:17px"><i class="ph ph-video-camera"></i></div><span style="font-size:14.5px">Video</span></div><div style="display:flex;align-items:center;gap:10px"><span class="ext" style="font-size:16px">$540</span><span class="btn sm" style="padding:8px 14px">Book</span></div></div>
+          <div class="of" style="padding:14px 12px"><div style="display:flex;align-items:center;gap:10px"><div class="ic" style="width:34px;height:34px;font-size:17px"><i class="ph ph-microphone"></i></div><span style="font-size:14.5px">Podcast</span></div><div style="display:flex;align-items:center;gap:10px"><span class="ext" style="font-size:16px">$300</span><span class="btn sm" style="padding:8px 14px">Book</span></div></div>
+        </div>
+      </div></div></div></div>
+  </div>
+</div>
+
+<!-- 5 FIND -->
+<div class="sec" id="s5">
+  <div class="h">5 · Find creators</div>
+  <div class="why">The founder's home. Title, search and topics share one centred column and one glass material. Results update as you type; "/" focuses the box.</div>
+  <div class="pair">
+    <div class="desk sky" style="padding-bottom:60px">
+      <div class="nav"><div class="l"><svg class="logo" viewBox="0 0 124 23"><use href="#wm"/></svg><div class="links"><span class="on">Find creators</span><span>Docs</span></div></div><div class="btn sm">Continue with <svg class="xg" viewBox="0 0 24 24"><use href="#xl"/></svg></div></div>
+      <div style="padding-top:150px">
+        <div class="fblock">
+          <div class="ext" style="font-size:52px;letter-spacing:-.05em;line-height:1">Find creators</div>
+          <div class="fsearch g"><i class="ph ph-magnifying-glass"></i><span class="in">What are you promoting?</span><kbd>/</kbd></div>
+          <div class="fchips"><span class="fchip on">All</span><span class="fchip g">AI</span><span class="fchip g">Crypto</span><span class="fchip g">Dev tools</span><span class="fchip g">Design</span><span class="fchip g">Startups</span></div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:56px auto 0;max-width:1000px;padding:0 40px" id="grid"></div>
+      </div>
+    </div>
+    <div><div class="phone"><div class="scr sky"><div class="isl"></div>
+      <div class="pnav"><svg class="logo" viewBox="0 0 124 23"><use href="#wm"/></svg><i class="ph ph-list burger"></i></div>
+      <div style="padding:26px 20px;text-align:center">
+        <div class="ext" style="font-size:32px;letter-spacing:-.05em">Find creators</div>
+        <div class="fsearch g" style="height:52px;margin-top:20px;padding:0 18px"><i class="ph ph-magnifying-glass" style="font-size:17px"></i><span class="in" style="font-size:14.5px;text-align:left">What are you promoting?</span></div>
+        <div class="fchips" style="margin-top:12px;justify-content:flex-start;overflow:hidden;margin-right:-20px"><span class="fchip on" style="height:34px">All</span><span class="fchip g" style="height:34px">AI</span><span class="fchip g" style="height:34px">Crypto</span><span class="fchip g" style="height:34px">Dev tools</span></div>
+        <div id="pgrid" style="text-align:left"></div>
+      </div></div></div></div>
+  </div>
+</div>
+
+<!-- 6 BOOK + PAY -->
+<div class="sec" id="s6">
+  <div class="h">6 · Book and pay on Base</div>
+  <div class="why">Pick a format, check the brief we wrote from your link, pay. If they aren't signed in yet, Continue with X appears in the sheet first. On a phone the sheet rises from the bottom.</div>
+  <div class="pair" style="gap:20px">
+    <div style="display:flex;flex-direction:column;align-items:center"><div class="sky" style="width:380px;height:540px;border-radius:22px;display:flex;align-items:center;justify-content:center;box-shadow:0 20px 60px rgba(20,30,70,.1)">
+      <div class="sheet" style="width:350px">
+        <div style="display:flex;align-items:center;gap:12px"><div class="av a1" style="width:40px;height:40px"></div><div><div style="font-weight:600">Maya Chen</div><div class="mut" style="font-size:12.5px">@maya_builds</div></div></div>
+        <div class="seg" style="margin:18px 0 14px"><div>Post</div><div class="on">Video</div><div>Podcast</div></div>
+        <div class="brief"><div class="fnt" style="font-size:12px;margin-bottom:5px;display:flex;justify-content:space-between"><span>Brief</span><i class="ph ph-pencil-simple" style="color:var(--ink)"></i></div>Show how Draftbase turns a messy idea into a launch post in one minute.</div>
+        <div class="sum" style="margin-top:14px"><div><span class="mut">Video</span><span>$540</span></div><div><span class="mut">Fee</span><span>$54</span></div><div class="tot"><span>Total</span><span>$594</span></div></div>
+        <div class="paybtn" style="margin-top:16px"><span class="bw"></span>Pay on Base</div>
+      </div></div><div class="cap">a · Book</div></div>
+    <div style="display:flex;flex-direction:column;align-items:center"><div class="sky" style="width:380px;height:540px;border-radius:22px;display:flex;align-items:center;justify-content:center;box-shadow:0 20px 60px rgba(20,30,70,.1)">
+      <div style="width:310px;background:#fff;border-radius:24px;box-shadow:0 30px 80px rgba(14,20,60,.25);padding:22px">
+        <div style="display:flex;align-items:center;gap:8px;font-size:12.5px" class="mut"><span class="bb"></span>Base Account</div>
+        <div style="text-align:center;margin:26px 0 24px"><div class="ext" style="font-size:44px">$594</div><div class="mut" style="font-size:13px;margin-top:6px">to EarnKit</div></div>
+        <div class="paybtn" style="background:#0000FF;gap:10px"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V5.5A2.5 2.5 0 0 1 5.5 3H8M16 3h2.5A2.5 2.5 0 0 1 21 5.5V8M21 16v2.5a2.5 2.5 0 0 1-2.5 2.5H16M8 21H5.5A2.5 2.5 0 0 1 3 18.5V16"/><path d="M8.5 9v1.5M15.5 9v1.5M12 9v4.2c0 .5-.3.8-.8.8"/><path d="M9 16.2c1.7 1.2 4.3 1.2 6 0"/></svg>Pay with Face ID</div>
+      </div></div><div class="cap">b · Base's own window</div></div>
+    <div style="display:flex;flex-direction:column;align-items:center"><div class="sky" style="width:380px;height:540px;border-radius:22px;display:flex;align-items:center;justify-content:center;box-shadow:0 20px 60px rgba(20,30,70,.1)">
+      <div class="sheet" style="width:350px;text-align:center;padding:30px 22px 24px">
+        <div class="tick"><i class="ph-bold ph-check"></i></div>
+        <div style="font-weight:600;font-size:20px;margin-top:16px">Booked</div>
+        <div class="steps" style="margin-top:26px">
+          <div class="st done"><div class="c"><i class="ph-fill ph-lock-simple"></i></div><div class="t">$594 held</div><div class="d">on Base</div></div><div class="ln off"></div>
+          <div class="st next"><div class="c"><i class="ph ph-hand-tap"></i></div><div class="t">Maya accepts</div><div class="d">by Dec 22</div></div><div class="ln off"></div>
+          <div class="st next"><div class="c"><i class="ph ph-video-camera"></i></div><div class="t">Video live</div><div class="d">by Dec 29</div></div>
+        </div>
+        <div class="mut" style="font-size:13px;margin-top:22px">If not, it comes back to you.</div>
+        <div style="display:flex;gap:8px;justify-content:center;margin-top:18px"><span class="btn ghost sm">Basescan <i class="ph ph-arrow-up-right"></i></span><span class="btn sm">Done</span></div>
+      </div></div><div class="cap">c · Booked</div></div>
+    <div><div class="phone" style="height:560px;width:270px;border-radius:44px"><div class="scr sky" style="border-radius:34px"><div class="isl"></div><div class="dim" style="z-index:1"></div>
+      <div style="position:absolute;left:0;right:0;bottom:0;z-index:2;background:rgba(255,255,255,.94);border-radius:28px 28px 0 0;padding:12px 18px 22px">
+        <div style="width:36px;height:5px;border-radius:999px;background:rgba(15,17,21,.15);margin:0 auto 14px"></div>
+        <div style="display:flex;align-items:center;gap:10px"><div class="av a1" style="width:34px;height:34px"></div><div style="font-weight:600;font-size:14.5px">Maya Chen</div></div>
+        <div class="seg" style="margin:14px 0 12px"><div style="font-size:12.5px">Post</div><div class="on" style="font-size:12.5px">Video</div><div style="font-size:12.5px">Podcast</div></div>
+        <div class="brief" style="font-size:12.5px;padding:12px">Show how Draftbase turns a messy idea into a launch post in one minute.</div>
+        <div class="sum" style="margin-top:10px"><div class="tot" style="border:0;margin:0;padding-top:4px"><span>Total</span><span>$594</span></div></div>
+        <div class="paybtn" style="margin-top:12px;padding:14px;font-size:14.5px"><span class="bw" style="width:13px;height:13px"></span>Pay on Base</div>
+      </div></div></div><div class="cap">On a phone</div></div>
+  </div>
+</div>
+
+<!-- 7 BOOKING ARRIVES -->
+<div class="sec" id="s7">
+  <div class="h">7 · A booking arrives</div>
+  <div class="why">It lands as a DM from @EarnKitAI and an email, and opens straight to this. Who, how much, what, by when. "Funded" says the money is real.</div>
+  <div class="pair">
+    <div><div class="phone"><div class="scr" style="background:#000;color:#E7E9EA"><div class="isl"></div>
+      <div class="pin">
+        <div style="display:flex;align-items:center;gap:10px;margin-top:6px;padding-bottom:14px;border-bottom:1px solid #2F3336"><i class="ph ph-arrow-left" style="font-size:18px"></i><div style="width:30px;height:30px;border-radius:50%;background:#fff;display:flex;align-items:center;justify-content:center"><svg style="width:16px;height:16px" viewBox="0 0 29 28"><path d="M14.5258 6.97539C10.6587 6.97539 7.52377 10.1103 7.52377 13.9774H0.548389C0.548389 6.25789 6.80628 0 14.5258 0C22.2453 0 28.5032 6.25789 28.5032 13.9774H21.5278C21.5278 10.1103 18.3929 6.97539 14.5258 6.97539Z M7.54423 13.9775C7.54423 17.8695 4.38911 21.0246 0.49707 21.0246V28C8.24151 28 14.5196 21.7219 14.5196 13.9775H7.54423Z M28.495 20.965C24.6358 20.965 21.5074 17.8366 21.5074 13.9774H14.532C14.532 21.689 20.7834 27.9404 28.495 27.9404V20.965Z" fill="#000"/></svg></div><div style="font-weight:600;font-size:14.5px">EarnKit</div></div>
+        <div style="flex:1"></div>
+        <div style="background:#2F3336;border-radius:20px 20px 20px 6px;padding:12px 14px;font-size:14px;line-height:1.45;max-width:86%">Draftbase booked you for a video. $540, funded.</div>
+        <div style="border:1px solid #2F3336;border-radius:16px;overflow:hidden;margin-top:8px;max-width:86%"><div class="og" style="border-radius:0;padding:16px"><div class="who" style="font-size:11px">Draftbase</div><div class="num" style="font-size:36px;margin-top:12px">$540</div><div class="lab" style="font-size:10.5px">a video</div></div><div style="padding:8px 12px;font-size:12px;color:#71767B">earnkit.com</div></div>
+        <div style="height:30px"></div>
+      </div></div></div><div class="cap">The DM</div></div>
+    <div><div class="phone"><div class="scr sky"><div class="isl"></div>
+      <div class="pin">
+        <div style="display:flex;align-items:center;gap:10px;margin-top:8px"><div style="width:38px;height:38px;border-radius:11px;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700">D</div><div><div style="font-weight:600;font-size:15px">Draftbase</div><div class="mut" style="font-size:12.5px">draftbase.app</div></div></div>
+        <div class="ext" style="font-size:66px;margin-top:36px;letter-spacing:-.05em">$540</div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:12px"><span class="chipf"><i class="ph-fill ph-lock-simple"></i>Funded</span><span class="mut" style="font-size:13.5px">Video · by Dec 29</span></div>
+        <div class="brief" style="margin-top:24px;font-size:14px">Show how Draftbase turns a messy idea into a launch post in one minute.</div>
+        <div style="flex:1"></div>
+        <div class="btn" style="width:100%;padding:16px">Accept</div>
+        <div style="display:flex;gap:10px;margin-top:10px"><div class="btn ghost" style="flex:1;padding:13px">Change</div><div class="btn ghost" style="flex:1;padding:13px">Decline</div></div>
+      </div></div></div><div class="cap">Opens to the booking</div></div>
+    <div><div class="phone"><div class="scr sky"><div class="isl"></div>
+      <div class="pin" style="text-align:center">
+        <div class="tick" style="margin-top:40px;width:48px;height:48px;font-size:22px"><i class="ph-bold ph-check"></i></div>
+        <div style="font-weight:600;font-size:20px;margin-top:14px">Accepted</div>
+        <div class="steps" style="margin-top:30px">
+          <div class="st done"><div class="c"><i class="ph-fill ph-hand-tap"></i></div><div class="t">Accepted</div></div><div class="ln off"></div>
+          <div class="st now"><div class="c"><i class="ph ph-video-camera"></i></div><div class="t">Post it</div><div class="d">by Dec 29</div></div><div class="ln off"></div>
+          <div class="st next"><div class="c"><i class="ph ph-coins"></i></div><div class="t">$540</div><div class="d">to you</div></div>
+        </div>
+        <div class="brief" style="margin-top:28px;text-align:left;display:flex;gap:10px;align-items:flex-start;font-size:13px"><i class="ph ph-tag" style="font-size:17px;margin-top:1px"></i><span>Turn on <b>Paid partnership</b> when you post on X.</span></div>
+        <div style="flex:1"></div>
+        <div class="g" style="border-radius:999px;padding:13px 18px;text-align:left;font-size:14px" ><span class="fnt">Paste your post link</span></div>
+        <div class="btn" style="width:100%;padding:16px;margin-top:10px">Done, it's live</div>
+      </div></div></div><div class="cap">After accepting: post, then paste the link</div></div>
+  </div>
+</div>
+
+<!-- 8 CHANGE / DECLINE -->
+<div class="sec" id="s8">
+  <div class="h">8 · Change or decline</div>
+  <div class="why">Change covers "can we talk?": date, price or angle, with a note. The founder answers in one tap. Decline refunds them at once.</div>
+  <div class="pair">
+    <div><div class="phone"><div class="scr sky"><div class="isl"></div><div class="dim" style="z-index:1"></div>
+      <div style="position:absolute;left:0;right:0;bottom:0;z-index:2;background:rgba(255,255,255,.95);border-radius:30px 30px 0 0;padding:12px 20px 24px">
+        <div style="width:36px;height:5px;border-radius:999px;background:rgba(15,17,21,.15);margin:0 auto 16px"></div>
+        <div style="font-weight:600;font-size:18px">Suggest a change</div>
+        <div style="display:flex;gap:8px;margin-top:16px"><span class="chip on">Date</span><span class="chip">Price</span><span class="chip">Angle</span></div>
+        <div class="brief" style="margin-top:14px;display:flex;justify-content:space-between;align-items:center"><span class="fnt">Post by</span><b>Jan 6</b></div>
+        <div class="brief" style="margin-top:10px;min-height:92px">I'm away until the 3rd. Can I show the team plan too?</div>
+        <div class="btn" style="width:100%;padding:16px;margin-top:16px">Send to Draftbase</div>
+      </div></div></div><div class="cap">Creator suggests</div></div>
+    <div><div class="phone"><div class="scr sky"><div class="isl"></div>
+      <div class="pin">
+        <div class="mut" style="font-size:13px;margin-top:10px">Maya suggested a change</div>
+        <div style="display:flex;align-items:center;gap:12px;margin-top:16px"><div class="av a1" style="width:42px;height:42px"></div><div style="font-weight:600">Maya Chen</div></div>
+        <div class="g" style="border-radius:20px;margin-top:20px;padding:4px">
+          <div class="rowi" style="padding:14px"><span class="mut">Post by</span><span><s class="fnt">Dec 29</s>&nbsp; <b>Jan 6</b></span></div>
+          <div class="rowi" style="padding:14px"><span class="mut">Price</span><span class="ext" style="font-size:16px">$540</span></div>
+        </div>
+        <div class="brief" style="margin-top:12px">"I'm away until the 3rd. Can I show the team plan too?"</div>
+        <div style="flex:1"></div>
+        <div class="btn" style="width:100%;padding:16px">Approve</div>
+        <div style="display:flex;gap:10px;margin-top:10px"><div class="btn ghost" style="flex:1;padding:13px">Reply</div><div class="btn ghost" style="flex:1;padding:13px">Cancel</div></div>
+      </div></div></div><div class="cap">Founder answers in one tap</div></div>
+    <div><div class="phone"><div class="scr sky"><div class="isl"></div><div class="dim" style="z-index:1"></div>
+      <div style="position:absolute;left:0;right:0;bottom:0;z-index:2;background:rgba(255,255,255,.95);border-radius:30px 30px 0 0;padding:12px 20px 24px">
+        <div style="width:36px;height:5px;border-radius:999px;background:rgba(15,17,21,.15);margin:0 auto 16px"></div>
+        <div style="font-weight:600;font-size:18px">Decline?</div>
+        <div class="mut" style="font-size:13.5px;margin-top:6px">Draftbase gets their $594 back right away.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px"><span class="chip">Busy</span><span class="chip">Not a fit</span><span class="chip">Price</span></div>
+        <div class="btn" style="width:100%;padding:16px;margin-top:22px">Decline</div>
+        <div class="mut" style="text-align:center;font-size:14px;margin-top:14px">Keep it</div>
+      </div></div></div><div class="cap">Decline, reason optional</div></div>
+  </div>
+</div>
+
+<!-- 9 CREATOR HOME -->
+<div class="sec" id="s9">
+  <div class="h">9 · Creator home (signed in)</div>
+  <div class="why">What's earned, what needs you now, your prices. Your page link is one tap to copy.</div>
+  <div class="pair">
+    <div class="desk sky" style="min-height:640px">
+      <div class="nav"><div class="l"><svg class="logo" viewBox="0 0 124 23"><use href="#wm"/></svg><div class="links"><span class="on">Home</span><span>Find creators</span><span>Docs</span></div></div><div class="av a1" style="width:34px;height:34px"></div></div>
+      <div style="max-width:760px;margin:0 auto;padding:130px 0 50px">
+        <div class="mut" style="font-size:14px">Earned</div>
+        <div style="display:flex;align-items:flex-end;justify-content:space-between"><div class="ext" style="font-size:64px;letter-spacing:-.05em;margin-top:6px">$1,260</div><div class="btn ghost sm"><i class="ph ph-link-simple"></i>earnkit.com/@maya_builds</div></div>
+        <div style="font-weight:600;font-size:15px;margin:44px 0 12px">Needs you</div>
+        <div class="g" style="border-radius:22px;padding:4px">
+          <div class="rowi"><div style="display:flex;align-items:center;gap:14px"><div style="width:40px;height:40px;border-radius:12px;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700">D</div><div><div style="font-weight:500">Draftbase · Video</div><div class="mut" style="font-size:13px;margin-top:2px">Reply by Dec 22</div></div></div><div style="display:flex;align-items:center;gap:16px"><span class="ext" style="font-size:19px">$540</span><span class="btn sm">Open</span></div></div>
+          <div class="rowi"><div style="display:flex;align-items:center;gap:14px"><div style="width:40px;height:40px;border-radius:12px;background:#3E7BE0;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700">Q</div><div><div style="font-weight:500">Quill AI · Post</div><div class="mut" style="font-size:13px;margin-top:2px">Post by Dec 24</div></div></div><div style="display:flex;align-items:center;gap:16px"><span class="ext" style="font-size:19px">$180</span><span class="btn ghost sm">Open</span></div></div>
+        </div>
+        <div style="font-weight:600;font-size:15px;margin:36px 0 12px">Your prices</div>
+        <div style="display:flex;gap:12px"><span class="chip" style="font-size:14px;padding:10px 16px"><i class="ph ph-chat-centered-text"></i> Post $180</span><span class="chip" style="font-size:14px;padding:10px 16px"><i class="ph ph-video-camera"></i> Video $540</span><span class="chip" style="font-size:14px;padding:10px 16px"><i class="ph ph-microphone"></i> Podcast $300</span><span class="chip" style="font-size:14px;padding:10px 16px;color:var(--ink)"><i class="ph ph-pencil-simple"></i> Edit</span></div>
+      </div>
+    </div>
+    <div><div class="phone"><div class="scr sky"><div class="isl"></div>
+      <div class="pnav"><svg class="logo" viewBox="0 0 124 23"><use href="#wm"/></svg><div class="av a1" style="width:30px;height:30px"></div></div>
+      <div class="pin">
+        <div class="mut" style="font-size:13.5px;margin-top:14px">Earned</div>
+        <div class="ext" style="font-size:52px;letter-spacing:-.05em;margin-top:4px">$1,260</div>
+        <div style="font-weight:600;font-size:14.5px;margin:30px 0 10px">Needs you</div>
+        <div class="g" style="border-radius:20px;padding:2px">
+          <div class="rowi" style="padding:13px"><div style="display:flex;align-items:center;gap:10px"><div style="width:34px;height:34px;border-radius:10px;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px">D</div><div><div style="font-size:14px;font-weight:500">Draftbase</div><div class="mut" style="font-size:12px">Reply by Dec 22</div></div></div><span class="ext" style="font-size:15px">$540</span></div>
+          <div class="rowi" style="padding:13px"><div style="display:flex;align-items:center;gap:10px"><div style="width:34px;height:34px;border-radius:10px;background:#3E7BE0;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px">Q</div><div><div style="font-size:14px;font-weight:500">Quill AI</div><div class="mut" style="font-size:12px">Post by Dec 24</div></div></div><span class="ext" style="font-size:15px">$180</span></div>
+        </div>
+        <div style="flex:1"></div>
+        <div class="btn ghost" style="width:100%;padding:14px"><i class="ph ph-link-simple"></i>Copy my page link</div>
+      </div></div></div></div>
+  </div>
+</div>
+
+<!-- 10 GET PAID -->
+<div class="sec" id="s10">
+  <div class="h">10 · Getting paid the first time</div>
+  <div class="why">Asked only when money is waiting, never at sign-up. Most creators create a Base Account in the same step with a passkey. Anyone with a wallet pastes it.</div>
+  <div class="pair">
+    <div><div class="phone"><div class="scr sky"><div class="isl"></div>
+      <div class="pin" style="text-align:center">
+        <div class="mut" style="font-size:14px;margin-top:48px">Ready for you</div>
+        <div class="ext" style="font-size:72px;letter-spacing:-.055em;margin-top:8px">$540</div>
+        <div class="mut" style="font-size:13px;margin-top:8px">from Draftbase</div>
+        <div style="flex:1"></div>
+        <div class="paybtn" style="padding:16px"><span class="bw"></span>Get paid on Base</div>
+        <div class="mut" style="font-size:14px;margin-top:16px">Use my own wallet</div>
+      </div></div></div><div class="cap">First payout</div></div>
+    <div><div class="phone"><div class="scr sky"><div class="isl"></div>
+      <div class="pin" style="text-align:center">
+        <div class="tick" style="margin-top:70px"><i class="ph-bold ph-check"></i></div>
+        <div class="ext" style="font-size:40px;margin-top:20px">$540</div>
+        <div style="font-weight:600;font-size:17px;margin-top:8px">is yours</div>
+        <div class="mut" style="font-size:13px;margin-top:6px">In your Base Account, as USDC</div>
+        <div style="flex:1"></div>
+        <div class="btn ghost" style="width:100%;padding:14px">Basescan <i class="ph ph-arrow-up-right"></i></div>
+        <div class="btn" style="width:100%;padding:15px;margin-top:10px">Done</div>
+      </div></div></div><div class="cap">Paid. Every payout after this is automatic.</div></div>
+  </div>
+</div>
+
+<!-- 11 FOUNDER BOOKING -->
+<div class="sec" id="s11">
+  <div class="h">11 · The founder's booking</div>
+  <div class="why">Where it is, then the post itself, then two numbers: how many saw it and how many clicked through. Released to the creator after 48 hours unless flagged.</div>
+  <div class="pair">
+    <div class="desk sky" style="min-height:680px">
+      <div class="nav"><div class="l"><svg class="logo" viewBox="0 0 124 23"><use href="#wm"/></svg><div class="links"><span>Find creators</span><span class="on">Bookings</span><span>Docs</span></div></div><div style="width:34px;height:34px;border-radius:10px;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px">D</div></div>
+      <div style="max-width:640px;margin:0 auto;padding:128px 0 40px">
+        <div style="display:flex;justify-content:space-between;align-items:center"><div style="display:flex;align-items:center;gap:12px"><div class="av a1" style="width:40px;height:40px"></div><div style="font-size:20px;font-weight:600;letter-spacing:-.01em">Video by Maya Chen</div></div><div class="ext" style="font-size:22px">$594</div></div>
+        <div class="steps" style="margin-top:30px;justify-content:space-between">
+          <div class="st done"><div class="c"><i class="ph-fill ph-lock-simple"></i></div><div class="t">Funded</div><div class="d">Dec 20</div></div><div class="ln" style="max-width:none"></div>
+          <div class="st done"><div class="c"><i class="ph-fill ph-hand-tap"></i></div><div class="t">Accepted</div><div class="d">Dec 21</div></div><div class="ln" style="max-width:none"></div>
+          <div class="st done"><div class="c"><i class="ph-fill ph-video-camera"></i></div><div class="t">Live</div><div class="d">Dec 24</div></div><div class="ln off" style="max-width:none"></div>
+          <div class="st now"><div class="c"><i class="ph ph-coins"></i></div><div class="t">Paid</div><div class="d">in 31h</div></div>
+        </div>
+        <div class="post" style="margin-top:28px">
+          <div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:14px"><b>Maya Chen</b> <span class="mut">@maya_builds · 17h</span></div><span class="ppl">Paid partnership</span></div>
+          <div style="font-size:14px;margin-top:8px">I gave Draftbase my messiest launch idea. One minute later I had this.</div>
+          <div class="vid"><i class="ph-fill ph-play-circle"></i></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:26px">
+          <div style="display:flex;gap:44px"><div><div class="ext" style="font-size:28px">24.6k</div><div class="mut" style="font-size:13px;margin-top:5px">Saw it</div></div><div><div class="ext" style="font-size:28px">612</div><div class="mut" style="font-size:13px;margin-top:5px">Clicked through</div></div></div>
+          <span class="btn ghost sm"><i class="ph ph-flag"></i>Flag a problem</span>
+        </div>
+      </div>
+    </div>
+    <div><div class="phone"><div class="scr sky"><div class="isl"></div>
+      <div class="pin">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px"><div style="display:flex;align-items:center;gap:10px"><div class="av a1" style="width:32px;height:32px"></div><div style="font-size:15.5px;font-weight:600">Maya · Video</div></div><div class="ext" style="font-size:16px">$594</div></div>
+        <div class="steps" style="margin-top:22px;justify-content:space-between">
+          <div class="st done" style="width:56px"><div class="c" style="width:34px;height:34px;font-size:16px"><i class="ph-fill ph-lock-simple"></i></div><div class="t" style="font-size:11px">Funded</div></div><div class="ln" style="margin-top:16px"></div>
+          <div class="st done" style="width:56px"><div class="c" style="width:34px;height:34px;font-size:16px"><i class="ph-fill ph-hand-tap"></i></div><div class="t" style="font-size:11px">Accepted</div></div><div class="ln" style="margin-top:16px"></div>
+          <div class="st done" style="width:56px"><div class="c" style="width:34px;height:34px;font-size:16px"><i class="ph-fill ph-video-camera"></i></div><div class="t" style="font-size:11px">Live</div></div><div class="ln off" style="margin-top:16px"></div>
+          <div class="st now" style="width:56px"><div class="c" style="width:34px;height:34px;font-size:16px"><i class="ph ph-coins"></i></div><div class="t" style="font-size:11px">In 31h</div></div>
+        </div>
+        <div class="post" style="margin-top:20px;padding:14px"><div style="display:flex;justify-content:space-between"><div style="font-size:13px"><b>Maya Chen</b> <span class="mut">· 17h</span></div><span class="ppl" style="font-size:10.5px">Paid</span></div><div class="vid" style="height:120px;font-size:28px"><i class="ph-fill ph-play-circle"></i></div></div>
+        <div style="display:flex;gap:30px;margin-top:20px"><div><div class="ext" style="font-size:22px">24.6k</div><div class="mut" style="font-size:12px;margin-top:4px">Saw it</div></div><div><div class="ext" style="font-size:22px">612</div><div class="mut" style="font-size:12px;margin-top:4px">Clicked</div></div></div>
+        <div style="flex:1"></div>
+        <div class="mut" style="text-align:center;font-size:13.5px"><i class="ph ph-flag"></i> Flag a problem</div>
+      </div></div></div></div>
+  </div>
+</div>
+
+<!-- 12 DOCS -->
+<div class="sec" id="s12">
+  <div class="h">12 · Docs</div>
+  <div class="why">Everything people may want to check, in one quiet place: how it works, fees, where the money sits, what X allows, the agent tools. This is where trust lives in detail.</div>
+  <div class="desk sky" style="min-height:640px">
+    <div class="nav"><div class="l"><svg class="logo" viewBox="0 0 124 23"><use href="#wm"/></svg><div class="links"><span>Find creators</span><span class="on">Docs</span></div></div><div class="btn sm">Continue with <svg class="xg" viewBox="0 0 24 24"><use href="#xl"/></svg></div></div>
+    <div class="doc">
+      <div class="side"><div class="on">How it works</div><div>Fees</div><div>Your money</div><div>Prices and reach</div><div>Posting on X</div><div>Changes and refunds</div><div>For agents</div><div>FAQ</div></div>
+      <div>
+        <div class="ext" style="font-size:40px;letter-spacing:-.045em">How it works</div>
+        <h4>For creators</h4>
+        <p>Continue with X and we show what a post from you is worth, based on how many people see your recent posts. Your prices start there and you can change them any time. When a founder books you, the money is already locked. Accept, post it on X with Paid partnership turned on, and paste the link. You're paid in USDC on Base.</p>
+        <h4>For founders</h4>
+        <p>Find a creator, pick a post, video or podcast mention, and pay on Base. Your money sits in an audited contract on Base, not with EarnKit. It goes to the creator 48 hours after their post is live, or comes back to you if they decline or miss the date.</p>
+        <h4>Fees</h4>
+        <p>Creators pay nothing. Founders pay 10% on top of the creator's price.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 13 AGENTS -->
+<div class="sec" id="s13">
+  <div class="h">13 · Through an agent</div>
+  <div class="why">The same three verbs for any MCP client: find, book, check. An agent with a wallet pays with x402 in the same call; without one, it hands the person a Base pay link. Creators' agents can check their worth and answer bookings.</div>
+  <div class="pair">
+    <div class="term" style="flex:1">
+      <div class="u">find creators for draftbase.app, AI builders, under $600</div>
+      <div class="tool">⏺ earnkit · find_creators</div>
+      <table><tr class="d2"><td>creator</td><td>see a post</td><td>post</td><td>video</td></tr>
+      <tr><td>@maya_builds</td><td>38.2k</td><td>$180</td><td>$540</td></tr>
+      <tr><td>@devtom</td><td>42.0k</td><td>$210</td><td>$600</td></tr>
+      <tr><td>@ana_ships</td><td>19.5k</td><td>$95</td><td>$280</td></tr></table><br>
+      <div class="u">book maya for a video</div>
+      <div class="tool">⏺ earnkit · book  <span class="d2">$594 USDC on Base, paid by x402</span></div>
+      <div class="ok">✓ Booked. Held until Maya posts; refunded if she doesn't.</div>
+      <div>  earnkit.com/b/8F2K</div><br>
+      <div class="d2">No wallet on the agent? It returns a link instead:</div>
+      <div>  Pay on Base: earnkit.com/pay/8F2K</div>
+    </div>
+    <div class="term" style="width:440px">
+      <div class="u">what's my worth on earnkit</div>
+      <div class="tool">⏺ earnkit · my_worth</div>
+      <div>  $180 a post · earnkit.com/@maya_builds</div><br>
+      <div class="u">any bookings?</div>
+      <div class="tool">⏺ earnkit · bookings</div>
+      <div>  Draftbase · video · $540 · reply by Dec 22</div><br>
+      <div class="u">accept it</div>
+      <div class="tool">⏺ earnkit · respond</div>
+      <div class="ok">✓ Accepted. Post by Dec 29 with Paid partnership on.</div>
+    </div>
+  </div>
+</div>
+</div>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+<path id="xl" d="M18.9 2H22l-7.6 8.7L23 22h-6.8l-5.3-6.9L4.8 22H1.7l8.1-9.3L1 2h7l4.8 6.3L18.9 2zm-1.2 18h1.7L7.4 3.9H5.6L17.7 20z"/>
+<path id="wm" fill-rule="evenodd" clip-rule="evenodd" d="M5.37168 11.7803C5.37168 8.82407 7.76817 6.42758 10.7244 6.42758C13.6806 6.42758 16.0771 8.82407 16.0771 11.7803H21.4095C21.4095 5.87909 16.6256 1.09521 10.7244 1.09521C4.82319 1.09521 0.039314 5.87909 0.039314 11.7803H5.37168ZM0 17.1676C2.97529 17.1676 5.38723 14.7557 5.38723 11.7804H10.7196C10.7196 17.7007 5.92027 22.5 0 22.5V17.1676ZM16.0613 11.7803C16.0613 14.7304 18.4529 17.122 21.403 17.122V22.4543C15.5079 22.4543 10.729 17.6754 10.729 11.7803H16.0613ZM111.439 5.60699C112.656 5.60699 113.642 4.62083 113.642 3.40434C113.642 2.18785 112.656 1.2017 111.439 1.2017C110.223 1.2017 109.237 2.18785 109.237 3.40434C109.237 4.62083 110.223 5.60699 111.439 5.60699ZM119.721 11.6079V14.5958C119.731 16.5085 121.209 17.9798 123.763 17.9884L123.748 22.3936C119.42 22.3791 115.337 19.5449 115.316 14.6099L115.316 14.6008L115.316 3.1863H119.721V7.20256H123.755V11.6079H119.721ZM109.237 22.2053V6.90054H113.642V22.2053H109.237ZM60.9593 21.4843V22.2053H65.3646V6.9005H60.9593V7.70528C59.9918 7.25771 58.914 7.00798 57.7778 7.00798C53.5877 7.00798 50.191 10.4047 50.191 14.5948C50.191 18.7849 53.5877 22.1816 57.7778 22.1816C58.914 22.1816 59.9918 21.9319 60.9593 21.4843ZM54.5963 14.5948C54.5963 12.8377 56.0207 11.4133 57.7778 11.4133C59.5349 11.4133 60.9593 12.8377 60.9593 14.5948C60.9593 16.3519 59.5349 17.7763 57.7778 17.7763C56.0207 17.7763 54.5963 16.3519 54.5963 14.5948ZM83.6103 11.4133C81.8532 11.4133 80.4288 12.8377 80.4288 14.5948V22.1744H76.0235V14.5948C76.0235 10.4047 79.4202 7.00801 83.6103 7.00801C87.8004 7.00801 91.1971 10.4047 91.1971 14.5948V22.1744H86.7918V14.5948C86.7918 12.8377 85.3674 11.4133 83.6103 11.4133ZM75.2094 11.4131L75.1573 7.00816L74.2627 7.01873C70.0962 7.02631 66.6683 10.3923 66.6683 14.5948V22.1698H71.0736V14.5948C71.0736 12.8549 72.5024 11.424 74.2768 11.424H74.2898L75.2094 11.4131ZM44.8872 1.6867L44.8457 1.68679L44.7502 1.68679V1.6876C39.1316 1.76092 34.5994 6.33843 34.5994 11.9745C34.5994 17.6105 39.1316 22.188 44.7502 22.2614V22.2623L49.172 22.2622L49.172 17.857L44.8787 17.857C42.4124 17.8534 40.3019 16.3322 39.431 14.1772L47.0371 14.1772V9.77191L39.431 9.7719C40.2991 7.62347 42.3993 6.10492 44.8558 6.09208L49.172 6.09208L49.172 1.68678L44.8872 1.6867ZM92.5515 22.1214V2.87718H96.9568V22.1214H92.5515ZM102.798 2.9487C102.778 5.79026 101.503 9.17073 98.6714 11.2355L97.0126 12.4452L103.112 22.1774H108.311L102.844 13.4538C105.88 10.4527 107.18 6.39581 107.203 2.97904L102.798 2.9487Z"/>
+</defs></svg>
+<script>
+const people=[['Maya Chen','@maya_builds','AI','a1','38.2k','$180'],['Tom Reyes','@devtom','Dev tools','a2','42.0k','$210'],['Ana Lima','@ana_ships','Crypto','a3','19.5k','$95'],['Sam Okoro','@samokoro','Startups','a4','61.7k','$320'],['Lea Park','@leapark','Design','a5','27.3k','$140'],['Ravi Shah','@ravi_ai','AI','a6','12.8k','$70']];
+document.getElementById('grid').innerHTML=people.map(p=>`<div class="g" style="border-radius:26px;padding:22px"><div style="display:flex;align-items:center;gap:12px"><div class="av ${p[3]}" style="width:44px;height:44px"></div><div><div style="font-weight:600;font-size:15px">${p[0]}</div><div class="mut" style="font-size:12.5px">${p[1]}</div></div></div><div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:26px"><div><div class="ext" style="font-size:22px">${p[4]}</div><div class="mut" style="font-size:12px;margin-top:4px">See a post</div></div><div style="text-align:right"><div class="ext" style="font-size:22px">${p[5]}</div><div class="mut" style="font-size:12px;margin-top:4px">A post</div></div></div></div>`).join('');
+document.getElementById('pgrid').innerHTML=people.slice(0,3).map(p=>`<div class="g" style="border-radius:20px;padding:14px 16px;margin-top:12px;display:flex;align-items:center;justify-content:space-between"><div style="display:flex;align-items:center;gap:10px"><div class="av ${p[3]}" style="width:38px;height:38px"></div><div><div style="font-weight:600;font-size:14px">${p[0]}</div><div class="mut" style="font-size:12px">${p[4]} see a post</div></div></div><div class="ext" style="font-size:17px">${p[5]}</div></div>`).join('');
+const th=[['light','Light'],['dim2','Dim'],['dark','Dark']];
+document.getElementById('feeds').innerHTML=th.map(([t,l])=>`<div class="feed ${t}"><div style="font-size:12px;opacity:.55;margin-bottom:12px">X · ${l}</div><div style="display:flex;gap:10px"><div class="av a1" style="width:36px;height:36px"></div><div style="flex:1;min-width:0"><div style="font-size:13.5px"><b>Maya Chen</b> <span style="opacity:.55">@maya_builds</span></div><div style="font-size:13.5px;margin:4px 0 10px">A post from me is worth $180, apparently.</div><div class="xcard"><div class="og" style="border-radius:0;padding:16px"><div class="who" style="font-size:11px"><div class="av a1" style="width:18px;height:18px"></div>@maya_builds</div><div class="num" style="font-size:40px;margin-top:12px">$180</div><div class="lab" style="font-size:10.5px">a post</div><svg class="wm" style="width:50px;height:9px" viewBox="0 0 124 23"><use href="#wm"/></svg></div></div><div style="font-size:11.5px;opacity:.5;margin-top:6px">From earnkit.com</div></div></div></div>`).join('');
+</script>
+</body>
+</html>
