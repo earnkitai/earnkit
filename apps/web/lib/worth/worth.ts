@@ -18,7 +18,7 @@ function median(values: number[]): number {
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
-function recent(posts: PostMetrics[], now: Date): PostMetrics[] {
+export function selectRecent(posts: PostMetrics[], now: Date): PostMetrics[] {
   const cutoff = now.getTime() - WORTH.windowDays * DAY_MS;
   return posts
     .filter((p) => Number.isFinite(p.impressions))
@@ -28,7 +28,7 @@ function recent(posts: PostMetrics[], now: Date): PostMetrics[] {
 }
 
 export function typicalReach(posts: PostMetrics[], now: Date): number | null {
-  const used = recent(posts, now);
+  const used = selectRecent(posts, now);
   if (used.length < WORTH.minPosts) return null;
   return Math.round(median(used.map((p) => p.impressions)));
 }

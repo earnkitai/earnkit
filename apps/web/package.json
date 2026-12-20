@@ -6,7 +6,7 @@
     "dev": "next dev -p 3107",
     "build": "next build",
     "start": "next start",
-    "test": "tsx --test \"lib/**/*.test.ts\"",
+    "test": "tsx --test --test-concurrency=1 \"lib/**/*.test.ts\"",
     "e2e": "playwright test",
     "migrate": "tsx scripts/migrate.mts"
   },

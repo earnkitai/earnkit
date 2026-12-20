@@ -1,0 +1,131 @@
+import { sql } from './db'
+import { normaliseHandle } from './handle'
+import { WORTH } from './worth/config'
+import { engagement, inferTopics, priceRange, prices, selectRecent, typicalReach } from './worth/worth'
+import { X_COSTS } from './x/costs'
+import { getProvider, type XProvider } from './x/provider'
+import { chargeX } from './x/spend'
+
+type Prices = { post: number; video: number; podcast: number }
+type Who = { handle: string; name: string; avatarUrl: string | null }
+
+export type LookupResult =
+  | ({ kind: 'member'; reach: number; engagement: number | null; prices: Prices } & Who)
+  | ({ kind: 'claimable'; reach: number; engagement: number | null; prices: Prices } & Who)
+  | ({ kind: 'other'; reach: number; range: { low: number; high: number } } & Who)
+  | { kind: 'too_few_posts' | 'protected' | 'not_found' | 'invalid' | 'busy' }
+
+type Profile = {
+  x_user_id: string
+  handle_lc: string
+  name: string | null
+  avatar_url: string | null
+  protected: boolean | null
+  typical_reach: number | null
+  engagement: string | null
+  fetched_at: Date
+}
+
+const DAY_MS = 86_400_000
+
+async function cachedByHandle(handle: string): Promise<Profile | undefined> {
+  const [row] = await sql<Profile[]>`
+    select x_user_id, handle_lc, name, avatar_url, protected, typical_reach, engagement, fetched_at
+    from x_profiles where handle_lc = ${handle} order by fetched_at desc limit 1`
+  return row
+}
+
+async function fromProfile(p: Profile): Promise<LookupResult> {
+  const who: Who = { handle: p.handle_lc, name: p.name ?? p.handle_lc, avatarUrl: p.avatar_url }
+  if (p.protected) return { kind: 'protected' }
+  if (p.typical_reach == null) return { kind: 'too_few_posts' }
+  const reach = p.typical_reach
+  const eng = p.engagement == null ? null : Number(p.engagement)
+  const [c] = await sql`
+    select price_post, price_video, price_podcast from creators
+    where x_user_id = ${p.x_user_id} and live = true`
+  if (c) {
+    const d = prices(reach)
+    return {
+      kind: 'member',
+      ...who,
+      reach,
+      engagement: eng,
+      prices: {
+        post: c.price_post ?? d.post,
+        video: c.price_video ?? d.video,
+        podcast: c.price_podcast ?? d.podcast,
+      },
+    }
+  }
+  return { kind: 'other', ...who, reach, range: priceRange(prices(reach).post) }
+}
+
+/** Stale cache for a live member still renders; anything else is busy. */
+async function staleOrBusy(stale: Profile | undefined): Promise<LookupResult> {
+  if (stale) {
+    const r = await fromProfile(stale)
+    if (r.kind === 'member') return r
+  }
+  return { kind: 'busy' }
+}
+
+async function fetchAndStore(
+  handle: string,
+  provider: XProvider,
+): Promise<{ profile: Profile } | { result: LookupResult }> {
+  if (!(await chargeX(X_COSTS.userRead))) return { result: { kind: 'busy' } }
+  const user = await provider.userByHandle(handle)
+  if (user === 'not_found' || user === 'suspended') return { result: { kind: 'not_found' } }
+
+  let reach: number | null = null
+  let eng: number | null = null
+  let counted = 0
+  let topics: string[] = []
+  if (!user.protected) {
+    if (!(await chargeX(X_COSTS.postRead * X_COSTS.postsPerRead))) return { result: { kind: 'busy' } }
+    const posts = await provider.recentPosts(user.id, X_COSTS.postsPerRead)
+    const used = selectRecent(posts.map((p) => p.metrics), new Date())
+    counted = used.length
+    reach = typicalReach(used, new Date())
+    eng = reach == null ? null : engagement(used)
+    topics = inferTopics(user.bio, posts.map((p) => p.text))
+  }
+  const handleLc = user.handle.toLowerCase()
+  const [row] = await sql<Profile[]>`
+    insert into x_profiles (x_user_id, handle_lc, name, avatar_url, bio, followers, protected,
+      typical_reach, engagement, posts_counted, topics, fetched_at)
+    values (${user.id}, ${handleLc}, ${user.name}, ${user.avatarUrl}, ${user.bio}, ${user.followers},
+      ${user.protected}, ${reach}, ${eng == null ? null : eng.toFixed(4)}, ${counted}, ${topics}, now())
+    on conflict (x_user_id) do update set
+      handle_lc = excluded.handle_lc, name = excluded.name, avatar_url = excluded.avatar_url,
+      bio = excluded.bio, followers = excluded.followers, protected = excluded.protected,
+      typical_reach = excluded.typical_reach, engagement = excluded.engagement,
+      posts_counted = excluded.posts_counted, topics = excluded.topics, fetched_at = excluded.fetched_at
+    returning x_user_id, handle_lc, name, avatar_url, protected, typical_reach, engagement, fetched_at`
+  return { profile: row }
+}
+
+export async function lookup(
+  handleInput: string,
+  opts: { refresh?: boolean; provider?: XProvider } = {},
+): Promise<LookupResult> {
+  const handle = normaliseHandle(handleInput)
+  if (!handle) return { kind: 'invalid' }
+  try {
+    const cached = await cachedByHandle(handle)
+    const fresh = cached && Date.now() - cached.fetched_at.getTime() < WORTH.cacheDays * DAY_MS
+    if (cached && fresh && !opts.refresh) return await fromProfile(cached)
+
+    const out = await fetchAndStore(handle, opts.provider ?? getProvider())
+    if ('result' in out) return out.result.kind === 'busy' ? await staleOrBusy(cached) : out.result
+    return await fromProfile(out.profile)
+  } catch {
+    // Provider timeouts, 5xx, 429, network and DB hiccups never reach the caller.
+    try {
+      return await staleOrBusy(await cachedByHandle(handle))
+    } catch {
+      return { kind: 'busy' }
+    }
+  }
+}

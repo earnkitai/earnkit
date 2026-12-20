@@ -1,0 +1,205 @@
+import { test, beforeEach, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { sql } from './db'
+import { migrate } from './db'
+import { isTestDb, resetKitForTests } from './test-db'
+import { lookup } from './lookup'
+import { chargeX } from './x/spend'
+import { fixtureProvider } from './x/fixture'
+import { parsePosts, parseUser } from './x/real'
+import { X_COSTS, monthlyCapUsd } from './x/costs'
+import type { XProvider } from './x/provider'
+
+process.env.KIT_FIXTURE_X = '1'
+const run = isTestDb()
+const db = { skip: !run }
+
+function spy(): XProvider & { users: number; posts: number } {
+  const s = {
+    users: 0,
+    posts: 0,
+    userByHandle(h: string) {
+      s.users++
+      return fixtureProvider.userByHandle(h)
+    },
+    recentPosts(id: string, n: number) {
+      s.posts++
+      return fixtureProvider.recentPosts(id, n)
+    },
+  }
+  return s
+}
+
+beforeEach(async () => {
+  delete process.env.KIT_X_MONTHLY_CAP_USD
+  if (!run) return
+  await migrate()
+  await resetKitForTests()
+})
+after(async () => {
+  if (run) {
+    await resetKitForTests()
+    await sql.end()
+  }
+})
+
+test('cold lookup of maya_builds is other and writes x_profiles', db, async () => {
+  const r = await lookup('@Maya_Builds')
+  assert.equal(r.kind, 'other')
+  if (r.kind !== 'other') return
+  assert.equal(r.reach, 38200)
+  assert.deepEqual(r.range, { low: 160, high: 200 })
+  assert.equal(r.name, 'Maya Chen')
+  assert.equal(r.avatarUrl, null)
+  const [p] = await sql`select * from x_profiles where handle_lc = 'maya_builds'`
+  assert.equal(p.x_user_id, 'fx-maya_builds')
+  assert.equal(p.typical_reach, 38200)
+  assert.ok(p.topics.includes('AI'))
+  const [s] = await sql`select usd from x_spend`
+  assert.equal(Number(s.usd), 0.11)
+})
+
+test('second lookup within 7 days makes zero provider calls and no spend', db, async () => {
+  const p = spy()
+  await lookup('maya_builds', { provider: p })
+  assert.deepEqual([p.users, p.posts], [1, 1])
+  const [before] = await sql`select usd from x_spend`
+  await lookup('maya_builds', { provider: p })
+  assert.deepEqual([p.users, p.posts], [1, 1])
+  const [after] = await sql`select usd from x_spend`
+  assert.equal(after.usd, before.usd)
+  await lookup('maya_builds', { provider: p, refresh: true })
+  assert.deepEqual([p.users, p.posts], [2, 2])
+  const rows = await sql`select 1 from x_profiles`
+  assert.equal(rows.length, 1)
+})
+
+test('stale cache refetches', db, async () => {
+  const p = spy()
+  await lookup('maya_builds', { provider: p })
+  await sql`update x_profiles set fetched_at = now() - interval '8 days'`
+  await lookup('maya_builds', { provider: p })
+  assert.equal(p.users, 2)
+})
+
+test('live creator row makes the result a member with stored prices', db, async () => {
+  await lookup('maya_builds')
+  await sql`insert into creators (x_user_id, handle, handle_lc, live, price_post, price_video, price_podcast)
+    values ('fx-maya_builds', 'maya_builds', 'maya_builds', true, 250, 700, 400)`
+  const r = await lookup('maya_builds')
+  assert.equal(r.kind, 'member')
+  if (r.kind !== 'member') return
+  assert.deepEqual(r.prices, { post: 250, video: 700, podcast: 400 })
+  assert.equal(r.reach, 38200)
+  assert.ok(r.engagement !== null && r.engagement > 0)
+})
+
+test('non-live creator is not a member', db, async () => {
+  await lookup('devtom')
+  await sql`insert into creators (x_user_id, handle, handle_lc, live) values ('fx-devtom', 'devtom', 'devtom', false)`
+  assert.equal((await lookup('devtom')).kind, 'other')
+})
+
+test('fixture reaches', db, async () => {
+  const want: Record<string, number> = { devtom: 42000, ana_ships: 19500, samokoro: 61700, leapark: 27300, ravi_ai: 12800 }
+  for (const [h, reach] of Object.entries(want)) {
+    const r = await lookup(h)
+    assert.ok(r.kind === 'other' && r.reach === reach, h)
+  }
+})
+
+test('edge accounts', db, async () => {
+  assert.equal((await lookup('few_posts')).kind, 'too_few_posts')
+  const p = spy()
+  assert.equal((await lookup('locked_acct', { provider: p })).kind, 'protected')
+  assert.equal(p.posts, 0)
+  const [s] = await sql`select usd from x_spend`
+  assert.ok(Number(s.usd) > 0)
+  assert.equal((await lookup('nobody_here')).kind, 'not_found')
+  assert.equal((await lookup('suspended_acct')).kind, 'not_found')
+  assert.equal((await lookup('not a handle!')).kind, 'invalid')
+  assert.equal((await lookup('')).kind, 'invalid')
+  // cached edge results make no further calls
+  assert.equal((await lookup('few_posts', { provider: p })).kind, 'too_few_posts')
+  assert.equal((await lookup('locked_acct', { provider: p })).kind, 'protected')
+  assert.equal(p.users, 1)
+})
+
+test('spend cap gives busy, cached member still renders', db, async () => {
+  await lookup('maya_builds')
+  await sql`insert into creators (x_user_id, handle, handle_lc, live, price_post) values ('fx-maya_builds', 'maya_builds', 'maya_builds', true, 180)`
+  await sql`update x_profiles set fetched_at = now() - interval '30 days'`
+  await resetSpend()
+  process.env.KIT_X_MONTHLY_CAP_USD = '0.05'
+  assert.equal((await lookup('devtom')).kind, 'busy')
+  const m = await lookup('maya_builds')
+  assert.equal(m.kind, 'member')
+  const [r] = await sql`select count(*)::int as n from x_profiles where handle_lc = 'devtom'`
+  assert.equal(r.n, 0)
+})
+
+test('provider failure gives busy and never throws', db, async () => {
+  const bad: XProvider = {
+    userByHandle: async () => {
+      throw new Error('boom')
+    },
+    recentPosts: async () => [],
+  }
+  assert.equal((await lookup('maya_builds', { provider: bad })).kind, 'busy')
+})
+
+test('chargeX is atomic and capped', db, async () => {
+  process.env.KIT_X_MONTHLY_CAP_USD = '0.10'
+  const results = await Promise.all(Array.from({ length: 15 }, () => chargeX(0.01)))
+  assert.equal(results.filter(Boolean).length, 10)
+  assert.equal(await chargeX(0.01), false)
+  assert.equal(await chargeX(5), false)
+  const [s] = await sql`select usd from x_spend`
+  assert.equal(Number(s.usd), 0.1)
+})
+
+async function resetSpend() {
+  await sql`truncate x_spend`
+}
+
+test('monthlyCapUsd parses safely', () => {
+  assert.equal(monthlyCapUsd(), 20)
+  for (const bad of ['abc', '-1', '', 'NaN']) {
+    process.env.KIT_X_MONTHLY_CAP_USD = bad
+    assert.equal(monthlyCapUsd(), 20, bad)
+  }
+  process.env.KIT_X_MONTHLY_CAP_USD = '0.05'
+  assert.equal(monthlyCapUsd(), 0.05)
+  assert.equal(X_COSTS.userRead, 0.01)
+})
+
+test('real provider parsers handle captured X shapes', () => {
+  const u = parseUser({
+    data: {
+      id: '123',
+      username: 'Maya_Builds',
+      name: 'Maya Chen',
+      description: 'AI agents',
+      profile_image_url: 'https://pbs.twimg.com/a.jpg',
+      protected: false,
+      public_metrics: { followers_count: 9000 },
+    },
+  })
+  assert.deepEqual(u, {
+    id: '123', handle: 'maya_builds', name: 'Maya Chen', avatarUrl: 'https://pbs.twimg.com/a.jpg',
+    bio: 'AI agents', followers: 9000, protected: false,
+  })
+  assert.equal(parseUser({ errors: [{ title: 'Forbidden', detail: 'User has been suspended: [x].' }] }), 'suspended')
+  assert.equal(parseUser({ errors: [{ detail: 'Could not find user with username: [zz].' }] }), 'not_found')
+  const posts = parsePosts({
+    data: [
+      { id: '1', text: 'hi', created_at: '2026-12-01T10:00:00.000Z',
+        public_metrics: { impression_count: 1000, like_count: 10, retweet_count: 2, reply_count: 1, quote_count: 0 } },
+      { id: '2', text: 'no impressions', created_at: '2026-12-02T10:00:00.000Z', public_metrics: { like_count: 1 } },
+    ],
+  })
+  assert.equal(posts[0].metrics.impressions, 1000)
+  assert.equal(posts[0].metrics.reposts, 2)
+  assert.ok(Number.isNaN(posts[1].metrics.impressions))
+  assert.deepEqual(parsePosts({}), [])
+})
