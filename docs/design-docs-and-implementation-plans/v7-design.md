@@ -234,3 +234,41 @@ Component structure, file layout, exact copy within the approved lines, query de
    - In the app always.
    - If a DM fails, fall back to email, then in-app.
 9. **Find creators shows members only.** No seeding. Empty state: "The first creators are joining now", with a link to Home.
+
+## 11. Why this becomes the default (owner lenses, 2026-12-20)
+
+**Delta 4 (Kunal Shah).**
+- Today a founder's deal takes about a week: find people, DM, haggle, guess whether the reach is real, someone trusts first, chase the post, chase the payment.
+- On EarnKit it takes one minute: see a price next to real reach, tap Pay on Base, done. Money moves only when the post is live.
+- For creators the change is from "maybe someone DMs me" to a price that founders can buy while they sleep.
+- Both sides would hate going back. That is the test.
+
+**Contrarian calls (against what competitors do).**
+
+| They | We |
+|---|---|
+| Price on followers (Shoutcart: fake accounts won) | Price on median reach of real posts |
+| Charge creators 10–20% (Fiverr, Collabstr) | Creators pay 0%. Founders pay 10% on top |
+| Sell likes and reposts (Amps) | Never pay for actions. Reach only, labelled paid partnership |
+| Self-serve marketplace with an empty search on day 1 | Start as a creator vanity tool ("know your worth") that fills supply before any founder arrives |
+| Ask for a profile, portfolio and rates form | One handle, one number, one tap to claim. Prices are prefilled |
+| Escrow by the platform holding money | An audited contract on Base holds it. We never touch funds |
+
+**The secret.**
+- Everyone thinks the scarce thing is creators.
+- It's actually a trusted price: a number both sides accept without negotiation.
+- A price only becomes trusted when it's computed by a neutral party from real reach and then cleared by completed deals.
+- Every completed booking makes the next price more credible, and that record exists only on EarnKit (and onchain).
+
+**Why it compounds (monopoly loop).**
+1. **The worth card is the acquisition loop.** Creators share their number because it flatters them. Each share sends their followers, who are also creators, to type their own handle. That costs nothing per creator.
+2. **Each live creator page is an SEO and agent surface.** "How much does @x charge" resolves to earnkit.com/@x, and `llms.txt` and MCP make agents book through us.
+3. **Supply before demand.** The vanity loop fills the page before founders come. The first founder finds a full search, never an empty one.
+4. **Deal history becomes the moat.** Completed deals, response times and real results feed better prices. A copycat can copy the UI but not the cleared prices.
+5. **The default action.** "Book me on EarnKit" badges in bios turn every creator into a storefront. Once both sides expect the link, DMs feel like the slow way.
+
+**What this changes in the build.**
+- Sharing the card is the hero action after claim (v7.0).
+- Invite on non-member lookups is the second loop (v7.0).
+- Badges live in the brand kit (v7.0).
+- Completed deals show on prices as "Booked N times" once a creator has at least 3 (v7.3). This is a cleared-price signal, not a performance metric. It's still to be weighed against the owner's "no extra metrics" rule; add it only if it doesn't clutter.
