@@ -1,0 +1,75 @@
+/* Docs, Brand, Terms, Privacy and the error pages. */
+.cpage{flex:1;padding:150px 24px 100px}
+.cwrap{max-width:960px;margin:0 auto;display:grid;grid-template-columns:200px minmax(0,680px);gap:72px;justify-content:center}
+.cwrap.one{grid-template-columns:minmax(0,680px)}
+.ctoc{position:sticky;top:40px;align-self:start;display:flex;flex-direction:column;padding-top:8px}
+.ctoc a{font-size:14px;color:var(--ink2);padding:7px 0;transition:color .15s}
+.ctoc a:hover{color:var(--ink)}
+.prose h1{font-size:52px;letter-spacing:-.05em;line-height:1}
+.prose .lede{font-size:18px;color:var(--ink2);line-height:1.55;margin-top:18px}
+.prose .upd{font-size:13px;color:var(--ink3);margin-top:14px}
+.prose section{scroll-margin-top:40px;margin-top:64px}
+.prose h2{font-size:28px;letter-spacing:-.045em;line-height:1.1}
+.prose h3{font-size:15.5px;font-weight:600;margin:28px 0 8px;letter-spacing:-.01em}
+.prose h2 + p,.prose h2 + .cgrid,.prose h2 + .badgebox,.prose h2 + div > p:first-child{margin-top:16px}
+.prose h2 + div > h3:first-child{margin-top:20px}
+.prose p{font-size:15.5px;color:var(--ink2);line-height:1.7}
+.prose p + p{margin-top:12px}
+.prose p a,.prose li a{color:var(--ink);text-decoration:underline;text-decoration-color:rgba(15,17,21,.25);text-underline-offset:3px;word-break:break-all}
+.prose ul{margin-top:12px;padding-left:20px}
+.prose li{font-size:15.5px;color:var(--ink2);line-height:1.7}
+.prose .faq h3{font-size:16px}
+.prose .faq h3 + p{margin-top:0}
+
+/* Brand */
+.cgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.asset{border-radius:24px;overflow:hidden;border:1px solid var(--hair);background:#fff}
+.asset .stage{height:150px;display:flex;align-items:center;justify-content:center}
+.asset .stage.dark{background:var(--ink)}
+.asset .stage.light{background:#fff;border-bottom:1px solid var(--hair)}
+.asset .meta{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;font-size:13.5px}
+.asset .meta .dl{display:flex;gap:14px}
+.asset .meta .dl a{color:var(--ink);font-weight:500}
+.asset .meta .dl a:hover{text-decoration:underline;text-underline-offset:3px}
+.swatches{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-top:16px}
+.swatch .chip{height:72px;border-radius:18px;border:1px solid var(--hair)}
+.swatch .nm{font-size:13.5px;font-weight:600;margin-top:10px}
+.swatch .hx{font-size:12.5px;color:var(--ink2);margin-top:2px;font-variant-numeric:tabular-nums}
+.types{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}
+.typecard{border-radius:24px;padding:22px 24px;background:#fff;border:1px solid var(--hair)}
+.typecard .big{font-size:40px;line-height:1}
+.typecard .big.inter{font-weight:600;letter-spacing:-.03em}
+.typecard .use{font-size:13.5px;color:var(--ink2);margin-top:12px}
+.badgebox{border-radius:24px;background:#fff;border:1px solid var(--hair);overflow:hidden}
+.badgebox .stage{padding:36px 24px;display:flex;justify-content:center;border-bottom:1px solid var(--hair)}
+.snippet{display:flex;align-items:flex-start;gap:12px;padding:16px 16px 16px 20px}
+.snippet code{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;line-height:1.6;color:var(--ink2);word-break:break-all;white-space:pre-wrap}
+.brandcta{margin-top:56px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.brandcta .fnt{font-size:13.5px}
+
+/* 404 and 500 */
+.lost{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:160px 24px 120px;gap:28px}
+.lost h1{font-size:44px;letter-spacing:-.05em;line-height:1.05}
+
+@media (max-width:900px){
+  .cwrap{grid-template-columns:minmax(0,680px)}
+  .ctoc{display:none}
+}
+@media (max-width:760px){
+  .cpage{padding:110px 22px 70px}
+  .prose h1{font-size:36px}
+  .prose .lede{font-size:16px}
+  .prose section{margin-top:48px}
+  .prose h2{font-size:24px}
+  .prose p,.prose li{font-size:15px}
+  .cgrid,.types{grid-template-columns:1fr}
+  .swatches{gap:8px}
+  .swatch .chip{height:52px;border-radius:14px}
+  .swatch .nm{font-size:12.5px}
+  .swatch .hx{font-size:11px}
+  .snippet{flex-direction:column;align-items:stretch;padding:16px}
+  .asset .stage{height:120px}
+  .lost{padding:140px 22px 100px}
+  .lost h1{font-size:32px}
+}
+.bmark{width:48px;height:46px}

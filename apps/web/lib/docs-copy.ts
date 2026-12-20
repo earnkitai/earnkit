@@ -1,0 +1,200 @@
+import { WORTH } from './worth/config';
+import { ESCROW_ADDRESS, ESCROW_BASESCAN } from './site';
+
+/**
+ * The Docs, written once. Used by /docs, /llms-full.txt and the FAQPage JSON-LD.
+ * Inline links use [text](url); everything else is plain text.
+ */
+export type DocBlock = { h?: string; p: string[] };
+export type DocSection = { id: string; title: string; blocks: DocBlock[] };
+export type Faq = { q: string; a: string };
+
+const cpm = WORTH.cpm.toFixed(2);
+
+export const DOCS_INTRO =
+  'EarnKit shows creators on X what a post from them is worth, then lets founders book them for it. Know your worth.';
+
+export const DOCS_SECTIONS: DocSection[] = [
+  {
+    id: 'how-it-works',
+    title: 'How it works',
+    blocks: [
+      {
+        h: 'For creators',
+        p: [
+          'Continue with X and see what a post from you is worth, based on how many people see your recent posts. Your prices start there and you can change them any time.',
+          'When you go live, tell us where founders should pay you: a Base Account or your own wallet. When a founder books you, the money is already locked. Accept, post it on X with Paid partnership turned on, and paste the link. You are paid in USDC on Base 48 hours later.',
+        ],
+      },
+      {
+        h: 'For founders',
+        p: [
+          'Find a creator, pick a post, a video or a podcast mention, write a short brief and pay on Base. The creator has 48 hours to accept.',
+          'Your money sits in an audited contract on Base, not with EarnKit. It goes to the creator 48 hours after their post is live, or comes back to you in full if they decline, go quiet or miss the date.',
+        ],
+      },
+      {
+        h: 'Due dates',
+        p: ['Counted from the moment you pay: a Post within 7 days, a Video within 10 days, a Podcast or Space within 21 days.'],
+      },
+    ],
+  },
+  {
+    id: 'fees',
+    title: 'Fees',
+    blocks: [
+      {
+        p: [
+          'Creators pay nothing. Founders pay 10% on top of the creator\'s price. A $180 post costs the founder $198, and the creator gets $180.',
+          'The fee is only taken when the money is released to the creator. So every refund is 100%, fee included.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'your-money',
+    title: 'Your money',
+    blocks: [
+      {
+        p: [
+          `EarnKit never holds your money. Payments run through the Commerce Payments escrow on Base, an audited contract (AuthCaptureEscrow, [${ESCROW_ADDRESS}](${ESCROW_BASESCAN})), not an EarnKit wallet.`,
+          'When a founder pays, the USDC is locked in that contract with the creator named as the receiver. From there it can only go two ways: to the creator once the post is live, or back to the founder.',
+          'Refunds follow rules, not requests: a decline, no reply in 48 hours or a missed date returns 100% automatically. Every booking links to its transactions on Basescan.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'prices-and-reach',
+    title: 'Prices and reach',
+    blocks: [
+      {
+        p: [
+          `Your reach is how many people see a typical post of yours: the middle value of views across your last ${WORTH.postsConsidered} original posts from the past ${WORTH.windowDays} days. Replies and reposts don't count. With fewer than ${WORTH.minPosts} posts, we wait until you have more.`,
+          `A post is worth your reach divided by 1,000, times $${cpm}. So 38,200 people seeing a typical post means $180 a post. Prices round to $5 under $100, $10 under $1,000 and $50 above that, and never go below $${WORTH.minPostPrice}.`,
+          `A video is ${WORTH.videoMultiplier} times a post. A podcast or Space mention is ${WORTH.podcastMultiplier} times a post. You can set any price you like after that.`,
+          `Numbers refresh at most every ${WORTH.cacheDays} days. Creators who aren't on EarnKit yet show a rough range only, never a price you can book.`,
+        ],
+      },
+    ],
+  },
+  {
+    id: 'posting-on-x',
+    title: 'Posting on X',
+    blocks: [
+      {
+        p: [
+          'Turn on Paid partnership when you post. It is X\'s rule for paid posts, and it keeps your account safe. You post by hand, as you always do. EarnKit never posts for you.',
+          'X does not allow paid partnerships for crypto products in the EU, the UK or Australia. If you are promoting a crypto product, book creators outside those places.',
+          'EarnKit pays for reach, never for likes, reposts or follows.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'changes-and-refunds',
+    title: 'Changes and refunds',
+    blocks: [
+      {
+        p: [
+          'A creator can ask for one change per booking: a new date (up to 14 days later), a new price or a new angle. The founder approves or cancels. Cancel returns 100%.',
+          'A lower price returns the difference. A higher price asks the founder to approve the new total on Base.',
+          'After a post is live, the founder has 48 hours to flag a problem. EarnKit reviews every flag within 2 days and either releases the money or refunds it.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'for-agents',
+    title: 'For agents',
+    blocks: [
+      {
+        p: [
+          'An MCP server is coming soon. Any agent will be able to find creators, check a worth and book, paying in USDC on Base or handing you a pay link.',
+          'Until then, [llms.txt](/llms.txt) and [llms-full.txt](/llms-full.txt) describe EarnKit for answer engines.',
+        ],
+      },
+    ],
+  },
+];
+
+export const FAQ: Faq[] = [
+  {
+    q: 'How much should I charge for a sponsored post on X?',
+    a: `Start from your reach. EarnKit takes how many people see a typical post of yours, divides by 1,000 and multiplies by $${cpm}. If 38,200 people see a typical post, that is about $180 a post, $540 a video and $300 a podcast mention. You can change it any time.`,
+  },
+  {
+    q: 'Is it safe to pay a creator on EarnKit?',
+    a: 'Yes. Your USDC is locked in an audited escrow contract on Base, not held by EarnKit. It only goes to the creator 48 hours after the post is live. If they decline, go quiet or miss the date, you get 100% back.',
+  },
+  {
+    q: 'Does EarnKit post for me?',
+    a: 'No. You post by hand on X with Paid partnership turned on, then paste the link. EarnKit only reads your public posts and their views.',
+  },
+  {
+    q: 'What does EarnKit cost creators?',
+    a: 'Nothing. Creators keep 100% of their price. Founders pay a 10% fee on top, taken only when the money is released.',
+  },
+  {
+    q: "What happens if the creator doesn't post?",
+    a: 'The founder gets 100% back, fee included. Each format has a due date: a Post within 7 days, a Video within 10, a Podcast or Space within 21.',
+  },
+  {
+    q: 'Can I use EarnKit outside the US?',
+    a: 'Yes, anywhere you can use X and USDC on Base. One rule from X: paid partnerships for crypto products are not allowed in the EU, the UK or Australia, so book creators outside those places for crypto products.',
+  },
+  {
+    q: 'Why Base?',
+    a: 'Payments on Base settle in seconds and cost cents, and the escrow contract that holds the money is audited and public. Creators are paid in USDC to a Base Account or any wallet.',
+  },
+  {
+    q: 'How is my worth worked out?',
+    a: `From the views on your last ${WORTH.postsConsidered} original posts in the past ${WORTH.windowDays} days. We take the middle value, divide by 1,000 and multiply by $${cpm}, then round. A video is ${WORTH.videoMultiplier} times a post, a podcast mention ${WORTH.podcastMultiplier} times.`,
+  },
+];
+
+/** Inline [text](url) links as plain text, for JSON-LD. */
+export const stripLinks = (s: string) => s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1');
+
+/** Splits a paragraph into text and link parts for rendering. */
+export function linkParts(s: string): ({ text: string } | { text: string; href: string })[] {
+  const out: ({ text: string } | { text: string; href: string })[] = [];
+  const re = /\[([^\]]+)\]\(([^)]+)\)/g;
+  let last = 0;
+  for (let m = re.exec(s); m; m = re.exec(s)) {
+    if (m.index > last) out.push({ text: s.slice(last, m.index) });
+    out.push({ text: m[1], href: m[2] });
+    last = m.index + m[0].length;
+  }
+  if (last < s.length) out.push({ text: s.slice(last) });
+  return out;
+}
+
+/** FAQPage JSON-LD. */
+export function faqJsonLd() {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: FAQ.map((f) => ({
+      '@type': 'Question',
+      name: f.q,
+      acceptedAnswer: { '@type': 'Answer', text: stripLinks(f.a) },
+    })),
+  };
+}
+
+/** The whole Docs as markdown, for /llms-full.txt. Site-relative links become absolute. */
+export function docsMarkdown(site: string): string {
+  const abs = (s: string) => s.replace(/\]\((\/[^)]*)\)/g, (_m, p) => `](${site}${p})`);
+  const lines = ['# EarnKit Docs', '', `> ${DOCS_INTRO}`, ''];
+  for (const s of DOCS_SECTIONS) {
+    lines.push(`## ${s.title}`, '');
+    for (const b of s.blocks) {
+      if (b.h) lines.push(`### ${b.h}`, '');
+      for (const p of b.p) lines.push(abs(p), '');
+    }
+  }
+  lines.push('## FAQ', '');
+  for (const f of FAQ) lines.push(`### ${f.q}`, '', abs(f.a), '');
+  return lines.join('\n');
+}

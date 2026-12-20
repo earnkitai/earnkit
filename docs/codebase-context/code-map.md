@@ -387,3 +387,15 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/app/api/creators/route.ts`: GET ?q&topic&max_price, no-store, validated
 - `apps/web/app/creators/page.tsx` + `app/ui/CreatorSearch.tsx`: server-rendered list, client refinement (200ms debounce, abort stale, "/" focus); styles `.fblock/.fsearch/.fchips/.fcard` in globals.css
 - `apps/web/e2e/helpers/seed.ts`: truncates and seeds creators for e2e (test DB only)
+
+## v7 web app (apps/web), Docs, Brand kit, SEO and AEO
+
+- `apps/web/lib/docs-copy.ts`: the Docs written once (sections, 8-question FAQ, `faqJsonLd`, `docsMarkdown`, `[text](url)` link helpers); feeds `/docs`, `/llms-full.txt` and the FAQPage JSON-LD. Numbers come from `lib/worth/config.ts`
+- `apps/web/lib/llms.ts`: `/llms.txt` in llmstxt.org format; `app/llms.txt/route.ts`, `app/llms-full.txt/route.ts` serve text/plain, cached 1h
+- `apps/web/lib/site.ts`: `siteUrl()` (KIT_SITE_URL, fallback localhost:3107), X/LinkedIn URLs, escrow address + Basescan link, site card size/alt
+- `apps/web/lib/meta.ts`: `pageMeta(title, description)`; pages must not set their own `openGraph`/`twitter` or they drop the site card. Root layout sets metadataBase, title template `%s · EarnKit`, `canonical: './'` (each page its own canonical), og/twitter images, Organization + WebSite JSON-LD (`app/ui/JsonLd.tsx`)
+- `apps/web/lib/og/fonts.tsx`: `ogFonts()` (Unbounded 500, Inter 400/600 TTFs in `assets/fonts`, OFL files alongside), `OgWordmark`, `OgMark` for next/og; `lib/og/site-card.tsx` renders `app/opengraph-image.tsx` and `app/twitter-image.tsx`
+- `apps/web/app/sitemap.ts` (static pages + every live `/@handle`, lastModified = updated_at), `app/robots.ts` (disallows /x/, /api/, /claim, /live, /home, /admin, /b/)
+- `apps/web/app/docs/page.tsx`, `app/brand/page.tsx`, `app/terms/page.tsx`, `app/privacy/page.tsx` (`app/ui/LegalPage.tsx`), `app/not-found.tsx`, `app/error.tsx`; styles in `app/content.css`
+- `apps/web/scripts/brand-assets.mts` (`pnpm --filter web brand-assets`): writes `public/brand/*` (logo SVG/PNG ink and white, badge.svg with text as paths via satori, badge@2x.png, earnkit-brand.zip, deterministic) plus `app/icon.svg` and `app/apple-icon.png`. Commit the output
+- `apps/web/e2e/seo.spec.ts`: sitemap, robots, llms, social cards/canonical/titles, JSON-LD, brand files, 404

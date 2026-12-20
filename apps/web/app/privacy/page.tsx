@@ -1,0 +1,52 @@
+import { LegalPage } from '../ui/LegalPage';
+import { pageMeta } from '../../lib/meta';
+
+export const dynamic = 'force-dynamic';
+export const metadata = pageMeta('Privacy', 'What EarnKit reads, what it keeps and what it never does.');
+
+export default function PrivacyPage() {
+  return (
+    <LegalPage
+      title="Privacy"
+      lede="What we read, what we keep, and what we never do."
+      sections={[
+        {
+          title: 'What we read from X',
+          p: [
+            'Your public profile (name, handle, photo, bio) and the public numbers on your recent posts, such as views, likes and reposts. That is how your worth is worked out. When you deliver a booking, we read the post you link.',
+            'We never post for you, never follow, like or repost for you, and never read your DMs.',
+          ],
+        },
+        {
+          title: 'What we keep',
+          p: [
+            'Your X profile and post numbers, your prices, your bookings and briefs, the wallet address you give for payouts, and your email if you choose to add one.',
+            'We keep simple first-party page counts. No ad trackers and no third-party analytics scripts.',
+          ],
+        },
+        {
+          title: 'Money',
+          p: [
+            'EarnKit never holds funds. Payments go through an audited escrow contract on Base. Payments on Base are public, so a booking\'s transactions can be seen on Basescan.',
+          ],
+        },
+        {
+          title: 'Who sees what',
+          p: [
+            'Your page shows your name, handle, photo, bio, typical reach and prices once you go live. Briefs are seen only by the founder and creator in that booking, and by EarnKit when reviewing a flag. We don\'t sell your data.',
+          ],
+        },
+        {
+          title: 'Messages',
+          p: ['We send booking updates by DM from @EarnKitAI, and by email if you added one. Nothing else.'],
+        },
+        {
+          title: 'Deleting your data',
+          p: [
+            'DM [@EarnKitAI](https://x.com/EarnKitAI) on X and we will delete your account and data. Records of finished payments stay on Base, which no one can delete.',
+          ],
+        },
+      ]}
+    />
+  );
+}
