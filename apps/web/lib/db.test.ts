@@ -1,21 +1,38 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql, migrate } from './db'
+import { isTestDb, assertTestDb, dropKitForTests, resetKitForTests } from './test-db'
 
-const hasDb = Boolean(process.env.DATABASE_URL)
+const runDb = isTestDb()
 
-test('migrate is idempotent', { skip: !hasDb }, async () => {
-  await sql`drop schema if exists kit cascade`
+test('guard accepts only the exact earnkit_test database', () => {
+  assert.equal(isTestDb('postgresql://localhost:5432/earnkit_test'), true)
+  assert.equal(isTestDb('postgresql://localhost:5432/earnkit_test?x=1'), true)
+  assert.equal(isTestDb('postgresql://earnkit_test:pw@prod.example.com/prod'), false)
+  assert.equal(isTestDb('postgresql://h/prod?db=earnkit_test'), false)
+  assert.equal(isTestDb('postgresql://h/earnkit_test_prod'), false)
+  assert.equal(isTestDb(null), false)
+  assert.equal(isTestDb('not a url'), false)
+  assert.throws(() => assertTestDb('postgresql://h/prod'))
+})
+
+test('migrate is idempotent', { skip: !runDb }, async () => {
+  await dropKitForTests()
   assert.deepEqual(await migrate(), ['001_kit.sql'])
   assert.deepEqual(await migrate(), [])
-  const [row] = await sql`select to_regclass('kit.creators') as t`
-  assert.equal(row.t, 'creators')
-  for (const t of ['x_profiles', 'x_spend', 'events', 'migrations']) {
+  for (const t of ['creators', 'x_profiles', 'x_spend', 'events', 'migrations']) {
     const [r] = await sql`select to_regclass(${'kit.' + t}) as t`
     assert.equal(r.t, t)
   }
+  await resetKitForTests()
+})
+
+test('concurrent migrate calls do not race', { skip: !runDb }, async () => {
+  await dropKitForTests()
+  const out = await Promise.all([migrate(), migrate(), migrate()])
+  assert.equal(out.flat().length, 1)
 })
 
 after(async () => {
-  if (hasDb) await sql.end()
+  if (runDb) await sql.end()
 })
