@@ -43,14 +43,14 @@ export function parsePosts(json: any): XPost[] {
   })
 }
 
-async function get(path: string): Promise<any> {
+async function get(path: string, notFoundOk = false): Promise<any> {
   const res = await fetch(`${BASE}${path}`, {
     headers: { Authorization: `Bearer ${process.env.X_BEARER_TOKEN ?? ''}` },
     signal: AbortSignal.timeout(10_000),
     cache: 'no-store',
   })
   if (res.status === 401 || res.status === 403) console.error(`x: auth error ${res.status}`)
-  if (res.status === 404) return {}
+  if (res.status === 404 && notFoundOk) return {}
   if (!res.ok) throw new XApiError(res.status)
   return res.json()
 }
@@ -59,6 +59,7 @@ export const realProvider: XProvider = {
   async userByHandle(h) {
     const json = await get(
       `/users/by/username/${encodeURIComponent(h)}?user.fields=description,profile_image_url,public_metrics,protected`,
+      true,
     )
     return parseUser(json)
   },

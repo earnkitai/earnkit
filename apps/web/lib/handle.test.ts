@@ -17,4 +17,8 @@ test('normaliseHandle cases', () => {
   assert.equal(normaliseHandle('maya-builds'), null)
   assert.equal(normaliseHandle('@@maya'), null)
   assert.equal(normaliseHandle('x.com/'), null)
+  for (const w of ['home','explore','search','i','intent','settings','notifications','messages','compose','login','signup','tos','privacy','share','hashtag']) {
+    assert.equal(normaliseHandle('x.com/' + w), null, w)
+    assert.equal(normaliseHandle('@' + w.toUpperCase()), null, w)
+  }
 })

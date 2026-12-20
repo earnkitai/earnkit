@@ -4,7 +4,7 @@ import { sql } from './db'
 import { migrate } from './db'
 import { isTestDb, resetKitForTests } from './test-db'
 import { lookup } from './lookup'
-import { chargeX } from './x/spend'
+import { chargeX, currentMonth } from './x/spend'
 import { fixtureProvider } from './x/fixture'
 import { parsePosts, parseUser } from './x/real'
 import { X_COSTS, monthlyCapUsd } from './x/costs'
@@ -66,8 +66,8 @@ test('second lookup within 7 days makes zero provider calls and no spend', db, a
   const [before] = await sql`select usd from x_spend`
   await lookup('maya_builds', { provider: p })
   assert.deepEqual([p.users, p.posts], [1, 1])
-  const [after] = await sql`select usd from x_spend`
-  assert.equal(after.usd, before.usd)
+  const [again] = await sql`select usd from x_spend`
+  assert.equal(again.usd, before.usd)
   await lookup('maya_builds', { provider: p, refresh: true })
   assert.deepEqual([p.users, p.posts], [2, 2])
   const rows = await sql`select 1 from x_profiles`
@@ -110,11 +110,12 @@ test('fixture reaches', db, async () => {
 
 test('edge accounts', db, async () => {
   assert.equal((await lookup('few_posts')).kind, 'too_few_posts')
+  await sql`truncate x_spend`
   const p = spy()
   assert.equal((await lookup('locked_acct', { provider: p })).kind, 'protected')
   assert.equal(p.posts, 0)
   const [s] = await sql`select usd from x_spend`
-  assert.ok(Number(s.usd) > 0)
+  assert.equal(Number(s.usd), 0.01)
   assert.equal((await lookup('nobody_here')).kind, 'not_found')
   assert.equal((await lookup('suspended_acct')).kind, 'not_found')
   assert.equal((await lookup('not a handle!')).kind, 'invalid')
@@ -150,12 +151,66 @@ test('provider failure gives busy and never throws', db, async () => {
 
 test('chargeX is atomic and capped', db, async () => {
   process.env.KIT_X_MONTHLY_CAP_USD = '0.10'
-  const results = await Promise.all(Array.from({ length: 15 }, () => chargeX(0.01)))
+  const results = await Promise.all(Array.from({ length: 15 }, () => chargeX(0.01, 'member')))
   assert.equal(results.filter(Boolean).length, 10)
-  assert.equal(await chargeX(0.01), false)
-  assert.equal(await chargeX(5), false)
+  assert.equal(await chargeX(0.01, 'member'), false)
+  assert.equal(await chargeX(5, 'member'), false)
   const [s] = await sql`select usd from x_spend`
   assert.equal(Number(s.usd), 0.1)
+})
+
+test('cumulative cap: pre-filled spend gives busy with zero calls, stale member survives', db, async () => {
+  await lookup('maya_builds')
+  await sql`insert into creators (x_user_id, handle, handle_lc, live) values ('fx-maya_builds', 'maya_builds', 'maya_builds', true)`
+  await sql`update x_profiles set fetched_at = now() - interval '30 days'`
+  await sql`truncate x_spend`
+  await sql`insert into x_spend (month, usd) values (${currentMonth()}, 20)`
+  const p = spy()
+  assert.equal((await lookup('devtom', { provider: p })).kind, 'busy')
+  assert.equal((await lookup('maya_builds', { provider: p })).kind, 'member')
+  assert.deepEqual([p.users, p.posts], [0, 0])
+})
+
+test('public scope stops at 70% of the cap, member scope uses all', db, async () => {
+  await sql`insert into x_spend (month, usd) values (${currentMonth()}, 14)`
+  assert.equal(await chargeX(0.01), false)
+  assert.equal(await chargeX(0.01, 'member'), true)
+  const p = spy()
+  assert.equal((await lookup('devtom', { provider: p })).kind, 'busy')
+  assert.equal(p.users, 0)
+})
+
+test('near-cap public lookup pays nothing when the whole lookup does not fit', db, async () => {
+  await sql`insert into x_spend (month, usd) values (${currentMonth()}, 13.95)`
+  const p = spy()
+  assert.equal((await lookup('devtom', { provider: p })).kind, 'busy')
+  assert.equal(p.users, 0)
+  const [s] = await sql`select usd from x_spend`
+  assert.equal(Number(s.usd), 13.95)
+})
+
+test('not_found and suspended are negative cached', db, async () => {
+  const p = spy()
+  assert.equal((await lookup('nobody_here', { provider: p })).kind, 'not_found')
+  assert.equal((await lookup('nobody_here', { provider: p })).kind, 'not_found')
+  assert.equal((await lookup('suspended_acct', { provider: p })).kind, 'not_found')
+  assert.equal((await lookup('suspended_acct', { provider: p })).kind, 'not_found')
+  assert.equal(p.users, 2)
+  await sql`update x_misses set at = now() - interval '25 hours'`
+  await lookup('nobody_here', { provider: p })
+  assert.equal(p.users, 3)
+})
+
+test('posts endpoint failure is busy and not cached', db, async () => {
+  const bad: XProvider = {
+    userByHandle: fixtureProvider.userByHandle,
+    recentPosts: async () => {
+      throw new Error('x api 404')
+    },
+  }
+  assert.equal((await lookup('maya_builds', { provider: bad })).kind, 'busy')
+  const rows = await sql`select 1 from x_profiles`
+  assert.equal(rows.length, 0)
 })
 
 async function resetSpend() {

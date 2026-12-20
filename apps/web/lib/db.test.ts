@@ -18,9 +18,9 @@ test('guard accepts only the exact earnkit_test database', () => {
 
 test('migrate is idempotent', { skip: !runDb }, async () => {
   await dropKitForTests()
-  assert.deepEqual(await migrate(), ['001_kit.sql'])
+  assert.deepEqual(await migrate(), ['001_kit.sql', '002_x_misses.sql'])
   assert.deepEqual(await migrate(), [])
-  for (const t of ['creators', 'x_profiles', 'x_spend', 'events', 'migrations']) {
+  for (const t of ['creators', 'x_profiles', 'x_spend', 'x_misses', 'events', 'migrations']) {
     const [r] = await sql`select to_regclass(${'kit.' + t}) as t`
     assert.equal(r.t, t)
   }
@@ -30,7 +30,7 @@ test('migrate is idempotent', { skip: !runDb }, async () => {
 test('concurrent migrate calls do not race', { skip: !runDb }, async () => {
   await dropKitForTests()
   const out = await Promise.all([migrate(), migrate(), migrate()])
-  assert.equal(out.flat().length, 1)
+  assert.equal(out.flat().length, 2)
 })
 
 after(async () => {

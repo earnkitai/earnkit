@@ -4,7 +4,7 @@ import { WORTH } from './worth/config'
 import { engagement, inferTopics, priceRange, prices, selectRecent, typicalReach } from './worth/worth'
 import { X_COSTS } from './x/costs'
 import { getProvider, type XProvider } from './x/provider'
-import { chargeX } from './x/spend'
+import { chargeX, hasHeadroom, type SpendScope } from './x/spend'
 
 type Prices = { post: number; video: number; podcast: number }
 type Who = { handle: string; name: string; avatarUrl: string | null }
@@ -27,6 +27,11 @@ type Profile = {
 }
 
 const DAY_MS = 86_400_000
+const MISS_MS = DAY_MS
+
+function logFailure(err: unknown) {
+  console.error('x: lookup failed', err instanceof Error ? err.message : 'unknown')
+}
 
 async function cachedByHandle(handle: string): Promise<Profile | undefined> {
   const [row] = await sql<Profile[]>`
@@ -73,17 +78,24 @@ async function staleOrBusy(stale: Profile | undefined): Promise<LookupResult> {
 async function fetchAndStore(
   handle: string,
   provider: XProvider,
+  scope: SpendScope,
 ): Promise<{ profile: Profile } | { result: LookupResult }> {
-  if (!(await chargeX(X_COSTS.userRead))) return { result: { kind: 'busy' } }
+  const full = X_COSTS.userRead + X_COSTS.postRead * X_COSTS.postsPerRead
+  if (!(await hasHeadroom(full, scope))) return { result: { kind: 'busy' } }
+  if (!(await chargeX(X_COSTS.userRead, scope))) return { result: { kind: 'busy' } }
   const user = await provider.userByHandle(handle)
-  if (user === 'not_found' || user === 'suspended') return { result: { kind: 'not_found' } }
+  if (user === 'not_found' || user === 'suspended') {
+    await sql`insert into x_misses (handle_lc, kind, at) values (${handle}, ${user}, now())
+      on conflict (handle_lc) do update set kind = excluded.kind, at = excluded.at`
+    return { result: { kind: 'not_found' } }
+  }
 
   let reach: number | null = null
   let eng: number | null = null
   let counted = 0
   let topics: string[] = []
   if (!user.protected) {
-    if (!(await chargeX(X_COSTS.postRead * X_COSTS.postsPerRead))) return { result: { kind: 'busy' } }
+    if (!(await chargeX(X_COSTS.postRead * X_COSTS.postsPerRead, scope))) return { result: { kind: 'busy' } }
     const posts = await provider.recentPosts(user.id, X_COSTS.postsPerRead)
     const used = selectRecent(posts.map((p) => p.metrics), new Date())
     counted = used.length
@@ -103,12 +115,13 @@ async function fetchAndStore(
       typical_reach = excluded.typical_reach, engagement = excluded.engagement,
       posts_counted = excluded.posts_counted, topics = excluded.topics, fetched_at = excluded.fetched_at
     returning x_user_id, handle_lc, name, avatar_url, protected, typical_reach, engagement, fetched_at`
+  await sql`delete from x_misses where handle_lc = ${handleLc}`
   return { profile: row }
 }
 
 export async function lookup(
   handleInput: string,
-  opts: { refresh?: boolean; provider?: XProvider } = {},
+  opts: { refresh?: boolean; provider?: XProvider; scope?: SpendScope } = {},
 ): Promise<LookupResult> {
   const handle = normaliseHandle(handleInput)
   if (!handle) return { kind: 'invalid' }
@@ -117,14 +130,24 @@ export async function lookup(
     const fresh = cached && Date.now() - cached.fetched_at.getTime() < WORTH.cacheDays * DAY_MS
     if (cached && fresh && !opts.refresh) return await fromProfile(cached)
 
-    const out = await fetchAndStore(handle, opts.provider ?? getProvider())
+    if (!opts.refresh) {
+      const [miss] = await sql`select 1 from x_misses where handle_lc = ${handle}
+        and at > now() - ${MISS_MS / 1000} * interval '1 second'`
+      if (miss) return { kind: 'not_found' }
+    }
+
+    let scope: SpendScope = opts.scope ?? 'public'
+    if (cached && !opts.scope && (await fromProfile(cached)).kind === 'member') scope = 'member'
+    const out = await fetchAndStore(handle, opts.provider ?? getProvider(), scope)
     if ('result' in out) return out.result.kind === 'busy' ? await staleOrBusy(cached) : out.result
     return await fromProfile(out.profile)
-  } catch {
+  } catch (err) {
     // Provider timeouts, 5xx, 429, network and DB hiccups never reach the caller.
+    logFailure(err)
     try {
       return await staleOrBusy(await cachedByHandle(handle))
-    } catch {
+    } catch (err2) {
+      logFailure(err2)
       return { kind: 'busy' }
     }
   }
