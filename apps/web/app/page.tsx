@@ -23,7 +23,7 @@ export default async function Home() {
         <section className="hhero">
           <h1 className="ext">Know your worth.</h1>
           <p className="mut hsub">See what a post from you is worth, then get booked for it.</p>
-          <HandleBox id="hero" site={site} />
+          <HandleBox id="hero" site={site} label="Look up your worth" />
         </section>
         <HowItWorks />
         <section className="hclose">
@@ -32,7 +32,7 @@ export default async function Home() {
             already worth something.
           </h2>
           <p className="mut hsub2">Find out how much, then let founders pay you for it.</p>
-          <HandleBox id="closing" site={site} />
+          <HandleBox id="closing" site={site} label="Look up your worth again" />
         </section>
       </main>
       <Footer />

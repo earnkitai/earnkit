@@ -52,6 +52,7 @@ button{font:inherit;border:0;cursor:pointer}
 .hfield .in::placeholder{color:var(--ink3);opacity:1}
 .hbtn{position:relative;transition:opacity .15s}
 .hbtn:hover{opacity:.9}
+.hbtn:disabled{cursor:default;opacity:1}
 .hbtn:focus-visible,.result .btn:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
 .hbtn.busy .lbl{visibility:hidden}
 .spin{position:absolute;left:50%;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;animation:spin .7s linear infinite}

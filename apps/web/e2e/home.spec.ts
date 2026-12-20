@@ -77,3 +77,42 @@ test('api/worth answers JSON with no-store', async ({ request }) => {
   expect(res.headers()['cache-control']).toContain('no-store');
   expect(await res.json()).toEqual({ kind: 'not_found' });
 });
+
+test('a server error shows the generic copy; only 429 shows busy', async ({ page }) => {
+  await page.goto('/');
+  await page.route('**/api/worth**', (r) => r.fulfill({ status: 500, body: 'x' }));
+  let result = await lookUp(page, 'devtom');
+  await expect(result).toHaveText('Something went wrong. Try again.');
+  await page.unroute('**/api/worth**');
+  await page.route('**/api/worth**', (r) =>
+    r.fulfill({ status: 429, contentType: 'application/json', body: '{"kind":"busy"}' }),
+  );
+  result = await lookUp(page, 'devtom');
+  await expect(result).toContainText('Lots of lookups today.');
+});
+
+test('button is disabled in flight and an edited input is kept', async ({ page }) => {
+  await page.goto('/');
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route('**/api/worth**', async (r) => {
+    await gate;
+    await r.continue();
+  });
+  const hero = page.locator('#hero');
+  const input = hero.getByRole('textbox', { name: 'X handle' });
+  await input.fill('https://x.com/devtom');
+  await hero.getByRole('button', { name: 'See my worth' }).click();
+  await expect(hero.getByRole('button', { name: 'See my worth' })).toBeDisabled();
+  await input.fill('ana_ships');
+  release();
+  await expect(hero.locator('.result')).toContainText('not on EarnKit yet');
+  await expect(input).toHaveValue('ana_ships');
+  await expect(hero.getByRole('button', { name: 'See my worth' })).toBeEnabled();
+});
+
+test('the two search forms have distinct names', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('search', { name: 'Look up your worth', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('search', { name: 'Look up your worth again' })).toHaveCount(1);
+});
