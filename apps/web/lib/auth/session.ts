@@ -54,19 +54,9 @@ export async function getSession(): Promise<Session | null> {
   return verifySession(jar.get(SESSION_COOKIE)?.value)
 }
 
-export async function setSession(s: Session): Promise<void> {
-  const jar = await cookies()
-  jar.set(SESSION_COOKIE, signSession(s), cookieOptions())
-}
-
-export async function clearSession(): Promise<void> {
-  const jar = await cookies()
-  jar.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 })
-}
-
 /** Same-site relative paths only; anything else becomes the default. */
 export function safeNext(next: string | null | undefined, fallback = '/claim'): string {
-  if (!next || !next.startsWith('/') || next.startsWith('//') || next.includes('\\') || /[\u0000-\u001f]/.test(next)) return fallback
+  if (!next || !next.startsWith('/') || next.startsWith('//') || next.includes('\\') || /[\u0000-\u001f]/.test(next) || /%2f|%5c/i.test(next)) return fallback
   return next
 }
 
@@ -96,7 +86,8 @@ export async function getSignedInNav(): Promise<{ handle: string; avatarUrl: str
   try {
     const [r] = await sql`select avatar_url from kit.creators where x_user_id = ${s.xUserId}`
     return { handle: s.handle, avatarUrl: (r?.avatar_url as string | null) ?? null }
-  } catch {
+  } catch (e) {
+    console.error(`x signin: nav lookup ${e instanceof Error ? e.name + ': ' + e.message : 'failed'}`)
     return { handle: s.handle, avatarUrl: null }
   }
 }

@@ -32,6 +32,9 @@ test('safeNext allows only same-site paths', () => {
   assert.equal(safeNext('//evil.com'), '/claim')
   assert.equal(safeNext('http://evil.com'), '/claim')
   assert.equal(safeNext('/\\evil.com'), '/claim')
+  assert.equal(safeNext('/%2F%2Fevil'), '/claim')
+  assert.equal(safeNext('/%5Cevil'), '/claim')
+  assert.equal(safeNext('/\t/evil'), '/claim')
   assert.equal(safeNext(null), '/claim')
 })
 
@@ -41,7 +44,8 @@ test('larger avatar', () => {
 })
 
 test('test-signin is 404 in production and without the fixture flag', async () => {
-  const env = { ...process.env }
+  const keys = ['KIT_FIXTURE_X', 'NODE_ENV'] as const
+  const env = Object.fromEntries(keys.map((k) => [k, process.env[k]]))
   try {
     process.env.KIT_FIXTURE_X = '1'
     ;(process.env as any).NODE_ENV = 'production'
@@ -50,7 +54,7 @@ test('test-signin is 404 in production and without the fixture flag', async () =
     process.env.KIT_FIXTURE_X = '0'
     assert.equal((await testSignin(new Request('http://x/x/test-signin?handle=maya_builds'))).status, 404)
   } finally {
-    Object.assign(process.env, env)
+    for (const k of keys) { if (env[k] === undefined) delete process.env[k]; else (process.env as any)[k] = env[k] }
   }
 })
 

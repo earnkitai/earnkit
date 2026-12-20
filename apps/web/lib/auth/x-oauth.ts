@@ -10,10 +10,16 @@ export const OAUTH_COOKIE = 'kit_x_oauth'
 export const OAUTH_MAX_AGE = 600
 
 export class XAuthError extends Error {
-  constructor(m: string) {
+  constructor(m: string, readonly step: string = 'oauth', readonly status: number | string = '-') {
     super(m)
     this.name = 'XAuthError'
   }
+}
+
+/** One line, never the URL, query, code or tokens. */
+export function logSigninFailure(e: unknown): void {
+  if (e instanceof XAuthError) console.error(`x signin: ${e.step} ${e.status}`)
+  else console.error(`x signin: ${e instanceof Error ? `${e.name}: ${e.message}` : 'unknown error'}`)
 }
 
 export const newOauthParts = () => ({ state: randomBytes(16).toString('base64url'), nonce: randomBytes(16).toString('base64url') })
@@ -45,7 +51,7 @@ async function call(url: string, init: RequestInit, what: string): Promise<Respo
   try {
     return await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) })
   } catch {
-    throw new XAuthError(`X ${what} did not answer.`)
+    throw new XAuthError(`X ${what} did not answer.`, what, 'no-answer')
   }
 }
 
@@ -61,11 +67,11 @@ export async function exchangeCode(code: string, nonce: string, secret: string, 
     body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: callbackUrl(org), code_verifier: verifierOf(nonce, secret), client_id: id }).toString(),
   }, 'token exchange')
   const token = t.ok ? ((await t.json().catch(() => null)) as { access_token?: unknown } | null)?.access_token : undefined
-  if (typeof token !== 'string' || !token) throw new XAuthError(`X token exchange failed (${t.status}).`)
+  if (typeof token !== 'string' || !token) throw new XAuthError(`X token exchange failed (${t.status}).`, 'token exchange', t.status)
   const u = await call(ME, { headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } }, 'user read')
-  if (!u.ok) throw new XAuthError(`X user read failed (${u.status}).`)
+  if (!u.ok) throw new XAuthError(`X user read failed (${u.status}).`, 'user read', u.status)
   const d = ((await u.json().catch(() => null)) as { data?: Record<string, any> } | null)?.data
-  if (typeof d?.id !== 'string' || !/^\d{1,20}$/.test(d.id) || typeof d.username !== 'string' || !d.username) throw new XAuthError('X user read had no id.')
+  if (typeof d?.id !== 'string' || !/^\d{1,20}$/.test(d.id) || typeof d.username !== 'string' || !d.username) throw new XAuthError('X user read had no id.', 'user read', 'no-id')
   return {
     id: d.id,
     handle: d.username,

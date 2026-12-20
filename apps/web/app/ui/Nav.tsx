@@ -1,6 +1,5 @@
 import Link from 'next/link';
 import { Wordmark } from './Logo';
-import { Button } from './Button';
 import { XGlyph } from './XGlyph';
 import { NavMenu } from './NavMenu';
 
@@ -26,7 +25,7 @@ export function Nav({
       </div>
       <div className="r">
         {signedIn ? (
-          <Link href="/home" className={`avlink${active === 'bookings' ? ' on' : ''}`} aria-label={`@${signedIn.handle}`}>
+          <Link href="/home" className="avlink" aria-label={`@${signedIn.handle}`}>
             {signedIn.avatarUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={signedIn.avatarUrl} alt="" width={44} height={44} className="av" />
@@ -35,9 +34,9 @@ export function Nav({
             )}
           </Link>
         ) : (
-          <Button size="nav" className="signin" href="/x/start?next=/home">
+          <a href="/x/start?next=/home" className="btn navbtn signin">
             Continue with <XGlyph />
-          </Button>
+          </a>
         )}
         <NavMenu />
       </div>
