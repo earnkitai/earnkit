@@ -26,6 +26,8 @@ create table if not exists kit.bookings (
   closed_at timestamptz,
   live_url text,
   post_id text,
+  -- Post checks run for this booking (each may read X once); the paste action refuses after 30.
+  post_checks int not null default 0,
   payer text,
   payment_info jsonb,
   salt text not null,
@@ -50,6 +52,8 @@ create table if not exists kit.bookings (
 create index if not exists bookings_state_idx on kit.bookings (state);
 create index if not exists bookings_creator_idx on kit.bookings (creator_id);
 create index if not exists bookings_founder_idx on kit.bookings (founder_id);
+-- One post pays out one booking: two pastes of the same post can't both go live.
+create unique index if not exists bookings_post_id_uniq on kit.bookings (post_id) where post_id is not null;
 
 -- Every transition, plus effect_failed and escrow_expired, for the record and for retries.
 create table if not exists kit.booking_events (

@@ -1,4 +1,4 @@
-import type { XProvider, XUserProfile, XPost, XTweet } from './provider'
+import type { XProvider, XUserProfile, XPost, XTweet, XTweetKind } from './provider'
 import { largerAvatar } from './avatar'
 
 const BASE = 'https://api.x.com/2'
@@ -63,7 +63,9 @@ export function parseTweet(json: any): XTweet | 'not_found' {
   const note = d.note_tweet
   const text = typeof note?.text === 'string' ? expand(note.text, note.entities) : expand(String(d.text ?? ''), d.entities)
   const imp = d.public_metrics?.impression_count
-  return { authorId: String(d.author_id), createdAt, text, impressions: typeof imp === 'number' ? imp : null }
+  const refs: string[] = Array.isArray(d.referenced_tweets) ? d.referenced_tweets.map((r: any) => String(r?.type ?? '')) : []
+  const kind: XTweetKind = refs.includes('retweeted') ? 'repost' : refs.includes('replied_to') ? 'reply' : refs.includes('quoted') ? 'quote' : 'post'
+  return { authorId: String(d.author_id), createdAt, text, impressions: typeof imp === 'number' ? imp : null, kind }
 }
 
 /** True when X_BEARER_TOKEN is set. Without it every X call is a 401, so lookups pause instead. */
@@ -102,7 +104,7 @@ export const realProvider: XProvider = {
   },
   async tweetById(id) {
     if (!/^\d{1,20}$/.test(id)) return 'not_found'
-    const json = await get(`/tweets/${id}?tweet.fields=author_id,created_at,public_metrics,entities,note_tweet`, true)
+    const json = await get(`/tweets/${id}?tweet.fields=author_id,created_at,public_metrics,entities,note_tweet,referenced_tweets`, true)
     return parseTweet(json)
   },
 }

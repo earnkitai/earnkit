@@ -7,8 +7,8 @@ import { checkPost } from '../../../lib/booking/post-check'
 import { makeLimiter } from '../../../lib/rate-limit'
 
 /**
- * The creator's actions on /b/<code>. Each one starts with act (which settles first) or viewFor (which
- * settles first); roles are checked inside act. Store errors are shown as they are.
+ * The creator's actions on /b/<code>. Each one starts with viewFor (which settles first) and goes on only
+ * for the booking's creator; act checks the role again under the row lock. Store errors are shown as they are.
  */
 
 type Result = { ok: true } | { error: string }
@@ -36,6 +36,8 @@ export async function acceptAction(code: string): Promise<Result> {
   if (!CODE.test(String(code))) return { error: NOT_YOURS }
   if (!actLimit(s.xUserId)) return { error: TOO_MANY }
   try {
+    // Same answer for a stranger and an unknown code: nobody learns whether a booking exists.
+    if ((await viewFor(String(code), s))?.role !== 'creator') return { error: NOT_YOURS }
     return done(await act(String(code), { xUserId: s.xUserId }, 'accept'))
   } catch (e) {
     logged('accept', e)
@@ -49,6 +51,7 @@ export async function declineAction(code: string, reason?: string): Promise<Resu
   if (!CODE.test(String(code))) return { error: NOT_YOURS }
   if (!actLimit(s.xUserId)) return { error: TOO_MANY }
   try {
+    if ((await viewFor(String(code), s))?.role !== 'creator') return { error: NOT_YOURS }
     const why = typeof reason === 'string' ? reason.slice(0, 500) : undefined
     return done(await act(String(code), { xUserId: s.xUserId }, 'decline', { reason: why }))
   } catch (e) {
@@ -81,7 +84,7 @@ export async function changeAction(code: string, input: { date: string; price?: 
       if (!Number.isFinite(p) || p <= 0 || p > 1_000_000) return { error: 'Pick a price above $0.' }
       priceCents = Math.round(p * 100)
     }
-    const note = typeof input?.note === 'string' ? input.note.slice(0, 1000) : undefined
+    const note = typeof input?.note === 'string' ? input.note.slice(0, 500) : undefined
     return done(await act(String(code), { xUserId: s.xUserId }, 'change', { dueAt, priceCents, note }))
   } catch (e) {
     logged('change', e)

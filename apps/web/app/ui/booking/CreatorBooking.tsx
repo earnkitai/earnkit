@@ -53,6 +53,18 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
   const total = money(b.totalCents);
   const goLink = b.goCode ? `earnkit.com/go/${b.goCode}` : null;
 
+  // Past 10 minutes something is slow: check once a minute, not every few seconds.
+  const every = v.confirmingSince && now.getTime() - v.confirmingSince.getTime() > 10 * 60_000 ? 60_000 : 4000;
+  if (v.finishing)
+    return (
+      <div className="sheet bkd cb cbc" aria-live="polite">
+        <div className="tick" aria-hidden="true">
+          <Check size={26} weight="bold" />
+        </div>
+        <h1 className="bkdt">Paid. EarnKit is finishing up.</h1>
+        <AutoRefresh every={60_000} />
+      </div>
+    );
   if (v.confirming)
     return (
       <div className="sheet bkd cb cbc" aria-live="polite">
@@ -61,7 +73,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
         </div>
         <h1 className="bkdt">Confirming on Base</h1>
         <p className="mut bkdn">This takes a moment.</p>
-        <AutoRefresh />
+        <AutoRefresh every={every} />
       </div>
     );
 

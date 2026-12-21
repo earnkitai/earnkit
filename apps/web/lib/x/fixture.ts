@@ -44,13 +44,21 @@ export const FIXTURE_POSTS = {
   tomPost: '1870000000000000002',
   /** By maya_builds, 60 days old: before any accept. */
   mayaOld: '1870000000000000003',
+  /** By maya_builds, made at read time: a repost, a reply and a quote. */
+  mayaRepost: '1870000000000000004',
+  mayaReply: '1870000000000000005',
+  mayaQuote: '1870000000000000006',
 } as const
 
 function fixtureTweet(id: string): XTweet | 'not_found' {
   const at = clockNow()
-  if (id === FIXTURE_POSTS.mayaLive) return { authorId: 'fx-maya_builds', createdAt: at, text: 'Shipping with Draftbase this week.', impressions: 1200 }
-  if (id === FIXTURE_POSTS.tomPost) return { authorId: 'fx-devtom', createdAt: at, text: 'Draftbase is live.', impressions: 900 }
-  if (id === FIXTURE_POSTS.mayaOld) return { authorId: 'fx-maya_builds', createdAt: new Date(at.getTime() - 60 * 86_400_000), text: 'An old post.', impressions: 3000 }
+  const maya = (text: string, impressions: number, kind: XTweet['kind'] = 'post', createdAt = at): XTweet => ({ authorId: 'fx-maya_builds', createdAt, text, impressions, kind })
+  if (id === FIXTURE_POSTS.mayaLive) return maya('Shipping with Draftbase this week.', 1200)
+  if (id === FIXTURE_POSTS.tomPost) return { authorId: 'fx-devtom', createdAt: at, text: 'Draftbase is live.', impressions: 900, kind: 'post' }
+  if (id === FIXTURE_POSTS.mayaOld) return maya('An old post.', 3000, 'post', new Date(at.getTime() - 60 * 86_400_000))
+  if (id === FIXTURE_POSTS.mayaRepost) return maya('RT @devtom: Draftbase is live.', 50, 'repost')
+  if (id === FIXTURE_POSTS.mayaReply) return maya('@devtom Draftbase looks great.', 80, 'reply')
+  if (id === FIXTURE_POSTS.mayaQuote) return maya('This is how I launch now.', 700, 'quote')
   return 'not_found'
 }
 

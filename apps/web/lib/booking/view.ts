@@ -13,6 +13,10 @@ export type BookingView = {
   founder: { handle: string; name: string; site: string | null }
   /** A chain write is in flight (pending_tx, or an outbox row still signed, sent or waiting on the owner). */
   confirming: boolean
+  /** Released with a write still open (the remainder void), or a write waiting on the owner: money is safe, EarnKit finishes. */
+  finishing: boolean
+  /** When the oldest open write started (null when nothing is open). */
+  confirmingSince: Date | null
 }
 
 const CODE = /^[a-z2-7]{10}$/
@@ -51,12 +55,20 @@ export async function viewFor(code: string, session: { xUserId: string } | null,
   const c = people.find((p) => Number(p.id) === b!.creatorId)
   const f = people.find((p) => Number(p.id) === b!.founderId)
   const rows = await txsToResolve(b.id, b.pendingNonce)
-  const confirming = b.pendingTx !== null || rows.some((r) => IN_FLIGHT.includes(r.status) || r.status === 'needs_owner')
+  const open = rows.filter((r) => IN_FLIGHT.includes(r.status) || r.status === 'needs_owner')
+  const confirming = b.pendingTx !== null || open.length > 0
+  const finishing = confirming && (b.state === 'released' || open.some((r) => r.status === 'needs_owner'))
+  const starts = open.map((r) => r.sentAt.getTime())
+  // A hash-less retry has no outbox row: the row's last update is when it was queued.
+  if (b.pendingTx !== null && b.pendingNonce === null) starts.push(b.updatedAt.getTime())
+  const confirmingSince = confirming && starts.length ? new Date(Math.min(...starts)) : confirming ? b.updatedAt : null
   return {
     role,
     booking: b,
     creator: { handle: String(c?.handle ?? ''), name: String(c?.name ?? '') },
     founder: { handle: String(f?.handle ?? ''), name: String(f?.name ?? ''), site: siteOf(b.link) },
     confirming,
+    finishing,
+    confirmingSince,
   }
 }

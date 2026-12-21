@@ -4,6 +4,7 @@ import { X_COSTS } from '../x/costs'
 import { chargeX } from '../x/spend'
 import { getProvider, type XProvider } from '../x/provider'
 import type { Booking } from './machine'
+import { POST_USED } from './store'
 
 /**
  * The post check (spec 5.1 step 5): the creator pastes the link to their post, and it counts when it is
@@ -15,7 +16,13 @@ import type { Booking } from './machine'
 const NOT_X = 'Paste a link to your post on X.'
 const HOSTS = new Set(['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com'])
 
-/** `x.com` or `twitter.com/<user>/status/<id>` (https, or no scheme). The canonical URL is on x.com. */
+/** Post checks one booking may run in all (each may read X once). */
+export const MAX_POST_CHECKS = 30
+
+/**
+ * `x.com` or `twitter.com/<user>/status/<id>`, or `/i/web/status/<id>` (https, or no scheme). The canonical URL
+ * is on x.com. The handle in the URL is never trusted: the author check uses X's author_id.
+ */
 export function parsePostUrl(raw: string): { postId: string; url: string } | null {
   const s = typeof raw === 'string' ? raw.trim() : ''
   if (!s || s.length > 300) return null
@@ -27,7 +34,7 @@ export function parsePostUrl(raw: string): { postId: string; url: string } | nul
   }
   if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password || u.port) return null
   if (!HOSTS.has(u.hostname.toLowerCase())) return null
-  const m = /^\/([A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d{1,20})(?:\/.*)?$/.exec(u.pathname)
+  const m = /^\/(i\/web|[A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d{1,20})(?:\/.*)?$/.exec(u.pathname)
   if (!m) return null
   return { postId: m[2], url: `https://x.com/${m[1]}/status/${m[2]}` }
 }
@@ -52,12 +59,15 @@ export async function checkPost(
   const [c] = await sql`select x_user_id, handle from creators where id = ${b.creatorId}`
   if (!c) return { error: "This booking can't do that now." }
   const [used] = await sql`select 1 from bookings where post_id = ${parsed.postId} and id <> ${b.id} limit 1`
-  if (used) return { error: 'That post is already used for another booking.' }
+  if (used) return { error: POST_USED }
 
   const provider = deps.provider ?? getProvider()
   const now = deps.now ?? clockNow()
   const OFF = "We can't check posts right now. Try again soon."
   if (provider.ready && !provider.ready()) return { error: OFF }
+  // Counted before the charge, per booking and in the DB (the per-user hourly limit is in memory).
+  const counted = await sql`update bookings set post_checks = post_checks + 1 where id = ${b.id} and post_checks < ${MAX_POST_CHECKS} returning post_checks`
+  if (counted.length === 0) return { error: 'Too many tries. Contact EarnKit.' }
   // Creators are members: the full monthly cap, not the public share.
   if (!(await chargeX(X_COSTS.postRead, 'member', now))) return { error: OFF }
 
@@ -70,6 +80,8 @@ export async function checkPost(
   }
   if (post === 'not_found') return { error: "We can't see that post." }
   if (post.authorId !== String(c.x_user_id)) return { error: `That post isn't from @${c.handle}.` }
+  if (post.kind === 'repost') return { error: "Post it yourself. Reposts don't count." }
+  if (post.kind === 'reply') return { error: 'Post it on your timeline, not as a reply.' }
   // X gives created_at to the second: a post in the same second as the accept counts.
   const acceptedSec = Math.floor(b.acceptedAt.getTime() / 1000) * 1000
   if (post.createdAt.getTime() < acceptedSec) return { error: 'That post is from before you accepted.' }

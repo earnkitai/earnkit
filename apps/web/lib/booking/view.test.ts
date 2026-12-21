@@ -91,4 +91,23 @@ test('viewFor: confirming while a chain write is in flight', db, async () => {
   })
   assert.equal(v?.role, 'creator')
   assert.equal(v?.confirming, true)
+  assert.equal(v?.finishing, false)
+  assert.ok(v?.confirmingSince instanceof Date)
+})
+
+test('viewFor: finishing for released with a write open, and for a write waiting on the owner', db, async () => {
+  const b = await funded(clockNow())
+  const hold = (f: () => Promise<unknown>) =>
+    sql.begin(async (tx) => {
+      await tx`select 1 from bookings where id = ${b.id} for update`
+      return f()
+    })
+  await sql`update bookings set state = 'released', pending_tx = ${sql.json({ op: 'void', effect: 'void_rest', to: null, kind: 'remainder', patch: {}, data: {} })} where id = ${b.id}`
+  const r = (await hold(() => viewFor(b.code, as('fx-maya')))) as Awaited<ReturnType<typeof viewFor>>
+  assert.equal(r?.finishing, true)
+  await sql`update bookings set state = 'funded', pending_tx = null where id = ${b.id}`
+  await sql`update operator_txs set status = 'needs_owner' where booking_id = ${b.id}`
+  const n = (await hold(() => viewFor(b.code, as('fx-maya')))) as Awaited<ReturnType<typeof viewFor>>
+  assert.equal(n?.confirming, true)
+  assert.equal(n?.finishing, true)
 })

@@ -11,6 +11,7 @@ const BRIEF = 'Show how Draftbase turns a messy idea into a launch post in one m
 // lib/x/fixture.ts FIXTURE_POSTS
 const MAYA_LIVE = 'https://x.com/maya_builds/status/1870000000000000001';
 const TOM_POST = 'https://x.com/devtom/status/1870000000000000002';
+const MAYA_REPOST = 'https://x.com/maya_builds/status/1870000000000000004';
 const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 async function db<T>(f: (sql: postgres.Sql) => Promise<T>): Promise<T> {
@@ -70,10 +71,15 @@ test('maya_builds: funded, accept, paste a post, live', async ({ page }) => {
   await field.fill(TOM_POST);
   await page.getByRole('button', { name: "Done, it's live" }).click();
   await expect(page.locator('.cberr')).toHaveText("That post isn't from @maya_builds.");
+  await field.fill(MAYA_REPOST);
+  await page.getByRole('button', { name: "Done, it's live" }).click();
+  await expect(page.locator('.cberr')).toHaveText("Post it yourself. Reposts don't count.");
   await field.fill('https://example.com/nope');
   await page.getByRole('button', { name: "Done, it's live" }).click();
   await expect(page.locator('.cberr')).toHaveText('Paste a link to your post on X.');
   expect((await row(code)).state).toBe('accepted');
+  // Two X reads so far (wrong author, repost); the non-X link cost nothing.
+  expect((await row(code)).post_checks).toBe(2);
 
   await field.fill(MAYA_LIVE);
   await page.getByRole('button', { name: "Done, it's live" }).click();

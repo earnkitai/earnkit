@@ -175,6 +175,12 @@ async function persist(tx: Tx, b: Booking, to: BookingState, patch: Patch, kind:
 }
 
 const isLockTimeout = (e: unknown) => (e as { code?: string } | null)?.code === '55P03'
+/** The partial unique index on post_id (007): one post pays out one booking. */
+const isPostReused = (e: unknown) => {
+  const x = e as { code?: string; constraint_name?: string } | null
+  return x?.code === '23505' && x?.constraint_name === 'bookings_post_id_uniq'
+}
+export const POST_USED = 'That post is already used for another booking.'
 
 // ---- patches kept in pending_tx (JSON) ----
 
@@ -616,6 +622,8 @@ export async function act(
     })) as { error: string } | null
   } catch (e) {
     if (isLockTimeout(e)) return { error: BUSY }
+    // Another booking went live with this post first; the transaction rolled back, so nothing moved.
+    if (event === 'live' && isPostReused(e)) return { error: POST_USED }
     throw e
   }
   for (const f of failures) await recordFailure(f, now)

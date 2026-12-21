@@ -764,9 +764,10 @@ test('two bookings release at the same moment: distinct nonces, each captured on
   const t = clockNow()
   const a = await fundedBooking(t)
   const c = await secondBooking(t)
-  for (const [b, who] of [[a, CREATOR], [c, CREATOR2]] as const) {
+  // One post pays out one booking (unique post_id), so each has its own.
+  for (const [b, who, post] of [[a, CREATOR, '13'], [c, CREATOR2, '14']] as const) {
     await act(b.code, who, 'accept', {}, new Date(t.getTime() + H))
-    await act(b.code, who, 'live', { liveUrl: 'https://x.com/x/status/13', postId: '13' }, new Date(t.getTime() + 2 * D))
+    await act(b.code, who, 'live', { liveUrl: `https://x.com/x/status/${post}`, postId: post }, new Date(t.getTime() + 2 * D))
   }
   const due = new Date(t.getTime() + 4 * D + H)
   const [sa, sc] = await Promise.all([settle(a.code, due), settle(c.code, due)])
