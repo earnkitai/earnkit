@@ -1,7 +1,7 @@
 'use server'
 
 import { getSession } from '../../lib/auth/session'
-import { resolvePayout, shortAddress } from '../../lib/payout'
+import { TOO_MANY, payoutAllowed, resolvePayout, shortAddress } from '../../lib/payout'
 
 export type PayoutCheck = { address: string; name: string | null; short: string } | { error: string }
 
@@ -12,6 +12,7 @@ export type PayoutCheck = { address: string; name: string | null; short: string 
 export async function checkPayout(input: string): Promise<PayoutCheck> {
   const session = await getSession()
   if (!session) return { error: 'Sign in again.' }
+  if (!payoutAllowed(session.xUserId)) return { error: TOO_MANY }
   try {
     const r = await resolvePayout(String(input ?? ''))
     if ('error' in r) return r

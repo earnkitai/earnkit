@@ -109,4 +109,30 @@ test('refreshFor when X fails keeps the old numbers and says try later', db, asy
   const r = await refreshFor(ID, { provider: down })
   assert.ok('error' in r)
   assert.notEqual(r.error, UPDATED_TODAY)
+  // A failed attempt still uses up today's refresh.
+  assert.deepEqual(await refreshFor(ID, { provider: fixtureProvider }), { error: UPDATED_TODAY })
+})
+
+test('two refreshes at once make one X call', db, async () => {
+  let calls = 0
+  const counting = {
+    ...fixtureProvider,
+    userByHandle: async (h: string) => {
+      calls++
+      await new Promise((r) => setTimeout(r, 50))
+      return fixtureProvider.userByHandle(h)
+    },
+  }
+  const out = await Promise.all([refreshFor(ID, { provider: counting }), refreshFor(ID, { provider: counting })])
+  assert.equal(calls, 1)
+  assert.equal(out.filter((r) => 'ok' in r).length, 1)
+  assert.equal(out.filter((r) => 'error' in r && r.error === UPDATED_TODAY).length, 1)
+})
+
+test('numbers fetched within 24h (e.g. at claim) count as today\'s refresh', db, async () => {
+  await sql`update x_profiles set fetched_at = now() - interval '1 hour' where x_user_id = ${ID}`
+  let calls = 0
+  const counting = { ...fixtureProvider, userByHandle: async (h: string) => (calls++, fixtureProvider.userByHandle(h)) }
+  assert.deepEqual(await refreshFor(ID, { provider: counting }), { error: UPDATED_TODAY })
+  assert.equal(calls, 0)
 })

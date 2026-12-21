@@ -10,7 +10,6 @@ export const UPDATED_TODAY = 'Updated today already'
 export const BAD_EMAIL = "That isn't an email address."
 export const MAX_TOPICS = 3
 const SIGN_IN = 'Sign in again.'
-const DAY_MS = 86_400_000
 
 type Result = { ok: true } | { error: string }
 
@@ -96,13 +95,20 @@ export async function setPayoutFor(xUserId: string, address: string, name: strin
 }
 
 /**
- * Fresh numbers from X, at most once a day (keyed on x_profiles.fetched_at). Goes through lookupSelf
- * (member budget), which also brings name, handle and photo up to date.
+ * Fresh numbers from X, at most once a day. The slot is claimed atomically before X is called: no
+ * attempt (success or failure) in the last 24h, and numbers not fetched in the last 24h (as at claim).
+ * Goes through lookupSelf (member budget), which also brings name, handle and photo up to date.
  */
 export async function refreshFor(xUserId: string, opts: { provider?: XProvider } = {}): Promise<Result> {
   const [before] = await sql`select fetched_at from x_profiles where x_user_id = ${xUserId}`
   const was = (before?.fetched_at as Date | undefined)?.getTime() ?? 0
-  if (was && Date.now() - was < DAY_MS) return { error: UPDATED_TODAY }
+  const claimed = await sql`
+    update creators c set refresh_attempted_at = now()
+    where c.x_user_id = ${xUserId} and c.live = true
+      and (c.refresh_attempted_at is null or c.refresh_attempted_at < now() - interval '1 day')
+      and not exists (select 1 from x_profiles x where x.x_user_id = c.x_user_id and x.fetched_at > now() - interval '1 day')
+    returning c.id`
+  if (claimed.length === 0) return { error: UPDATED_TODAY }
   await lookupSelf(xUserId, { refresh: true, provider: opts.provider })
   const [after] = await sql`select fetched_at from x_profiles where x_user_id = ${xUserId}`
   const now = (after?.fetched_at as Date | undefined)?.getTime() ?? 0

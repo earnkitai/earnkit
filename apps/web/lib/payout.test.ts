@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { NAME_NOT_FOUND, isNameInput, resolvePayout, shortAddress, type NameResolver } from './payout'
+import { createPublicClient, custom, encodeErrorResult, parseAbi } from 'viem'
+import { mainnet } from 'viem/chains'
+import { NAME_NOT_FOUND, isNameInput, makePayoutLimiter, resolvePayout, shortAddress, viemResolver, type NameResolver } from './payout'
 import { BAD_ADDRESS } from './creator'
 
 const MAYA = '0x5a5A5a5a5A5a5a5a5a5A5a5A5A5a5a5A5A5A5A5A'
@@ -75,4 +77,77 @@ test('slow or failing lookups: names are not found, addresses still save without
   const down = fake({}, { fail: true }).r
   assert.deepEqual(await resolvePayout('maya.base.eth', down), { error: NAME_NOT_FOUND })
   assert.deepEqual(await resolvePayout(MAYA, down), { address: MAYA, name: null })
+})
+
+test('input longer than 255 characters never reaches the resolver', async () => {
+  const { r, calls } = fake({})
+  const long = `${'a'.repeat(300)}.base.eth`
+  assert.ok('error' in (await resolvePayout(long, r)))
+  assert.ok('error' in (await resolvePayout(`0x${'a'.repeat(300)}`, r)))
+  assert.deepEqual(calls, [])
+})
+
+test('payoutAllowed: 10 per minute per account, then a wait', () => {
+  const allow = makePayoutLimiter(10)
+  const t = 1_000_000
+  for (let i = 0; i < 10; i++) assert.equal(allow('u1', t), true, `try ${i}`)
+  assert.equal(allow('u1', t), false)
+  assert.equal(allow('u2', t), true, 'other accounts are not affected')
+  assert.equal(allow('u1', t + 60_000), true, 'a minute later it opens again')
+})
+
+// A gateway URL a hostile .eth resolver could hand us: cloud metadata, link-local.
+const EVIL = 'http://169.254.169.254/latest/meta-data/{sender}/{data}'
+const OFFCHAIN_ABI = parseAbi(['error OffchainLookup(address sender, string[] urls, bytes callData, bytes4 callbackFunction, bytes extraData)'])
+
+/** A transport where every eth_call reverts with OffchainLookup pointing at EVIL (sender = the called contract). */
+function hostileTransport() {
+  return custom({
+    async request({ method, params }: { method: string; params?: unknown }) {
+      if (method === 'eth_chainId') return '0x1'
+      if (method === 'eth_blockNumber') return '0x1'
+      if (method === 'eth_call') {
+        const to = (params as [{ to: `0x${string}` }])[0].to
+        const data = encodeErrorResult({
+          abi: OFFCHAIN_ABI,
+          errorName: 'OffchainLookup',
+          args: [to, [EVIL], '0x', '0x12345678', '0x'],
+        })
+        throw Object.assign(new Error('execution reverted'), { code: 3, data })
+      }
+      throw new Error(`unexpected ${method}`)
+    },
+  })
+}
+
+async function withFetchSpy<T>(f: (urls: string[]) => Promise<T>): Promise<T> {
+  const urls: string[] = []
+  const real = globalThis.fetch
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    urls.push(String(input instanceof Request ? input.url : input))
+    return new Response('{"data":"0x"}', { status: 200 })
+  }) as typeof fetch
+  try {
+    return await f(urls)
+  } finally {
+    globalThis.fetch = real
+  }
+}
+
+test('control: a default viem client WOULD follow the hostile gateway (so the next test means something)', async () => {
+  await withFetchSpy(async (urls) => {
+    const c = createPublicClient({ chain: mainnet, transport: hostileTransport() })
+    await c.getEnsAddress({ name: 'evil.eth' }).catch(() => null)
+    assert.ok(urls.some((u) => u.includes('169.254.169.254')), `fetched: ${urls.join(', ')}`)
+  })
+})
+
+test('our resolver never follows CCIP gateways: no fetch for names or reverse lookups', async () => {
+  await withFetchSpy(async (urls) => {
+    const r = viemResolver({ ethTransport: hostileTransport(), baseTransport: hostileTransport() })
+    assert.equal(await r.address('evil.eth').catch(() => null), null)
+    assert.equal(await r.address('evil.base.eth').catch(() => null), null)
+    assert.equal(await r.name('0x000000000000000000000000000000000000dEaD').catch(() => null), null)
+    assert.deepEqual(urls, [])
+  })
 })

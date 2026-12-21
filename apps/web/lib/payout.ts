@@ -1,9 +1,12 @@
-import { createPublicClient, getAddress, http, namehash, parseAbi } from 'viem'
+import { createPublicClient, getAddress, http, namehash, parseAbi, zeroAddress, type Transport } from 'viem'
 import { base, mainnet } from 'viem/chains'
 import { normalize } from 'viem/ens'
 import { BAD_ADDRESS, normalisePayout } from './creator'
+import { makeLimiter } from './rate-limit'
 
 export const NAME_NOT_FOUND = "We couldn't find that name."
+/** Longest ENS name we will look up; anything longer never reaches an RPC. */
+const MAX_INPUT = 255
 
 /** Forward and reverse name lookups. Either may return null; neither should be trusted to be fast. */
 export type NameResolver = {
@@ -49,6 +52,7 @@ export async function resolvePayout(
   opts: { timeoutMs?: number } = {},
 ): Promise<ResolvedPayout | { error: string }> {
   const raw = typeof input === 'string' ? input.trim() : ''
+  if (raw.length > MAX_INPUT) return { error: BAD_ADDRESS }
   const ms = opts.timeoutMs ?? 4000
   if (isNameInput(raw)) {
     let name: string
@@ -83,20 +87,41 @@ function cached<T>(resolver: NameResolver, key: string, f: () => Promise<T>): Pr
   return v
 }
 
-const L2_RESOLVER = '0xC6d566A56A1aFf6508b41f6c90ff131615583BCD' // Basenames L2 resolver on Base
+// Basenames live on Base: registry -> resolver -> addr/name, read directly, no gateway.
+const BASE_REGISTRY = '0xB94704422c2a1E396835A571837Aa5AE53285a95'
 const BASE_REVERSE = '80002105.reverse' // ENSIP-11 coin type for Base (8453)
+const REGISTRY_ABI = parseAbi(['function resolver(bytes32) view returns (address)'])
+const RESOLVER_ABI = parseAbi(['function addr(bytes32) view returns (address)', 'function name(bytes32) view returns (string)'])
 
-/** ENS on Ethereum mainnet (basenames resolve there through CCIP), basename reverse records on Base. */
-export function viemResolver(): NameResolver {
+/**
+ * ENS on Ethereum mainnet, basenames on Base. CCIP-read (ERC-3668) is OFF on both clients: a name's
+ * resolver could otherwise point our server at any URL (internal hosts, cloud metadata). Names that only
+ * resolve through an offchain gateway are reported as not found. Transports are injectable for tests.
+ */
+export function viemResolver(opts: { ethTransport?: Transport; baseTransport?: Transport } = {}): NameResolver {
   const eth = createPublicClient({
     chain: mainnet,
-    transport: http(process.env.KIT_ETH_RPC_URL || 'https://ethereum-rpc.publicnode.com', { timeout: 4000, retryCount: 0 }),
+    ccipRead: false,
+    transport:
+      opts.ethTransport ?? http(process.env.KIT_ETH_RPC_URL || 'https://ethereum-rpc.publicnode.com', { timeout: 4000, retryCount: 0 }),
   })
   const bas = createPublicClient({
     chain: base,
-    transport: http(process.env.KIT_BASE_RPC_URL || 'https://mainnet.base.org', { timeout: 4000, retryCount: 0 }),
+    ccipRead: false,
+    transport: opts.baseTransport ?? http(process.env.KIT_BASE_RPC_URL || 'https://mainnet.base.org', { timeout: 4000, retryCount: 0 }),
   })
+  const onBase = async (node: `0x${string}`) => {
+    const res = await bas.readContract({ address: BASE_REGISTRY, abi: REGISTRY_ABI, functionName: 'resolver', args: [node] })
+    return res === zeroAddress ? null : res
+  }
   const forward = async (name: string) => {
+    if (name.endsWith('.base.eth')) {
+      const node = namehash(name)
+      const res = await onBase(node)
+      if (!res) return null
+      const a = await bas.readContract({ address: res, abi: RESOLVER_ABI, functionName: 'addr', args: [node] })
+      return a && a !== zeroAddress ? getAddress(a) : null
+    }
     const a = await eth.getEnsAddress({ name })
     return a ? getAddress(a) : null
   }
@@ -105,14 +130,11 @@ export function viemResolver(): NameResolver {
     async name(address) {
       const viaBase = (async () => {
         const node = namehash(`${address.toLowerCase().slice(2)}.${BASE_REVERSE}`)
-        const n = await bas.readContract({
-          address: L2_RESOLVER,
-          abi: parseAbi(['function name(bytes32) view returns (string)']),
-          functionName: 'name',
-          args: [node],
-        })
+        const res = await onBase(node)
+        if (!res) return null
+        const n = await bas.readContract({ address: res, abi: RESOLVER_ABI, functionName: 'name', args: [node] })
         // A reverse record is only a claim: the name must point back to this address.
-        if (!n) return null
+        if (!n || n.length > MAX_INPUT) return null
         const back = await forward(normalize(n))
         return back === address ? n : null
       })().catch(() => null)
@@ -122,6 +144,13 @@ export function viemResolver(): NameResolver {
     },
   }
 }
+
+/** Name lookups cost RPC calls: 10 checks or saves per minute per account (fixture mode: 1000, for e2e). */
+export function makePayoutLimiter(max = process.env.KIT_FIXTURE_X === '1' && process.env.NODE_ENV !== 'production' ? 1000 : 10) {
+  return makeLimiter(max, 60_000)
+}
+export const payoutAllowed = makePayoutLimiter()
+export const TOO_MANY = 'Too many tries. Wait a minute.'
 
 /** Test fixture names (KIT_FIXTURE_X=1 outside production): no network. */
 export const FIXTURE_NAMES: Record<string, `0x${string}`> = {

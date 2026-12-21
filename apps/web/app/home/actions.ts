@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { getSession } from '../../lib/auth/session'
 import { refreshFor, savePricesFor, setEmailFor, setPayoutFor, setTopicsFor } from '../../lib/home'
-import { resolvePayout } from '../../lib/payout'
+import { TOO_MANY, payoutAllowed, resolvePayout } from '../../lib/payout'
 import type { PriceSet } from '../../lib/prices'
 
 type Out = { ok: true } | { error: string }
@@ -43,6 +43,7 @@ export async function refreshNumbers(): Promise<Out> {
 /** A basename or ENS name is resolved again here; nothing from the client is trusted. */
 export async function savePayout(input: string): Promise<Out> {
   return run('payout', async (id) => {
+    if (!payoutAllowed(id)) return { error: TOO_MANY }
     const w = await resolvePayout(String(input ?? ''))
     if ('error' in w) return w
     return setPayoutFor(id, w.address, w.name)

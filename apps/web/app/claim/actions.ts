@@ -3,7 +3,7 @@
 import { redirect } from 'next/navigation'
 import { getSession } from '../../lib/auth/session'
 import { goLiveFor } from '../../lib/creator'
-import { resolvePayout } from '../../lib/payout'
+import { TOO_MANY, payoutAllowed, resolvePayout } from '../../lib/payout'
 import type { PriceSet } from '../../lib/prices'
 
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v))
@@ -16,6 +16,7 @@ const num = (v: unknown) => (typeof v === 'number' ? v : Number(v))
 export async function goLive(prices: PriceSet, payout: string): Promise<{ error: string }> {
   const session = await getSession()
   if (!session) return { error: 'Sign in again to go live.' }
+  if (!payoutAllowed(session.xUserId)) return { error: TOO_MANY }
   try {
     const p = prices ?? ({} as PriceSet)
     const w = await resolvePayout(String(payout ?? ''))
