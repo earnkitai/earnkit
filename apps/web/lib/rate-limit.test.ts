@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { clientIp, makeLimiter } from './rate-limit'
+import { allowColdLookup, clientIp, makeLimiter } from './rate-limit'
 
 test('rate limit: 20 per minute per key, then blocked, then resets', () => {
   const allow = makeLimiter(20, 60_000)
@@ -22,10 +22,27 @@ test('rate limit: map is capped; new keys are limited when full, allowed after e
   assert.equal(allow('d', t0 + 60_001), true) // sweep frees room
 })
 
-test('clientIp: x-real-ip first, else right-most x-forwarded-for, else local', () => {
-  assert.equal(clientIp(new Headers({ 'x-real-ip': '9.9.9.9', 'x-forwarded-for': '1.2.3.4, 5.6.7.8' })), '9.9.9.9')
+test('clientIp: right-most x-forwarded-for first; a client-sent x-real-ip never wins', () => {
+  assert.equal(clientIp(new Headers({ 'x-real-ip': '9.9.9.9', 'x-forwarded-for': '1.2.3.4, 5.6.7.8' })), '5.6.7.8')
   assert.equal(clientIp(new Headers({ 'x-forwarded-for': ' 1.2.3.4 , 10.0.0.1 ' })), '10.0.0.1')
   assert.equal(clientIp(new Headers({ 'x-forwarded-for': '1.2.3.4' })), '1.2.3.4')
+  assert.equal(clientIp(new Headers({ 'x-real-ip': '9.9.9.9' })), '9.9.9.9')
   assert.equal(clientIp(new Headers()), 'local')
-  assert.equal(clientIp(new Headers({ 'x-forwarded-for': '', 'x-real-ip': ' ' })), 'local')
+  assert.equal(clientIp(new Headers({ 'x-forwarded-for': '', 'x-real-ip': '9.9.9.9' })), 'local')
+})
+
+test('clientIp: IPv6 is keyed by its /64; IPv4-mapped forms are the IPv4 address', () => {
+  const ip = (v: string) => clientIp(new Headers({ 'x-forwarded-for': v }))
+  assert.equal(ip('2001:db8:11:5::1'), '2001:db8:11:5::/64')
+  assert.equal(ip('2001:0db8:0011:0005:ffff:2:3:4'), '2001:db8:11:5::/64')
+  assert.equal(ip('[2001:db8::1]'), '2001:db8:0:0::/64')
+  for (const v of ['::ffff:10.11.5.78', '::ffff:a0b:54e', '0:0:0:0:0:ffff:a0b:54e', '::ffff:0:a0b:54e']) assert.equal(ip(v), '10.11.5.78', v)
+})
+
+test('allowColdLookup: 10 cold lookups per IP per 24h, then reset', () => {
+  const t0 = 5_000_000_000
+  for (let i = 0; i < 10; i++) assert.equal(allowColdLookup('ip-a', t0 + i), true)
+  assert.equal(allowColdLookup('ip-a', t0 + 3_600_000), false)
+  assert.equal(allowColdLookup('ip-b', t0 + 3_600_000), true)
+  assert.equal(allowColdLookup('ip-a', t0 + 86_400_001), true)
 })

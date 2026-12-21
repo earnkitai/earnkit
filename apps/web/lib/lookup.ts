@@ -14,7 +14,7 @@ export type LookupResult =
   | ({ kind: 'member'; reach: number; engagement: number | null; prices: Prices } & Who)
   | ({ kind: 'claimable'; reach: number; engagement: number | null; prices: Prices } & Who)
   | ({ kind: 'other'; reach: number; range: { low: number; high: number } } & Who)
-  | { kind: 'too_few_posts' | 'protected' | 'not_found' | 'invalid' | 'busy' }
+  | { kind: 'too_few_posts' | 'protected' | 'not_found' | 'invalid' | 'busy' | 'paused' }
 
 type Profile = {
   x_user_id: string
@@ -74,22 +74,27 @@ async function fromProfile(p: Profile): Promise<LookupResult> {
   return { kind: 'other', ...who, reach, range: priceRange(prices(reach).post) }
 }
 
-/** Stale cache for a live member still renders; anything else is busy. */
-async function staleOrBusy(stale: Profile | undefined): Promise<LookupResult> {
+/** Stale cache for a live member still renders; anything else is busy (or paused, when X is switched off). */
+async function staleOrBusy(stale: Profile | undefined, kind: 'busy' | 'paused' = 'busy'): Promise<LookupResult> {
   if (stale) {
     const r = await fromProfile(stale)
     if (r.kind === 'member') return r
   }
-  return { kind: 'busy' }
+  return { kind }
 }
 
 async function fetchAndStore(
   handle: string,
   provider: XProvider,
   scope: SpendScope,
+  allowCold?: () => boolean,
 ): Promise<{ profile: Profile } | { result: LookupResult }> {
+  // No X credentials: say so before charging anything.
+  if (provider.ready && !provider.ready()) return { result: { kind: 'paused' } }
   const full = X_COSTS.userRead + X_COSTS.postRead * X_COSTS.postsPerRead
   if (!(await hasHeadroom(full, scope))) return { result: { kind: 'busy' } }
+  // The caller's own daily allowance (per IP), spent only when X is really called.
+  if (allowCold && !allowCold()) return { result: { kind: 'busy' } }
   if (!(await chargeX(X_COSTS.userRead, scope))) return { result: { kind: 'busy' } }
   const user = await provider.userByHandle(handle)
   if (user === 'not_found' || user === 'suspended') {
@@ -132,7 +137,7 @@ async function fetchAndStore(
 
 export async function lookup(
   handleInput: string,
-  opts: { refresh?: boolean; provider?: XProvider; scope?: SpendScope } = {},
+  opts: { refresh?: boolean; provider?: XProvider; scope?: SpendScope; allowCold?: () => boolean } = {},
 ): Promise<LookupResult> {
   const handle = normaliseHandle(handleInput)
   if (!handle) return { kind: 'invalid' }
@@ -149,8 +154,11 @@ export async function lookup(
 
     let scope: SpendScope = opts.scope ?? 'public'
     if (cached && !opts.scope && (await fromProfile(cached)).kind === 'member') scope = 'member'
-    const out = await fetchAndStore(handle, opts.provider ?? getProvider(), scope)
-    if ('result' in out) return out.result.kind === 'busy' ? await staleOrBusy(cached) : out.result
+    const out = await fetchAndStore(handle, opts.provider ?? getProvider(), scope, opts.allowCold)
+    if ('result' in out) {
+      const k = out.result.kind
+      return k === 'busy' || k === 'paused' ? await staleOrBusy(cached, k) : out.result
+    }
     return await fromProfile(out.profile)
   } catch (err) {
     // Provider timeouts, 5xx, 429, network and DB hiccups never reach the caller.
@@ -213,7 +221,8 @@ export async function lookupSelf(
 
     const out = await fetchAndStore(creator.handle_lc, opts.provider ?? getProvider(), 'member')
     if ('result' in out) {
-      if (out.result.kind === 'busy') return cached ? selfFromProfile(cached, creator) : { kind: 'busy' }
+      const k = out.result.kind
+      if (k === 'busy' || k === 'paused') return cached ? selfFromProfile(cached, creator) : { kind: k }
       return out.result
     }
     // The handle now belongs to someone else on X: never show their numbers as ours.

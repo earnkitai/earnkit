@@ -44,9 +44,15 @@ export function parsePosts(json: any): XPost[] {
   })
 }
 
+/** True when X_BEARER_TOKEN is set. Without it every X call is a 401, so lookups pause instead. */
+export function hasBearerToken(): boolean {
+  return (process.env.X_BEARER_TOKEN ?? '').trim() !== ''
+}
+
 async function get(path: string, notFoundOk = false): Promise<any> {
+  if (!hasBearerToken()) throw new XApiError(401)
   const res = await fetch(`${BASE}${path}`, {
-    headers: { Authorization: `Bearer ${process.env.X_BEARER_TOKEN ?? ''}` },
+    headers: { Authorization: `Bearer ${(process.env.X_BEARER_TOKEN ?? '').trim()}` },
     signal: AbortSignal.timeout(10_000),
     cache: 'no-store',
   })
@@ -57,6 +63,7 @@ async function get(path: string, notFoundOk = false): Promise<any> {
 }
 
 export const realProvider: XProvider = {
+  ready: hasBearerToken,
   async userByHandle(h) {
     const json = await get(
       `/users/by/username/${encodeURIComponent(h)}?user.fields=description,profile_image_url,public_metrics,protected`,

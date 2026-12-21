@@ -17,6 +17,8 @@ export type XPost = { text: string; metrics: PostMetrics }
 export interface XProvider {
   userByHandle(h: string): Promise<XUserProfile | 'not_found' | 'suspended'>
   recentPosts(userId: string, max: number): Promise<XPost[]>
+  /** False when the provider can't call X at all (no credentials). Checked before anything is charged. */
+  ready?(): boolean
 }
 
 export function getProvider(): XProvider {

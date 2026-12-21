@@ -11,6 +11,7 @@ const MESSAGES = {
   protected: 'This account is private.',
   not_found: 'No X account with that handle.',
   invalid: "That isn't an X handle.",
+  paused: 'Lookups are paused right now. Try again soon.',
 } as const;
 
 export function inviteHref(handle: string, low: number, high: number, site: string): string {

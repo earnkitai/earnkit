@@ -4,9 +4,9 @@ import { sql } from './db'
 import { migrate } from './db'
 import { isTestDb, resetKitForTests } from './test-db'
 import { lookup, lookupSelf } from './lookup'
-import { chargeX, currentMonth } from './x/spend'
+import { chargeX, currentMonth, daysInMonth, hasHeadroom, publicDailyLimit } from './x/spend'
 import { fixtureProvider } from './x/fixture'
-import { parsePosts, parseUser } from './x/real'
+import { parsePosts, parseUser, realProvider } from './x/real'
 import { X_COSTS, monthlyCapUsd } from './x/costs'
 import type { XProvider } from './x/provider'
 
@@ -101,6 +101,7 @@ test('non-live creator is not a member', db, async () => {
 })
 
 test('fixture reaches', db, async () => {
+  process.env.KIT_X_MONTHLY_CAP_USD = '100' // five cold lookups need more than a $20 month's daily slice
   const want: Record<string, number> = { devtom: 42000, ana_ships: 19500, samokoro: 61700, leapark: 27300, ravi_ai: 12800 }
   for (const [h, reach] of Object.entries(want)) {
     const r = await lookup(h)
@@ -355,4 +356,113 @@ test('a public lookup never rewrites someone who is not a creator, nor parks a c
   await lookup('maya_builds', { provider: asOnX('Maya_Builds', 'Maya Chen', '/x.png') })
   const rows = await sql`select x_user_id, handle_lc from creators order by x_user_id`
   assert.deepEqual(rows.map((r) => [r.x_user_id, r.handle_lc]), [['someone-else', 'maya_builds']])
+})
+
+test('daysInMonth and the public daily slice follow the UTC month', () => {
+  assert.equal(daysInMonth(new Date('2026-12-15T12:00:00Z')), 31)
+  assert.equal(daysInMonth(new Date('2027-02-10T12:00:00Z')), 28)
+  assert.equal(daysInMonth(new Date('2028-02-10T12:00:00Z')), 29)
+  assert.ok(Math.abs(publicDailyLimit(new Date('2026-12-15T12:00:00Z')) - 14 / 31) < 1e-9)
+  process.env.KIT_X_MONTHLY_CAP_USD = '30'
+  assert.ok(Math.abs(publicDailyLimit(new Date('2026-11-15T12:00:00Z')) - 0.7) < 1e-9)
+})
+
+test('public spend stops at the daily slice; member keeps the monthly cap', db, async () => {
+  const now = new Date('2026-12-15T12:00:00Z') // 14 / 31 = 0.4516 a day
+  assert.equal(await chargeX(0.45, 'public', now), true)
+  assert.equal(await hasHeadroom(0.01, 'public', now), false)
+  assert.equal(await chargeX(0.01, 'public', now), false)
+  assert.equal(await hasHeadroom(0.01, 'member', now), true)
+  assert.equal(await chargeX(5, 'member', now), true)
+  const [m] = await sql`select usd from x_spend where month = '2026-12'`
+  assert.equal(Number(m.usd), 5.45)
+  const [d] = await sql`select usd from x_spend_day where day = '2026-12-15'`
+  assert.equal(Number(d.usd), 0.45)
+  // The next day has a fresh slice.
+  assert.equal(await chargeX(0.45, 'public', new Date('2026-12-16T00:00:01Z')), true)
+})
+
+test('public daily slice: concurrent charges never pass it', db, async () => {
+  const now = new Date('2026-12-15T12:00:00Z')
+  const ok = await Promise.all(Array.from({ length: 30 }, () => chargeX(0.05, 'public', now)))
+  assert.equal(ok.filter(Boolean).length, 9) // 9 x 0.05 = 0.45 <= 0.4516
+  const [d] = await sql`select usd from x_spend_day`
+  const [m] = await sql`select usd from x_spend`
+  assert.equal(Number(d.usd), 0.45)
+  assert.equal(Number(m.usd), 0.45)
+})
+
+test('public charge refused by the month adds nothing to the day', db, async () => {
+  const now = new Date('2026-12-15T12:00:00Z')
+  await sql`insert into x_spend (month, usd) values ('2026-12', 13.99)`
+  assert.equal(await chargeX(0.05, 'public', now), false)
+  const days = await sql`select usd from x_spend_day`
+  assert.equal(days.length === 0 || Number(days[0].usd) === 0, true)
+})
+
+test('month rollover: a full day and month in December leave January open', db, async () => {
+  const dec = new Date('2026-12-31T23:59:00Z')
+  await sql`insert into x_spend (month, usd) values ('2026-12', 14)`
+  assert.equal(await chargeX(0.01, 'public', dec), false)
+  const jan = new Date('2027-01-01T00:00:30Z')
+  assert.equal(await hasHeadroom(0.11, 'public', jan), true)
+  assert.equal(await chargeX(0.11, 'public', jan), true)
+  const [m] = await sql`select usd from x_spend where month = '2027-01'`
+  assert.equal(Number(m.usd), 0.11)
+  const [d] = await sql`select usd from x_spend_day where day = '2027-01-01'`
+  assert.equal(Number(d.usd), 0.11)
+})
+
+test('cold public lookups stop for the day once the slice is used', db, async () => {
+  // About 4 cold lookups fit in a $20 month's daily slice (0.11 each, slice ~0.45 to 0.5).
+  const p = spy()
+  const handles = ['maya_builds', 'devtom', 'ana_ships', 'samokoro', 'leapark', 'ravi_ai']
+  const kinds = []
+  for (const h of handles) kinds.push((await lookup(h, { provider: p })).kind)
+  const fits = Math.floor(publicDailyLimit() / 0.11 + 1e-9)
+  assert.deepEqual(kinds, handles.map((_, i) => (i < fits ? 'other' : 'busy')))
+  // A cached answer is still free.
+  assert.equal((await lookup('maya_builds', { provider: p })).kind, 'other')
+})
+
+test('per-IP allowance is spent only on a cold miss; when used up the lookup is busy and X is not called', db, async () => {
+  const p = spy()
+  let spent = 0
+  const allow = () => ++spent <= 1
+  assert.equal((await lookup('maya_builds', { provider: p, allowCold: allow })).kind, 'other')
+  assert.equal(spent, 1)
+  assert.equal((await lookup('maya_builds', { provider: p, allowCold: allow })).kind, 'other') // cached: free
+  assert.equal(spent, 1)
+  assert.equal((await lookup('devtom', { provider: p, allowCold: allow })).kind, 'busy')
+  assert.equal(spent, 2)
+  assert.deepEqual([p.users, p.posts], [1, 1])
+  const [s] = await sql`select usd from x_spend`
+  assert.equal(Number(s.usd), 0.11)
+})
+
+test('no X_BEARER_TOKEN: real provider lookups are paused and charge nothing', db, async () => {
+  const saved = process.env.X_BEARER_TOKEN
+  try {
+    for (const v of [undefined, '', '  ']) {
+      if (v === undefined) delete process.env.X_BEARER_TOKEN
+      else process.env.X_BEARER_TOKEN = v
+      assert.equal((await lookup('maya_builds', { provider: realProvider })).kind, 'paused')
+    }
+    await sql`insert into creators (x_user_id, handle, handle_lc) values ('fx-devtom', 'devtom', 'devtom')`
+    assert.equal((await lookupSelf('fx-devtom', { provider: realProvider })).kind, 'paused')
+    assert.equal((await sql`select 1 from x_spend`).length, 0)
+    assert.equal((await sql`select 1 from x_spend_day`).length, 0)
+  } finally {
+    if (saved === undefined) delete process.env.X_BEARER_TOKEN
+    else process.env.X_BEARER_TOKEN = saved
+  }
+})
+
+test('paused: a stale live member still renders from cache', db, async () => {
+  await lookup('maya_builds')
+  await sql`insert into creators (x_user_id, handle, handle_lc, live, price_post) values ('fx-maya_builds', 'maya_builds', 'maya_builds', true, 180)`
+  await sql`update x_profiles set fetched_at = now() - interval '30 days'`
+  const paused: XProvider = { ...fixtureProvider, ready: () => false }
+  assert.equal((await lookup('maya_builds', { provider: paused })).kind, 'member')
+  assert.equal((await lookupSelf('fx-maya_builds', { provider: paused, refresh: true })).kind, 'member')
 })

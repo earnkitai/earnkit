@@ -16,7 +16,7 @@ import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
 import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement, inviteHref } from '../../../lib/creator-page';
 import { normaliseHandle } from '../../../lib/handle';
 import { lookup, type LookupResult } from '../../../lib/lookup';
-import { clientIp, makeLimiter } from '../../../lib/rate-limit';
+import { allowColdLookup, clientIp, makeLimiter } from '../../../lib/rate-limit';
 import { siteUrl } from '../../../lib/site';
 import { formatReach } from '../../../lib/worth/worth';
 import '../../ui/creator.css';
@@ -52,8 +52,10 @@ const resolve = cache(async (raw: string): Promise<Resolved | null> => {
   if (member) return { kind: 'member', creator: member };
   if (member === undefined) return { kind: 'message', handle, result: { kind: 'busy' } };
 
-  if (!allow(clientIp(await headers()))) return { kind: 'message', handle, result: { kind: 'busy' } };
-  const r = await lookup(handle, { scope: 'public' });
+  const ip = clientIp(await headers());
+  if (!allow(ip)) return { kind: 'message', handle, result: { kind: 'busy' } };
+  // Cached answers are free; a cold miss spends one of the IP's daily lookups (shared with /api/worth).
+  const r = await lookup(handle, { scope: 'public', allowCold: () => allowColdLookup(ip) });
   switch (r.kind) {
     case 'invalid':
     case 'not_found':

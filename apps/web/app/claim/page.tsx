@@ -10,6 +10,7 @@ import '../ui/activate.css';
 
 export const metadata: Metadata = { title: 'Your worth', robots: { index: false, follow: false } };
 
+const PAUSED = 'Lookups are paused right now. Try again soon.';
 const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
 
 export default async function ClaimPage() {
@@ -45,6 +46,15 @@ export default async function ClaimPage() {
       <p className="cmsg">
         Your account is private, so founders can&apos;t see your posts. Make it public on X, then come back.
       </p>
+    );
+  } else if (r.kind === 'paused') {
+    body = (
+      <>
+        <p className="cmsg">{PAUSED}</p>
+        <a href="/claim" className="btn cretry">
+          Retry
+        </a>
+      </>
     );
   } else {
     body = (
