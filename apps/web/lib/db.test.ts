@@ -11,6 +11,7 @@ test('guard accepts only the exact earnkit_test database', () => {
   assert.equal(isTestDb('postgresql://earnkit_test:pw@prod.example.com/prod'), false)
   assert.equal(isTestDb('postgresql://h/prod?db=earnkit_test'), false)
   assert.equal(isTestDb('postgresql://h/earnkit_test_prod'), false)
+  assert.equal(isTestDb('postgresql://localhost:5432/earnkit_test_v703'), true)
   assert.equal(isTestDb(null), false)
   assert.equal(isTestDb('not a url'), false)
   assert.throws(() => assertTestDb('postgresql://h/prod'))

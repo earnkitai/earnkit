@@ -2,7 +2,7 @@ import postgres from 'postgres';
 
 const url = () => {
   const u = process.env.DATABASE_URL;
-  if (!u || new URL(u).pathname !== '/earnkit_test') throw new Error('e2e seed needs DATABASE_URL on earnkit_test');
+  if (!u || !/^\/earnkit_test(_v703)?$/.test(new URL(u).pathname)) throw new Error('e2e seed needs DATABASE_URL on an earnkit_test database');
   return u;
 };
 

@@ -110,8 +110,10 @@ export const DOCS_SECTIONS: DocSection[] = [
     blocks: [
       {
         p: [
-          'An MCP server is coming soon. Any agent will be able to find creators, check a worth and book, paying in USDC on Base or handing you a pay link.',
-          'Until then, [llms.txt](/llms.txt) and [llms-full.txt](/llms-full.txt) describe EarnKit for answer engines.',
+          'Any agent can find creators and check a worth at https://earnkit.com/mcp. No sign-in. Two read-only tools: find_creators (query, topic, max_price) lists live creators with reach, prices and a page URL; worth (handle) returns a member\'s prices or a rough "about $X" for anyone else.',
+          'Claude Code: claude mcp add --transport http earnkit https://earnkit.com/mcp',
+          'Other clients: {"mcpServers": {"earnkit": {"type": "http", "url": "https://earnkit.com/mcp"}}}',
+          'Booking through agents is coming next. Until then, [llms.txt](/llms.txt) and [llms-full.txt](/llms-full.txt) describe EarnKit for answer engines.',
         ],
       },
     ],

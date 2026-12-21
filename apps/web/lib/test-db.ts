@@ -1,10 +1,10 @@
 import { sql } from './db'
 
-/** True only when the URL's database name is exactly earnkit_test. */
+/** True only for a database named earnkit_test, or earnkit_test_v703 (the private copy of the v7.0.3 build). */
 export function isTestDb(url: string | null | undefined = process.env.DATABASE_URL): boolean {
   if (!url) return false
   try {
-    return new URL(url).pathname === '/earnkit_test'
+    return /^\/earnkit_test(_v703)?$/.test(new URL(url).pathname)
   } catch {
     return false
   }
