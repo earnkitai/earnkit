@@ -1,28 +1,53 @@
-import { isAddressEqual, keccak256, toHex, zeroAddress, type Hex } from 'viem'
+import { hexToString, isAddressEqual, keccak256, toHex, zeroAddress, type Address, type Hex } from 'viem'
 import { chainConfig } from './config'
 import { now as clockNow } from '../clock'
-import { captureFeeReceiver, paymentInfoHash, withZeroPayer, type PaymentInfo } from './payment-info'
-import { EscrowError, type EscrowState, type TxReceiptStatus, type WriteResult } from './errors'
-import type { Escrow, EscrowCall } from './escrow'
+import { paymentInfoHash, withZeroPayer, type PaymentInfo } from './payment-info'
+import { EscrowError, type EscrowState, type TxReceiptStatus } from './errors'
+import { fromJson, operatorCall, toJson, type EscrowCall, type OperatorCall } from './call'
+import type { Escrow, Fees } from './escrow'
 
 /**
  * In-memory escrow for tests and e2e (KIT_FAKE_ESCROW=1, never in production; see getEscrow).
  * State is keyed by salt and follows the v1.1.0 contract rules we rely on, including its expiry and
  * fee receiver checks. "now" is lib/clock now() unless a test injects one with setClock.
  *
- * It models the operator's mempool: every write takes the next nonce. A write made slow (slowNext)
- * stays in the mempool until mine(hash); a replacement (resend) takes the same nonce, and whichever of
- * the two is mined first cancels the other. The confirmed nonce is the lowest nonce not yet used.
+ * It is a faithful single-sender mempool:
+ * - the chain keeps a confirmed nonce; a tx mines only when its nonce equals it, higher nonces queue;
+ * - a tx mines at once (automine) unless its nonce is held (slowNext); a held nonce blocks every later one;
+ * - a same-nonce tx needs fees at least 1.1x (else "replacement transaction underpriced"); both stay
+ *   minable, but only one of them can ever be mined, and the other never gets a receipt;
+ * - the state change applies at mine time, against the state then: a tx the contract would refuse
+ *   then is mined as reverted;
+ * - a known tx or a used nonce on broadcast returns normally, like the real escrow;
+ * - lostResponseNext: the node takes the tx, but the broadcast call throws.
+ * It also keeps USDC balances (payer, receiver, fee receiver) so tests can check where money went.
  */
 type Op = 'authorize' | 'capture' | 'void'
-type Failable = Op | 'state'
-type Call = { op: Op; salt: string; args: unknown[]; nonce?: number; replaces?: Hex | null }
-/** The state change of a write, checked against the state at the moment it is applied. Throws if the contract would revert. */
-type Apply = (s: EscrowState) => EscrowState
+type Failable = Op | 'state' | 'broadcast' | 'sign' | 'nonce' | 'fees'
+/** A write attempt (prepare), with the old args shape: capture [amount, fee], authorize [signature], void []. */
+type Call = { op: Op; salt: string; args: unknown[] }
+type Sent = { op: Op; salt: string; nonce: number; hash: Hex; maxFeePerGas: bigint; args: unknown[] }
+type Mined = { op: Op; salt: string; nonce: number; hash: Hex; status: 'success' | 'reverted' }
+type Pooled = { op: Op; salt: string; nonce: number; call: OperatorCall; fees: Fees; seq: number }
+type Raw = { nonce: number; gas: bigint; fees: Fees; call: OperatorCall }
 
 const store = new Map<string, EscrowState>()
 const calls: Call[] = []
+const sent: Sent[] = []
+const mined: Mined[] = []
 const failing = new Map<Failable, { error: Error; times: number }>()
+const slow = new Set<Op>()
+const held = new Set<number>()
+const receipts = new Map<Hex, TxReceiptStatus>()
+const pool = new Map<Hex, Pooled>()
+const balances = new Map<string, bigint>()
+const DEFAULT_FEES: Fees = { maxFeePerGas: 10_000_000n, maxPriorityFeePerGas: 1_000_000n } // 0.01 / 0.001 gwei
+let fees: Fees = { ...DEFAULT_FEES }
+let confirmed = 0
+let seq = 0
+let lostResponses = 0
+let clock: (() => Date) | null = null
+
 /** Throws the queued failure for `op`, if any. */
 function failIfQueued(op: Failable) {
   const f = failing.get(op)
@@ -30,14 +55,6 @@ function failIfQueued(op: Failable) {
   if (--f.times <= 0) failing.delete(op)
   throw f.error
 }
-const slow = new Set<Op>()
-const receipts = new Map<Hex, TxReceiptStatus>()
-const mempool = new Map<Hex, { nonce: number; salt: string; apply: Apply }>()
-const used = new Set<number>()
-let nextNonce = 0
-let txCount = 0
-let clock: (() => Date) | null = null
-
 function nowS(): number {
   return Math.floor((clock ?? clockNow)().getTime() / 1000)
 }
@@ -47,81 +64,88 @@ function key(pi: PaymentInfo) {
 function readKey(k: string): EscrowState {
   return { ...(store.get(k) ?? { collected: false, capturable: 0n, refundable: 0n }) }
 }
-function read(pi: PaymentInfo): EscrowState {
-  return readKey(key(pi))
+function addBalance(a: Address, d: bigint) {
+  const k = a.toLowerCase()
+  balances.set(k, (balances.get(k) ?? 0n) + d)
 }
-function confirmed(): number {
-  let n = 0
-  while (used.has(n)) n++
-  return n
-}
-function begin(op: Op, pi: PaymentInfo, args: unknown[]) {
-  calls.push({ op, salt: key(pi), args })
-  failIfQueued(op)
-}
-function newHash(): Hex {
-  txCount += 1
-  return keccak256(toHex(`fake-escrow-tx-${txCount}`))
+function oldArgs(c: OperatorCall): unknown[] {
+  if (c.fn === 'authorize') return [c.args[3]]
+  if (c.fn === 'capture') return [c.args[1], c.args[2]]
+  return []
 }
 
-function authorizeApply(pi: PaymentInfo): Apply {
-  return (s) => {
+/**
+ * The contract's checks and effect for `c` against state `s` at time now. Throws the EscrowError the real
+ * simulation would map to. `move` is the money it moves, applied only when mined.
+ */
+function run(c: OperatorCall, s: EscrowState): { next: EscrowState; move: () => void } {
+  const pi = c.args[0]
+  if (c.fn === 'authorize') {
+    const amount = c.args[1]
     if (s.collected) throw new EscrowError('already_collected', 'payment already collected')
     if (nowS() >= pi.preApprovalExpiry) throw new EscrowError('reverted', 'escrow refused: AfterPreApprovalExpiry')
-    return { collected: true, capturable: pi.maxAmount, refundable: 0n }
+    if (amount <= 0n) throw new EscrowError('bad_amount', 'escrow refused: ZeroAmount')
+    if (amount > pi.maxAmount) throw new EscrowError('bad_amount', 'escrow refused: ExceedsMaxAmount')
+    return { next: { collected: true, capturable: amount, refundable: 0n }, move: () => addBalance(pi.payer, -amount) }
   }
-}
-function captureApply(pi: PaymentInfo, amount: bigint, fee: bigint): Apply {
-  return (s) => {
+  if (c.fn === 'capture') {
+    const [, amount, fee, feeReceiver] = c.args
     if (amount <= 0n) throw new EscrowError('bad_amount', 'amount must be above zero')
     if (nowS() >= pi.authorizationExpiry) throw new EscrowError('reverted', 'escrow refused: AfterAuthorizationExpiry')
     if (amount > s.capturable) throw new EscrowError('nothing_capturable', 'nothing capturable for that amount')
     const minFee = (amount * BigInt(pi.minFeeBps)) / 10_000n
     const maxFee = (amount * BigInt(pi.maxFeeBps)) / 10_000n
     if (fee < minFee || fee > maxFee) throw new EscrowError('bad_amount', 'fee out of range')
-    if (fee > 0n && isAddressEqual(captureFeeReceiver(pi), zeroAddress))
-      throw new EscrowError('reverted', 'escrow refused: ZeroFeeReceiver (a fee needs a fee receiver)')
-    return { collected: true, capturable: s.capturable - amount, refundable: s.refundable + amount }
+    if (fee > 0n && isAddressEqual(feeReceiver, zeroAddress)) throw new EscrowError('reverted', 'escrow refused: ZeroFeeReceiver (a fee needs a fee receiver)')
+    return {
+      next: { collected: true, capturable: s.capturable - amount, refundable: s.refundable + amount },
+      move: () => {
+        addBalance(pi.receiver, amount - fee)
+        addBalance(feeReceiver, fee)
+      },
+    }
   }
-}
-function voidApply(): Apply {
-  return (s) => {
-    if (s.capturable === 0n) throw new EscrowError('nothing_capturable', 'nothing to void')
-    return { ...s, capturable: 0n }
-  }
-}
-function applyFor(call: EscrowCall): Apply {
-  if (call.op === 'authorize') return authorizeApply(call.pi)
-  if (call.op === 'capture') return captureApply(call.pi, call.amount, call.fee)
-  return voidApply()
+  if (s.capturable === 0n) throw new EscrowError('nothing_capturable', 'nothing to void')
+  return { next: { ...s, capturable: 0n }, move: () => addBalance(pi.payer, s.capturable) }
 }
 
-/**
- * Sends a write with `nonce`. The check runs first, like the real simulation: a refusal sends nothing.
- * Fast writes mine at once. Slow writes (and every replacement) wait in the mempool and throw the
- * timeout the real escrow throws after 60s without a receipt, carrying hash and nonce.
- */
-function send(op: Op, pi: PaymentInfo, apply: Apply, nonce: number, forceSlow = false): WriteResult {
-  apply(read(pi))
-  const hash = newHash()
-  const k = key(pi)
-  if (forceSlow || slow.delete(op)) {
-    mempool.set(hash, { nonce, salt: k, apply })
-    receipts.set(hash, 'pending')
-    throw new EscrowError('timeout', `${op} sent but no receipt within 60s`, hash, nonce)
-  }
-  store.set(k, apply(readKey(k)))
-  used.add(nonce)
-  receipts.set(hash, 'success')
-  return { hash, nonce }
+function encodeRaw(r: Raw): Hex {
+  return toHex(toJson(r))
+}
+function decodeRaw(raw: Hex): Raw {
+  return fromJson<Raw>(hexToString(raw))
 }
 
-function write(op: Op, pi: PaymentInfo, args: unknown[], apply: Apply): WriteResult {
-  begin(op, pi, args)
-  apply(read(pi)) // refused before a nonce is taken
-  const nonce = nextNonce++
-  calls[calls.length - 1].nonce = nonce
-  return send(op, pi, apply, nonce)
+/** Mines `hash` (its nonce must be the confirmed one): every other tx with that nonce is gone for good. */
+function mineTx(hash: Hex, forceRevert = false) {
+  const t = pool.get(hash)!
+  for (const [h, o] of pool) if (o.nonce === t.nonce) pool.delete(h)
+  held.delete(t.nonce)
+  confirmed = t.nonce + 1
+  let status: 'success' | 'reverted' = 'reverted'
+  if (!forceRevert) {
+    try {
+      const r = run(t.call, readKey(t.salt))
+      store.set(t.salt, r.next)
+      r.move()
+      status = 'success'
+    } catch {
+      // the contract refuses it now: mined, reverted, nothing moves
+    }
+  }
+  receipts.set(hash, status)
+  mined.push({ op: t.op, salt: t.salt, nonce: t.nonce, hash, status })
+}
+
+/** The newest tx waiting at the confirmed nonce (a replacement over its original), if any. */
+function next(): Hex | null {
+  let best: [Hex, Pooled] | null = null
+  for (const e of pool) if (e[1].nonce === confirmed && (!best || e[1].seq > best[1].seq)) best = e
+  return best ? best[0] : null
+}
+
+function automine() {
+  for (let h = next(); h && !held.has(confirmed); h = next()) mineTx(h)
 }
 
 export const fakeEscrow: Escrow = {
@@ -133,97 +157,152 @@ export const fakeEscrow: Escrow = {
   },
   async state(pi) {
     failIfQueued('state')
-    return read(pi)
-  },
-  async authorize(pi, signature) {
-    return write('authorize', pi, [signature], authorizeApply(pi))
-  },
-  async capture(pi, amount, fee) {
-    return write('capture', pi, [amount, fee], captureApply(pi, amount, fee))
-  },
-  async void(pi) {
-    return write('void', pi, [], voidApply())
+    return readKey(key(pi))
   },
   async receipt(hash) {
     return receipts.get(hash) ?? 'pending'
   },
-  async operatorNonce() {
-    return { latest: confirmed(), pending: nextNonce }
+  async confirmedNonce() {
+    failIfQueued('nonce')
+    return confirmed
   },
-  async resend(call, nonce, previous) {
-    const args = call.op === 'authorize' ? [call.signature] : call.op === 'capture' ? [call.amount, call.fee] : []
-    calls.push({ op: call.op, salt: key(call.pi), args, nonce, replaces: previous })
-    if (used.has(nonce)) throw new EscrowError('unknown', 'nonce too low: the slot is already used')
-    return send(call.op, call.pi, applyFor(call), nonce, true)
+  async estimateFees() {
+    failIfQueued('fees')
+    return { ...fees }
+  },
+  async prepare(call) {
+    const op = call.fn
+    calls.push({ op, salt: key(call.args[0]), args: oldArgs(call) })
+    failIfQueued(op)
+    run(call, readKey(key(call.args[0]))) // the simulation: a refusal sends nothing
+    return { gas: 100_000n, fees: { ...fees } }
+  },
+  async sign(call, tx) {
+    failIfQueued('sign')
+    const raw = encodeRaw({ nonce: tx.nonce, gas: tx.gas, fees: tx.fees, call })
+    return { raw, hash: keccak256(raw) }
+  },
+  async broadcast(raw) {
+    failIfQueued('broadcast')
+    const r = decodeRaw(raw)
+    const hash = keccak256(raw)
+    if (receipts.has(hash) || pool.has(hash) || r.nonce < confirmed) return // already known / nonce too low
+    for (const o of pool.values()) {
+      if (o.nonce !== r.nonce) continue
+      if (r.fees.maxFeePerGas * 10n < o.fees.maxFeePerGas * 11n || r.fees.maxPriorityFeePerGas * 10n < o.fees.maxPriorityFeePerGas * 11n)
+        throw new EscrowError('unknown', 'broadcast failed: replacement transaction underpriced')
+    }
+    const op = r.call.fn
+    if (slow.delete(op)) held.add(r.nonce)
+    const salt = key(r.call.args[0])
+    pool.set(hash, { op, salt, nonce: r.nonce, call: r.call, fees: r.fees, seq: ++seq })
+    sent.push({ op, salt, nonce: r.nonce, hash, maxFeePerGas: r.fees.maxFeePerGas, args: oldArgs(r.call) })
+    automine()
+    if (lostResponses > 0) {
+      lostResponses -= 1
+      throw new EscrowError('unknown', 'broadcast failed: socket hang up')
+    }
+  },
+  receiptWaitMs() {
+    return 0
   },
 }
 
 /** Test-only handle. App code never imports this. */
 export const fakeEscrowControl = {
   escrow: fakeEscrow,
-  /** The next `times` calls of `op` (or state reads) throw `error` (default: a reverted EscrowError) before anything is sent. */
+  /**
+   * The next `times` calls of `op` throw `error` (default: a reverted EscrowError). For a write op the
+   * simulation (prepare) throws, so nothing is signed or sent. Also: state reads, broadcast (the node
+   * never got it), sign, nonce (the confirmed-nonce read) and fees (the fee estimate).
+   */
   failNext(op: Failable, error?: Error, times = 1) {
     failing.set(op, { error: error ?? new EscrowError('reverted', `fake failure: ${op}`), times })
   },
-  /** The next `op` is sent but stays in the mempool: it throws a timeout with hash and nonce until mine(hash). */
+  /** The next broadcast `op` is held: its nonce (and every later one) waits until mine/mineNext. */
   slowNext(op: Op) {
     slow.add(op)
   },
-  /** Same as slowNext (older name). */
-  timeoutNext(op: Op) {
-    slow.add(op)
+  /** The next broadcast reaches the node (and may mine), then the call throws as if the response was lost. */
+  lostResponseNext() {
+    lostResponses += 1
   },
-  /**
-   * Mines a mempool tx: its change applies (or it reverts if the contract would refuse now), its nonce is
-   * used, and any other tx with the same nonce is cancelled (never gets a receipt).
-   */
+  /** Mines a waiting tx. Its nonce must be the confirmed one. The state change applies now. */
   mine(hash: Hex) {
-    const t = mempool.get(hash)
+    const t = pool.get(hash)
     if (!t) throw new Error(`fake escrow: no pending tx ${hash}`)
-    for (const [h, o] of mempool) if (o.nonce === t.nonce) mempool.delete(h)
-    used.add(t.nonce)
-    try {
-      store.set(t.salt, t.apply(readKey(t.salt)))
-      receipts.set(hash, 'success')
-    } catch {
-      receipts.set(hash, 'reverted')
-    }
+    if (t.nonce !== confirmed) throw new Error(`fake escrow: nonce ${t.nonce} waits for ${confirmed}`)
+    mineTx(hash)
+    automine()
   },
-  /** Same as mine (older name). */
-  land(hash: Hex) {
-    fakeEscrowControl.mine(hash)
+  /** Mines whatever waits at the confirmed nonce (the newest replacement). Returns its hash. */
+  mineNext(): Hex {
+    const h = next()
+    if (!h) throw new Error(`fake escrow: nothing waits at nonce ${confirmed}`)
+    fakeEscrowControl.mine(h)
+    return h
   },
-  /** A mempool tx is mined but reverts: its nonce is used, nothing changes. */
+  /** Mines a waiting tx as reverted: its nonce is used, nothing changes. */
   revert(hash: Hex) {
-    const t = mempool.get(hash)
+    const t = pool.get(hash)
     if (!t) throw new Error(`fake escrow: no pending tx ${hash}`)
-    for (const [h, o] of mempool) if (o.nonce === t.nonce) mempool.delete(h)
-    used.add(t.nonce)
-    receipts.set(hash, 'reverted')
+    if (t.nonce !== confirmed) throw new Error(`fake escrow: nonce ${t.nonce} waits for ${confirmed}`)
+    mineTx(hash, true)
+    automine()
   },
-  /** A mempool tx disappears (evicted): no receipt ever, its nonce stays free. */
+  /** A waiting tx is evicted: no receipt ever, its nonce stays open. */
   drop(hash: Hex) {
-    if (!mempool.delete(hash)) throw new Error(`fake escrow: no pending tx ${hash}`)
+    if (!pool.delete(hash)) throw new Error(`fake escrow: no pending tx ${hash}`)
   },
-  /** Another tx used this nonce (the slot is gone for anything still in the mempool with it). */
+  /** Something outside the outbox used the confirmed nonce (everything waiting with it is gone). */
   useNonce(nonce: number) {
-    for (const [h, o] of mempool) if (o.nonce === nonce) mempool.delete(h)
-    used.add(nonce)
+    if (nonce !== confirmed) throw new Error(`fake escrow: nonce ${nonce} is not the confirmed one (${confirmed})`)
+    for (const [h, o] of pool) if (o.nonce === nonce) pool.delete(h)
+    held.delete(nonce)
+    confirmed += 1
+    automine()
+  },
+  /** Applies a write directly, as if it landed long ago (test setup only: no nonce, no mempool). */
+  force(call: EscrowCall) {
+    const c = operatorCall(call)
+    const r = run(c, readKey(key(c.args[0])))
+    store.set(key(c.args[0]), r.next)
+    r.move()
+  },
+  /** The fee estimate the fake reports (default 0.01 gwei max, 0.001 gwei tip). */
+  setFees(f: Fees) {
+    fees = { ...f }
+  },
+  /** USDC moved to (or from, negative) an address by mined writes. */
+  balance(a: Address): bigint {
+    return balances.get(a.toLowerCase()) ?? 0n
   },
   /** Replace the fake's clock (null restores lib/clock now()). */
   setClock(fn: (() => Date) | null) {
     clock = fn
   },
+  /** Every write attempt (simulated), refused or not. */
   calls: calls as readonly Call[],
+  /** Every tx the node took (originals and replacements). */
+  sent: sent as readonly Sent[],
+  /** Every tx mined, in nonce order. */
+  mined: mined as readonly Mined[],
+  confirmedNonce: () => confirmed,
   reset() {
     store.clear()
     calls.length = 0
+    sent.length = 0
+    mined.length = 0
     failing.clear()
     slow.clear()
+    held.clear()
     receipts.clear()
-    mempool.clear()
-    used.clear()
-    nextNonce = 0
+    pool.clear()
+    balances.clear()
+    fees = { ...DEFAULT_FEES }
+    confirmed = 0
+    seq = 0
+    lostResponses = 0
     clock = null
   },
 }

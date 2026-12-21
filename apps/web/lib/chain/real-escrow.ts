@@ -2,19 +2,20 @@ import {
   BaseError,
   ContractFunctionRevertedError,
   createPublicClient,
-  createWalletClient,
+  encodeFunctionData,
   http,
   isAddressEqual,
+  keccak256,
+  NonceTooLowError,
   TransactionReceiptNotFoundError,
-  WaitForTransactionReceiptTimeoutError,
   type Hex,
 } from 'viem'
 import { base, baseSepolia } from 'viem/chains'
 import { chainConfig, operatorAccount } from './config'
 import { escrowAbi } from './abi'
-import { captureFeeReceiver, withZeroPayer, type PaymentInfo } from './payment-info'
-import { asEscrowError, EscrowError, type EscrowState, type TxReceiptStatus, type WriteResult } from './errors'
-import type { Escrow, EscrowCall } from './escrow'
+import { withZeroPayer, type PaymentInfo } from './payment-info'
+import { asEscrowError, EscrowError, type EscrowState, type TxReceiptStatus } from './errors'
+import type { Escrow, Fees, OperatorCall } from './escrow'
 
 const RECEIPT_TIMEOUT_MS = 60_000
 
@@ -25,7 +26,7 @@ function clients() {
   return { cfg, chain, pub: createPublicClient({ chain, transport }) }
 }
 
-// Raw viem errors can quote the RPC URL (which may hold an API key); every read wraps them, redacted.
+// Raw viem errors can quote the RPC URL (which may hold an API key); every call wraps them, redacted.
 async function readHash(pi: PaymentInfo): Promise<Hex> {
   const { cfg, pub } = clients()
   try {
@@ -51,22 +52,6 @@ async function readState(pi: PaymentInfo): Promise<EscrowState> {
   }
 }
 
-async function readReceipt(hash: Hex): Promise<TxReceiptStatus> {
-  const { pub } = clients()
-  try {
-    const r = await pub.getTransactionReceipt({ hash })
-    return r.status === 'success' ? 'success' : 'reverted'
-  } catch (e) {
-    if (e instanceof TransactionReceiptNotFoundError) return 'pending'
-    throw asEscrowError(e, 'receipt lookup failed')
-  }
-}
-
-type Write =
-  | { functionName: 'authorize'; args: readonly [PaymentInfo, bigint, `0x${string}`, Hex] }
-  | { functionName: 'capture'; args: readonly [PaymentInfo, bigint, bigint, `0x${string}`] }
-  | { functionName: 'void'; args: readonly [PaymentInfo] }
-
 function revertName(e: unknown): string | undefined {
   if (!(e instanceof BaseError)) return undefined
   const r = e.walk((x) => x instanceof ContractFunctionRevertedError)
@@ -83,87 +68,24 @@ function receiptTimeoutMs(): number {
   return Number.isFinite(n) && n > 0 ? n : RECEIPT_TIMEOUT_MS
 }
 
-type Fees = { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }
-/** A replacement: same nonce, higher fees, and the original's gas when known (the pending original would make an estimate revert). */
-type Replace = { nonce: number; fees: Fees; gas?: bigint }
-
-/**
- * Simulate (so reverts are caught before anything is sent), send with an explicit nonce, then wait for a
- * successful receipt. Once sent, every error carries the hash and nonce.
- */
-async function send(pi: PaymentInfo, w: Write, opts: Partial<Replace> = {}): Promise<WriteResult> {
-  const { cfg, chain, pub } = clients()
-  const account = operatorAccount()
-  if (!isAddressEqual(account.address, pi.operator)) {
+function checkOperator(call: OperatorCall) {
+  if (!isAddressEqual(operatorAccount().address, call.args[0].operator)) {
     throw new EscrowError('wrong_operator', 'payment operator is not the configured operator')
   }
-  const wallet = createWalletClient({ account, chain, transport: http(cfg.rpcUrl) })
-  let hash: Hex
-  let nonce: number
-  try {
-    nonce = opts.nonce ?? (await pub.getTransactionCount({ address: account.address, blockTag: 'pending' }))
-    // Simulate on the latest block: a replacement must not see the pending tx it replaces.
-    const { request } = await pub.simulateContract({ account, address: cfg.escrow, abi: escrowAbi, ...w, blockTag: 'latest' } as Parameters<
-      typeof pub.simulateContract
-    >[0])
-    const extra = { nonce, ...(opts.fees ?? {}), ...(opts.gas ? { gas: opts.gas } : {}) }
-    hash = await wallet.writeContract({ ...request, ...extra } as Parameters<typeof wallet.writeContract>[0])
-  } catch (e) {
-    const name = revertName(e)
-    if (name === 'PaymentAlreadyCollected') throw new EscrowError('already_collected', 'payment already collected')
-    if (name === 'ZeroAuthorization' || name === 'InsufficientAuthorization')
-      throw new EscrowError('nothing_capturable', `escrow refused: ${name}`)
-    if (name === 'FeeAmountOutOfRange' || name === 'ExceedsMaxAmount' || name === 'ZeroAmount')
-      throw new EscrowError('bad_amount', `escrow refused: ${name}`)
-    if (name) throw new EscrowError('reverted', `escrow refused: ${name}`)
-    throw asEscrowError(e, `${w.functionName} not sent`)
-  }
-  const timeout = receiptTimeoutMs()
-  try {
-    let replacedBy: string | null = null
-    const receipt = await pub.waitForTransactionReceipt({
-      hash,
-      timeout,
-      onReplaced: (r) => {
-        replacedBy = r.reason
-      },
-    })
-    // A same-call replacement ('repriced') is ours: report its hash. Anything else took our nonce.
-    if (replacedBy && replacedBy !== 'repriced') throw new EscrowError('unknown', `${w.functionName} was replaced (${replacedBy})`, hash, nonce)
-    if (receipt.status !== 'success') throw new EscrowError('reverted', `${w.functionName} reverted`, receipt.transactionHash, nonce)
-    return { hash: receipt.transactionHash, nonce }
-  } catch (e) {
-    if (e instanceof EscrowError) throw e
-    if (e instanceof WaitForTransactionReceiptTimeoutError)
-      throw new EscrowError('timeout', `${w.functionName} sent but no receipt within ${Math.round(timeout / 1000)}s`, hash, nonce)
-    throw asEscrowError(e, `${w.functionName} sent, then failed`, hash, nonce)
-  }
 }
 
-function writeFor(call: EscrowCall): Write {
-  if (call.op === 'authorize') return { functionName: 'authorize', args: [call.pi, call.pi.maxAmount, chainConfig().collector, call.signature] }
-  // A PaymentInfo with a fee receiver pins it; otherwise the configured one gets the fee.
-  if (call.op === 'capture') return { functionName: 'capture', args: [call.pi, call.amount, call.fee, captureFeeReceiver(call.pi)] }
-  return { functionName: 'void', args: [call.pi] }
+function contractCall(call: OperatorCall) {
+  return { abi: escrowAbi, functionName: call.fn, args: call.args } as const
 }
 
-/** At least 1.25x, rounded up. */
-const bump = (x: bigint) => (x * 125n + 99n) / 100n
+/** Nodes answer these when the tx (or another for its nonce) is already known: its fate is read by receipt. */
+const KNOWN = /already known|already imported|known transaction|already exists|nonce too low/i
 
-async function replacement(nonce: number, previous: Hex | null): Promise<Replace> {
+async function fees(): Promise<Fees> {
   const { pub } = clients()
-  if (previous) {
-    try {
-      const t = (await pub.getTransaction({ hash: previous })) as { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint; gas?: bigint }
-      if (t.maxFeePerGas && t.maxPriorityFeePerGas)
-        return { nonce, fees: { maxFeePerGas: bump(t.maxFeePerGas), maxPriorityFeePerGas: bump(t.maxPriorityFeePerGas) }, gas: t.gas }
-    } catch {
-      // unknown to the node (dropped): fall back to the estimate
-    }
-  }
   try {
-    const est = await pub.estimateFeesPerGas()
-    return { nonce, fees: { maxFeePerGas: est.maxFeePerGas * 2n, maxPriorityFeePerGas: est.maxPriorityFeePerGas * 2n } }
+    const f = await pub.estimateFeesPerGas()
+    return { maxFeePerGas: f.maxFeePerGas, maxPriorityFeePerGas: f.maxPriorityFeePerGas }
   } catch (e) {
     throw asEscrowError(e, 'fee estimate failed')
   }
@@ -179,37 +101,76 @@ export const realEscrow: Escrow = {
   state(pi) {
     return readState(pi)
   },
-  async authorize(pi, signature) {
-    if ((await readState(pi)).collected) throw new EscrowError('already_collected', 'payment already collected')
-    return send(pi, writeFor({ op: 'authorize', pi, signature }))
-  },
-  async capture(pi, amount, fee) {
-    if (amount <= 0n) throw new EscrowError('bad_amount', 'amount must be above zero')
-    const s = await readState(pi)
-    if (amount > s.capturable) throw new EscrowError('nothing_capturable', 'nothing capturable for that amount')
-    return send(pi, writeFor({ op: 'capture', pi, amount, fee }))
-  },
-  async void(pi) {
-    if ((await readState(pi)).capturable === 0n) throw new EscrowError('nothing_capturable', 'nothing to void')
-    return send(pi, writeFor({ op: 'void', pi }))
-  },
-  receipt(hash) {
-    return readReceipt(hash)
-  },
-  async operatorNonce() {
+  async receipt(hash): Promise<TxReceiptStatus> {
     const { pub } = clients()
-    const address = operatorAccount().address
     try {
-      const [latest, pending] = await Promise.all([
-        pub.getTransactionCount({ address, blockTag: 'latest' }),
-        pub.getTransactionCount({ address, blockTag: 'pending' }),
-      ])
-      return { latest, pending }
+      const r = await pub.getTransactionReceipt({ hash })
+      return r.status === 'success' ? 'success' : 'reverted'
+    } catch (e) {
+      if (e instanceof TransactionReceiptNotFoundError) return 'pending'
+      throw asEscrowError(e, 'receipt lookup failed')
+    }
+  },
+  async confirmedNonce() {
+    const { pub } = clients()
+    try {
+      return await pub.getTransactionCount({ address: operatorAccount().address, blockTag: 'latest' })
     } catch (e) {
       throw asEscrowError(e, 'nonce lookup failed')
     }
   },
-  async resend(call, nonce, previous) {
-    return send(call.pi, writeFor(call), await replacement(nonce, previous))
+  estimateFees: fees,
+  async prepare(call) {
+    checkOperator(call)
+    const { cfg, pub } = clients()
+    const account = operatorAccount()
+    let gas: bigint
+    try {
+      // On the latest block: a pending tx of ours for another payment must not affect this one.
+      await pub.simulateContract({ account, address: cfg.escrow, ...contractCall(call), blockTag: 'latest' } as Parameters<typeof pub.simulateContract>[0])
+      gas = await pub.estimateContractGas({ account, address: cfg.escrow, ...contractCall(call), blockTag: 'latest' } as Parameters<
+        typeof pub.estimateContractGas
+      >[0])
+    } catch (e) {
+      const name = revertName(e)
+      if (name === 'PaymentAlreadyCollected') throw new EscrowError('already_collected', 'payment already collected')
+      if (name === 'ZeroAuthorization' || name === 'InsufficientAuthorization') throw new EscrowError('nothing_capturable', `escrow refused: ${name}`)
+      if (name === 'FeeAmountOutOfRange' || name === 'ExceedsMaxAmount' || name === 'ZeroAmount') throw new EscrowError('bad_amount', `escrow refused: ${name}`)
+      if (name) throw new EscrowError('reverted', `escrow refused: ${name}`)
+      throw asEscrowError(e, `${call.fn} simulation failed`)
+    }
+    // 20% headroom: state can shift a little between the estimate and the block.
+    return { gas: (gas * 12n) / 10n, fees: await fees() }
   },
+  async sign(call, tx) {
+    checkOperator(call)
+    const { cfg } = clients()
+    try {
+      const raw = await operatorAccount().signTransaction({
+        type: 'eip1559',
+        chainId: cfg.chainId,
+        to: cfg.escrow,
+        data: encodeFunctionData(contractCall(call) as Parameters<typeof encodeFunctionData>[0]),
+        value: 0n,
+        nonce: tx.nonce,
+        gas: tx.gas,
+        maxFeePerGas: tx.fees.maxFeePerGas,
+        maxPriorityFeePerGas: tx.fees.maxPriorityFeePerGas,
+      })
+      return { raw, hash: keccak256(raw) }
+    } catch (e) {
+      throw asEscrowError(e, 'signing failed')
+    }
+  },
+  async broadcast(raw) {
+    const { pub } = clients()
+    try {
+      await pub.sendRawTransaction({ serializedTransaction: raw })
+    } catch (e) {
+      const text = e instanceof BaseError ? `${e.shortMessage} ${e.details ?? ''}` : e instanceof Error ? e.message : String(e)
+      if (KNOWN.test(text) || (e instanceof BaseError && e.walk((x) => x instanceof NonceTooLowError))) return
+      throw asEscrowError(e, 'broadcast failed')
+    }
+  },
+  receiptWaitMs: receiptTimeoutMs,
 }

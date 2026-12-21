@@ -32,9 +32,9 @@ create table if not exists kit.bookings (
   auth_tx text,
   capture_tx text,
   void_tx text,
-  -- A write that timed out: {hash, op, effect, to, kind, patch, data}. Resolved by receipt before anything else moves.
+  -- The transition waiting on an escrow write: {op, effect, to, kind, patch, data, attempts}.
+  -- pending_nonce is its tx in kit.operator_txs (008); null for a hash-less retry (nothing was signed).
   pending_tx jsonb,
-  pending_tx_at timestamptz,
   pending_nonce bigint,
   change jsonb,
   change_used boolean not null default false,

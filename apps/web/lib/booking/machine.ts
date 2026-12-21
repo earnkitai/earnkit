@@ -40,8 +40,7 @@ export type BookingChange = {
 }
 
 export type PendingTx = {
-  /** null: nothing in flight, the follow-up just needs a retry (a remainder void that failed outright). */
-  hash: Hex | null
+  /** The write this transition waits on (its tx is kit.operator_txs at the booking's pending_nonce). */
   op: 'authorize' | 'capture' | 'void'
   /**
    * The effect being run, and the transition it completes when the tx lands (null for authorize).
@@ -53,11 +52,7 @@ export type PendingTx = {
   /** The transition's patch, JSON (dates as ISO strings). */
   patch: Record<string, unknown>
   data: Record<string, unknown>
-  /** The write in flight, enough to replace it with the same nonce (bigints as decimal strings). */
-  call?: { op: 'authorize' | 'capture' | 'void'; amount?: string; fee?: string; signature?: Hex } | null
-  /** Earlier hashes for the same nonce (replaced): any of them may be the one that lands. */
-  replaced?: Hex[]
-  /** Hash-less retries so far (transient errors only); after 5 the intent is cleared and needs_owner recorded. */
+  /** Retries so far (hash-less transient errors, or a re-run after a revert); after 5, needs_owner. */
   attempts?: number
 }
 
@@ -93,9 +88,7 @@ export type Booking = {
   voidTx: Hex | null
   /** A write that timed out; nothing else moves until its receipt resolves it (store.ts). */
   pendingTx: PendingTx | null
-  /** When pending_tx was set; a write with no receipt after PENDING_DROP_MS is treated as dropped. */
-  pendingTxAt: Date | null
-  /** The operator nonce pending_tx holds. Nothing new is sent for this booking while it could still land. */
+  /** The kit.operator_txs nonce pending_tx waits on; null for a hash-less retry. */
   pendingNonce: number | null
   change: BookingChange | null
   changeUsed: boolean
@@ -137,8 +130,6 @@ const D = 24 * H
 export const PENDING_MS = 30 * 60_000
 /** A signed payment can still be authorized until preApprovalExpiry; abandon only after it plus this grace. */
 export const PENDING_GRACE_MS = 2 * 60_000
-/** A sent write with still no receipt after this is treated as dropped or replaced: settle from chain state. */
-export const PENDING_DROP_MS = 30 * 60_000
 /** The authorization must outlive the longest path: podcast due + one change + reply windows (21d + 14d + 48h + 48h). */
 export const AUTH_MIN_AHEAD_MS = (21 + 14) * D + 48 * H + 48 * H
 /** An approved change must leave the creator at least this long before the new due date. */

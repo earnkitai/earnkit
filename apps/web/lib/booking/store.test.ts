@@ -5,7 +5,8 @@ import { isTestDb, resetKitForTests } from '../test-db'
 import { now as clockNow } from '../clock'
 import { buildPaymentInfo } from '../chain/payment-info'
 import { fakeEscrowControl } from '../chain/fake-escrow'
-import { getEscrow } from '../chain/escrow'
+import { getEscrow, EscrowError } from '../chain/escrow'
+import { getOperatorTx, type OperatorTx } from '../chain/outbox'
 import { act, authorizeAndFund, getBooking, insertBooking, settle } from './store'
 import { newCode, newSalt } from './code'
 import type { Booking } from './machine'
@@ -46,7 +47,19 @@ async function fundedBooking(t: Date = clockNow()): Promise<Booking> {
   return r
 }
 
+/** Write attempts (simulated), refused or not. */
 const ops = (op: string) => fakeEscrowControl.calls.filter((c) => c.op === op).length
+/** Writes mined successfully on the fake chain. */
+const minedOk = (op: string) => fakeEscrowControl.mined.filter((m) => m.op === op && m.status === 'success')
+/** The outbox row the booking waits on. */
+async function waiting(code: string): Promise<OperatorTx> {
+  const b = (await getBooking(code))!
+  assert.notEqual(b.pendingNonce, null, 'the booking waits on no tx')
+  return (await getOperatorTx(b.pendingNonce!))!
+}
+const CONFIRMING = { error: 'A payment is still confirming. Try again in a moment.' }
+const NEEDS_CHECK = { error: 'This payment is waiting on a manual check. Nothing can change until then.' }
+const M = 60_000
 const events = async (id: number) => (await sql`select kind, data from booking_events where booking_id = ${id} order by id`).map((e) => ({ kind: e.kind as string, data: e.data as Record<string, unknown> }))
 
 beforeEach(async () => {
@@ -136,13 +149,12 @@ test('release skips the capture when an earlier capture already landed (no doubl
   assert.ok(!('error' in (await act(b.code, CREATOR, 'accept', {}, new Date(t.getTime() + H)))))
   const l = await act(b.code, CREATOR, 'live', { liveUrl: 'https://x.com/maya/status/1', postId: '1' }, new Date(t.getTime() + 2 * D))
   assert.ok(!('error' in l) && l.state === 'live')
-  // An earlier attempt landed on chain but its commit was lost.
-  await getEscrow().capture(b.paymentInfo!, 594_000000n, 54_000000n)
-  assert.equal(ops('capture'), 1)
+  // An earlier capture landed on chain but the booking never recorded it.
+  fakeEscrowControl.force({ op: 'capture', pi: b.paymentInfo!, amount: 594_000000n, fee: 54_000000n })
   const s = await settle(b.code, new Date(t.getTime() + 4 * D + H))
   assert.equal(s.state, 'released')
   assert.ok(s.releasedAt)
-  assert.equal(ops('capture'), 1)
+  assert.equal(ops('capture'), 0)
   const ev = (await events(b.id)).at(-1)!
   assert.equal(ev.data.to, 'released')
   assert.equal(ev.data.captureSkipped, true)
@@ -303,21 +315,21 @@ test('authorizeAndFund refuses a payment that differs from the server rebuild, t
 test('authorizeAndFund retry: already collected on chain goes straight to verify and fund', db, async () => {
   const t = clockNow()
   const b = await pendingBooking(t)
-  await getEscrow().authorize(b.paymentInfo!, '0x1234') // an earlier attempt landed, our call never heard back
+  fakeEscrowControl.force({ op: 'authorize', pi: b.paymentInfo!, signature: '0x1234' }) // already collected on chain
   const r = await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t)
   assert.ok(!('error' in r) && r.state === 'funded')
   assert.equal(r.authTx, null) // never a hash we did not get from our own call
-  assert.equal(ops('authorize'), 1)
+  assert.equal(ops('authorize'), 0)
 })
 
 test('authorizeAndFund: a timed-out authorize waits for its receipt, then funds with that hash', db, async () => {
   const t = clockNow()
   const b = await pendingBooking(t)
-  fakeEscrowControl.timeoutNext('authorize')
-  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), { error: 'A payment is still confirming. Try again in a moment.' })
-  const hash = (await getBooking(b.code))!.pendingTx!.hash!
-  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), { error: 'A payment is still confirming. Try again in a moment.' })
-  fakeEscrowControl.land(hash)
+  fakeEscrowControl.slowNext('authorize')
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), CONFIRMING)
+  const hash = (await waiting(b.code)).hashes[0]
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), CONFIRMING)
+  fakeEscrowControl.mine(hash)
   const r = await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t)
   assert.ok(!('error' in r) && r.state === 'funded')
   assert.equal(r.authTx, hash)
@@ -328,7 +340,7 @@ test('authorizeAndFund: a timed-out authorize waits for its receipt, then funds 
 test('abandoned voids an authorization that was collected but never funded (no stranded money)', db, async () => {
   const t = clockNow()
   const b = await pendingBooking(t)
-  await getEscrow().authorize(b.paymentInfo!, '0x1234')
+  fakeEscrowControl.force({ op: 'authorize', pi: b.paymentInfo!, signature: '0x1234' })
   const deadline = Math.max(t.getTime() + 30 * 60_000, b.paymentInfo!.preApprovalExpiry * 1000 + 2 * 60_000)
   assert.equal((await settle(b.code, new Date(deadline - 1000))).state, 'pending')
   const s = await settle(b.code, new Date(deadline))
@@ -341,7 +353,7 @@ test('a void that finds the money already captured is already_captured: the book
   const t = clockNow()
   const b = await fundedBooking(t)
   await act(b.code, CREATOR, 'accept', {}, new Date(t.getTime() + H))
-  await getEscrow().capture(b.paymentInfo!, 594_000000n, 54_000000n)
+  fakeEscrowControl.force({ op: 'capture', pi: b.paymentInfo!, amount: 594_000000n, fee: 54_000000n })
   const s = await settle(b.code, new Date(t.getTime() + 11 * D)) // past due: missed + void
   assert.equal(s.state, 'accepted')
   const f = (await events(b.id)).filter((e) => e.kind === 'effect_failed')
@@ -356,20 +368,21 @@ test('release times out, the capture lands, then a refund never persists refunde
   await act(b.code, CREATOR, 'accept', {}, new Date(t.getTime() + H))
   await act(b.code, CREATOR, 'live', { liveUrl: 'https://x.com/maya/status/6', postId: '6' }, new Date(t.getTime() + 2 * D))
   await act(b.code, FOUNDER, 'flag', { note: 'No label' }, new Date(t.getTime() + 3 * D))
-  fakeEscrowControl.timeoutNext('capture')
+  fakeEscrowControl.slowNext('capture')
   const at4 = new Date(t.getTime() + 4 * D)
-  assert.deepEqual(await act(b.code, OWNER, 'release', {}, at4), { error: 'A payment is still confirming. Try again in a moment.' })
+  assert.deepEqual(await act(b.code, OWNER, 'release', {}, at4), CONFIRMING)
   const mid = (await getBooking(b.code))!
   assert.equal(mid.state, 'flagged')
   assert.equal(mid.pendingTx?.op, 'capture')
-  assert.ok('error' in (await act(b.code, OWNER, 'refund', {}, at4))) // still confirming: nothing moves
+  const h = (await waiting(b.code)).hashes[0]
+  assert.deepEqual(await act(b.code, OWNER, 'refund', {}, at4), CONFIRMING) // nothing moves
   assert.equal(ops('void'), 0)
-  fakeEscrowControl.land(mid.pendingTx!.hash!)
+  fakeEscrowControl.mine(h)
   const r = await act(b.code, OWNER, 'refund', {}, at4)
   assert.ok('error' in r)
   const end = (await getBooking(b.code))!
   assert.equal(end.state, 'released')
-  assert.equal(end.captureTx, mid.pendingTx!.hash!)
+  assert.equal(end.captureTx, h)
   assert.equal(end.pendingTx, null)
   assert.equal(ops('capture'), 1)
   assert.equal(ops('void'), 0)
@@ -380,33 +393,37 @@ test('a decline void times out, the creator tries to accept, and the booking end
   const t = clockNow()
   const b = await fundedBooking(t)
   const soon = new Date(t.getTime() + H)
-  fakeEscrowControl.timeoutNext('void')
-  assert.deepEqual(await act(b.code, CREATOR, 'decline', { reason: 'Busy' }, soon), { error: 'A payment is still confirming. Try again in a moment.' })
-  assert.ok('error' in (await act(b.code, CREATOR, 'accept', {}, soon)))
+  fakeEscrowControl.slowNext('void')
+  assert.deepEqual(await act(b.code, CREATOR, 'decline', { reason: 'Busy' }, soon), CONFIRMING)
+  assert.deepEqual(await act(b.code, CREATOR, 'accept', {}, soon), CONFIRMING)
   const mid = (await getBooking(b.code))!
   assert.equal(mid.state, 'funded')
-  fakeEscrowControl.land(mid.pendingTx!.hash!)
+  const h = (await waiting(b.code)).hashes[0]
+  fakeEscrowControl.mine(h)
   assert.ok('error' in (await act(b.code, CREATOR, 'accept', {}, soon))) // resolves to declined first
   const end = (await getBooking(b.code))!
   assert.equal(end.state, 'declined')
   assert.equal(end.declineReason, 'Busy')
-  assert.equal(end.voidTx, mid.pendingTx!.hash!)
+  assert.equal(end.voidTx, h)
   assert.equal(end.acceptedAt, null)
   assert.equal(ops('void'), 1)
 })
 
-test('a timed-out write that reverts is cleared and the booking may move again', db, async () => {
+test('a pending write that reverts is re-run from chain state: the decline completes, the accept is refused', db, async () => {
   const t = clockNow()
   const b = await fundedBooking(t)
   const soon = new Date(t.getTime() + H)
-  fakeEscrowControl.timeoutNext('void')
+  fakeEscrowControl.slowNext('void')
   await act(b.code, CREATOR, 'decline', { reason: 'Busy' }, soon)
-  fakeEscrowControl.revert((await getBooking(b.code))!.pendingTx!.hash!)
+  fakeEscrowControl.revert((await waiting(b.code)).hashes[0])
   const r = await act(b.code, CREATOR, 'accept', {}, soon)
-  assert.ok(!('error' in r) && r.state === 'accepted')
-  assert.equal(r.pendingTx, null)
+  assert.ok('error' in r)
+  const end = (await getBooking(b.code))!
+  assert.equal(end.state, 'declined')
+  assert.equal(end.pendingTx, null)
   assert.ok((await events(b.id)).some((e) => e.kind === 'tx_reverted'))
-  assert.equal((await getEscrow().state(b.paymentInfo!)).capturable, 594_000000n)
+  assert.equal((await getEscrow().state(b.paymentInfo!)).capturable, 0n)
+  assert.equal(minedOk('void').length, 1)
 })
 
 test('settle never waits for a locked row; act gives up after 5s with Busy', db, async () => {
@@ -502,37 +519,12 @@ test('reviewer case: lower price, flagged, release with a failed void, then refu
 test('a void with money captured is already_captured even while something is still capturable', db, async () => {
   const t = clockNow()
   const b = await fundedBooking(t)
-  await getEscrow().capture(b.paymentInfo!, 100_000000n, 10_000000n) // partial capture behind our back
+  fakeEscrowControl.force({ op: 'capture', pi: b.paymentInfo!, amount: 100_000000n, fee: 10_000000n }) // partial capture behind our back
   const r = await act(b.code, CREATOR, 'decline', { reason: 'Busy' }, new Date(t.getTime() + H))
   assert.deepEqual(r, { error: 'This booking was already paid out.' })
   assert.equal((await getBooking(b.code))?.state, 'funded')
   assert.equal(ops('void'), 0)
   assert.equal((await events(b.id)).filter((e) => e.kind === 'effect_failed')[0].data.code, 'already_captured')
-})
-
-test('a void with no receipt for 30 minutes is replaced in the same nonce slot, never re-sent with a new one', db, async () => {
-  const t = clockNow()
-  const b = await fundedBooking(t)
-  const soon = new Date(t.getTime() + H)
-  fakeEscrowControl.timeoutNext('void')
-  await act(b.code, CREATOR, 'decline', { reason: 'Busy' }, soon)
-  const mid = (await getBooking(b.code))!
-  assert.equal(mid.pendingTxAt?.getTime(), soon.getTime())
-  assert.equal(typeof mid.pendingNonce, 'number')
-  assert.equal((await settle(b.code, new Date(soon.getTime() + 29 * 60_000))).state, 'funded') // still waiting
-  const s = await settle(b.code, new Date(soon.getTime() + 31 * 60_000))
-  assert.equal(s.state, 'funded') // replaced, not moved
-  assert.equal(s.pendingNonce, mid.pendingNonce)
-  assert.deepEqual(s.pendingTx?.replaced, [mid.pendingTx!.hash])
-  const voids = fakeEscrowControl.calls.filter((c) => c.op === 'void')
-  assert.equal(voids.length, 2)
-  assert.equal(voids[1].nonce, mid.pendingNonce) // same slot
-  assert.equal(voids[1].replaces, mid.pendingTx!.hash)
-  fakeEscrowControl.mine(s.pendingTx!.hash!)
-  const end = await settle(b.code, new Date(soon.getTime() + 32 * 60_000))
-  assert.equal(end.state, 'declined')
-  assert.equal(end.voidTx, s.pendingTx!.hash)
-  assert.ok((await events(b.id)).some((e) => e.kind === 'tx_replaced'))
 })
 
 test('a landed write whose re-run fails keeps its hash on the row and its intent for the next read', db, async () => {
@@ -541,21 +533,22 @@ test('a landed write whose re-run fails keeps its hash on the row and its intent
   await act(b.code, CREATOR, 'accept', {}, new Date(t.getTime() + H))
   await act(b.code, CREATOR, 'live', { liveUrl: 'https://x.com/maya/status/8', postId: '8' }, new Date(t.getTime() + 2 * D))
   const due = new Date(t.getTime() + 4 * D + H)
-  fakeEscrowControl.timeoutNext('capture')
+  fakeEscrowControl.slowNext('capture')
   assert.equal((await settle(b.code, due)).state, 'live')
-  const hash = (await getBooking(b.code))!.pendingTx!.hash!
-  fakeEscrowControl.land(hash)
+  const hash = (await waiting(b.code)).hashes[0]
+  fakeEscrowControl.mine(hash)
   fakeEscrowControl.failNext('state', new TypeError('rpc down'))
   const s1 = await settle(b.code, due)
   assert.equal(s1.state, 'live')
   assert.equal(s1.captureTx, hash) // kept even though the re-run failed
-  assert.equal(s1.pendingTx?.hash, null)
+  assert.equal(s1.pendingNonce, null) // a hash-less retry now
   assert.equal(s1.pendingTx?.to, 'released')
   const s2 = await settle(b.code, due)
   assert.equal(s2.state, 'released')
   assert.equal(s2.captureTx, hash)
   assert.equal(s2.pendingTx, null)
   assert.equal(ops('capture'), 1)
+  assert.equal(minedOk('capture').length, 1)
 })
 
 test('authorizeAndFund rejects expiries outside policy', db, async () => {
@@ -579,7 +572,7 @@ test('authorizeAndFund rejects expiries outside policy', db, async () => {
   assert.equal(ops('authorize'), 1)
 })
 
-// ---- fix round 3 ----
+// ---- fix round 3, on the outbox ----
 
 /** A $594 booking lowered to $200 + $20 = $220, accepted and live; returns it and the release time. */
 async function lowered220(t: Date) {
@@ -592,78 +585,34 @@ async function lowered220(t: Date) {
   return { b, due: new Date(t.getTime() + 4 * D + H) }
 }
 
-for (const which of ['original', 'replacement'] as const) {
-  test(`slow $220 capture, replaced in the same slot after 30 min; the ${which} is mined: exactly $220 captured`, db, async () => {
-    const t = clockNow()
-    const { b, due } = await lowered220(t)
-    fakeEscrowControl.slowNext('capture')
-    assert.equal((await settle(b.code, due)).state, 'live')
-    const first = (await getBooking(b.code))!
-    const h1 = first.pendingTx!.hash!
-    assert.equal((await fakeEscrowControl.escrow.operatorNonce()).latest, first.pendingNonce) // not advanced
-    const later = new Date(due.getTime() + 31 * 60_000)
-    assert.equal((await settle(b.code, later)).state, 'live')
-    const second = (await getBooking(b.code))!
-    const h2 = second.pendingTx!.hash!
-    assert.notEqual(h2, h1)
-    assert.equal(second.pendingNonce, first.pendingNonce)
-    const captures = fakeEscrowControl.calls.filter((c) => c.op === 'capture')
-    assert.equal(captures.length, 2)
-    assert.deepEqual(captures.map((c) => c.nonce), [first.pendingNonce, first.pendingNonce])
-    assert.deepEqual(captures[1].args, [220_000000n, 20_000000n])
-
-    const mined = which === 'original' ? h1 : h2
-    fakeEscrowControl.mine(mined)
-    assert.throws(() => fakeEscrowControl.mine(which === 'original' ? h2 : h1), /no pending tx/) // the other is cancelled
-    const s = await settle(b.code, new Date(later.getTime() + 60_000))
-    assert.equal(s.state, 'released')
-    assert.equal(s.captureTx, mined)
-    assert.equal(s.pendingTx, null)
-    assert.deepEqual(await getEscrow().state(b.paymentInfo!), { collected: true, capturable: 0n, refundable: 220_000000n })
-    assert.equal(fakeEscrowControl.calls.filter((c) => c.op === 'capture').length, 2) // no third capture
-  })
-}
-
-test('the nonce was used by another tx and our receipt is null: dropped, then the re-run captures once', db, async () => {
-  const t = clockNow()
-  const { b, due } = await lowered220(t)
-  fakeEscrowControl.slowNext('capture')
-  await settle(b.code, due)
-  const first = (await getBooking(b.code))!
-  fakeEscrowControl.drop(first.pendingTx!.hash!)
-  fakeEscrowControl.useNonce(first.pendingNonce!)
-  assert.equal((await settle(b.code, new Date(due.getTime() + 20 * 60_000))).state, 'live') // under 30 min: wait
-  const s = await settle(b.code, new Date(due.getTime() + 31 * 60_000))
-  assert.equal(s.state, 'released')
-  assert.notEqual(s.captureTx, first.pendingTx!.hash)
-  const dropped = (await events(b.id)).find((e) => e.kind === 'tx_dropped')!
-  assert.deepEqual(dropped.data.hashes, [first.pendingTx!.hash])
+/** Exactly $220 captured on chain: creator $200, fee $20, $374 back to the payer, nothing left. */
+async function assertExactly220(b: Booking) {
   assert.deepEqual(await getEscrow().state(b.paymentInfo!), { collected: true, capturable: 0n, refundable: 220_000000n })
-  assert.equal(fakeEscrowControl.calls.filter((c) => c.op === 'capture').length, 2) // the dropped one and one re-run
-})
+  assert.equal(fakeEscrowControl.balance(CREATOR_WALLET), 200_000000n)
+  assert.equal(fakeEscrowControl.balance(b.paymentInfo!.feeReceiver), 20_000000n)
+  assert.equal(fakeEscrowControl.balance(PAYER), -220_000000n)
+  assert.equal(minedOk('capture').length, 1)
+}
 
 test('a capture never runs when something was already captured, even less than the total', db, async () => {
   const t = clockNow()
   const { b, due } = await lowered220(t)
-  await getEscrow().capture(b.paymentInfo!, 100_000000n, 10_000000n) // partial, behind our back
+  fakeEscrowControl.force({ op: 'capture', pi: b.paymentInfo!, amount: 100_000000n, fee: 10_000000n }) // partial, behind our back
   const s = await settle(b.code, due)
   assert.equal(s.state, 'released')
-  assert.equal(fakeEscrowControl.calls.filter((c) => c.op === 'capture').length, 1) // only the manual one
+  assert.equal(ops('capture'), 0)
   assert.equal((await getEscrow().state(b.paymentInfo!)).refundable, 100_000000n)
   assert.equal((await events(b.id)).at(-1)!.data.capturedOnChain, '100000000')
 })
 
-test('a definite failure on a re-run clears the intent: clocks run (escrow_expired) and nothing says confirming', db, async () => {
+test('a reverted capture re-run past the capture limit fails for good: intent cleared, clocks run (escrow_expired)', db, async () => {
   const t = clockNow()
   const b = await fundedBooking(t)
   await act(b.code, CREATOR, 'accept', {}, new Date(t.getTime() + H))
   await act(b.code, CREATOR, 'live', { liveUrl: 'https://x.com/maya/status/10', postId: '10' }, new Date(t.getTime() + 2 * D))
-  const due = new Date(t.getTime() + 4 * D + H)
   fakeEscrowControl.slowNext('capture')
-  await settle(b.code, due)
-  const first = (await getBooking(b.code))!
-  fakeEscrowControl.drop(first.pendingTx!.hash!)
-  fakeEscrowControl.useNonce(first.pendingNonce!)
+  await settle(b.code, new Date(t.getTime() + 4 * D + H))
+  fakeEscrowControl.revert((await waiting(b.code)).hashes[0])
   const late = new Date(b.paymentInfo!.authorizationExpiry * 1000 + H) // the re-run is past the capture limit
   const s = await settle(b.code, late)
   assert.equal(s.state, 'live')
@@ -675,7 +624,7 @@ test('a definite failure on a re-run clears the intent: clocks run (escrow_expir
   assert.ok('error' in f && !/confirming/.test(f.error))
 })
 
-test('a definite failure lets the owner act: a dropped release capture refused on re-run, then the refund goes through', db, async () => {
+test('a definite failure lets the owner act: a reverted release capture refused on re-run, then the refund goes through', db, async () => {
   const t = clockNow()
   const b = await fundedBooking(t)
   await act(b.code, CREATOR, 'accept', {}, new Date(t.getTime() + H))
@@ -683,12 +632,10 @@ test('a definite failure lets the owner act: a dropped release capture refused o
   await act(b.code, FOUNDER, 'flag', { note: 'No label' }, new Date(t.getTime() + 3 * D))
   const at4 = new Date(t.getTime() + 4 * D)
   fakeEscrowControl.slowNext('capture')
-  assert.deepEqual(await act(b.code, OWNER, 'release', {}, at4), { error: 'A payment is still confirming. Try again in a moment.' })
-  const first = (await getBooking(b.code))!
-  fakeEscrowControl.drop(first.pendingTx!.hash!)
-  fakeEscrowControl.useNonce(first.pendingNonce!)
+  assert.deepEqual(await act(b.code, OWNER, 'release', {}, at4), CONFIRMING)
+  fakeEscrowControl.revert((await waiting(b.code)).hashes[0])
   fakeEscrowControl.failNext('capture') // the re-run is refused (definite: reverted)
-  const r = await act(b.code, OWNER, 'refund', {}, new Date(at4.getTime() + 31 * 60_000))
+  const r = await act(b.code, OWNER, 'refund', {}, new Date(at4.getTime() + 31 * M))
   assert.ok(!('error' in r), 'error' in r ? r.error : '')
   assert.equal(r.state, 'refunded')
   assert.deepEqual(await getEscrow().state(b.paymentInfo!), { collected: true, capturable: 0n, refundable: 0n })
@@ -711,26 +658,231 @@ test('hash-less retries stop after 5: needs_owner, and act never says confirming
   assert.equal(end.pendingTx, null)
   assert.equal(end.state, 'released')
   assert.ok((await events(b.id)).some((e) => e.kind === 'needs_owner'))
-  assert.equal(fakeEscrowControl.calls.filter((c) => c.op === 'void').length, 6)
+  assert.equal(ops('void'), 6)
   await settle(b.code, due)
-  assert.equal(fakeEscrowControl.calls.filter((c) => c.op === 'void').length, 6) // no more tries
+  assert.equal(ops('void'), 6) // no more tries
+  assert.equal(fakeEscrowControl.sent.filter((x) => x.op === 'void').length, 0) // nothing was ever signed and sent
 })
 
-test('a hash-less retry on an unreleased booking answers "didn\'t go through", not "confirming"', db, async () => {
+test('a transient failure before signing (nonce lookup down) signs and records nothing; the next try goes through', db, async () => {
   const t = clockNow()
   const b = await fundedBooking(t)
   const soon = new Date(t.getTime() + H)
-  fakeEscrowControl.slowNext('void')
-  await act(b.code, CREATOR, 'decline', { reason: 'Busy' }, soon)
-  const first = (await getBooking(b.code))!
-  fakeEscrowControl.drop(first.pendingTx!.hash!)
-  fakeEscrowControl.useNonce(first.pendingNonce!)
-  fakeEscrowControl.failNext('state', new TypeError('rpc down'), 2) // the dropped re-run (in settle) and the retry in act both fail
-  const r = await act(b.code, CREATOR, 'accept', {}, new Date(soon.getTime() + 31 * 60_000))
+  fakeEscrowControl.failNext('nonce', new TypeError('rpc down'))
+  const r = await act(b.code, CREATOR, 'decline', { reason: 'Busy' }, soon)
   assert.deepEqual(r, { error: "The payment didn't go through. Try again in a minute." })
   const mid = (await getBooking(b.code))!
-  assert.equal(mid.pendingTx?.hash, null)
   assert.equal(mid.state, 'funded')
-  const s = await settle(b.code, new Date(soon.getTime() + 33 * 60_000))
-  assert.equal(s.state, 'declined')
+  assert.equal(mid.pendingNonce, null) // nothing was signed, so nothing is recorded or waited on
+  assert.equal((await sql`select count(*)::int as n from operator_txs where op = 'void'`)[0].n, 0)
+  const d = await act(b.code, CREATOR, 'decline', { reason: 'Busy' }, soon)
+  assert.ok(!('error' in d) && d.state === 'declined')
+  assert.deepEqual(fakeEscrowControl.sent.map((x) => x.nonce), [0, 1]) // the authorize and one void: no nonce wasted
+})
+
+// ---- round 4: the write-ahead operator tx outbox ----
+
+for (const which of ['original', 'replacement'] as const) {
+  test(`$594 lowered to $220: a slow capture is replaced in its own slot after 30 min; the ${which} is mined: exactly $220 moves`, db, async () => {
+    const t = clockNow()
+    const { b, due } = await lowered220(t)
+    fakeEscrowControl.slowNext('capture')
+    assert.equal((await settle(b.code, due)).state, 'live')
+    const first = await waiting(b.code)
+    assert.equal(first.status, 'sent')
+    assert.equal(fakeEscrowControl.confirmedNonce(), first.nonce) // held: the slot is still open
+    assert.deepEqual(await act(b.code, OWNER, 'refund', {}, due), CONFIRMING)
+    assert.equal((await settle(b.code, new Date(due.getTime() + 29 * M))).state, 'live') // under 30 min: wait
+    assert.equal(fakeEscrowControl.sent.filter((x) => x.op === 'capture').length, 1)
+
+    const later = new Date(due.getTime() + 31 * M)
+    assert.equal((await settle(b.code, later)).state, 'live')
+    const second = await waiting(b.code)
+    assert.equal(second.nonce, first.nonce)
+    assert.equal(second.replacements, 1)
+    assert.equal(second.hashes.length, 2)
+    assert.equal(second.hashes[0], first.hashes[0])
+    assert.ok(second.maxFee * 100n >= first.maxFee * 125n)
+    const captures = fakeEscrowControl.sent.filter((x) => x.op === 'capture')
+    assert.deepEqual(captures.map((c) => c.nonce), [first.nonce, first.nonce]) // never a second nonce
+    assert.deepEqual(captures[1].args, [220_000000n, 20_000000n])
+
+    const mined = which === 'original' ? second.hashes[0] : second.hashes[1]
+    fakeEscrowControl.mine(mined)
+    const s = await settle(b.code, new Date(later.getTime() + M))
+    assert.equal(s.state, 'released')
+    assert.equal(s.captureTx, mined)
+    assert.equal(s.pendingTx, null)
+    assert.equal((await getOperatorTx(first.nonce))!.status, 'landed')
+    await assertExactly220(b)
+    await settle(b.code, new Date(later.getTime() + 2 * H))
+    assert.equal(fakeEscrowControl.sent.filter((x) => x.op === 'capture').length, 2) // no third capture, ever
+    await assertExactly220(b)
+  })
+}
+
+test('the broadcast throws after the node took the capture: same hash and nonce kept, it lands once', db, async () => {
+  const t = clockNow()
+  const { b, due } = await lowered220(t)
+  fakeEscrowControl.slowNext('capture')
+  fakeEscrowControl.lostResponseNext()
+  assert.equal((await settle(b.code, due)).state, 'live')
+  const row = await waiting(b.code)
+  assert.equal(row.status, 'signed') // recorded before broadcast; the broadcast "failed"
+  assert.deepEqual(await act(b.code, OWNER, 'refund', {}, due), CONFIRMING)
+  for (let i = 1; i <= 3; i++) assert.equal((await settle(b.code, new Date(due.getTime() + i * M))).state, 'live') // re-broadcast: already known
+  fakeEscrowControl.mineNext()
+  const s = await settle(b.code, new Date(due.getTime() + 5 * M))
+  assert.equal(s.state, 'released')
+  assert.equal(s.captureTx, row.hashes[0])
+  const captures = fakeEscrowControl.sent.filter((x) => x.op === 'capture')
+  assert.deepEqual(captures.map((c) => c.nonce), [row.nonce]) // one nonce, one tx
+  await assertExactly220(b)
+
+  // The same failure on a tx that mines at once: resolved on the spot by its receipt.
+  const b2 = await secondBooking(t)
+  fakeEscrowControl.lostResponseNext()
+  const d = await act(b2.code, CREATOR2, 'decline', { reason: 'Busy' }, new Date(t.getTime() + H))
+  assert.ok(!('error' in d) && d.state === 'declined')
+  assert.equal(fakeEscrowControl.sent.filter((x) => x.op === 'void').length, 2) // the remainder void above, and this one
+})
+
+/** Another funded $594 booking between two new people. */
+async function secondBooking(t: Date): Promise<Booking> {
+  const [creatorId, founderId] = [await person(CREATOR2.xUserId, 'ana', OTHER), await person(FOUNDER2.xUserId, 'ben')]
+  const salt = newSalt()
+  const pi = buildPaymentInfo({ payer: PAYER, receiver: OTHER, totalCents: 59400, salt, now: clockNow() })
+  const b = await insertBooking({ code: newCode(), creatorId, founderId, format: 'video', brief: 'Two', link: null, goCode: null, priceCents: 54000, salt: salt.toString(), paymentInfo: pi, payer: PAYER, now: t })
+  const r = await authorizeAndFund(b.code, FOUNDER2.xUserId, '0x1234', PAYER, t)
+  assert.ok(!('error' in r) && r.state === 'funded')
+  return r
+}
+const CREATOR2 = { xUserId: 'fx-ana' }
+const FOUNDER2 = { xUserId: 'fx-ben' }
+
+test('two bookings release at the same moment: distinct nonces, each captured once', db, async () => {
+  const t = clockNow()
+  const a = await fundedBooking(t)
+  const c = await secondBooking(t)
+  for (const [b, who] of [[a, CREATOR], [c, CREATOR2]] as const) {
+    await act(b.code, who, 'accept', {}, new Date(t.getTime() + H))
+    await act(b.code, who, 'live', { liveUrl: 'https://x.com/x/status/13', postId: '13' }, new Date(t.getTime() + 2 * D))
+  }
+  const due = new Date(t.getTime() + 4 * D + H)
+  const [sa, sc] = await Promise.all([settle(a.code, due), settle(c.code, due)])
+  assert.equal(sa.state, 'released')
+  assert.equal(sc.state, 'released')
+  const caps = minedOk('capture')
+  assert.equal(caps.length, 2)
+  assert.notEqual(caps[0].nonce, caps[1].nonce)
+  assert.equal(new Set(fakeEscrowControl.sent.map((x) => x.nonce)).size, fakeEscrowControl.sent.length) // no nonce sent twice
+  for (const b of [a, c]) assert.deepEqual(await getEscrow().state(b.paymentInfo!), { collected: true, capturable: 0n, refundable: 594_000000n })
+  const [rows] = await sql`select count(*)::int as n, count(distinct nonce)::int as d from operator_txs where op = 'capture'`
+  assert.deepEqual(rows, { n: 2, d: 2 })
+})
+
+test('3 replacements without a receipt: needs_owner, nothing more is sent, and a late landing still completes', db, async () => {
+  const t = clockNow()
+  const { b, due } = await lowered220(t)
+  fakeEscrowControl.slowNext('capture')
+  await settle(b.code, due)
+  for (let i = 1; i <= 4; i++) await settle(b.code, new Date(due.getTime() + i * 31 * M))
+  const row = await waiting(b.code)
+  assert.equal(row.status, 'needs_owner')
+  assert.equal(row.note, 'max_replacements')
+  assert.equal(row.replacements, 3)
+  assert.equal(row.hashes.length, 4)
+  const sends = () => fakeEscrowControl.sent.filter((x) => x.op === 'capture').length
+  assert.equal(sends(), 4)
+  for (let i = 5; i <= 8; i++) await settle(b.code, new Date(due.getTime() + i * 31 * M))
+  assert.equal(sends(), 4) // stopped
+  assert.deepEqual(await act(b.code, OWNER, 'refund', {}, new Date(due.getTime() + 9 * 31 * M)), NEEDS_CHECK)
+  assert.equal((await events(b.id)).filter((e) => e.kind === 'needs_owner').length, 1)
+  assert.equal((await getBooking(b.code))!.state, 'live')
+
+  fakeEscrowControl.mine(row.hashes[3]) // it lands after all
+  const s = await settle(b.code, new Date(due.getTime() + 10 * 31 * M))
+  assert.equal(s.state, 'released')
+  await assertExactly220(b)
+})
+
+test('the fee cap stops replacements: needs_owner, no further sends', db, async () => {
+  const t = clockNow()
+  const { b, due } = await lowered220(t)
+  const b2 = await secondBooking(t) // funded now: a held nonce would queue its authorize behind it
+  fakeEscrowControl.setFees({ maxFeePerGas: 900_000_000n, maxPriorityFeePerGas: 1_000_000n }) // 0.9 gwei; 1.25x is over 1 gwei
+  fakeEscrowControl.slowNext('capture')
+  await settle(b.code, due)
+  await settle(b.code, new Date(due.getTime() + 31 * M))
+  const row = await waiting(b.code)
+  assert.equal(row.status, 'needs_owner')
+  assert.equal(row.note, 'fee_cap')
+  assert.equal(row.replacements, 0)
+  await settle(b.code, new Date(due.getTime() + 3 * H))
+  assert.equal(fakeEscrowControl.sent.filter((x) => x.op === 'capture').length, 1)
+  assert.ok(fakeEscrowControl.sent.every((x) => x.maxFeePerGas <= 1_000_000_000n))
+
+  // A network fee above the cap is never signed at all.
+  fakeEscrowControl.setFees({ maxFeePerGas: 2_000_000_000n, maxPriorityFeePerGas: 1_000_000n })
+  assert.deepEqual(await act(b2.code, CREATOR2, 'decline', { reason: 'Busy' }, new Date(t.getTime() + H)), { error: "The payment didn't go through. Try again in a minute." })
+  assert.equal(fakeEscrowControl.sent.filter((x) => x.op === 'void').length, 0)
+})
+
+test('an underpriced replacement goes to needs_owner at once, never retried forever', db, async () => {
+  const t = clockNow()
+  const { b, due } = await lowered220(t)
+  fakeEscrowControl.slowNext('capture')
+  await settle(b.code, due)
+  fakeEscrowControl.failNext('broadcast', new EscrowError('unknown', 'broadcast failed: replacement transaction underpriced'))
+  await settle(b.code, new Date(due.getTime() + 31 * M))
+  const row = await waiting(b.code)
+  assert.equal(row.status, 'needs_owner')
+  assert.equal(row.note, 'replace_failed')
+  assert.equal(row.hashes.length, 2) // recorded before the broadcast was tried
+  for (let i = 2; i <= 6; i++) await settle(b.code, new Date(due.getTime() + i * 31 * M))
+  assert.equal(fakeEscrowControl.sent.filter((x) => x.op === 'capture').length, 1) // only the original ever reached the node
+  assert.equal((await waiting(b.code)).replacements, 1)
+  fakeEscrowControl.mineNext() // the original lands
+  assert.equal((await settle(b.code, new Date(due.getTime() + 7 * 31 * M))).state, 'released')
+  await assertExactly220(b)
+})
+
+test('a used slot with no receipt for any of our hashes is needs_owner; the owner rules it dropped and it re-runs once', db, async () => {
+  const t = clockNow()
+  const { b, due } = await lowered220(t)
+  fakeEscrowControl.slowNext('capture')
+  await settle(b.code, due)
+  const row = await waiting(b.code)
+  fakeEscrowControl.drop(row.hashes[0])
+  fakeEscrowControl.useNonce(row.nonce) // "impossible": something else used our nonce
+  assert.equal((await settle(b.code, new Date(due.getTime() + M))).state, 'live')
+  const r2 = (await getOperatorTx(row.nonce))!
+  assert.equal(r2.status, 'needs_owner')
+  assert.equal(r2.note, 'dropped')
+  await settle(b.code, new Date(due.getTime() + 2 * H))
+  assert.equal(fakeEscrowControl.sent.filter((x) => x.op === 'capture').length, 1) // never guessed
+  await sql`update operator_txs set status = 'dropped' where nonce = ${row.nonce}` // the owner checked: nothing landed
+  const s = await settle(b.code, new Date(due.getTime() + 3 * H))
+  assert.equal(s.state, 'released')
+  assert.ok((await events(b.id)).some((e) => e.kind === 'tx_dropped'))
+  const caps = fakeEscrowControl.sent.filter((x) => x.op === 'capture')
+  assert.equal(caps.length, 2)
+  assert.ok(caps[1].nonce > row.nonce) // a fresh nonce only after the owner's ruling
+  await assertExactly220(b)
+})
+
+test('a recorded tx the booking lost track of still blocks it: no second write until it resolves', db, async () => {
+  const t = clockNow()
+  const { b, due } = await lowered220(t)
+  fakeEscrowControl.slowNext('capture')
+  await settle(b.code, due)
+  const row = await waiting(b.code)
+  await sql`update bookings set pending_tx = null, pending_nonce = null where id = ${b.id}` // as if the booking commit was lost
+  assert.equal((await settle(b.code, new Date(due.getTime() + M))).state, 'live')
+  assert.equal(fakeEscrowControl.sent.filter((x) => x.op === 'capture').length, 1)
+  fakeEscrowControl.mine(row.hashes[0])
+  const s = await settle(b.code, new Date(due.getTime() + 2 * M))
+  assert.equal(s.state, 'released') // the clock re-runs, finds the capture landed, voids the rest
+  assert.equal(s.captureTx, row.hashes[0])
+  await assertExactly220(b)
 })

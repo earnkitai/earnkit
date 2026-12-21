@@ -20,16 +20,43 @@ function getClient(): Sql {
   return client
 }
 
+let operatorClient: Sql | undefined
+
+/**
+ * A separate 2-connection pool for kit.operator_txs (lib/chain/outbox.ts). The outbox commits its rows
+ * while a booking transaction holds a main-pool connection, so sharing the main pool could exhaust it
+ * (every connection held by a booking waiting for one more) and hang.
+ */
+function getOperatorClient(): Sql {
+  if (!operatorClient) {
+    const url = process.env.DATABASE_URL
+    if (!url) throw new Error('DATABASE_URL is not set')
+    operatorClient = postgres(url, { max: 2, onnotice: () => {}, connection: { search_path: 'kit' } })
+  }
+  return operatorClient
+}
+
+/** Ends both pools (sql.end() calls this). */
+async function endAll(opts?: { timeout?: number }) {
+  await Promise.all([client?.end(opts), operatorClient?.end(opts)])
+}
+
+function lazy(get: () => Sql, end: boolean): Sql {
+  return new Proxy(function () {} as unknown as Sql, {
+    apply: (_t, _this, args) => (get() as any)(...args),
+    get: (_t, prop) => {
+      if (prop === 'then' || typeof prop === 'symbol') return undefined
+      if (end && prop === 'end') return endAll
+      const c = get() as any
+      const v = c[prop]
+      return typeof v === 'function' ? v.bind(c) : v
+    },
+  }) as Sql
+}
+
 // Lazy: nothing connects (or throws) until first use, so `next build` works without a DB.
-export const sql = new Proxy(function () {} as unknown as Sql, {
-  apply: (_t, _this, args) => (getClient() as any)(...args),
-  get: (_t, prop) => {
-    if (prop === 'then' || typeof prop === 'symbol') return undefined
-    const c = getClient() as any
-    const v = c[prop]
-    return typeof v === 'function' ? v.bind(c) : v
-  },
-}) as Sql
+export const sql = lazy(getClient, true)
+export const operatorSql = lazy(getOperatorClient, false)
 
 const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'db', 'migrations')
 
