@@ -59,3 +59,13 @@ test('/mcp/brain still passes through to the old app, /mcp does not', async ({ r
   const mine = await request.post('/mcp', { headers: HEADERS, data: rpc('tools/list') });
   expect((await mine.json()).result.tools).toHaveLength(2);
 });
+
+test('/mcp has no OAuth metadata (404); the bare form and the /mcp/brain form still reach the old app', async ({ request }) => {
+  test.skip(!process.env.KIT_LEGACY_ORIGIN, 'set KIT_LEGACY_ORIGIN to a stub legacy server');
+  expect((await request.get('/.well-known/oauth-protected-resource/mcp')).status()).toBe(404);
+  expect((await request.head('/.well-known/oauth-protected-resource/mcp')).status()).toBe(404);
+  const bare = await request.get('/.well-known/oauth-protected-resource');
+  expect(await bare.text()).toBe('legacy-resource');
+  const brain = await request.get('/.well-known/oauth-protected-resource/mcp/brain');
+  expect(await brain.text()).toBe('legacy-resource');
+});

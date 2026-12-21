@@ -1,11 +1,12 @@
 import { defineConfig } from '@playwright/test';
+import { isTestDb } from './lib/test-db-url';
 
 const external = process.env.KIT_E2E_BASE_URL;
 const port = process.env.KIT_E2E_PORT ?? '3107';
 const baseURL = external ?? `http://localhost:${port}`;
-const TEST_DB = process.env.DATABASE_URL ?? 'postgresql://localhost:5432/earnkit_test';
+const TEST_DB = isTestDb(process.env.DATABASE_URL) ? (process.env.DATABASE_URL as string) : 'postgresql://localhost:5432/earnkit_test';
 // Test processes (seed helpers) share the server's test database.
-if (!external) process.env.DATABASE_URL ??= TEST_DB;
+if (!external) process.env.DATABASE_URL = TEST_DB;
 
 export default defineConfig({
   testDir: './e2e',

@@ -6,7 +6,6 @@ import { allowColdLookup } from '../rate-limit'
 import { siteUrl } from '../site'
 import { TOPICS } from '../worth/topics'
 import { prices as defaultPrices, rangeWords } from '../worth/worth'
-import { sql } from '../db'
 
 type Prices = { post: number; video: number; podcast: number }
 
@@ -17,26 +16,22 @@ const pageUrl = (handle: string) => `${siteUrl()}/@${handle}`
 const line = (handle: string, post: number, reach: number) =>
   `@${handle}: $${n(post)} a post, ${n(reach)} see a typical one. Book: ${pageUrl(handle)}`
 
-export async function findCreatorsTool(args: { query?: string; topic?: string; max_price?: number }): Promise<{
+async function findCreators(args: { query?: string; topic?: string; max_price?: number }): Promise<{
   creators: FoundCreator[]
   text: string
 }> {
   const found = await searchCreators({ q: args.query, topic: args.topic, maxPrice: args.max_price })
   if (found.length === 0) return { creators: [], text: 'No creators match yet.' }
-  // Video and podcast prices come from the same rows the site shows; fall back to the standard ratios.
-  const rows = await sql`select handle, price_video, price_podcast from kit.creators where handle = any(${found.map((c) => c.handle)})`
-  const extra = new Map(rows.map((r) => [r.handle as string, r]))
   const creators = found.map((c) => {
     const d = defaultPrices(c.reach)
-    const e = extra.get(c.handle)
     return {
       handle: c.handle,
       name: c.name,
       reach: c.reach,
       prices: {
         post: c.pricePost,
-        video: e?.price_video != null ? Number(e.price_video) : d.video,
-        podcast: e?.price_podcast != null ? Number(e.price_podcast) : d.podcast,
+        video: c.priceVideo ?? d.video,
+        podcast: c.pricePodcast ?? d.podcast,
       },
       url: pageUrl(c.handle),
     }
@@ -56,7 +51,7 @@ const MESSAGES = {
 export type WorthOut = { kind: LookupResult['kind']; text: string } & Record<string, unknown>
 
 /** The Home lookup, for an agent. Same spend guard and per-IP cold limit as /api/worth. */
-export async function worthTool(args: { handle: string }, ip: string): Promise<WorthOut> {
+async function worthLookup(args: { handle: string }, ip: string): Promise<WorthOut> {
   const r = await lookup(String(args.handle ?? '').slice(0, 200), { allowCold: () => allowColdLookup(ip) })
   switch (r.kind) {
     case 'member':
@@ -87,6 +82,31 @@ export async function worthTool(args: { handle: string }, ip: string): Promise<W
     }
     default:
       return { kind: r.kind, text: MESSAGES[r.kind] }
+  }
+}
+
+const FIND_DOWN = 'Search is unavailable right now. Try again soon.'
+const WORTH_DOWN = 'Lookups are unavailable right now. Try again soon.'
+// An unexpected error never reaches the agent: a fixed line, and only the error name in the log.
+function fail(err: unknown) {
+  console.error('mcp: tool failed', err instanceof Error ? err.name : typeof err)
+}
+
+export async function findCreatorsTool(args: Parameters<typeof findCreators>[0]) {
+  try {
+    return await findCreators(args)
+  } catch (err) {
+    fail(err)
+    return { creators: [] as FoundCreator[], text: FIND_DOWN, error: true }
+  }
+}
+
+export async function worthTool(args: { handle: string }, ip: string): Promise<WorthOut> {
+  try {
+    return await worthLookup(args, ip)
+  } catch (err) {
+    fail(err)
+    return { kind: 'busy', text: WORTH_DOWN, error: true }
   }
 }
 

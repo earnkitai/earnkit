@@ -1,9 +1,10 @@
 import postgres from 'postgres';
+import { isTestDb } from '../../lib/test-db-url';
 
 const url = () => {
   const u = process.env.DATABASE_URL;
-  if (!u || !/^\/earnkit_test(_v703)?$/.test(new URL(u).pathname)) throw new Error('e2e seed needs DATABASE_URL on an earnkit_test database');
-  return u;
+  if (!isTestDb(u)) throw new Error('e2e seed needs DATABASE_URL on a local earnkit_test database');
+  return u as string;
 };
 
 export type SeedCreator = {
