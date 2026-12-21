@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { sql } from '../db'
 import { authSecret } from '../auth/session'
-import { noticeCopy, type NoticeBooking, type NoticeKind, type NotifyKind, type Person } from './copy'
+import { displayName, noticeCopy, type NoticeBooking, type NoticeKind, type NotifyKind, type Person } from './copy'
 import { EMAIL_FROM, EMAIL_ORIGIN, renderEmail, type RenderedEmail } from './email-html'
 import { MailError, resendKey, resendSender, type EmailSender, type OutgoingEmail } from './send'
 
@@ -25,6 +25,12 @@ export const OWNER_ROW = '~owner'
 /** Within this long before a reply or post deadline, the first sweep sends the reminder (so 12 to 36h ahead). */
 export const REMIND_WITHIN_MS = 36 * 3600_000
 const RETRY_FOR_MS = 7 * 24 * 3600_000
+/** Resend keeps an idempotency key for 24h: a send that may have gone out is retried only inside it. */
+const IDEMPOTENT_MS = 24 * 3600_000
+/** A send tried this long ago with no outcome recorded crashed (the process died mid-send). */
+const CRASHED_AFTER_MS = 10 * 60_000
+/** Owner kinds link to /admin (where Release, Refund and Mark dropped are); the rest to the booking. */
+const OWNER_KINDS = new Set(['flagged_owner', 'owner_alert'])
 
 type Hook = (kind: NotifyKind, booking: NoticeSource) => Promise<void>
 let hook: Hook | null = null
@@ -92,12 +98,17 @@ export function emailOffToken(xUserId: string): string {
 }
 export const emailOffUrl = (xUserId: string) => `${EMAIL_ORIGIN}/email/off?u=${encodeURIComponent(xUserId)}&t=${emailOffToken(xUserId)}`
 
-/** Turns booking emails off for xUserId when the token is theirs. False for a bad token or no such person. */
-export async function turnOffEmails(xUserId: string, token: string): Promise<boolean> {
+/** Whether `token` is xUserId's turn-off token (constant time). */
+export function offTokenValid(xUserId: string, token: string): boolean {
   if (typeof xUserId !== 'string' || !xUserId || typeof token !== 'string') return false
   const want = Buffer.from(emailOffToken(xUserId))
   const got = Buffer.from(token)
-  if (want.length !== got.length || !timingSafeEqual(want, got)) return false
+  return want.length === got.length && timingSafeEqual(want, got)
+}
+
+/** Turns booking emails off for xUserId when the token is theirs. False for a bad token or no such person. */
+export async function turnOffEmails(xUserId: string, token: string): Promise<boolean> {
+  if (!offTokenValid(xUserId, token)) return false
   const rows = await sql`update creators set email_bookings = false, updated_at = now() where x_user_id = ${xUserId} returning id`
   return rows.length > 0
 }
@@ -113,7 +124,7 @@ async function record(kind: NoticeKind, src: NoticeSource, key: string): Promise
   const c = byId.get(src.creatorId)
   const f = byId.get(src.founderId)
   if (!c || !f) return []
-  const person = (p: Row): Person => ({ name: (p.name as string | null) || (p.handle as string), handle: p.handle as string })
+  const person = (p: Row): Person => ({ name: displayName(p.name as string | null, p.handle as string), handle: p.handle as string })
   const n = noticeCopy(kind, { booking: src, founder: person(f), creator: person(c) })
   const canSend = sender() !== null
 
@@ -239,11 +250,24 @@ export async function alertsDue(): Promise<number> {
   return n
 }
 
-/** The one retry of a failed email, for rows from the last 7 days. Returns how many were tried. */
+/**
+ * The one retry (email_tries stays at most 2), for rows from the last 7 days:
+ * - a send Resend refused (a non-zero status: nothing went out);
+ * - a send that may have gone out (status 0: a timeout or network error), only under 24h old so the same
+ *   idempotency key still dedupes it at Resend;
+ * - a crashed send (tried, no outcome recorded, over 10 minutes old), also only under 24h old.
+ * Returns how many were tried.
+ */
 export async function retryEmails(now: Date): Promise<number> {
+  const week = new Date(now.getTime() - RETRY_FOR_MS)
+  const day = new Date(now.getTime() - IDEMPOTENT_MS)
+  const crashed = new Date(now.getTime() - CRASHED_AFTER_MS)
   const rows = await sql`
     select id from notifications
-    where emailed_at is null and email_error like 'failed:%' and email_tries = 1 and created_at > ${new Date(now.getTime() - RETRY_FOR_MS)}
+    where emailed_at is null and email is not null and email_tries > 0 and email_tries < 2 and created_at > ${week}
+      and ((email_error like 'failed:%' and email_error <> 'failed: 0')
+        or (email_error = 'failed: 0' and created_at > ${day})
+        or (email_error is null and created_at <= ${crashed} and created_at > ${day}))
     order by id`
   for (const r of rows) {
     try {
@@ -257,7 +281,8 @@ export async function retryEmails(now: Date): Promise<number> {
 
 // ---- the bell ----
 
-export type BellItem = { id: number; kind: string; code: string; title: string; body: string; at: string; seen: boolean }
+/** href: where the item goes (the notice's path): /b/<code>, or /admin for the owner's kinds. */
+export type BellItem = { id: number; kind: string; code: string; href: string; title: string; body: string; at: string; seen: boolean }
 
 /** The latest 20 for this person, newest first. */
 export async function listNotifications(xUserId: string, limit = 20): Promise<BellItem[]> {
@@ -268,6 +293,7 @@ export async function listNotifications(xUserId: string, limit = 20): Promise<Be
     id: Number(r.id),
     kind: r.kind as string,
     code: r.booking_code as string,
+    href: OWNER_KINDS.has(r.kind as string) ? '/admin' : `/b/${r.booking_code}`,
     title: r.title as string,
     body: r.body as string,
     at: (r.created_at as Date).toISOString(),

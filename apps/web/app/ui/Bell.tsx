@@ -4,14 +4,14 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { Bell as BellIcon } from '@phosphor-icons/react';
 
-type Item = { id: number; code: string; title: string; body: string; at: string; seen: boolean };
+type Item = { id: number; href: string; title: string; body: string; at: string; seen: boolean };
 
 const when = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
 /**
  * The bell in the nav (Task 9). Server-rendered with `unseen` (a blue dot, never a count). Opening the panel
  * loads the latest 20 from /api/notifications and marks them all seen, so the dot clears. Each item is the
- * email's words ("Draftbase booked you · $540") and links to its booking.
+ * email's words ("Draftbase booked you · $540") and links where the email does (the booking, or /admin).
  */
 export function Bell({ unseen }: { unseen: boolean }) {
   const [dot, setDot] = useState(unseen);
@@ -72,7 +72,7 @@ export function Bell({ unseen }: { unseen: boolean }) {
             <ul>
               {items.map((i) => (
                 <li key={i.id}>
-                  <Link href={`/b/${i.code}`} className={i.seen ? 'bellitem' : 'bellitem new'} onClick={() => setOpen(false)}>
+                  <Link href={i.href} className={i.seen ? 'bellitem' : 'bellitem new'} onClick={() => setOpen(false)}>
                     <span className="bellt">
                       {i.title} · {i.body}
                     </span>

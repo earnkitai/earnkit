@@ -185,7 +185,10 @@ export function PayoutPanel({ current, askEmail }: { current: { name: string | n
         askEmail={askEmail}
         onConfirm={async (input, via, email) => {
           const r = await savePayout(input, via, email);
-          if ('error' in r) return r.error;
+          if ('error' in r) {
+            router.refresh();
+            return r.error;
+          }
           setOpen(false);
           router.refresh();
           return undefined;
@@ -223,12 +226,11 @@ export function EmailPanel({ initial, emailBookings }: { initial: string; emailB
               const r = await saveEmail(value);
               if ('error' in r) return setMsg({ ok: false, text: r.error });
               const v = value.trim();
+              // Only the first address turns emails on; an edit keeps the state.
+              if (v && !saved) setOn(true);
               setSaved(v);
               setValue(v);
-              if (v) {
-                setOn(true);
-                setEditing(false);
-              }
+              if (v) setEditing(false);
               setMsg({ ok: true, text: 'Saved' });
               router.refresh();
             });

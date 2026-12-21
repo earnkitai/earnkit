@@ -256,7 +256,7 @@ test('needs_owner without KIT_OWNER_EMAIL: no email, the owner bell still gets i
   assert.equal((await rows('fx-owner')).length, 1)
 })
 
-test('turn off booking emails: a signed link only; GET and the one-click POST both work', db, async () => {
+test('turn off booking emails: a signed link only; GET only confirms, POST (the button or one-click) turns off', db, async () => {
   await cast()
   const tok = emailOffToken('fx-maya')
   assert.notEqual(tok, emailOffToken('fx-tom'))
@@ -264,11 +264,76 @@ test('turn off booking emails: a signed link only; GET and the one-click POST bo
   const bad = await emailOffGet(new Request('http://localhost/email/off?u=fx-maya&t=nope'))
   assert.equal(bad.status, 400)
   assert.equal((await sql`select email_bookings from creators where x_user_id = 'fx-maya'`)[0].email_bookings, true)
+  // r1: GET is a confirm page with a button that POSTs; it changes nothing (a mail scanner's prefetch is safe).
   const ok = await emailOffGet(new Request(`http://localhost/email/off?u=fx-maya&t=${tok}`))
   assert.equal(ok.status, 200)
-  assert.match(await ok.text(), /Booking emails are off/)
+  const page = await ok.text()
+  assert.match(page, /Turn off booking emails\?/)
+  assert.match(page, /<form method="post" action="\/email\/off\?u=fx-maya&amp;t=[\w-]+">/)
+  assert.equal((await sql`select email_bookings from creators where x_user_id = 'fx-maya'`)[0].email_bookings, true)
+  const done = await emailOffPost(new Request(`http://localhost/email/off?u=fx-maya&t=${tok}`, { method: 'POST' }))
+  assert.equal(done.status, 200)
+  assert.match(await done.text(), /Booking emails are off/)
   assert.equal((await sql`select email_bookings from creators where x_user_id = 'fx-maya'`)[0].email_bookings, false)
+  const badPost = await emailOffPost(new Request('http://localhost/email/off?u=fx-maya&t=nope', { method: 'POST' }))
+  assert.equal(badPost.status, 400)
   const post = await emailOffPost(new Request(`http://localhost/email/off?u=fx-tom&t=${emailOffToken('fx-tom')}`, { method: 'POST', body: 'List-Unsubscribe=One-Click' }))
   assert.equal(post.status, 200)
   assert.equal((await sql`select email_bookings from creators where x_user_id = 'fx-tom'`)[0].email_bookings, false)
+})
+
+// ---- fix round 1 ----
+
+test('r1: a failed send is retried only with a non-zero status, or while under 24h old (the idempotency window)', db, async () => {
+  const t = clockNow()
+  const b = await funded(t)
+  const id = Number((await rows('fx-maya'))[0].id)
+  const reset = (err: string, ageH: number) =>
+    sql`update notifications set emailed_at = null, email_error = ${err}, email_tries = 1, created_at = ${new Date(t.getTime() - ageH * H)} where id = ${id}`
+  sent = []
+  // Status 0 (timeout or network: maybe sent), 30h old: past the window, never retried.
+  await reset('failed: 0', 30)
+  await sweep(t)
+  await notificationsIdle()
+  assert.equal(sent.length, 0)
+  assert.equal((await rows('fx-maya'))[0].email_tries, 1)
+  // Status 0 under 24h: retried with the same idempotency key.
+  await reset('failed: 0', 2)
+  await sweep(t)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].idempotencyKey, `notification-${id}`)
+  // A non-zero status (Resend refused it, so nothing was sent): retried even at 30h.
+  sent = []
+  await reset('failed: 500', 30)
+  await sweep(t)
+  assert.equal(sent.length, 1)
+  assert.equal(b.code, (await rows('fx-maya'))[0].booking_code)
+})
+
+test('r1: a crashed send (tried, no error, not emailed, over 10 minutes old) is retried within the cap', db, async () => {
+  const t = clockNow()
+  await funded(t)
+  const id = Number((await rows('fx-maya'))[0].id)
+  sent = []
+  await sql`update notifications set emailed_at = null, email_error = null, email_tries = 1, created_at = ${new Date(t.getTime() - 5 * 60_000)} where id = ${id}`
+  await sweep(t)
+  assert.equal(sent.length, 0, 'under 10 minutes: may still be sending')
+  await sql`update notifications set created_at = ${new Date(t.getTime() - 11 * 60_000)} where id = ${id}`
+  await sweep(t)
+  assert.equal(sent.length, 1)
+  assert.equal((await rows('fx-maya'))[0].email_tries, 2)
+  // At the cap: never again.
+  await sql`update notifications set emailed_at = null, email_error = null where id = ${id}`
+  await sweep(t)
+  assert.equal(sent.length, 1)
+})
+
+test('r1: bell items carry their link: /b/<code>, and /admin for owner alerts', db, async () => {
+  const t = clockNow()
+  const b = await funded(t)
+  assert.equal((await listNotifications('fx-maya'))[0].href, `/b/${b.code}`)
+  await sql`insert into booking_events (booking_id, kind, at, data) values (${b.id}, 'needs_owner', ${t}, '{}')`
+  await sweep(new Date(t.getTime() + H))
+  const owner = await listNotifications('fx-owner')
+  assert.deepEqual(owner.map((i) => [i.kind, i.href]), [['owner_alert', '/admin']])
 })

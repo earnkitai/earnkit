@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { NOTICE_KINDS, bellLine, noticeCopy, type NoticeBooking, type NoticeKind } from './copy'
+import { NOTICE_KINDS, bellLine, displayName, noticeCopy, type NoticeBooking, type NoticeKind } from './copy'
 
 const D = 24 * 3600_000
 const T = new Date('2026-12-21T12:00:00Z')
@@ -139,4 +139,16 @@ test('reminders: reply, answer a change, post', () => {
   assert.equal(post.to, 'creator')
   assert.equal(post.subject, '$540 video for Draftbase: post by Dec 22')
   assert.equal(post.note, 'Post by Dec 22 or it returns to Draftbase.')
+})
+
+test('r1: display names lose emoji and em or en dashes; nothing left falls back to @handle', () => {
+  assert.equal(displayName('Draftbase \u{1F680}', 'draftbase'), 'Draftbase')
+  assert.equal(displayName('Maya \u2014 builds \u2013 AI', 'maya'), 'Maya builds AI')
+  assert.equal(displayName('\u{1F468}\u200D\u{1F4BB} Sam\uFE0F \u2764\uFE0F', 'sam'), 'Sam')
+  assert.equal(displayName('\u{1F680}\u{1F680} \u2014', 'rocket_guy'), '@rocket_guy')
+  assert.equal(displayName('', 'x_y'), '@x_y')
+  assert.equal(displayName('Ana-Lima', 'ana'), 'Ana-Lima')
+  const n = noticeCopy('booked', { booking: booking(), founder: { name: displayName('\u{1F525}', 'draftbase'), handle: 'draftbase' }, creator: { name: 'Maya', handle: 'maya' } })
+  assert.equal(n.subject, 'Booked: $540 video from @draftbase')
+  assert.equal(n.headline, '@draftbase booked you')
 })

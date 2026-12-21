@@ -59,6 +59,18 @@ export function shortBrief(s: string): string {
   return t.length <= BRIEF_MAX ? t : `${t.slice(0, BRIEF_MAX - 3).trimEnd()}...`
 }
 
+// Emoji and their joiners, variation selectors, keycaps and flags; em and en dashes.
+const NAME_JUNK = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u200D\uFE0E\uFE0F\u20E3\u2013\u2014]/gu
+
+/**
+ * An X display name as subjects and headlines use it (fix round 1): emoji and em or en dashes removed, spaces
+ * collapsed; nothing left gives "@handle".
+ */
+export function displayName(name: string | null | undefined, handle: string): string {
+  const clean = (name ?? '').replace(NAME_JUNK, ' ').replace(/\s+/g, ' ').trim()
+  return /[\p{L}\p{N}]/u.test(clean) ? clean : `@${handle}`
+}
+
 /** The bell's one line: the same headline and amount as the email. */
 export const bellLine = (n: Pick<Notice, 'headline' | 'amount'>) => `${n.headline} · ${n.amount}`
 

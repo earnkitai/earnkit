@@ -8,6 +8,7 @@ import { TOO_MANY, payoutAllowed, resolvePayout } from '../../lib/payout'
 import type { PriceSet } from '../../lib/prices'
 
 type Out = { ok: true } | { error: string }
+const EMAIL_AFTER_PAYOUT = "Payout saved. Email didn't save, try again."
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v))
 
 /** Signed-in only; errors come back as a message, nothing is thrown to the client or logged with session data. */
@@ -58,7 +59,15 @@ export async function savePayout(input: string, via?: string, email?: string): P
     const w = await resolvePayout(String(input ?? ''))
     if ('error' in w) return w
     const r = await setPayoutFor(id, w.address, w.name, payoutVia(via))
-    if ('ok' in r && mail) return setEmailFor(id, mail)
-    return r
+    if (!('ok' in r) || !mail) return r
+    // The payout is saved either way; say so if only the email failed.
+    try {
+      const e = await setEmailFor(id, mail)
+      if ('ok' in e) return e
+    } catch (e) {
+      console.error(`home: email with payout failed ${e instanceof Error ? e.name : 'unknown'}`)
+    }
+    revalidatePath('/home')
+    return { error: EMAIL_AFTER_PAYOUT }
   })
 }

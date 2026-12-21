@@ -83,8 +83,8 @@ export function checkEmail(input: string): string | null {
 }
 
 /**
- * Optional: blank clears it. The domain is lowercased; the local part is kept as typed. Saving an address
- * turns booking emails back on (asking for email is consent to it, Task 9).
+ * Optional: blank clears it. The domain is lowercased; the local part is kept as typed. The first address
+ * (none saved before) turns booking emails on; editing an address keeps the on/off state as it is.
  */
 export async function setEmailFor(xUserId: string, input: string): Promise<Result> {
   const raw = typeof input === 'string' ? input.trim() : ''
@@ -96,7 +96,8 @@ export async function setEmailFor(xUserId: string, input: string): Promise<Resul
     email = raw.slice(0, at) + '@' + raw.slice(at + 1).toLowerCase()
   }
   const rows = await sql`
-    update creators set email = ${email}, email_bookings = (email_bookings or ${email !== null}), updated_at = now()
+    update creators set email = ${email},
+      email_bookings = case when email is null and ${email !== null} then true else email_bookings end, updated_at = now()
     where x_user_id = ${xUserId} returning id`
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }

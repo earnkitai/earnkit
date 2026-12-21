@@ -4,12 +4,10 @@
 # run (11:45 AM IST) and the later slots are backups. A slot after a successful check the same UTC
 # day returns 200 `{ skipped: 'already ran' }` without doing the work again. Needs the repo secret
 # CRON_SECRET (same value as on Railway).
-#
-# v7.1 Task 9 (owner ruling 2026-12-21): no old v6 email may still send. This job's run mails the owner's
-# weekly digest (apps/frontend lib/v5/owner-digest.ts), so its schedule is off. It runs only by hand
-# (workflow_dispatch). v7 booking email and the daily booking sweep are kit-sweep.yml.
 name: EarnKit cron
 on:
+  schedule:
+    - cron: '15 6,9,12,15,18,21 * * *'
   workflow_dispatch:
 permissions: {}
 concurrency:

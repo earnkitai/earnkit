@@ -77,7 +77,7 @@ test('setEmailFor validates, trims, lowercases the domain, and clears', db, asyn
   assert.equal((await creatorHome(ID))?.email, null)
 })
 
-test('Task 9: emailBookings shows on home; saving an email turns booking emails back on; checkEmail', db, async () => {
+test('Task 9: emailBookings shows on home; the first email turns booking emails on, edits keep the state; checkEmail', db, async () => {
   assert.equal((await creatorHome(ID))?.emailBookings, true)
   await sql`update creators set email_bookings = false where x_user_id = ${ID}`
   assert.equal((await creatorHome(ID))?.emailBookings, false)
@@ -86,6 +86,13 @@ test('Task 9: emailBookings shows on home; saving an email turns booking emails 
   assert.deepEqual(await setEmailBookingsFor(ID, false), { ok: true })
   assert.equal((await creatorHome(ID))?.emailBookings, false)
   assert.deepEqual(await setEmailBookingsFor(ID, true), { ok: true })
+  assert.equal((await creatorHome(ID))?.emailBookings, true)
+  // r1: editing the address keeps the on/off state; only the first address set turns emails on.
+  assert.deepEqual(await setEmailBookingsFor(ID, false), { ok: true })
+  assert.deepEqual(await setEmailFor(ID, 'maya2@example.com'), { ok: true })
+  assert.equal((await creatorHome(ID))?.emailBookings, false)
+  assert.deepEqual(await setEmailBookingsFor(ID, true), { ok: true })
+  assert.deepEqual(await setEmailFor(ID, 'maya3@example.com'), { ok: true })
   assert.equal((await creatorHome(ID))?.emailBookings, true)
   assert.equal(checkEmail('nope'), BAD_EMAIL)
   assert.equal(checkEmail(''), null)

@@ -3585,12 +3585,17 @@ a muted line and one link (`/b/<code>`, `/admin` for the owner). The bell row is
 Unbounded falling back to Helvetica, the wordmark PNG from `https://earnkit.com/brand/` as the only image, every
 link on `https://earnkit.com`, a plain-text part, and a footer with why it came and a signed "Turn off booking
 emails" link (`/email/off?u=&t=`, HMAC with `KIT_AUTH_SECRET`), plus `List-Unsubscribe` and
-`List-Unsubscribe-Post`. From `EarnKit <bookings@earnkit.com>` through Resend (`send.ts`, the v5 mailer pattern).
+`List-Unsubscribe-Post`. The link's GET only shows a confirm page whose button POSTs (a scanner's prefetch
+changes nothing); POST turns emails off, which is also the RFC 8058 one-click. Display names in subjects and
+headlines lose emoji and em or en dashes (`displayName`), falling back to `@handle`. From `EarnKit <bookings@earnkit.com>` through Resend (`send.ts`, the v5 mailer pattern).
 Flow: `notify(kind, booking)` runs after commit (store `begin`), writes one `kit.notifications` row per
 recipient (`dedupe_key` `<code>:<kind>`, so a re-run never doubles), then sends the email in the background so
 mail never blocks or undoes money. The row records why nothing was sent (`email_error`: `no email`, `off`,
 `no key` without `RESEND_API_KEY` or with the test fakes on, `bell only` for an owner's bell copy) or a failure
-(`failed: <status>`), which the daily sweep retries once (`email_tries` at most 2, rows from the last 7 days).
+(`failed: <status>`), which the daily sweep retries once (`email_tries` at most 2, rows from the last 7 days): a
+non-zero status any time in those 7 days (nothing went out), but a status 0 (timeout or network) or a crashed send
+(tried, no outcome, over 10 minutes old) only while under 24h old, so Resend's 24h idempotency key still dedupes
+it.
 The owner's emails go to `KIT_OWNER_EMAIL` (skipped when unset) on a `~owner` row; owners in `KIT_OWNER_X_IDS`
 get bell rows. A `needs_owner` event (outbox row seen by settle, retries out, stale voids out) alerts the owner
 after the transaction commits, and the sweep's `alertsDue` catches any booking with a `needs_owner` outbox row
@@ -3598,9 +3603,14 @@ or event not yet alerted; once per booking. Reminders (`remindDue`): funded (cre
 change_requested (founder, reply_by) and accepted with no waiting link (creator, due_at), once per deadline,
 from the first sweep within 36h of it, so 12 to 36h ahead with a daily sweep. The bell (`app/ui/Bell.tsx`) is a
 client island in the nav left of the avatar: the server renders a blue dot when anything is unseen (no count);
-opening it loads `GET /api/notifications` (latest 20) and `POST` marks all seen. Items needing action also stay
+opening it loads `GET /api/notifications` (latest 20, each with its `href`: the booking, or `/admin` for the
+owner's kinds) and `POST` marks all seen. Items needing action also stay
 in Home's Needs you. The email ask: the payout sheet's confirm step asks "Where should we tell you about
 bookings?" (optional, Skip) on claim and on Home when no email is saved; Home shows a saved email with Edit and
-Turn off / Turn on. Saving an address turns booking emails back on. The legacy `EarnKit cron` workflow (the v5
-owner digest email) no longer runs on a schedule. Env: `RESEND_API_KEY` and `KIT_OWNER_EMAIL` on the web service.
+Turn off / Turn on. The first address saved turns booking emails on; editing it keeps the on/off state. A
+payout saved with an email that failed says "Payout saved. Email didn't save, try again."; going live with one
+says "You're live. Email didn't save, add it on Home." Env: `RESEND_API_KEY` and `KIT_OWNER_EMAIL` on the web
+service. Deploy step (owner ruling, fix round 1): unset `RESEND_API_KEY` on the legacy service, which stops
+the old app's owner mail (the weekly digest from the `EarnKit cron` workflow, which keeps its schedule, and
+the program-submission mail); `apps/frontend` is not changed.
 

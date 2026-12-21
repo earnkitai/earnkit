@@ -8,6 +8,7 @@ import { checkEmail, setEmailFor } from '../../lib/home'
 import { TOO_MANY, payoutAllowed, resolvePayout } from '../../lib/payout'
 import type { PriceSet } from '../../lib/prices'
 
+const EMAIL_AFTER_LIVE = "You're live. Email didn't save, add it on Home."
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v))
 
 /**
@@ -31,10 +32,19 @@ export async function goLive(prices: PriceSet, payout: string, via?: string, ema
     if ('error' in w) return w
     const r = await goLiveChecked(session.xUserId, { post: num(p.post), video: num(p.video), podcast: num(p.podcast) }, w.address, w.name, { via: payoutVia(via) })
     if ('error' in r) return r
-    if (mail) await setEmailFor(session.xUserId, mail)
   } catch (e) {
     console.error(`claim: go live failed ${e instanceof Error ? e.message : 'unknown'}`)
     return { error: 'Something went wrong. Try again.' }
+  }
+  // Live now: an email that fails to save is said plainly and never undoes going live.
+  if (mail) {
+    let saved = false
+    try {
+      saved = 'ok' in (await setEmailFor(session.xUserId, mail))
+    } catch (e) {
+      console.error(`claim: email failed ${e instanceof Error ? e.name : 'unknown'}`)
+    }
+    if (!saved) return { error: EMAIL_AFTER_LIVE }
   }
   redirect('/live')
 }
