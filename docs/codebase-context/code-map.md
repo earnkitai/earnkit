@@ -548,3 +548,9 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - Fix round 1: `copy.ts displayName` (emoji and em or en dashes stripped from names in subjects and headlines, else `@handle`); `retryEmails` retries a non-zero failed status (7 days), a status 0 or a crashed send (tried, no outcome, over 10 minutes old) only under 24h old, at most 2 tries; `BellItem.href` (`/admin` for owner kinds); `setEmailFor` turns emails on only for the first address; partial saves say so (`Payout saved. Email didn't save, try again.`, `You're live. Email didn't save, add it on Home.`)
 - Tests: `lib/notify/{copy,email-html,notify}.test.ts`, `lib/home.test.ts` (Task 9 case), `e2e/notifications.spec.ts` (screenshots `shots/v71-task9-*`)
 
+
+## v7.1 web app (apps/web), Journey e2e, docs and Sepolia smoke (Task 7)
+
+- `apps/web/e2e/journey.spec.ts`: full booking journey at desktop and 390px (screenshots `shots/v71-task7-*`)
+- `apps/web/scripts/sepolia-smoke.mts`: real-escrow smoke on Base Sepolia only (authorize + capture with fee, authorize + void); dry-run without the operator key
+- `apps/web/lib/docs-copy.ts` ("How booking works" block, refunds by rule), `lib/llms.ts` (booking paragraph), `app/privacy/page.tsx` ("Payments go through an audited escrow contract on Base.")

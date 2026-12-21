@@ -3614,3 +3614,16 @@ service. Deploy step (owner ruling, fix round 1): unset `RESEND_API_KEY` on the 
 the old app's owner mail (the weekly digest from the `EarnKit cron` workflow, which keeps its schedule, and
 the program-submission mail); `apps/frontend` is not changed.
 
+
+**v7.1 journey, docs and Sepolia smoke (Task 7).** `apps/web/e2e/journey.spec.ts` runs the whole money path at 1280px and
+390px on the fake escrow and fixture X: book the $540 Video ($594), the creator suggests $450, the founder approves in one
+tap ($495, same payment), the creator accepts and pastes the post, the booking's times are moved back past the flag window
+(the e2e server's env cannot change at runtime, so the clock passes by moving the row; `lib/clock.ts` honours
+`KIT_NOW_OFFSET_MS` only when `NODE_ENV !== 'production'`, tested in `lib/clock.test.ts`), `/api/sweep` releases it (capture
+amount $495, fee $45), the creator sees Earned $450 and the paid page, the founder sees Paid. It also checks the creator's bell
+(booked, then paid) and that the notification rows are booked, change_answered, released with `email_error = 'no key'` and
+`emailed_at` null, so nothing is mailed. Docs (`lib/docs-copy.ts`, `lib/llms.ts`, `/privacy`) now describe live booking:
+audited escrow, refunds by rule, Basescan. `apps/web/scripts/sepolia-smoke.mts` is the operator's real-chain check
+(`KIT_CHAIN=base-sepolia`, refuses any other chain): a throwaway payer gets 1 test USDC, leg 1 authorizes and captures $0.55
+with a $0.05 fee, leg 2 authorizes $0.40 and voids; it prints tx hashes and exits non-zero on any balance mismatch. Without
+`KIT_OPERATOR_PRIVATE_KEY` (or with `--dry-run`) it prints the plan and builds and signs nothing.

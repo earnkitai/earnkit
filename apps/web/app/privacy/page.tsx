@@ -27,7 +27,7 @@ export default function PrivacyPage() {
         {
           title: 'Money',
           p: [
-            'When booking opens, payments go through an audited escrow contract on Base. EarnKit never holds the money. Payments on Base are public, so anyone can see a booking\'s transactions on Basescan.',
+            'Payments go through an audited escrow contract on Base. EarnKit never holds the money. Payments on Base are public, so anyone can see a booking\'s transactions on Basescan.',
           ],
         },
         {
@@ -38,7 +38,7 @@ export default function PrivacyPage() {
         },
         {
           title: 'Messages',
-          p: ['When booking opens, updates come by email if you add one. Nothing else.'],
+          p: ['Updates on your bookings come by email if you add one, and in the bell on EarnKit. Nothing else.'],
         },
         {
           title: 'Deleting your data',

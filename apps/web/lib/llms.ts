@@ -24,6 +24,8 @@ export function llmsTxt(site: string): string {
 
 ## Booking and escrow on Base
 
+- Booking is live. A founder picks a creator and a format, writes a brief and pays on Base. The creator replies within 48 hours, posts on X and pastes the link. EarnKit reads the post, never writes it. After 48 hours with no flag, the creator is paid the full price.
+
 - The founder pays USDC on Base. EarnKit never holds the money: it is locked in the audited Commerce Payments escrow (AuthCaptureEscrow, ${ESCROW_ADDRESS}) with the creator as receiver: ${ESCROW_BASESCAN}
 - The creator accepts, asks for one change, or declines within 48 hours. A decline, no reply or a missed due date refunds 100% automatically.
 - After the post is live, the founder has 48 hours to flag a problem, then the money is released to the creator. EarnKit reviews flags within 2 days.

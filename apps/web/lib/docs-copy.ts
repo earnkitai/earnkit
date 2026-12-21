@@ -34,6 +34,13 @@ export const DOCS_SECTIONS: DocSection[] = [
         ],
       },
       {
+        h: 'How booking works',
+        p: [
+          'One booking, six steps. The founder pays on Base and the money is locked. The creator accepts within 48 hours, or asks for one change, or declines. The creator posts on X and pastes the link. EarnKit reads the post. The founder has 48 hours to flag a problem. Then the creator is paid.',
+          'You can follow every step on the booking page, and every payment links to Basescan.',
+        ],
+      },
+      {
         h: 'Due dates',
         p: ['Counted from the moment you pay: a Post within 7 days, a Video within 10 days, a Podcast or Space within 21 days.'],
       },
@@ -58,8 +65,8 @@ export const DOCS_SECTIONS: DocSection[] = [
       {
         p: [
           `EarnKit never holds your money. Payments run through the Commerce Payments escrow on Base, an audited contract (AuthCaptureEscrow, [${ESCROW_ADDRESS}](${ESCROW_BASESCAN})), not an EarnKit wallet.`,
-          'When a founder pays, the USDC is locked in that contract with the creator named as the receiver. From there it can only go two ways: to the creator once the post is live, or back to the founder.',
-          'Refunds follow rules, not requests: a decline, no reply in 48 hours or a missed date returns 100% automatically. Every booking links to its transactions on Basescan.',
+          'When a founder pays, the USDC is locked in that contract with the creator named as the receiver. From there it can only go two ways: to the creator once the post is live and the flag window has passed, or back to the founder.',
+          'Refunds follow rules, not requests: a decline, no reply in 48 hours or a missed date returns 100% automatically, fee included. A flagged post is reviewed by EarnKit and either released or refunded. Every booking links to its transactions on Basescan.',
         ],
       },
     ],
