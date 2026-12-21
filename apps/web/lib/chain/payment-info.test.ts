@@ -186,7 +186,8 @@ test('fake escrow: authorize, capture with fee, void, and refusals', async () =>
   assert.equal(await e.hash(p), paymentInfoHash(p, 84532))
 
   const tx = await e.authorize(p, '0x1234')
-  assert.match(tx, /^0x[0-9a-f]{64}$/)
+  assert.match(tx.hash, /^0x[0-9a-f]{64}$/)
+  assert.equal(typeof tx.nonce, 'number')
   assert.deepEqual(await e.state(p), { collected: true, capturable: 594_000000n, refundable: 0n })
   await assert.rejects(e.authorize(p, '0x1234'), /already/)
 
@@ -287,7 +288,7 @@ test('fake escrow: receipts; a timed-out write carries its hash and waits for la
   setEnv({ KIT_FAKE_ESCROW: '1', KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
   const e = getEscrow()
   const p = pi(59400, 20n)
-  const auth = await e.authorize(p, '0x1234')
+  const auth = (await e.authorize(p, '0x1234')).hash
   assert.equal(await e.receipt(auth), 'success')
   assert.equal(await e.receipt('0x' + 'ab'.repeat(32) as `0x${string}`), 'pending')
 
@@ -325,4 +326,43 @@ test('redactedMessage keeps the first line and hides URLs (an RPC URL may hold a
   assert.equal(w.message, 'paymentState failed: boom <url>')
   const keep = new EscrowError('timeout', 'x', '0x01')
   assert.equal(asEscrowError(keep, 'y'), keep)
+})
+
+test('fake mempool: nonces, a same-nonce replacement, and whichever is mined first cancels the other', async () => {
+  setEnv({ KIT_FAKE_ESCROW: '1', KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
+  const e = getEscrow()
+  const p = pi(59400, 30n)
+  const a = await e.authorize(p, '0x1234')
+  assert.equal(a.nonce, 0)
+  assert.deepEqual(await e.operatorNonce(), { latest: 1, pending: 1 })
+  fakeEscrowControl.slowNext('capture')
+  const slow = (await e.capture(p, 220_000000n, 20_000000n).catch((x: unknown) => x)) as EscrowError
+  assert.equal(slow.code, 'timeout')
+  assert.equal(slow.nonce, 1)
+  assert.deepEqual(await e.operatorNonce(), { latest: 1, pending: 2 }) // slot 1 still open
+  const rep = (await e.resend({ op: 'capture', pi: p, amount: 220_000000n, fee: 20_000000n }, 1, slow.txHash!).catch((x: unknown) => x)) as EscrowError
+  assert.equal(rep.nonce, 1)
+  assert.notEqual(rep.txHash, slow.txHash)
+  fakeEscrowControl.mine(slow.txHash!)
+  assert.throws(() => fakeEscrowControl.mine(rep.txHash!), /no pending tx/)
+  assert.equal(await e.receipt(slow.txHash!), 'success')
+  assert.equal(await e.receipt(rep.txHash!), 'pending') // replaced: never a receipt
+  assert.deepEqual(await e.state(p), { collected: true, capturable: 374_000000n, refundable: 220_000000n })
+  assert.equal((await e.operatorNonce()).latest, 2)
+  await assert.rejects(e.resend({ op: 'void', pi: p }, 1, null), /nonce too low/)
+})
+
+test('fake mempool: a dropped tx never lands; useNonce marks its slot used', async () => {
+  setEnv({ KIT_FAKE_ESCROW: '1', KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
+  const e = getEscrow()
+  const p = pi(59400, 31n)
+  await e.authorize(p, '0x1234')
+  fakeEscrowControl.slowNext('void')
+  const v = (await e.void(p).catch((x: unknown) => x)) as EscrowError
+  fakeEscrowControl.drop(v.txHash!)
+  assert.equal((await e.operatorNonce()).latest, v.nonce)
+  fakeEscrowControl.useNonce(v.nonce!)
+  assert.equal((await e.operatorNonce()).latest, v.nonce! + 1)
+  assert.equal(await e.receipt(v.txHash!), 'pending')
+  assert.equal((await e.state(p)).capturable, 594_000000n)
 })

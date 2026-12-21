@@ -53,6 +53,12 @@ export type PendingTx = {
   /** The transition's patch, JSON (dates as ISO strings). */
   patch: Record<string, unknown>
   data: Record<string, unknown>
+  /** The write in flight, enough to replace it with the same nonce (bigints as decimal strings). */
+  call?: { op: 'authorize' | 'capture' | 'void'; amount?: string; fee?: string; signature?: Hex } | null
+  /** Earlier hashes for the same nonce (replaced): any of them may be the one that lands. */
+  replaced?: Hex[]
+  /** Hash-less retries so far (transient errors only); after 5 the intent is cleared and needs_owner recorded. */
+  attempts?: number
 }
 
 /** One kit.bookings row, camelCase. paymentInfo is parsed (bigints), salt stays a decimal string. */
@@ -89,6 +95,8 @@ export type Booking = {
   pendingTx: PendingTx | null
   /** When pending_tx was set; a write with no receipt after PENDING_DROP_MS is treated as dropped. */
   pendingTxAt: Date | null
+  /** The operator nonce pending_tx holds. Nothing new is sent for this booking while it could still land. */
+  pendingNonce: number | null
   change: BookingChange | null
   changeUsed: boolean
   declineReason: string | null

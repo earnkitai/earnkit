@@ -17,6 +17,8 @@ export class EscrowError extends Error {
     readonly code: EscrowErrorCode,
     message: string,
     readonly txHash?: Hex,
+    /** The operator nonce the sent tx used; set whenever txHash is. */
+    readonly nonce?: number,
   ) {
     super(message)
     this.name = 'EscrowError'
@@ -36,7 +38,11 @@ export function redactedMessage(e: unknown): string {
 }
 
 /** An EscrowError as is; anything else becomes code `unknown` with a redacted message (and the tx hash when sent). */
-export function asEscrowError(e: unknown, prefix: string, txHash?: Hex): EscrowError {
+export function asEscrowError(e: unknown, prefix: string, txHash?: Hex, nonce?: number): EscrowError {
   if (e instanceof EscrowError) return e
-  return new EscrowError('unknown', `${prefix}: ${redactedMessage(e)}`, txHash)
+  return new EscrowError('unknown', `${prefix}: ${redactedMessage(e)}`, txHash, nonce)
 }
+
+/** A sent operator write: its hash and the nonce it holds. */
+export type WriteResult = { hash: Hex; nonce: number }
+

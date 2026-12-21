@@ -56,6 +56,7 @@ function funded(over: Partial<Booking> = {}): Booking {
     voidTx: null,
     pendingTx: null,
     pendingTxAt: null,
+    pendingNonce: null,
     change: null,
     changeUsed: false,
     declineReason: null,

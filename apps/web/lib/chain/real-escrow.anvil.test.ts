@@ -166,7 +166,8 @@ test('authorize then capture: creator gets the price, fee receiver gets the fee'
   const fee0 = await usdc(feeReceiver)
 
   const tx = await realEscrow.authorize(pi, signature)
-  assert.match(tx, /^0x[0-9a-f]{64}$/)
+  assert.match(tx.hash, /^0x[0-9a-f]{64}$/)
+  assert.equal(typeof tx.nonce, 'number')
   assert.deepEqual(await realEscrow.state(pi), { collected: true, capturable: 594_000000n, refundable: 0n })
   assert.equal(await usdc(payer.address), payer0 - 594_000000n)
 
@@ -178,10 +179,40 @@ test('authorize then capture: creator gets the price, fee receiver gets the fee'
 
 test('receipt: success for a write we sent, pending for an unknown hash', opts, async () => {
   const { pi, signature } = await signed(10000)
-  const tx = await realEscrow.authorize(pi, signature)
+  const tx = (await realEscrow.authorize(pi, signature)).hash
   assert.equal(await realEscrow.receipt(tx), 'success')
   assert.equal(await realEscrow.receipt(`0x${'ab'.repeat(32)}`), 'pending')
   await realEscrow.void(pi)
+})
+
+test('a stalled write is replaced in the same nonce slot at a higher fee; only the replacement lands', opts, async () => {
+  const { pi, signature } = await signed(10000)
+  await realEscrow.authorize(pi, signature)
+  process.env.KIT_RECEIPT_TIMEOUT_MS = '1500'
+  await rpcCall('evm_setAutomine', [false])
+  try {
+    const before = await realEscrow.operatorNonce()
+    const e1 = (await realEscrow.void(pi).catch((x: unknown) => x)) as EscrowError
+    assert.ok(e1 instanceof EscrowError && e1.code === 'timeout' && e1.txHash, String(e1))
+    assert.equal(e1.nonce, before.pending)
+    assert.deepEqual(await realEscrow.operatorNonce(), { latest: before.latest, pending: before.pending + 1 })
+    const t1 = (await pub().getTransaction({ hash: e1.txHash! })) as { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }
+    const e2 = (await realEscrow.resend({ op: 'void', pi }, e1.nonce!, e1.txHash!).catch((x: unknown) => x)) as EscrowError
+    assert.ok(e2 instanceof EscrowError && e2.code === 'timeout' && e2.txHash && e2.txHash !== e1.txHash, String(e2))
+    assert.equal(e2.nonce, e1.nonce)
+    const t2 = (await pub().getTransaction({ hash: e2.txHash! })) as { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; nonce: number }
+    assert.equal(t2.nonce, e1.nonce)
+    assert.ok(t2.maxFeePerGas * 100n >= t1.maxFeePerGas * 125n)
+    assert.ok(t2.maxPriorityFeePerGas * 100n >= t1.maxPriorityFeePerGas * 125n)
+    await rpcCall('evm_mine', [])
+    assert.equal(await realEscrow.receipt(e2.txHash!), 'success')
+    assert.equal(await realEscrow.receipt(e1.txHash!), 'pending') // replaced: no receipt ever
+    assert.equal((await realEscrow.operatorNonce()).latest, before.latest + 1)
+    assert.deepEqual(await realEscrow.state(pi), { collected: true, capturable: 0n, refundable: 0n })
+  } finally {
+    await rpcCall('evm_setAutomine', [true])
+    delete process.env.KIT_RECEIPT_TIMEOUT_MS
+  }
 })
 
 test('authorize then void: payer gets the full amount back', opts, async () => {

@@ -35,6 +35,7 @@ create table if not exists kit.bookings (
   -- A write that timed out: {hash, op, effect, to, kind, patch, data}. Resolved by receipt before anything else moves.
   pending_tx jsonb,
   pending_tx_at timestamptz,
+  pending_nonce bigint,
   change jsonb,
   change_used boolean not null default false,
   decline_reason text,

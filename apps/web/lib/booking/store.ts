@@ -3,7 +3,7 @@ import type { Sql, TransactionSql } from 'postgres'
 import { sql } from '../db'
 import { now as clockNow } from '../clock'
 import { chainConfig } from '../chain/config'
-import { getEscrow } from '../chain/escrow'
+import { getEscrow, type EscrowCall } from '../chain/escrow'
 import { EscrowError } from '../chain/errors'
 import { MAX_FEE_BPS, MIN_FEE_BPS, usdcUnits, type PaymentInfo } from '../chain/payment-info'
 import {
@@ -94,6 +94,7 @@ function toBooking(r: Row): Booking {
     voidTx: r.void_tx as Hex | null,
     pendingTx: (r.pending_tx ?? null) as PendingTx | null,
     pendingTxAt: r.pending_tx_at ?? null,
+    pendingNonce: num(r.pending_nonce),
     change: r.change as BookingChange | null,
     changeUsed: r.change_used,
     declineReason: r.decline_reason,
@@ -133,6 +134,7 @@ const COLUMN: Record<keyof Patch, string> = {
   voidTx: 'void_tx',
   pendingTx: 'pending_tx',
   pendingTxAt: 'pending_tx_at',
+  pendingNonce: 'pending_nonce',
   change: 'change',
   changeUsed: 'change_used',
   declineReason: 'decline_reason',
@@ -191,17 +193,34 @@ function loadPatch(p: Record<string, unknown>): Patch {
 
 type Op = PendingTx['op']
 type RunEffect = Effect | 'void_rest'
+type StoredCall = NonNullable<PendingTx['call']>
 /** rest: the capture landed but voiding the remainder failed; the booking still moves, the void is retried. */
-type EffectResult = { patch: Patch; data: Record<string, unknown>; rest?: { error: unknown; hash: Hex | null } }
+type EffectResult = { patch: Patch; data: Record<string, unknown>; rest?: { error: unknown; progress: Record<string, unknown> } }
+
+const MAX_RETRIES = 5
+
+function storeCall(c: EscrowCall): StoredCall {
+  if (c.op === 'capture') return { op: 'capture', amount: c.amount.toString(), fee: c.fee.toString() }
+  if (c.op === 'authorize') return { op: 'authorize', signature: c.signature }
+  return { op: 'void' }
+}
+function loadCall(pi: PaymentInfo | null, c: StoredCall | null | undefined): EscrowCall | null {
+  if (!pi || !c) return null
+  if (c.op === 'capture' && c.amount && c.fee) return { op: 'capture', pi, amount: BigInt(c.amount), fee: BigInt(c.fee) }
+  if (c.op === 'authorize' && c.signature) return { op: 'authorize', pi, signature: c.signature }
+  if (c.op === 'void') return { op: 'void', pi }
+  return null
+}
 
 /**
  * Runs one effect through the escrow after reading its state, so a retry never moves money twice.
- * - capture: skipped when refundable already covers the total (an earlier capture landed). Anything still
- *   capturable afterwards (a lower approved price) is voided; if that void fails the capture still counts.
- * - void: if anything was captured (refundable > 0) it is not a refund: already_captured, no state move,
- *   whatever is still capturable. Skipped when nothing is capturable.
+ * - capture: only when nothing was captured yet (refundable 0), for the whole total; if anything was
+ *   captured it counts as done (never a second capture). Anything still capturable afterwards (a lower
+ *   approved price) is voided; if that void fails the capture still counts (rest).
+ * - void: if anything was captured (refundable > 0) it is not a refund: already_captured, no state move.
+ *   Skipped when nothing is capturable.
  * - void_rest: after a release, voids only what is still capturable.
- * `progress` records what happened on chain before a failure (op in flight, a capture that landed).
+ * `progress` records the write in flight (op, call) and a capture that landed.
  */
 async function runEffect(b: Booking, effect: RunEffect, now: Date, progress: Record<string, unknown>): Promise<EffectResult> {
   const escrow = getEscrow()
@@ -216,13 +235,18 @@ async function runEffect(b: Booking, effect: RunEffect, now: Date, progress: Rec
   if (effect === 'void' && s.refundable > 0n) throw new EscrowError('already_captured', 'nothing to void: the payment was already captured')
   if (effect === 'capture') {
     const total = usdcUnits(b.totalCents)
-    if (s.refundable >= total) {
+    if (s.refundable > 0n) {
       data.captureSkipped = true
+      if (s.refundable !== total) data.capturedOnChain = s.refundable.toString()
     } else {
       if (pastCaptureLimit(b, now)) throw new EscrowError('reverted', 'past the authorization expiry; capture not sent')
+      if (total > s.capturable) throw new EscrowError('nothing_capturable', 'less is capturable than the total')
+      const call: EscrowCall = { op: 'capture', pi, amount: total, fee: usdcUnits(b.feeCents) }
       progress.op = 'capture'
-      patch.captureTx = await escrow.capture(pi, total, usdcUnits(b.feeCents))
-      data.captureTx = progress.captureTx = patch.captureTx
+      progress.call = storeCall(call)
+      const w = await escrow.capture(pi, call.amount, call.fee)
+      patch.captureTx = w.hash
+      data.captureTx = progress.captureTx = w.hash
       s = await escrow.state(pi)
     }
   }
@@ -231,35 +255,78 @@ async function runEffect(b: Booking, effect: RunEffect, now: Date, progress: Rec
     return { patch, data }
   }
   progress.op = 'void'
+  progress.call = storeCall({ op: 'void', pi })
   try {
-    patch.voidTx = await escrow.void(pi)
-    data.voidTx = patch.voidTx
+    const w = await escrow.void(pi)
+    patch.voidTx = w.hash
+    data.voidTx = w.hash
   } catch (error) {
     if (effect !== 'capture') throw error
     data.restVoidFailed = true
-    return { patch, data, rest: { error, hash: unresolvedHash(error) } }
+    return { patch, data, rest: { error, progress: { ...progress } } }
   }
   return { patch, data }
 }
 
 type Failure = { bookingId: number; effect: RunEffect | 'authorize'; error: unknown; progress: Record<string, unknown> }
 
-/** A sent-but-unconfirmed write: keep it so nothing moves until its receipt says what happened. */
+/** A sent-but-unconfirmed write: keep it so nothing moves (or is sent again) until we know its fate. */
 function unresolvedHash(error: unknown): Hex | null {
   return error instanceof EscrowError && error.txHash && (error.code === 'timeout' || error.code === 'unknown') ? error.txHash : null
 }
+/** Worth retrying later (RPC trouble, timeouts). Definite refusals (reverted, already_captured, ...) are not. */
+function isTransient(error: unknown): boolean {
+  return !(error instanceof EscrowError) || error.code === 'timeout' || error.code === 'unknown'
+}
 
-async function setPending(tx: Tx, bookingId: number, p: PendingTx, now: Date) {
-  await tx`update bookings set pending_tx = ${tx.json(p as never)}, pending_tx_at = ${now}, updated_at = now() where id = ${bookingId}`
+async function setPending(tx: Tx, bookingId: number, p: PendingTx, nonce: number | null, now: Date) {
+  await tx`update bookings set pending_tx = ${tx.json(p as never)}, pending_tx_at = ${now}, pending_nonce = ${nonce},
+    updated_at = now() where id = ${bookingId}`
+}
+async function clearPending(tx: Tx, bookingId: number) {
+  await tx`update bookings set pending_tx = null, pending_tx_at = null, pending_nonce = null, updated_at = now() where id = ${bookingId}`
+}
+
+/**
+ * After a failed effect: keep a hash in flight with its nonce; keep a hash-less intent only for transient
+ * errors and only `retry` (or void_rest) intents, at most MAX_RETRIES times, then needs_owner.
+ */
+async function keepAfterFailure(
+  tx: Tx,
+  b: Booking,
+  error: unknown,
+  base: Omit<PendingTx, 'hash' | 'op' | 'call' | 'replaced' | 'attempts'>,
+  progress: Record<string, unknown>,
+  retryable: boolean,
+  attempts: number,
+  now: Date,
+) {
+  const hash = unresolvedHash(error)
+  const op = (progress.op as Op) ?? (base.effect === 'void_rest' ? 'void' : (base.effect as Op))
+  if (hash) {
+    const nonce = error instanceof EscrowError && error.nonce !== undefined ? error.nonce : null
+    await setPending(tx, b.id, { ...base, hash, op, call: (progress.call as StoredCall) ?? null, replaced: [], attempts: 0 }, nonce, now)
+    return
+  }
+  // A void_rest never blocks anything (the booking is released), so it is retried on any error but
+  // nothing_capturable (done). Other intents are retried only for transient errors.
+  const retry = base.effect === 'void_rest' ? !(error instanceof EscrowError && error.code === 'nothing_capturable') : isTransient(error)
+  if (!retryable || !retry) return
+  const next = attempts + 1
+  if (next > MAX_RETRIES) {
+    await clearPending(tx, b.id)
+    await writeEvent(tx, b.id, 'needs_owner', now, { effect: base.effect, to: base.to, kind: base.kind, attempts: attempts })
+    return
+  }
+  await setPending(tx, b.id, { ...base, hash: null, op, call: null, replaced: [], attempts: next }, null, now)
 }
 
 type Moved = { moved: boolean; failure: Failure | null }
 
 /**
  * The transition `to` with its effect. Persists on success (moved). On failure the row's state does not
- * change, and the hash is kept in pending_tx when the write may still land (or, with keepIntent, the
- * intent is kept with no hash so the next read retries it). A release whose capture landed
- * but whose remainder void failed still moves, with a void_rest follow-up kept in pending_tx.
+ * change (see keepAfterFailure for what is kept). A release whose capture landed but whose remainder void
+ * failed still moves, with a void_rest follow-up kept.
  */
 async function transition(
   tx: Tx,
@@ -270,7 +337,7 @@ async function transition(
   kind: string,
   now: Date,
   data: Record<string, unknown>,
-  keepIntent = false,
+  retry: { attempts: number } | null = null,
 ): Promise<Moved> {
   let fx: EffectResult = { patch: {}, data: {} }
   if (effect) {
@@ -278,17 +345,15 @@ async function transition(
     try {
       fx = await runEffect(b, effect, now, progress)
     } catch (error) {
-      const hash = unresolvedHash(error)
-      if (hash || effect === 'void_rest' || keepIntent) {
-        const op = (progress.op as Op) ?? (effect === 'void_rest' ? 'void' : effect)
-        await setPending(tx, b.id, { hash, op, effect, to, kind, patch: storePatch(patch), data: { ...data, ...progress } }, now)
-      }
+      const base = { effect, to, kind, patch: storePatch(patch), data: { ...data, ...progress } }
+      await keepAfterFailure(tx, b, error, base, progress, retry !== null || effect === 'void_rest', retry?.attempts ?? 0, now)
       return { moved: false, failure: { bookingId: b.id, effect, error, progress } }
     }
   }
-  await persist(tx, b, to, { ...patch, ...fx.patch, pendingTx: null, pendingTxAt: null }, kind, now, { ...data, ...fx.data })
+  await persist(tx, b, to, { ...patch, ...fx.patch, pendingTx: null, pendingTxAt: null, pendingNonce: null }, kind, now, { ...data, ...fx.data })
   if (fx.rest) {
-    await setPending(tx, b.id, { hash: fx.rest.hash, op: 'void', effect: 'void_rest', to, kind: 'remainder', patch: {}, data: {} }, now)
+    const base = { effect: 'void_rest' as const, to, kind: 'remainder', patch: {}, data: {} }
+    await keepAfterFailure(tx, b, fx.rest.error, base, fx.rest.progress, true, 0, now)
     return { moved: true, failure: { bookingId: b.id, effect: 'void_rest', error: fx.rest.error, progress: {} } }
   }
   return { moved: true, failure: null }
@@ -296,57 +361,114 @@ async function transition(
 
 type Resolved = { status: 'none' | 'pending' | 'resolved'; failure?: Failure }
 
+async function receiptsOf(hashes: Hex[]): Promise<{ landed: Hex | null; reverted: boolean; unknown: boolean }> {
+  let reverted = false
+  let unknown = false
+  for (const h of hashes) {
+    let r: 'success' | 'reverted' | 'pending'
+    try {
+      r = await getEscrow().receipt(h)
+    } catch {
+      unknown = true
+      continue
+    }
+    if (r === 'success') return { landed: h, reverted, unknown }
+    if (r === 'reverted') reverted = true
+  }
+  return { landed: null, reverted, unknown }
+}
+
 /**
- * Resolves pending_tx before anything else moves.
- * - pending receipt: wait, unless it has been pending for 30 min (dropped or replaced): clear it, write
- *   tx_dropped, and re-run the intended transition, which reads chain state first so it cannot double-move.
- * - reverted: cleared (tx_reverted) so the caller may retry; a void_rest is retried at once.
- * - success: the landed hash goes on the row first (auth_tx, capture_tx or void_tx), then the original
- *   transition re-runs against chain state (the landed write is skipped, any rest is done).
- * - no hash (a void_rest that failed outright): retried.
+ * Resolves pending_tx before anything else moves. The rule: nothing new is sent for a booking while an
+ * earlier write for it could still land.
+ * - Any of its hashes (the original and its same-nonce replacements) landed: the hash goes on the row,
+ *   then the original transition re-runs against chain state (the landed write is skipped, any rest done).
+ * - One reverted: its nonce is used, none can land; cleared (tx_reverted). A void_rest is retried.
+ * - Still pending under 30 min: wait. After 30 min, by the operator's confirmed nonce:
+ *   - nonce used by something (latest > pending_nonce): re-check receipts; if none landed, nothing of ours
+ *     can, so tx_dropped and re-run from chain state;
+ *   - nonce still open: replace the same call with the same nonce at a higher fee (tx_replaced); whichever
+ *     of them is mined first cancels the others.
+ * - No hash (a transient failure to retry): re-run, counting attempts.
  */
 async function resolvePending(tx: Tx, b: Booking, now: Date): Promise<Resolved> {
   const p = b.pendingTx
   if (!p) return { status: 'none' }
-  let r: 'success' | 'reverted' | 'pending' | 'retry' = 'retry'
-  if (p.hash) {
-    try {
-      r = await getEscrow().receipt(p.hash)
-    } catch {
-      r = 'pending' // cannot tell yet: keep waiting
-    }
+  const hashes = [p.hash, ...(p.replaced ?? [])].filter((h): h is Hex => !!h)
+  const info = { hash: p.hash, replaced: p.replaced ?? [], op: p.op, effect: p.effect, nonce: b.pendingNonce }
+
+  const rerun = async (bb: Booking, by: string): Promise<Resolved> => {
+    const keep: Patch = {}
+    if (bb.captureTx) keep.captureTx = bb.captureTx
+    if (bb.voidTx) keep.voidTx = bb.voidTx
+    const res = await transition(
+      tx,
+      { ...bb, pendingTx: null, pendingTxAt: null, pendingNonce: null },
+      p.to!,
+      p.effect as RunEffect,
+      { ...loadPatch(p.patch), ...keep },
+      p.kind,
+      now,
+      { ...p.data, resolvedTx: p.hash, resolvedBy: by },
+      { attempts: by === 'retry' ? (p.attempts ?? 0) : 0 },
+    )
+    return { status: 'resolved', failure: res.failure ?? undefined }
   }
-  const info = { hash: p.hash, op: p.op, effect: p.effect }
-  if (r === 'pending') {
-    const since = b.pendingTxAt?.getTime() ?? now.getTime()
-    if (now.getTime() - since < PENDING_DROP_MS) return { status: 'pending' }
-    await tx`update bookings set pending_tx = null, pending_tx_at = null, updated_at = now() where id = ${b.id}`
-    await writeEvent(tx, b.id, 'tx_dropped', now, info)
-    if (p.effect === 'authorize' || !p.to) return { status: 'resolved' }
-  } else if (r === 'reverted') {
-    await tx`update bookings set pending_tx = null, pending_tx_at = null, updated_at = now() where id = ${b.id}`
-    await writeEvent(tx, b.id, 'tx_reverted', now, info)
-    if (p.effect !== 'void_rest') return { status: 'resolved' }
-  } else if (r === 'success') {
-    const landed: Patch = p.op === 'authorize' ? { authTx: p.hash } : p.op === 'capture' ? { captureTx: p.hash } : { voidTx: p.hash }
-    if (typeof p.data.captureTx === 'string') landed.captureTx = p.data.captureTx as Hex
-    const cols = toColumns(tx, { ...landed, pendingTx: null, pendingTxAt: null })
+  const landed = async (hash: Hex): Promise<Resolved> => {
+    const patch: Patch = p.op === 'authorize' ? { authTx: hash } : p.op === 'capture' ? { captureTx: hash } : { voidTx: hash }
+    if (typeof p.data.captureTx === 'string' && p.op !== 'capture') patch.captureTx = p.data.captureTx as Hex
+    const cols = toColumns(tx, { ...patch, pendingTx: null, pendingTxAt: null, pendingNonce: null })
     await tx`update bookings set ${tx(cols)}, updated_at = now() where id = ${b.id}`
-    await writeEvent(tx, b.id, 'tx_landed', now, info)
+    await writeEvent(tx, b.id, 'tx_landed', now, { ...info, landed: hash })
     if (p.effect === 'authorize' || !p.to) return { status: 'resolved' }
-    b = { ...b, ...landed }
-  } else {
-    await tx`update bookings set pending_tx = null, pending_tx_at = null where id = ${b.id}`
+    return rerun({ ...b, ...patch }, 'landed')
   }
-  const keep: Patch = {}
-  if (b.captureTx) keep.captureTx = b.captureTx
-  if (b.voidTx) keep.voidTx = b.voidTx
-  const res = await transition(tx, { ...b, pendingTx: null, pendingTxAt: null }, p.to!, p.effect as RunEffect, { ...loadPatch(p.patch), ...keep }, p.kind, now, {
-    ...p.data,
-    resolvedTx: p.hash,
-    resolvedBy: r,
-  }, true)
-  return { status: 'resolved', failure: res.failure ?? undefined }
+
+  if (hashes.length === 0) {
+    await clearPending(tx, b.id)
+    return rerun(b, 'retry')
+  }
+  const st = await receiptsOf(hashes)
+  if (st.landed) return landed(st.landed)
+  if (st.reverted) {
+    await clearPending(tx, b.id)
+    await writeEvent(tx, b.id, 'tx_reverted', now, info)
+    return p.effect === 'void_rest' ? rerun(b, 'reverted') : { status: 'resolved' }
+  }
+  const since = b.pendingTxAt?.getTime() ?? now.getTime()
+  if (now.getTime() - since < PENDING_DROP_MS || b.pendingNonce === null) return { status: 'pending' }
+
+  let latest: number
+  try {
+    latest = (await getEscrow().operatorNonce()).latest
+  } catch {
+    return { status: 'pending' }
+  }
+  if (latest > b.pendingNonce) {
+    // The slot was used. Ours can never land unless it already did: look once more.
+    const again = await receiptsOf(hashes)
+    if (again.landed) return landed(again.landed)
+    if (again.unknown) return { status: 'pending' } // cannot tell: never guess
+    await clearPending(tx, b.id)
+    await writeEvent(tx, b.id, 'tx_dropped', now, { ...info, hashes, confirmedNonce: latest })
+    if (p.effect === 'authorize' || !p.to) return { status: 'resolved' }
+    return rerun(b, 'dropped')
+  }
+  // It could still land: never a new nonce. Replace the same call, same nonce, higher fee.
+  const call = loadCall(b.paymentInfo, p.call)
+  if (!call) return { status: 'pending' }
+  try {
+    const w = await getEscrow().resend(call, b.pendingNonce, p.hash)
+    await writeEvent(tx, b.id, 'tx_replaced', now, { ...info, replacement: w.hash })
+    return landed(w.hash)
+  } catch (e) {
+    const h = unresolvedHash(e)
+    if (h) {
+      await setPending(tx, b.id, { ...p, hash: h, replaced: hashes }, b.pendingNonce, now)
+      await writeEvent(tx, b.id, 'tx_replaced', now, { ...info, replacement: h })
+    }
+    return { status: 'pending' } // not sent (e.g. the original just landed): the next read re-checks
+  }
 }
 
 /**
@@ -362,7 +484,8 @@ async function recordFailure(f: Failure, now: Date) {
   const [last] = await sql`
     select at, data from booking_events where booking_id = ${f.bookingId} and kind = 'effect_failed' order by id desc limit 1`
   if (last && last.data?.effect === f.effect && last.data?.code === code && now.getTime() - new Date(last.at).getTime() <= FAILURE_REPEAT_MS) return
-  const data: Record<string, unknown> = { ...f.progress, effect: f.effect, code, errorClass }
+  const { call: _call, ...progress } = f.progress // the call can hold a signature: not for the event log
+  const data: Record<string, unknown> = { ...progress, effect: f.effect, code, errorClass }
   if (e instanceof EscrowError) {
     data.message = e.message // our own text; raw RPC text is redacted in real-escrow
     data.txHash = e.txHash ?? null
@@ -418,23 +541,22 @@ export async function insertBooking(n: NewBooking): Promise<Booking> {
  * Never waits: if another request holds the row, returns it as it is. Throws only for an unknown code.
  */
 export async function settle(code: string, now: Date = clockNow()): Promise<Booking> {
-  let failure: Failure | null = null
+  const failures: Failure[] = []
   await sql.begin(async (tx) => {
     const [r] = await tx`select * from bookings where code = ${code} for update skip locked`
     if (!r) return // unknown, or busy: read below
     let b = toBooking(r)
     const res = await resolvePending(tx, b, now)
     if (res.status === 'pending') return
-    if (res.failure) {
-      failure = res.failure
-      return
-    }
+    if (res.failure) failures.push(res.failure)
     for (let i = 0; i < MAX_CLOCK_STEPS; i++) {
       if (i > 0 || res.status === 'resolved') {
         const again = await lockRow(tx, code)
         if (!again) return
         b = again
       }
+      // Something still in flight or queued for retry: clocks wait. A definite failure was cleared, so they run.
+      if (b.pendingTx) return
       const step = nextOnClock(b, now)
       if (!step) return
       if (step.error) {
@@ -443,11 +565,11 @@ export async function settle(code: string, now: Date = clockNow()): Promise<Book
         return
       }
       const m = await transition(tx, b, step.state, step.effect, transitionPatch(step.state, now), 'clock', now, {})
-      if (m.failure) failure = m.failure
+      if (m.failure) failures.push(m.failure)
       if (!m.moved) return
     }
   })
-  if (failure) await recordFailure(failure, now)
+  for (const f of failures) await recordFailure(f, now)
   const b = await getBooking(code)
   if (!b) throw new Error(`booking not found: ${code}`)
   return b
@@ -508,8 +630,9 @@ export async function act(
       if (res.status === 'pending') return { error: CONFIRMING }
       if (res.failure) failures.push(res.failure)
       if (res.status === 'resolved') b = (await lockRow(tx, code))!
-      // A released booking answers PAID_OUT below, even if its remainder void still needs a retry.
-      if (res.failure && b.state !== 'released') return { error: b.pendingTx ? CONFIRMING : EFFECT_ERROR }
+      // Still in flight (a hash) or queued for retry: nothing else moves. A released booking answers PAID_OUT
+      // below even while its remainder void is retried. A definite failure was cleared, so the action runs.
+      if (b.pendingTx && b.state !== 'released') return { error: b.pendingTx.hash ? CONFIRMING : EFFECT_ERROR }
       const r = apply(b, event, now, input)
       if ('error' in r) return r
       const m = await transition(tx, b, r.state, r.effect, r.patch, event, now, { by: who.xUserId })
@@ -580,6 +703,7 @@ export async function authorizeAndFund(
       const res = await resolvePending(tx, b, now)
       if (res.status === 'pending') return { error: CONFIRMING }
       if (res.status === 'resolved') b = (await lockRow(tx, code))!
+      if (b.pendingTx) return { error: b.pendingTx.hash ? CONFIRMING : EFFECT_ERROR }
       if (b.state !== 'pending') {
         if (b.state === 'abandoned') return { error: 'This booking timed out. Book again.' }
         return b.fundedAt ? null : { error: "This booking can't take a payment now." }
@@ -608,21 +732,19 @@ export async function authorizeAndFund(
 
       const escrow = getEscrow()
       let authTx: Hex | null = b.authTx
-      const progress: Record<string, unknown> = { op: 'authorize' }
+      const progress: Record<string, unknown> = { op: 'authorize', call: storeCall({ op: 'authorize', pi, signature }) }
       try {
         let s = await escrow.state(pi)
         if (!s.collected) {
           if (now.getTime() >= pi.preApprovalExpiry * 1000) return { error: 'This payment window closed. Book again.' }
-          authTx = await escrow.authorize(pi, signature)
+          authTx = (await escrow.authorize(pi, signature)).hash
           s = await escrow.state(pi)
         }
         if (!s.collected || s.capturable !== pi.maxAmount || s.refundable !== 0n) return { error: "The payment didn't go through." }
       } catch (error) {
         const hash = unresolvedHash(error)
-        if (hash) {
-          const pending: PendingTx = { hash, op: 'authorize', effect: 'authorize', to: null, kind: 'authorized', patch: {}, data: {} }
-          await tx`update bookings set pending_tx = ${tx.json(pending as never)}, updated_at = now() where id = ${b.id}`
-        }
+        // Kept with its nonce (and the signature, so a stalled authorize can be replaced in the same slot).
+        await keepAfterFailure(tx, b, error, { effect: 'authorize', to: null, kind: 'authorized', patch: {}, data: {} }, progress, false, 0, now)
         failure = { bookingId: b.id, effect: 'authorize', error, progress }
         return { error: hash ? CONFIRMING : EFFECT_ERROR }
       }
