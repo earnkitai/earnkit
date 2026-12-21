@@ -5,11 +5,14 @@ import { now as clockNow } from '../clock'
 import { chainConfig } from '../chain/config'
 import { getEscrow, type EscrowCall } from '../chain/escrow'
 import { IN_FLIGHT, resolveOperatorTx, sendOperatorTx, txsToResolve } from '../chain/outbox'
+import { operatorSql } from '../db'
 import { EscrowError } from '../chain/errors'
-import { MAX_FEE_BPS, MIN_FEE_BPS, usdcUnits, type PaymentInfo } from '../chain/payment-info'
+import { buildPaymentInfo, MAX_FEE_BPS, MIN_FEE_BPS, usdcUnits, type PaymentInfo } from '../chain/payment-info'
 import {
   apply,
+  changeApprovalError,
   feeCents,
+  needsReauth,
   nextOnClock,
   PAID_OUT,
   pastCaptureLimit,
@@ -24,7 +27,9 @@ import {
   type Format,
   type Patch,
   type PendingTx,
+  type Reauth,
 } from './machine'
+import { newSalt } from './code'
 
 /**
  * Applies machine transitions to kit.bookings under a row lock.
@@ -66,6 +71,14 @@ function loadPaymentInfo(v: StoredPaymentInfo | null): PaymentInfo | null {
 }
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
 
+type StoredReauth = Omit<Reauth, 'paymentInfo'> & { paymentInfo: StoredPaymentInfo }
+function loadReauth(v: StoredReauth | null): Reauth | null {
+  return v ? { ...v, paymentInfo: loadPaymentInfo(v.paymentInfo)! } : null
+}
+function storeReauth(r: Reauth): StoredReauth {
+  return { ...r, paymentInfo: storePaymentInfo(r.paymentInfo) }
+}
+
 function toBooking(r: Row): Booking {
   return {
     id: Number(r.id),
@@ -79,6 +92,7 @@ function toBooking(r: Row): Booking {
     priceCents: r.price_cents,
     feeCents: r.fee_cents,
     totalCents: r.total_cents,
+    feeWaived: r.fee_waived === true,
     state: r.state as BookingState,
     fundedAt: r.funded_at,
     replyBy: r.reply_by,
@@ -90,6 +104,8 @@ function toBooking(r: Row): Booking {
     closedAt: r.closed_at,
     liveUrl: r.live_url,
     postId: r.post_id,
+    postText: r.post_text ?? null,
+    postedAt: r.posted_at ?? null,
     payer: r.payer as Address | null,
     paymentInfo: loadPaymentInfo(r.payment_info),
     salt: r.salt,
@@ -98,6 +114,8 @@ function toBooking(r: Row): Booking {
     voidTx: r.void_tx as Hex | null,
     pendingTx: (r.pending_tx ?? null) as PendingTx | null,
     pendingNonce: num(r.pending_nonce),
+    reauth: loadReauth(r.reauth ?? null),
+    stalePaymentInfo: loadPaymentInfo(r.stale_payment_info ?? null),
     change: r.change as BookingChange | null,
     changeUsed: r.change_used,
     declineReason: r.decline_reason,
@@ -118,6 +136,7 @@ const COLUMN: Record<keyof Patch, string> = {
   priceCents: 'price_cents',
   feeCents: 'fee_cents',
   totalCents: 'total_cents',
+  feeWaived: 'fee_waived',
   state: 'state',
   fundedAt: 'funded_at',
   replyBy: 'reply_by',
@@ -129,6 +148,8 @@ const COLUMN: Record<keyof Patch, string> = {
   closedAt: 'closed_at',
   liveUrl: 'live_url',
   postId: 'post_id',
+  postText: 'post_text',
+  postedAt: 'posted_at',
   payer: 'payer',
   paymentInfo: 'payment_info',
   salt: 'salt',
@@ -137,6 +158,8 @@ const COLUMN: Record<keyof Patch, string> = {
   voidTx: 'void_tx',
   pendingTx: 'pending_tx',
   pendingNonce: 'pending_nonce',
+  reauth: 'reauth',
+  stalePaymentInfo: 'stale_payment_info',
   change: 'change',
   changeUsed: 'change_used',
   declineReason: 'decline_reason',
@@ -151,7 +174,8 @@ function toColumns(db: Db, patch: Patch): Record<string, unknown> {
   for (const [k, v] of Object.entries(patch) as [keyof Patch, unknown][]) {
     if (v === undefined) continue
     const col = COLUMN[k]
-    if (k === 'paymentInfo') out[col] = v === null ? null : db.json(storePaymentInfo(v as PaymentInfo) as never)
+    if (k === 'paymentInfo' || k === 'stalePaymentInfo') out[col] = v === null ? null : db.json(storePaymentInfo(v as PaymentInfo) as never)
+    else if (k === 'reauth') out[col] = v === null ? null : db.json(storeReauth(v as Reauth) as never)
     else if (k === 'change' || k === 'pendingTx') out[col] = v === null ? null : db.json(v as never)
     else out[col] = v
   }
@@ -184,11 +208,15 @@ export const POST_USED = 'That post is already used for another booking.'
 
 // ---- patches kept in pending_tx (JSON) ----
 
-const DATE_KEYS = ['fundedAt', 'replyBy', 'dueAt', 'acceptedAt', 'liveAt', 'flagBy', 'releasedAt', 'closedAt'] as const
+const DATE_KEYS = ['fundedAt', 'replyBy', 'dueAt', 'acceptedAt', 'liveAt', 'flagBy', 'releasedAt', 'closedAt', 'postedAt'] as const
 
+/** Patches kept in pending_tx never carry a PaymentInfo (bigints): only transitions without one wait on a tx. */
 function storePatch(p: Patch): Record<string, unknown> {
   const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(p)) out[k] = v instanceof Date ? v.toISOString() : v
+  for (const [k, v] of Object.entries(p)) {
+    if ((k === 'paymentInfo' || k === 'stalePaymentInfo' || k === 'reauth') && v !== null) throw new Error(`storePatch: ${k} can't wait on a tx`)
+    out[k] = v instanceof Date ? v.toISOString() : v
+  }
   return out
 }
 function loadPatch(p: Record<string, unknown>): Patch {
@@ -200,7 +228,7 @@ function loadPatch(p: Record<string, unknown>): Patch {
 // ---- escrow effects ----
 
 type Op = PendingTx['op']
-type RunEffect = Effect | 'void_rest'
+type RunEffect = Effect | 'void_rest' | 'void_stale'
 /** rest: the capture landed but voiding the remainder failed; the booking still moves, the void is retried. */
 type EffectResult = { patch: Patch; data: Record<string, unknown>; rest?: { error: unknown; progress: Record<string, unknown> } }
 
@@ -229,6 +257,7 @@ async function write(bookingId: number, call: EscrowCall, now: Date): Promise<He
  * `progress` records the write in flight (op) and a capture that landed.
  */
 async function runEffect(b: Booking, effect: RunEffect, now: Date, progress: Record<string, unknown>): Promise<EffectResult> {
+  if (effect === 'void_stale') return voidStale(b, now, progress)
   const escrow = getEscrow()
   const pi = b.paymentInfo
   const data: Record<string, unknown> = { effect }
@@ -271,7 +300,24 @@ async function runEffect(b: Booking, effect: RunEffect, now: Date, progress: Rec
   return { patch, data }
 }
 
-type Failure = { bookingId: number; effect: RunEffect | 'authorize'; error: unknown; progress: Record<string, unknown> }
+/**
+ * void_stale: voids stale_payment_info, an authorization this booking will never capture (the one a higher
+ * price replaced). Nothing of it is ever captured (capture only uses payment_info), so refundable > 0 is
+ * refused like any void. Clears the column once nothing is capturable.
+ */
+async function voidStale(b: Booking, now: Date, progress: Record<string, unknown>): Promise<EffectResult> {
+  const pi = b.stalePaymentInfo
+  const data: Record<string, unknown> = { effect: 'void_stale' }
+  if (!pi) return { patch: {}, data: { ...data, voidSkipped: true } }
+  const s = await getEscrow().state(pi)
+  if (s.refundable > 0n) throw new EscrowError('already_captured', 'the replaced payment shows a capture')
+  if (s.capturable === 0n) return { patch: { stalePaymentInfo: null }, data: { ...data, voidSkipped: true, staleSalt: pi.salt.toString() } }
+  progress.op = 'void'
+  const hash = await write(b.id, { op: 'void', pi }, now)
+  return { patch: { stalePaymentInfo: null }, data: { ...data, staleVoidTx: hash, staleSalt: pi.salt.toString() } }
+}
+
+type Failure = { bookingId: number; effect: RunEffect | 'authorize' | 'reauthorize'; error: unknown; progress: Record<string, unknown> }
 
 /** A recorded write that may still land (the outbox holds it): the booking waits on its nonce. */
 function inFlight(error: unknown): { hash: Hex; nonce: number } | null {
@@ -312,6 +358,8 @@ async function keepAfterFailure(
     await setPending(tx, b.id, { ...base, op, attempts }, sent.nonce)
     return
   }
+  // stale_payment_info itself marks the work left; settle retries it (sweepStale counts the tries).
+  if (base.effect === 'void_stale') return
   // A void_rest never blocks anything (the booking is released), so it is retried on any error but
   // nothing_capturable (done). Other intents are retried only for transient errors.
   const retry = base.effect === 'void_rest' ? !(error instanceof EscrowError && error.code === 'nothing_capturable') : isTransient(error)
@@ -354,7 +402,10 @@ async function transition(
       return { moved: false, failure: { bookingId: b.id, effect, error, progress } }
     }
   }
-  await persist(tx, b, to, { ...patch, ...fx.patch, pendingTx: null, pendingNonce: null }, kind, now, { ...data, ...fx.data })
+  // Leaving change_requested without taking the re-authorization: if it was ever authorized it must be voided.
+  const leaving = b.state === 'change_requested' && to !== 'change_requested' && b.reauth !== null && !b.stalePaymentInfo
+  const extra: Patch = leaving ? { reauth: null, stalePaymentInfo: b.reauth!.paymentInfo } : {}
+  await persist(tx, b, to, { ...patch, ...fx.patch, ...extra, pendingTx: null, pendingNonce: null }, kind, now, { ...data, ...fx.data })
   if (fx.rest) {
     const base = { effect: 'void_rest' as const, to, kind: 'remainder', patch: {}, data: {} }
     await keepAfterFailure(tx, b, fx.rest.error, base, fx.rest.progress, true, 0, now)
@@ -389,6 +440,11 @@ async function resolvePending(tx: Tx, b: Booking, now: Date): Promise<Resolved> 
   let touched = false
 
   const rerun = async (bb: Booking, by: string, attempts: number): Promise<Resolved> => {
+    // A re-authorization completes from chain state: swapped if it is held, nothing if not.
+    if (p?.effect === 'reauthorize') {
+      const c = await completeReauth(tx, { ...bb, pendingTx: null, pendingNonce: null }, now, null, by)
+      return { status: 'resolved', failure: c.failure ?? undefined }
+    }
     if (!p || p.effect === 'authorize' || !p.to) return { status: 'resolved' }
     const keep: Patch = {}
     if (bb.captureTx) keep.captureTx = bb.captureTx
@@ -421,7 +477,9 @@ async function resolvePending(tx: Tx, b: Booking, now: Date): Promise<Resolved> 
     if (row.status === 'landed') {
       const col = TX_COLUMN[row.op]
       const patch: Patch = {}
-      if (mine || !b[col]) patch[col] = row.landedHash!
+      // Only a write on the booking's own payment fills its column (not a re-authorization or a stale void).
+      const own = String(row.call.args[0].salt) === b.salt
+      if (own && (mine || !b[col])) patch[col] = row.landedHash!
       if (mine && typeof p.data.captureTx === 'string' && row.op !== 'capture') patch.captureTx = p.data.captureTx as Hex
       const cols = toColumns(tx, mine ? { ...patch, pendingTx: null, pendingNonce: null } : patch)
       if (Object.keys(cols).length) await tx`update bookings set ${tx(cols)}, updated_at = now() where id = ${b.id}`
@@ -468,6 +526,79 @@ async function recordFailure(f: Failure, now: Date) {
   await writeEvent(sql, f.bookingId, 'effect_failed', now, data)
 }
 
+// ---- re-authorization (a higher approved price) ----
+
+const STALE_TRIES = MAX_RETRIES
+
+/**
+ * Voids stale_payment_info now, under the row lock. A write in flight waits on its nonce like any other;
+ * any other failure is counted (void_stale_failed) and left for the next settle, at most STALE_TRIES times,
+ * then needs_owner (the admin page offers it again with force). Never changes the booking's state.
+ */
+async function sweepStale(tx: Tx, b: Booking, now: Date, force = false): Promise<Failure | null> {
+  if (!b.stalePaymentInfo || b.pendingTx) return null
+  const [{ n }] = await tx`select count(*)::int as n from booking_events where booking_id = ${b.id} and kind = 'void_stale_failed'`
+  if (!force && n >= STALE_TRIES) return null
+  const progress: Record<string, unknown> = {}
+  try {
+    const fx = await voidStale(b, now, progress)
+    await tx`update bookings set ${tx(toColumns(tx, fx.patch))}, updated_at = now() where id = ${b.id}`
+    await writeEvent(tx, b.id, 'stale_voided', now, fx.data)
+    return null
+  } catch (error) {
+    const sent = inFlight(error)
+    if (sent) await setPending(tx, b.id, { op: 'void', effect: 'void_stale', to: b.state, kind: 'stale_voided', patch: {}, data: {}, attempts: 0 }, sent.nonce)
+    else {
+      await writeEvent(tx, b.id, 'void_stale_failed', now, { code: error instanceof EscrowError ? error.code : 'unknown', attempt: n + 1 })
+      if (n + 1 >= STALE_TRIES) await writeEvent(tx, b.id, 'needs_owner', now, { effect: 'void_stale', attempts: n + 1 })
+    }
+    return { bookingId: b.id, effect: 'void_stale', error, progress }
+  }
+}
+
+/** The hash of our authorize that landed for this booking and salt, if the outbox has one. */
+async function landedAuthorize(bookingId: number, salt: string): Promise<Hex | null> {
+  const [r] = await operatorSql`
+    select landed_hash from operator_txs
+    where booking_id = ${bookingId} and op = 'authorize' and status = 'landed' and call->'args'->0->'salt'->>'$n' = ${salt}
+    order by nonce desc limit 1`
+  return (r?.landed_hash as Hex | undefined) ?? null
+}
+
+type Completed = { error: string | null; failure: Failure | null }
+
+/**
+ * Completes a re-authorization from chain state, under the row lock. Not held: nothing happens. Held in
+ * full: the booking swaps to the new payment (price, fee, total, PaymentInfo, salt, auth tx) and moves to
+ * funded in one update; the old PaymentInfo becomes stale and is voided right after. Capture only ever
+ * uses payment_info, so the two can never both be captured. Held, but the booking can't take it any more
+ * (a clock overtook it): the new one becomes stale instead and the old one stays.
+ */
+async function completeReauth(tx: Tx, b: Booking, now: Date, authTx: Hex | null, by: string): Promise<Completed> {
+  const r = b.reauth
+  if (!r) return { error: null, failure: null }
+  const s = await getEscrow().state(r.paymentInfo)
+  if (!s.collected) return { error: "The payment didn't go through.", failure: null }
+  const hash = authTx ?? (await landedAuthorize(b.id, r.paymentInfo.salt.toString()))
+  if (b.stalePaymentInfo) {
+    // Never: one change per booking, so one replaced payment at most. Hold everything for the owner.
+    await writeEvent(tx, b.id, 'needs_owner', now, { effect: 'reauthorize', why: 'stale_slot_used' })
+    return { error: NEEDS_CHECK, failure: null }
+  }
+  const full = s.capturable === r.paymentInfo.maxAmount && s.refundable === 0n
+  const a = full ? apply(b, 'reauthorized', now, { authTx: hash ?? undefined }) : { error: MISMATCH }
+  if ('error' in a) {
+    const patch: Patch = { reauth: null, stalePaymentInfo: r.paymentInfo }
+    await persist(tx, b, b.state, patch, 'reauth_dropped', now, { by, reason: a.error, salt: r.paymentInfo.salt.toString() })
+    const failure = await sweepStale(tx, { ...b, ...patch }, now)
+    return { error: a.error, failure }
+  }
+  const patch: Patch = { ...a.patch, stalePaymentInfo: b.paymentInfo }
+  await persist(tx, b, a.state, patch, 'reauthorized', now, { by, authTx: hash, oldSalt: b.salt, salt: r.paymentInfo.salt.toString() })
+  const failure = await sweepStale(tx, { ...b, ...patch, state: a.state, pendingTx: null, pendingNonce: null }, now)
+  return { error: null, failure }
+}
+
 // ---- public ----
 
 export async function getBooking(code: string): Promise<Booking | null> {
@@ -489,6 +620,8 @@ export type NewBooking = {
   salt: string
   /** The PaymentInfo the founder will sign (buildPaymentInfo). authorizeAndFund only accepts this one. */
   paymentInfo?: PaymentInfo | null
+  /** The founder's first booking: no fee (createBooking decides; the PaymentInfo must allow none). */
+  feeWaived?: boolean
   payer?: Address | null
   now?: Date
 }
@@ -496,13 +629,14 @@ export type NewBooking = {
 /** Inserts a `pending` booking and its `created` event. */
 export async function insertBooking(n: NewBooking): Promise<Booking> {
   const now = n.now ?? clockNow()
-  const fee = feeCents(n.priceCents)
+  const waived = n.feeWaived === true
+  const fee = feeCents(n.priceCents, waived)
   return sql.begin(async (tx) => {
     const [r] = await tx`
       insert into bookings (code, creator_id, founder_id, format, brief, link, go_code, price_cents, fee_cents, total_cents,
-        state, salt, payment_info, payer, created_at, updated_at)
+        fee_waived, state, salt, payment_info, payer, created_at, updated_at)
       values (${n.code}, ${n.creatorId}, ${n.founderId}, ${n.format}, ${n.brief}, ${n.link}, ${n.goCode}, ${n.priceCents}, ${fee},
-        ${n.priceCents + fee}, 'pending', ${n.salt}, ${n.paymentInfo ? tx.json(storePaymentInfo(n.paymentInfo) as never) : null},
+        ${n.priceCents + fee}, ${waived}, 'pending', ${n.salt}, ${n.paymentInfo ? tx.json(storePaymentInfo(n.paymentInfo) as never) : null},
         ${n.payer ?? null}, ${now}, ${now})
       returning *`
     const b = toBooking(r)
@@ -524,8 +658,15 @@ export async function settle(code: string, now: Date = clockNow()): Promise<Book
     const res = await resolvePending(tx, b, now)
     if (res.status === 'pending' || res.status === 'blocked') return
     if (res.failure) failures.push(res.failure)
+    if (res.status === 'resolved') b = (await lockRow(tx, code))!
+    // A replaced authorization still held: void it (counted; never blocks the booking).
+    if (b.stalePaymentInfo && !b.pendingTx) {
+      const f = await sweepStale(tx, b, now)
+      if (f) failures.push(f)
+      b = (await lockRow(tx, code))!
+    }
     for (let i = 0; i < MAX_CLOCK_STEPS; i++) {
-      if (i > 0 || res.status === 'resolved') {
+      if (i > 0) {
         const again = await lockRow(tx, code)
         if (!again) return
         b = again
@@ -553,6 +694,7 @@ export async function settle(code: string, now: Date = clockNow()): Promise<Book
 type Role = 'creator' | 'founder' | 'owner'
 const ROLE: Record<Event, Role> = {
   authorized: 'founder',
+  reauthorized: 'founder',
   accept: 'creator',
   change: 'creator',
   decline: 'creator',
@@ -590,7 +732,7 @@ export async function act(
   input: EventInput = {},
   now: Date = clockNow(),
 ): Promise<Booking | { error: string }> {
-  if (event === 'authorized') return { error: "This booking can't do that now." }
+  if (event === 'authorized' || event === 'reauthorized') return { error: "This booking can't do that now." }
   if (!(await getBooking(code))) return { error: NOT_FOUND }
   await settle(code, now)
   const failures: Failure[] = []
@@ -650,6 +792,34 @@ function samePaymentInfo(a: PaymentInfo, e: PaymentInfo): boolean {
   )
 }
 
+export const FREE_USED = 'Your free first booking is already used. Book again.'
+
+/**
+ * The PaymentInfo this booking accepts, rebuilt from the server's own values: operator, payer, receiver =
+ * the creator's payout address, USDC, maxAmount = the total, fee bps 0..1000 (0..0 when the fee is
+ * waived), fee receiver and salt. Expiries are taken from `pi` (paymentWindowOk checks them). Null when
+ * the creator has no payout address.
+ */
+async function expectedPaymentInfo(tx: Tx, b: Booking, pi: PaymentInfo, payer: Address, totalCents: number, salt: bigint): Promise<PaymentInfo | null> {
+  const [c] = await tx`select payout_address from creators where id = ${b.creatorId}`
+  if (!c?.payout_address) return null
+  const cfg = chainConfig()
+  return {
+    operator: cfg.operator,
+    payer: getAddress(payer),
+    receiver: getAddress(c.payout_address),
+    token: cfg.usdc,
+    maxAmount: usdcUnits(totalCents),
+    preApprovalExpiry: pi.preApprovalExpiry,
+    authorizationExpiry: pi.authorizationExpiry,
+    refundExpiry: pi.refundExpiry,
+    minFeeBps: MIN_FEE_BPS,
+    maxFeeBps: b.feeWaived ? 0 : MAX_FEE_BPS,
+    feeReceiver: cfg.feeReceiver,
+    salt,
+  }
+}
+
 /**
  * The only path to `funded` (Task 3 calls it with the founder's signature). Under the row lock:
  * 1. the booking is pending and the founder is this booking's founder;
@@ -689,25 +859,15 @@ export async function authorizeAndFund(
       }
 
       const pi = b.paymentInfo
-      const [c] = await tx`select payout_address from creators where id = ${b.creatorId}`
-      if (!pi || !c?.payout_address) return { error: MISMATCH }
-      const cfg = chainConfig()
-      const expected: PaymentInfo = {
-        operator: cfg.operator,
-        payer: getAddress(payer),
-        receiver: getAddress(c.payout_address),
-        token: cfg.usdc,
-        maxAmount: usdcUnits(b.totalCents),
-        preApprovalExpiry: pi.preApprovalExpiry,
-        authorizationExpiry: pi.authorizationExpiry,
-        refundExpiry: pi.refundExpiry,
-        minFeeBps: MIN_FEE_BPS,
-        maxFeeBps: MAX_FEE_BPS,
-        feeReceiver: cfg.feeReceiver,
-        salt: BigInt(b.salt),
-      }
-      if (!samePaymentInfo(pi, expected) || !paymentWindowOk(pi, b.createdAt, now) || (b.payer && !isAddressEqual(b.payer, payer)))
+      const expected = pi ? await expectedPaymentInfo(tx, b, pi, payer, b.totalCents, BigInt(b.salt)) : null
+      if (!pi || !expected || !samePaymentInfo(pi, expected) || !paymentWindowOk(pi, b.createdAt, now) || (b.payer && !isAddressEqual(b.payer, payer)))
         return { error: MISMATCH }
+      if (b.feeWaived) {
+        // The free first booking is the founder's first to reach funded: one at a time per founder.
+        await tx`select pg_advisory_xact_lock(hashtext('kit.free_first'), ${b.founderId}::int)`
+        const [used] = await tx`select 1 from bookings where founder_id = ${b.founderId} and id <> ${b.id} and funded_at is not null limit 1`
+        if (used) return { error: FREE_USED }
+      }
 
       const escrow = getEscrow()
       let authTx: Hex | null = b.authTx
@@ -731,6 +891,194 @@ export async function authorizeAndFund(
       if ('error' in r) return r
       await persist(tx, b, r.state, { ...r.patch, payer: expected.payer }, 'authorized', now, { by: founderXId, authTx })
       return null
+    })) as { error: string } | null
+  } catch (e) {
+    if (isLockTimeout(e)) return { error: BUSY }
+    throw e
+  }
+  if (failure) await recordFailure(failure, now)
+  if (refused) return refused
+  return (await getBooking(code))!
+}
+
+/**
+ * A higher approved price, step 1 (Task 5). Under the row lock, for the booking's founder only: the change
+ * must still be approvable and ask for a higher total. Builds the new PaymentInfo (new salt, maxAmount = the
+ * new total, same payer and receiver, fee bps as the booking's) and stores it as `reauth`. The booking
+ * stays change_requested and its old authorization stays as it is.
+ * - A stored reauth that is still signable is returned as is (the same typed data).
+ * - A stored reauth the chain shows held is completed now (a lost response): the booking moves to funded.
+ * - Otherwise its window has closed (nobody can authorize it any more: only our operator can) and a new
+ *   one replaces it.
+ */
+export async function startReauth(
+  code: string,
+  founderXId: string,
+  now: Date = clockNow(),
+): Promise<{ reauth: Reauth } | { funded: Booking } | { error: string }> {
+  if (!(await getBooking(code))) return { error: NOT_FOUND }
+  await settle(code, now)
+  const failures: Failure[] = []
+  let out: { reauth: Reauth } | { funded: true } | { error: string }
+  try {
+    out = (await sql.begin(async (tx) => {
+      await tx`set local lock_timeout = '5s'`
+      let b = await lockRow(tx, code)
+      if (!b) return { error: NOT_FOUND }
+      if (!(await hasRole(tx, b, founderXId, 'founder'))) return { error: "You can't do that on this booking." }
+      const res = await resolvePending(tx, b, now)
+      if (res.status === 'pending') return { error: CONFIRMING }
+      if (res.status === 'blocked') return { error: NEEDS_CHECK }
+      if (res.failure) failures.push(res.failure)
+      if (res.status === 'resolved') b = (await lockRow(tx, code))!
+      if (b.pendingTx) return { error: EFFECT_ERROR }
+      const no = changeApprovalError(b, now)
+      if (no) return { error: no }
+      const c = b.change!
+      if (!needsReauth(b) || c.priceCents === null || c.feeCents === null || c.totalCents === null) return { error: "This change doesn't need a new payment." }
+      if (!b.payer || !b.paymentInfo) return { error: MISMATCH }
+
+      if (b.reauth) {
+        let held: boolean
+        try {
+          held = (await getEscrow().state(b.reauth.paymentInfo)).collected
+        } catch (error) {
+          failures.push({ bookingId: b.id, effect: 'reauthorize', error, progress: {} })
+          return { error: EFFECT_ERROR }
+        }
+        if (held) {
+          const done = await completeReauth(tx, b, now, null, founderXId)
+          if (done.failure) failures.push(done.failure)
+          return done.error ? { error: done.error } : { funded: true as const }
+        }
+        if (now.getTime() < b.reauth.paymentInfo.preApprovalExpiry * 1000 - 5 * 60_000) return { reauth: b.reauth }
+      }
+
+      const [cr] = await tx`select payout_address from creators where id = ${b.creatorId}`
+      if (!cr?.payout_address) return { error: "They can't take bookings yet." }
+      const pi = buildPaymentInfo({
+        payer: b.payer,
+        receiver: getAddress(cr.payout_address),
+        totalCents: c.totalCents,
+        salt: newSalt(),
+        now,
+        maxFeeBps: b.feeWaived ? 0 : MAX_FEE_BPS,
+      })
+      const reauth: Reauth = { paymentInfo: pi, createdAt: now.toISOString(), priceCents: c.priceCents, feeCents: c.feeCents, totalCents: c.totalCents }
+      await tx`update bookings set ${tx(toColumns(tx, { reauth }))}, updated_at = now() where id = ${b.id}`
+      await writeEvent(tx, b.id, 'reauth_started', now, { by: founderXId, totalCents: c.totalCents, salt: pi.salt.toString() })
+      return { reauth }
+    })) as typeof out
+  } catch (e) {
+    if (isLockTimeout(e)) return { error: BUSY }
+    throw e
+  }
+  for (const f of failures) await recordFailure(f, now)
+  if ('funded' in out) return { funded: (await getBooking(code))! }
+  return out
+}
+
+/**
+ * A higher approved price, step 2: the founder's signature for the stored reauth. Same checks as
+ * authorizeAndFund, against the reauth: the stored PaymentInfo equals one rebuilt here (salt = the reauth's,
+ * maxAmount = the change's total, payer = the booking's payer), its window follows policy from when it was
+ * built, and the change is still approvable. Then authorize through the outbox (unless the chain already
+ * shows it held), and only once the new authorization is on chain does the booking swap to it and void the
+ * old one (completeReauth). A timed-out authorize is kept with its nonce; it completes when it lands.
+ */
+export async function authorizeChange(
+  code: string,
+  founderXId: string,
+  signature: Hex,
+  payer: Address,
+  now: Date = clockNow(),
+): Promise<Booking | { error: string }> {
+  if (!(await getBooking(code))) return { error: NOT_FOUND }
+  await settle(code, now)
+  const failures: Failure[] = []
+  let refused: { error: string } | null
+  try {
+    refused = (await sql.begin(async (tx) => {
+      await tx`set local lock_timeout = '5s'`
+      let b = await lockRow(tx, code)
+      if (!b) return { error: NOT_FOUND }
+      if (!(await hasRole(tx, b, founderXId, 'founder'))) return { error: "You can't do that on this booking." }
+      const res = await resolvePending(tx, b, now)
+      if (res.status === 'pending') return { error: CONFIRMING }
+      if (res.status === 'blocked') return { error: NEEDS_CHECK }
+      if (res.failure) failures.push(res.failure)
+      if (res.status === 'resolved') b = (await lockRow(tx, code))!
+      if (b.pendingTx) return { error: EFFECT_ERROR }
+      // Double submit after the swap.
+      if (b.state !== 'change_requested' && b.change?.answer === 'approved' && !b.reauth) return null
+      const r = b.reauth
+      const c = b.change
+      if (!r || !c) return { error: "This booking can't take a payment now." }
+      const no = changeApprovalError(b, now)
+      if (no) return { error: no }
+      if (!needsReauth(b)) return { error: "This change doesn't need a new payment." }
+      if (!b.payer || !isAddressEqual(b.payer, payer)) return { error: 'Pay from the same wallet as before.' }
+      const pi = r.paymentInfo
+      const expected = await expectedPaymentInfo(tx, b, pi, b.payer, c.totalCents!, BigInt(pi.salt))
+      if (
+        !expected ||
+        !samePaymentInfo(pi, expected) ||
+        !paymentWindowOk(pi, new Date(r.createdAt), now) ||
+        pi.salt.toString() === b.salt ||
+        r.totalCents !== c.totalCents ||
+        r.priceCents !== c.priceCents ||
+        r.feeCents !== feeCents(r.priceCents, b.feeWaived) ||
+        r.priceCents + r.feeCents !== r.totalCents
+      )
+        return { error: MISMATCH }
+
+      let authTx: Hex | null = null
+      const progress: Record<string, unknown> = { op: 'authorize' }
+      try {
+        const s = await getEscrow().state(pi)
+        if (!s.collected) {
+          if (now.getTime() >= pi.preApprovalExpiry * 1000) return { error: 'This payment window closed. Approve again.' }
+          authTx = await write(b.id, { op: 'authorize', pi, signature }, now)
+        }
+      } catch (error) {
+        // Kept with its nonce: the next try (or settle) waits on that tx, never a second authorize.
+        await keepAfterFailure(tx, b, error, { effect: 'reauthorize', to: null, kind: 'reauthorized', patch: {}, data: {} }, progress, false, 0, now)
+        failures.push({ bookingId: b.id, effect: 'reauthorize', error, progress })
+        return { error: inFlight(error) ? CONFIRMING : EFFECT_ERROR }
+      }
+      const done = await completeReauth(tx, b, now, authTx, founderXId)
+      if (done.failure) failures.push(done.failure)
+      return done.error ? { error: done.error } : null
+    })) as { error: string } | null
+  } catch (e) {
+    if (isLockTimeout(e)) return { error: BUSY }
+    throw e
+  }
+  for (const f of failures) await recordFailure(f, now)
+  if (refused) return refused
+  return (await getBooking(code))!
+}
+
+/** The owner retries voiding a replaced authorization after the automatic tries ran out (admin page). */
+export async function ownerVoidStale(code: string, who: { xUserId: string }, now: Date = clockNow()): Promise<Booking | { error: string }> {
+  if (!ownerXIds().includes(who.xUserId)) return { error: "You can't do that on this booking." }
+  if (!(await getBooking(code))) return { error: NOT_FOUND }
+  await settle(code, now)
+  let failure: Failure | null = null
+  let refused: { error: string } | null
+  try {
+    refused = (await sql.begin(async (tx) => {
+      await tx`set local lock_timeout = '5s'`
+      let b = await lockRow(tx, code)
+      if (!b) return { error: NOT_FOUND }
+      const res = await resolvePending(tx, b, now)
+      if (res.status === 'pending') return { error: CONFIRMING }
+      if (res.status === 'blocked') return { error: NEEDS_CHECK }
+      if (res.status === 'resolved') b = (await lockRow(tx, code))!
+      if (b.pendingTx) return { error: EFFECT_ERROR }
+      if (!b.stalePaymentInfo) return null
+      failure = await sweepStale(tx, b, now, true)
+      return failure ? { error: inFlight(failure.error) ? CONFIRMING : EFFECT_ERROR } : null
     })) as { error: string } | null
   } catch (e) {
     if (isLockTimeout(e)) return { error: BUSY }

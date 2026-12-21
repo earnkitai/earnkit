@@ -273,3 +273,31 @@ export async function resolveOperatorTx(nonce: number, now: Date, depth = 0): Pr
   await replace(tx, now)
   return reload()
 }
+
+export type DropResult = { ok: true } | { error: 'not_waiting' | 'may_land' | 'landed' | 'unreachable' }
+
+/**
+ * The owner's ruling that a needs_owner tx will never land (admin "Mark tx dropped"). Allowed only when the
+ * chain proves it: the operator's confirmed nonce is past this row's (its slot is used), and none of its
+ * hashes has a receipt (so the slot went to something else). A receipt means it landed or reverted: the row
+ * is resolved by receipt instead. Any read error refuses. The booking then re-runs its intent (tx_dropped).
+ */
+export async function markDropped(nonce: number): Promise<DropResult> {
+  const tx = await getOperatorTx(nonce)
+  if (!tx || tx.status !== 'needs_owner') return { error: 'not_waiting' }
+  const escrow = getEscrow()
+  let confirmed: number
+  try {
+    confirmed = await escrow.confirmedNonce()
+  } catch {
+    return { error: 'unreachable' }
+  }
+  if (confirmed <= nonce) return { error: 'may_land' }
+  const r = await receipts(tx.hashes)
+  if (r.unknown) return { error: 'unreachable' }
+  if (await settleByReceipt(nonce, r)) return { error: 'landed' }
+  const done = await operatorSql`
+    update operator_txs set status = 'dropped', note = coalesce(note, '') || ' owner:dropped', updated_at = now()
+    where nonce = ${nonce} and status = 'needs_owner' returning nonce`
+  return done.length ? { ok: true } : { error: 'not_waiting' }
+}

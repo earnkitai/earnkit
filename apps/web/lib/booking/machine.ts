@@ -39,14 +39,27 @@ export type BookingChange = {
   answer: 'approved' | 'cancelled' | null
 }
 
+/** A higher approved price waiting for the founder's new authorization (Task 5). */
+export type Reauth = {
+  /** The PaymentInfo the founder signs: new salt, maxAmount = the new total, same payer. */
+  paymentInfo: PaymentInfo
+  /** When it was built, ISO: its payment window counts from here (paymentWindowOk). */
+  createdAt: string
+  priceCents: number
+  feeCents: number
+  totalCents: number
+}
+
 export type PendingTx = {
   /** The write this transition waits on (its tx is kit.operator_txs at the booking's pending_nonce). */
   op: 'authorize' | 'capture' | 'void'
   /**
    * The effect being run, and the transition it completes when the tx lands (null for authorize).
    * void_rest: after a release, void whatever is still capturable (the booking is already released).
+   * reauthorize: the new authorization of a higher price; when it lands the booking swaps to it.
+   * void_stale: void stale_payment_info (the authorization a higher price replaced).
    */
-  effect: Effect | 'authorize' | 'void_rest'
+  effect: Effect | 'authorize' | 'void_rest' | 'reauthorize' | 'void_stale'
   to: BookingState | null
   kind: string
   /** The transition's patch, JSON (dates as ISO strings). */
@@ -69,6 +82,8 @@ export type Booking = {
   priceCents: number
   feeCents: number
   totalCents: number
+  /** The founder's first funded booking: no fee, and the PaymentInfo allows none (maxFeeBps 0). */
+  feeWaived: boolean
   state: BookingState
   fundedAt: Date | null
   replyBy: Date | null
@@ -80,6 +95,9 @@ export type Booking = {
   closedAt: Date | null
   liveUrl: string | null
   postId: string | null
+  /** The post as the check read it, for the founder's post card. */
+  postText: string | null
+  postedAt: Date | null
   payer: Address | null
   paymentInfo: PaymentInfo | null
   salt: string
@@ -90,6 +108,10 @@ export type Booking = {
   pendingTx: PendingTx | null
   /** The kit.operator_txs nonce pending_tx waits on; null for a hash-less retry. */
   pendingNonce: number | null
+  /** A higher approved price waiting for its new authorization. */
+  reauth: Reauth | null
+  /** An authorization held but never to be captured: voided by the store (void_stale). */
+  stalePaymentInfo: PaymentInfo | null
   change: BookingChange | null
   changeUsed: boolean
   declineReason: string | null
@@ -101,11 +123,22 @@ export type Booking = {
   updatedAt: Date
 }
 
-export type Event = 'authorized' | 'accept' | 'change' | 'approve_change' | 'cancel_change' | 'decline' | 'live' | 'flag' | 'release' | 'refund'
+export type Event =
+  | 'authorized'
+  | 'reauthorized'
+  | 'accept'
+  | 'change'
+  | 'approve_change'
+  | 'cancel_change'
+  | 'decline'
+  | 'live'
+  | 'flag'
+  | 'release'
+  | 'refund'
 
 /** What each event reads. Unused fields are ignored. */
 export type EventInput = {
-  /** authorized: set only by store.authorizeAndFund, from its own authorize call. */
+  /** authorized, reauthorized: set only by the store, from its own authorize call. */
   authTx?: Hex
   /** change */
   dueAt?: Date
@@ -118,6 +151,8 @@ export type EventInput = {
   liveUrl?: string
   postId?: string
   impressions?: number
+  postText?: string
+  postedAt?: Date
 }
 
 export type Effect = 'void' | 'capture'
@@ -157,9 +192,9 @@ export function paymentWindowOk(pi: PaymentInfo, createdAt: Date, now: Date): bo
   )
 }
 
-/** fee = round(price x 10%, to the cent). */
-export function feeCents(priceCents: number): number {
-  return Math.round(priceCents / 10)
+/** fee = round(price x 10%, to the cent); 0 when waived (the founder's first booking). */
+export function feeCents(priceCents: number, waived = false): number {
+  return waived ? 0 : Math.round(priceCents / 10)
 }
 
 const plus = (d: Date, ms: number) => new Date(d.getTime() + ms)
@@ -203,6 +238,7 @@ export function nextOnClock(b: Booking, now: Date): ClockStep | null {
 
 const FROM: Record<Event, BookingState> = {
   authorized: 'pending',
+  reauthorized: 'change_requested',
   accept: 'funded',
   change: 'funded',
   decline: 'funded',
@@ -215,6 +251,23 @@ const FROM: Record<Event, BookingState> = {
 }
 
 export const PAID_OUT = 'This booking was already paid out.'
+export const HIGHER_PRICE = 'A higher price needs a new payment.'
+
+/** The change asks for a higher total than is held: approving it needs a new authorization. */
+export function needsReauth(b: Booking): boolean {
+  const t = b.change?.totalCents
+  return t !== null && t !== undefined && t > b.totalCents
+}
+
+/** Why the founder can't approve the change now (null: they can). Shared by approve_change and the re-authorization. */
+export function changeApprovalError(b: Booking, now: Date): string | null {
+  if (b.state !== 'change_requested') return "This booking can't do that now."
+  const c = b.change
+  if (!c) return 'There is no change to answer.'
+  if (reached(now, b.replyBy)) return 'This booking has moved on. Refresh to see where it is.'
+  if (new Date(c.dueAt).getTime() < now.getTime() + MIN_CHANGE_LEAD_MS) return 'That date has passed. Cancel or ask for a new one.'
+  return null
+}
 
 const clean = (s: string | undefined) => {
   const t = s?.trim()
@@ -258,7 +311,7 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
       let price: Pick<BookingChange, 'priceCents' | 'feeCents' | 'totalCents'> = { priceCents: null, feeCents: null, totalCents: null }
       if (input.priceCents !== undefined && input.priceCents !== b.priceCents) {
         if (!Number.isSafeInteger(input.priceCents) || input.priceCents <= 0) return { error: 'Pick a price above $0.' }
-        const fee = feeCents(input.priceCents)
+        const fee = feeCents(input.priceCents, b.feeWaived)
         price = { priceCents: input.priceCents, feeCents: fee, totalCents: input.priceCents + fee }
       }
       const note = clean(input.note)
@@ -274,14 +327,38 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
     }
     case 'approve_change': {
       const c = b.change
-      if (!c) return { error: 'There is no change to answer.' }
-      // A higher total needs a fresh authorization of the new amount (Task 5), not a patch.
-      if (c.totalCents !== null && c.totalCents > b.totalCents) return { error: 'A higher price needs a new payment.' }
-      if (new Date(c.dueAt).getTime() < now.getTime() + MIN_CHANGE_LEAD_MS) return { error: 'That date has passed. Cancel or ask for a new one.' }
+      const no = changeApprovalError(b, now)
+      if (no || !c) return { error: no ?? 'There is no change to answer.' }
+      // A higher total needs a fresh authorization of the new amount (store.authorizeChange), not a patch.
+      if (needsReauth(b)) return { error: HIGHER_PRICE }
       const price = c.priceCents !== null && c.feeCents !== null && c.totalCents !== null ? { priceCents: c.priceCents, feeCents: c.feeCents, totalCents: c.totalCents } : {}
       return {
         state: 'funded',
         patch: { ...price, dueAt: new Date(c.dueAt), replyBy: plus(now, REPLY_MS), change: { ...c, answer: 'approved' } },
+      }
+    }
+    case 'reauthorized': {
+      // Only store.authorizeChange (or its landed tx) calls this, after checking the new PaymentInfo field by
+      // field and on chain. The lead time was checked before the authorize was sent, so it is not re-checked.
+      const c = b.change
+      const r = b.reauth
+      if (!c || !r || c.totalCents === null || !needsReauth(b)) return { error: 'There is no change to answer.' }
+      if (r.totalCents !== c.totalCents || r.paymentInfo.maxAmount !== usdcUnits(r.totalCents) || r.priceCents + r.feeCents !== r.totalCents)
+        return { error: "The payment doesn't match this booking." }
+      return {
+        state: 'funded',
+        patch: {
+          priceCents: r.priceCents,
+          feeCents: r.feeCents,
+          totalCents: r.totalCents,
+          paymentInfo: r.paymentInfo,
+          salt: r.paymentInfo.salt.toString(),
+          authTx: input.authTx ?? null,
+          reauth: null,
+          dueAt: new Date(c.dueAt),
+          replyBy: plus(now, REPLY_MS),
+          change: { ...c, answer: 'approved' },
+        },
       }
     }
     case 'cancel_change':
@@ -300,7 +377,9 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
       const postId = clean(input.postId)
       if (!url || !postId) return { error: 'Paste a link to your post on X.' }
       const impressions = Number.isSafeInteger(input.impressions) ? input.impressions! : null
-      return { state: 'live', patch: { liveAt: now, flagBy: plus(now, FLAG_MS), liveUrl: url, postId, impressions } }
+      const postText = typeof input.postText === 'string' ? input.postText.slice(0, 4000) : null
+      const postedAt = input.postedAt instanceof Date && !Number.isNaN(input.postedAt.getTime()) ? input.postedAt : null
+      return { state: 'live', patch: { liveAt: now, flagBy: plus(now, FLAG_MS), liveUrl: url, postId, impressions, postText, postedAt } }
     }
     case 'flag': {
       // The clock guard above lets escrow_expired through, so check the window here too.

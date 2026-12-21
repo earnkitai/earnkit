@@ -104,7 +104,7 @@ export async function liveAction(code: string, url: string): Promise<Result> {
     if (v.confirming) return { error: 'A payment is still confirming. Try again in a moment.' }
     const r = await checkPost(v.booking, String(url ?? ''))
     if ('error' in r) return r
-    return done(await act(String(code), { xUserId: s.xUserId }, 'live', { liveUrl: r.url, postId: r.postId, impressions: r.impressions ?? undefined }))
+    return done(await act(String(code), { xUserId: s.xUserId }, 'live', { liveUrl: r.url, postId: r.postId, impressions: r.impressions ?? undefined, postText: r.text, postedAt: r.createdAt }))
   } catch (e) {
     logged('live', e)
     return { error: WRONG }

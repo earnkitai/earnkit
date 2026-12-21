@@ -13,6 +13,8 @@ create table if not exists kit.bookings (
   price_cents int not null check (price_cents > 0),
   fee_cents int not null check (fee_cents >= 0),
   total_cents int not null check (total_cents = price_cents + fee_cents),
+  -- The founder's first booking to reach funded has no fee (decided at creation; the escrow fee bps is 0 too).
+  fee_waived boolean not null default false,
   state text not null default 'pending' check (state in (
     'pending', 'funded', 'change_requested', 'accepted', 'live', 'flagged', 'released',
     'declined', 'expired', 'cancelled', 'missed', 'refunded', 'abandoned')),
@@ -26,6 +28,9 @@ create table if not exists kit.bookings (
   closed_at timestamptz,
   live_url text,
   post_id text,
+  -- The post as the check read it (text and time), for the founder's post card. Never an X embed.
+  post_text text,
+  posted_at timestamptz,
   -- Post checks run for this booking (each may read X once); the paste action refuses after 30.
   post_checks int not null default 0,
   payer text,
@@ -38,6 +43,12 @@ create table if not exists kit.bookings (
   -- pending_nonce is its tx in kit.operator_txs (008); null for a hash-less retry (nothing was signed).
   pending_tx jsonb,
   pending_nonce bigint,
+  -- A higher approved price: the new PaymentInfo the founder signs ({paymentInfo, createdAt, price/fee/total}).
+  -- It becomes payment_info only once its authorization is on chain.
+  reauth jsonb,
+  -- An authorization this booking holds but will never capture (the one a higher price replaced, or a
+  -- re-authorization that landed too late). Voided through the outbox; cleared once nothing is capturable.
+  stale_payment_info jsonb,
   change jsonb,
   change_used boolean not null default false,
   decline_reason text,

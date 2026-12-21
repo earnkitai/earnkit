@@ -24,6 +24,14 @@ async function person(xId: string, handle: string, o: { live?: boolean; payout?:
     values (${xId}, ${handle}, ${handle.toLowerCase()}, ${handle}, ${o.live ?? false}, ${o.payout ?? null}, 180, ${o.video === undefined ? 540 : o.video}, 300)`
 }
 
+/** Tom already had a booking reach funded, so the fee applies (his first one is free: change.test.ts). */
+async function spentFreeBooking() {
+  await sql`
+    insert into bookings (code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, fee_waived, state, salt, funded_at, closed_at)
+    select 'spentfree2', m.id, t.id, 'post', 'Earlier', 18000, 0, 18000, true, 'released', '1', now() - interval '20 days', now() - interval '10 days'
+    from creators m, creators t where m.x_user_id = ${MAYA} and t.x_user_id = ${TOM}`
+}
+
 const authorizes = () => fakeEscrowControl.calls.filter((c) => c.op === 'authorize').length
 
 beforeEach(async () => {
@@ -58,6 +66,7 @@ test('createBooking refuses: yourself, not live, no payout, unknown format, empt
 })
 
 test('createBooking takes the price from the DB, stores the PaymentInfo built with the insert clock, payer zero', db, async () => {
+  await spentFreeBooking()
   const r = await createBooking(TOM, 'maya_builds', 'video', ' Show how Draftbase works. ')
   assert.ok(!('error' in r), 'error' in r ? r.error : '')
   const b = (await getBooking(r.code))!
@@ -71,6 +80,8 @@ test('createBooking takes the price from the DB, stores the PaymentInfo built wi
   assert.equal(pi.payer, zeroAddress)
   assert.equal(pi.receiver.toLowerCase(), MAYA_WALLET.toLowerCase())
   assert.equal(pi.maxAmount, 594_000_000n)
+  assert.equal(pi.maxFeeBps, 1000)
+  assert.equal(b.feeWaived, false)
   assert.equal(pi.salt.toString(), b.salt)
   assert.equal(pi.preApprovalExpiry, Math.floor(b.createdAt.getTime() / 1000) + 30 * 60)
   // What goes back to the client matches what was stored (bigints as strings).

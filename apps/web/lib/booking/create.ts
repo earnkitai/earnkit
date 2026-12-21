@@ -4,13 +4,13 @@ import { sql } from '../db'
 import { now as clockNow } from '../clock'
 import { liveCreatorByHandle } from '../creator'
 import { normaliseHandle } from '../handle'
-import { setEmailFor } from '../home'
+import { BAD_EMAIL, setEmailFor } from '../home'
 import { chainConfig, fakeEscrowOn } from '../chain/config'
 import { getEscrow } from '../chain/escrow'
 import { erc20Abi } from '../chain/abi'
 import { redactedMessage } from '../chain/errors'
-import { buildPaymentInfo, cents, receiveAuthTypedData, type PaymentInfo } from '../chain/payment-info'
-import { authorizeAndFund, getBooking, insertBooking } from './store'
+import { buildPaymentInfo, cents, MAX_FEE_BPS, receiveAuthTypedData, type PaymentInfo } from '../chain/payment-info'
+import { authorizeAndFund, authorizeChange, getBooking, insertBooking } from './store'
 import { feeCents, PENDING_MS, type Format } from './machine'
 import { newCode, newSalt } from './code'
 
@@ -38,11 +38,25 @@ type Wire<T> = { [K in keyof T]: T[K] extends bigint ? string : T[K] extends obj
 export type WirePaymentInfo = Wire<PaymentInfo>
 export type WireTypedData = Wire<ReturnType<typeof receiveAuthTypedData>>
 
-function wire<T>(v: T): Wire<T> {
+export function wire<T>(v: T): Wire<T> {
   return JSON.parse(JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? x.toString() : x)))
 }
 
-export type Created = { code: string; typedData: WireTypedData; paymentInfo: WirePaymentInfo }
+export type Created = { code: string; typedData: WireTypedData; paymentInfo: WirePaymentInfo; feeWaived: boolean }
+
+/** No booking of this founder ever reached funded: their next one has no fee (owner amendment 2026-12-21). */
+async function firstIsFree(founderId: number): Promise<boolean> {
+  const [used] = await sql`select 1 from bookings where founder_id = ${founderId} and funded_at is not null limit 1`
+  return !used
+}
+
+/** For the Book sheet: true when this signed-in person's next booking is free. */
+export async function firstBookingFree(founderXId: string): Promise<boolean> {
+  const [f] = await sql`select id from creators where x_user_id = ${founderXId}`
+  return f ? firstIsFree(Number(f.id)) : true
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
 /** A link the founder typed: https, no credentials, at most 500 characters. Null when blank. */
 function cleanLink(raw: string | undefined): string | null | { error: string } {
@@ -84,10 +98,9 @@ export async function createBooking(
   if (!c || !page) return { error: "They aren't taking bookings." }
   if (!c.payout_address || !isAddress(c.payout_address, { strict: false })) return { error: "They can't take bookings yet." }
 
-  if (typeof email === 'string' && email.trim()) {
-    const r = await setEmailFor(founderXId, email)
-    if ('error' in r) return r
-  }
+  // Checked now, saved only once the booking exists (M1).
+  const mail = typeof email === 'string' ? email.trim() : ''
+  if (mail && (mail.length > 254 || !EMAIL.test(mail))) return { error: BAD_EMAIL }
 
   const [{ n }] = await sql`
     select count(*)::int as n from bookings
@@ -95,9 +108,17 @@ export async function createBooking(
   if (n >= MAX_OPEN) return { error: 'Too many open payments. Try again in a few minutes.' }
 
   const priceCents = cents(page.prices[format as Format])
+  const feeWaived = await firstIsFree(Number(founder.id))
   const salt = newSalt()
   // Same `now` as the insert: authorizeAndFund refuses a window that starts later than created_at.
-  const pi = buildPaymentInfo({ payer: zeroAddress, receiver: getAddress(c.payout_address), totalCents: priceCents + feeCents(priceCents), salt, now })
+  const pi = buildPaymentInfo({
+    payer: zeroAddress,
+    receiver: getAddress(c.payout_address),
+    totalCents: priceCents + feeCents(priceCents, feeWaived),
+    salt,
+    now,
+    maxFeeBps: feeWaived ? 0 : MAX_FEE_BPS,
+  })
   let nonce: Hex
   try {
     nonce = await getEscrow().nonce(pi)
@@ -116,9 +137,14 @@ export async function createBooking(
     priceCents,
     salt: salt.toString(),
     paymentInfo: pi,
+    feeWaived,
     now,
   })
-  return { code: b.code, typedData: wire(receiveAuthTypedData(pi, nonce)), paymentInfo: wire(pi) }
+  if (mail) {
+    const r = await setEmailFor(founderXId, mail)
+    if ('error' in r) console.error('booking: email not saved')
+  }
+  return { code: b.code, typedData: wire(receiveAuthTypedData(pi, nonce)), paymentInfo: wire(pi), feeWaived }
 }
 
 /** ECDSA is 65 bytes; ERC-1271 and ERC-6492 (undeployed smart wallet) signatures are longer. */
@@ -134,6 +160,11 @@ export async function submitSignature(code: string, founderXId: string, payer: A
   if (typeof signature !== 'string' || !isHex(signature) || signature.length < 132 || signature.length > MAX_SIGNATURE_HEX)
     return { error: "The signature isn't valid. Try again." }
   const who = getAddress(payer)
+  // A higher approved price: the founder signed the stored re-authorization (same payer as before).
+  if (b.state === 'change_requested') {
+    const r = await authorizeChange(code, founderXId, signature, who)
+    return 'error' in r ? r : { ok: true }
+  }
   // The first wallet that pays becomes the payer, in the column and in the stored PaymentInfo, and only
   // while the booking is pending with nothing set. authorizeAndFund then rebuilds and checks everything.
   await sql`

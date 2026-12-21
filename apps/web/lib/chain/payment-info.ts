@@ -41,6 +41,8 @@ export function buildPaymentInfo(p: {
   totalCents: number
   salt: bigint
   now: Date
+  /** 0 when the fee is waived (the founder's first booking): the escrow then refuses any fee. */
+  maxFeeBps?: number
 }): PaymentInfo {
   if (!Number.isSafeInteger(p.totalCents) || p.totalCents <= 0) throw new Error('buildPaymentInfo: totalCents must be a whole number > 0')
   const cfg = chainConfig()
@@ -55,7 +57,7 @@ export function buildPaymentInfo(p: {
     authorizationExpiry: nowS + AUTHORIZATION_SECONDS,
     refundExpiry: nowS + AUTHORIZATION_SECONDS,
     minFeeBps: MIN_FEE_BPS,
-    maxFeeBps: MAX_FEE_BPS,
+    maxFeeBps: p.maxFeeBps ?? MAX_FEE_BPS,
     feeReceiver: cfg.feeReceiver,
     salt: p.salt,
   }

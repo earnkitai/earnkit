@@ -51,7 +51,7 @@ export async function checkPost(
   b: Booking,
   url: string,
   deps: Deps = {},
-): Promise<{ postId: string; impressions: number | null; url: string } | { error: string }> {
+): Promise<{ postId: string; impressions: number | null; url: string; text: string; createdAt: Date } | { error: string }> {
   const parsed = parsePostUrl(url)
   if (!parsed) return { error: NOT_X }
   if (b.state !== 'accepted' || !b.acceptedAt || !b.dueAt) return { error: "This booking can't do that now." }
@@ -87,5 +87,5 @@ export async function checkPost(
   if (post.createdAt.getTime() < acceptedSec) return { error: 'That post is from before you accepted.' }
   if (post.createdAt.getTime() > b.dueAt.getTime()) return { error: 'That post is after the due date.' }
   if (b.goCode && !hasGoLink(post.text, b.goCode)) return { error: `Add your link: earnkit.com/go/${b.goCode}` }
-  return { postId: parsed.postId, impressions: post.impressions, url: parsed.url }
+  return { postId: parsed.postId, impressions: post.impressions, url: parsed.url, text: post.text, createdAt: post.createdAt }
 }

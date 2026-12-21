@@ -82,7 +82,10 @@ test('checkPost accepts the creator’s post made after accepting, before the du
   const b = await accepted(t, 'abcdefgh23')
   const p = provider({ authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Try Draftbase https://earnkit.com/go/abcdefgh23', impressions: 1200, kind: 'post' as const })
   const r = await checkPost(b, URL_OF(), { provider: p, now: new Date(t.getTime() + 3 * H) })
-  assert.deepEqual(r, { postId: '1870000000000000001', impressions: 1200, url: URL_OF() })
+  assert.ok(!('error' in r))
+  assert.deepEqual({ ...r, createdAt: undefined }, { postId: '1870000000000000001', impressions: 1200, url: URL_OF(), text: r.text, createdAt: undefined })
+  assert.match(r.text, /earnkit\.com\/go\//)
+  assert.ok(r.createdAt instanceof Date)
   assert.equal(p.reads, 1)
   const [s] = await sql`select usd from x_spend`
   assert.equal(Number(s.usd), 0.005)
@@ -170,7 +173,8 @@ test('checkPost: an /i/web/status link is checked by author_id alone', db, async
   const at = new Date(t.getTime() + 3 * H)
   const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 3, kind: 'post' as const }
   const r = await checkPost(b, 'https://x.com/i/web/status/1870000000000000001', { provider: provider(post), now: at })
-  assert.deepEqual(r, { postId: '1870000000000000001', impressions: 3, url: 'https://x.com/i/web/status/1870000000000000001' })
+  assert.ok(!('error' in r))
+  assert.deepEqual({ postId: r.postId, impressions: r.impressions, url: r.url }, { postId: '1870000000000000001', impressions: 3, url: 'https://x.com/i/web/status/1870000000000000001' })
   assert.deepEqual(await checkPost(b, 'https://x.com/i/web/status/1', { provider: provider({ ...post, authorId: 'fx-other' }), now: at }), { error: "That post isn't from @maya_builds." })
 })
 
