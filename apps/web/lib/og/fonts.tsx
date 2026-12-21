@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MARK_D, WORDMARK_D } from '../../app/ui/Logo';
@@ -12,19 +13,36 @@ const FILES: [string, string, OgFont['weight']][] = [
 
 let cache: Promise<OgFont[]> | undefined;
 
+/**
+ * assets/fonts, whether the server runs from apps/web (next start, next dev) or the repo root.
+ * Not relative to import.meta.url: in a Next build that points at the compiled chunk, not this file.
+ * turbopackIgnore keeps the dynamic paths from tracing the whole project; the server runs from the repo, not standalone output.
+ */
+export function fontDir(cwd: string = process.cwd()): string {
+  const candidates = [join(cwd, 'assets', 'fonts'), join(cwd, 'apps', 'web', 'assets', 'fonts')];
+  const found = candidates.find((d) => existsSync(join(/*turbopackIgnore: true*/ d, FILES[0][1])));
+  if (!found) throw new Error(`og fonts not found in ${candidates.join(' or ')}`);
+  return found;
+}
+
 /** Fonts for next/og ImageResponse (route must run on nodejs). Read once per process from assets/fonts. */
 export function ogFonts(): Promise<OgFont[]> {
-  cache ??= Promise.all(
-    FILES.map(async ([name, file, weight]) => ({
-      name,
-      data: await readFile(join(process.cwd(), 'assets', 'fonts', file)),
-      weight,
-      style: 'normal' as const,
-    })),
-  ).catch((e) => {
-    cache = undefined;
-    throw e;
-  });
+  cache ??= Promise.resolve()
+    .then(() => {
+      const dir = fontDir();
+      return Promise.all(
+        FILES.map(async ([name, file, weight]) => ({
+          name,
+          data: await readFile(join(/*turbopackIgnore: true*/ dir, file)),
+          weight,
+          style: 'normal' as const,
+        })),
+      );
+    })
+    .catch((e) => {
+      cache = undefined;
+      throw e;
+    });
   return cache;
 }
 

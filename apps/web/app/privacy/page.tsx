@@ -20,8 +20,8 @@ export default function PrivacyPage() {
         {
           title: 'What we keep',
           p: [
-            'Your X profile and post numbers, your prices, your bookings and briefs, the wallet address you give for payouts, and your email if you choose to add one.',
-            'We keep simple first-party page counts. No ad trackers and no third-party analytics scripts.',
+            'Your X profile and post numbers and your prices. When you book or get booked: the booking, its brief and the wallet address you give for payouts. If you add an email, we keep that too.',
+            'We use no ad trackers and no third-party analytics. If we add our own analytics, they will be listed here.',
           ],
         },
         {
@@ -38,7 +38,7 @@ export default function PrivacyPage() {
         },
         {
           title: 'Messages',
-          p: ['We send booking updates by DM from @EarnKitAI, and by email if you added one. Nothing else.'],
+          p: ['Booking updates come by DM from @EarnKitAI, and by email if you add one. Nothing else.'],
         },
         {
           title: 'Deleting your data',

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DOCS_SECTIONS, FAQ, docsMarkdown, faqJsonLd, linkParts, stripLinks } from './docs-copy';
 import { llmsTxt } from './llms';
+import { prices } from './worth/worth';
 
 const all = () => JSON.stringify({ DOCS_SECTIONS, FAQ }) + llmsTxt('https://earnkit.com') + docsMarkdown('https://earnkit.com');
 
@@ -25,11 +26,44 @@ test('copy has no em dashes and no emojis', () => {
   assert.doesNotMatch(all(), /\p{Extended_Pictographic}/u);
 });
 
-test('the facts that must be said are said', () => {
-  const t = all();
-  for (const s of ['0xf96815976523E00e65Be8f34cA5e64b4f41EB19c', '10%', '7 days', 'EU, the UK or Australia', '48 hours', 'within 2 days', 'coming soon']) {
-    assert.ok(t.includes(s), s);
+const sectionText = (id: string) => {
+  const s = DOCS_SECTIONS.find((x) => x.id === id);
+  assert.ok(s, id);
+  return s.blocks.flatMap((b) => [b.h ?? '', ...b.p]).join(' ');
+};
+const faq = (start: string) => {
+  const f = FAQ.find((x) => x.q.startsWith(start));
+  assert.ok(f, start);
+  return f.a;
+};
+
+test('each section says its facts', () => {
+  const facts: Record<string, string[]> = {
+    'how-it-works': ['Base Account or your own wallet', '48 hours', 'Post within 7 days', 'Video within 10 days', 'Podcast or Space within 21 days'],
+    fees: ['Creators pay nothing', '10% on top', 'every refund is 100%'],
+    'your-money': ['never holds your money', 'AuthCaptureEscrow', '0xf96815976523E00e65Be8f34cA5e64b4f41EB19c', 'basescan.org/address/0xf96815976523E00e65Be8f34cA5e64b4f41EB19c', 'Basescan'],
+    'prices-and-reach': ['last 20 original posts', 'past 90 days', 'fewer than 5 posts', '$4.70', 'never go below $20', '3 times a post', '1.67 times a post', '7 days'],
+    'posting-on-x': ['Paid partnership', 'EU, the UK or Australia', 'never posts for you'],
+    'changes-and-refunds': ['one change per booking', 'up to 14 days later', '48 hours to flag', 'within 2 days'],
+    'for-agents': ['coming soon', '/llms.txt'],
+  };
+  for (const [id, want] of Object.entries(facts)) {
+    const t = sectionText(id);
+    for (const w of want) assert.ok(t.includes(w), `${id}: ${w}`);
   }
+  assert.ok(faq('Can I use EarnKit outside the US?').includes('EU, the UK or Australia'));
+  assert.ok(faq('What does EarnKit cost creators?').includes('Nothing'));
+  assert.ok(faq('Does EarnKit post for me?').startsWith('No.'));
+});
+
+test('the pricing example matches the worth engine', () => {
+  const p = prices(38200);
+  const fee = Math.round(p.post * 1.1);
+  assert.ok(sectionText('prices-and-reach').includes(`38,200 people seeing a typical post means $${p.post} a post`));
+  assert.ok(sectionText('fees').includes(`A $${p.post} post costs the founder $${fee}, and the creator gets $${p.post}`));
+  assert.ok(faq('How much should I charge').includes(`$${p.post} a post, $${p.video} a video and $${p.podcast} a podcast mention`));
+  const llms = llmsTxt('https://earnkit.com');
+  assert.ok(llms.includes(`a post is $${p.post}, a video $${p.video} and a podcast mention $${p.podcast}`));
 });
 
 test('link helpers', () => {
