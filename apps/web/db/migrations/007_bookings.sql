@@ -1,3 +1,4 @@
+-- Edited in place before release (v7.1 review rounds); it has never run on a real database.
 -- v7.1 bookings: a founder pays for a creator's format through the Commerce Payments escrow on Base.
 -- Money is in whole cents. payment_info holds the escrow PaymentInfo with bigints as decimal strings.
 create table if not exists kit.bookings (
@@ -33,6 +34,7 @@ create table if not exists kit.bookings (
   void_tx text,
   -- A write that timed out: {hash, op, effect, to, kind, patch, data}. Resolved by receipt before anything else moves.
   pending_tx jsonb,
+  pending_tx_at timestamptz,
   change jsonb,
   change_used boolean not null default false,
   decline_reason text,

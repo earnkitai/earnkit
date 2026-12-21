@@ -12,10 +12,11 @@ import type { Escrow } from './escrow'
  */
 type Op = 'authorize' | 'capture' | 'void'
 type Call = { op: Op; salt: string; args: unknown[] }
+type Failable = Op | 'state'
 
 const store = new Map<string, EscrowState>()
 const calls: Call[] = []
-const failing = new Map<Op, Error>()
+const failing = new Map<Failable, Error>()
 const timingOut = new Set<Op>()
 const receipts = new Map<Hex, TxReceiptStatus>()
 const deferred = new Map<Hex, () => void>()
@@ -69,6 +70,11 @@ export const fakeEscrow: Escrow = {
     return paymentInfoHash(pi, chainConfig().chainId)
   },
   async state(pi) {
+    const err = failing.get('state')
+    if (err) {
+      failing.delete('state')
+      throw err
+    }
     return read(pi)
   },
   async authorize(pi, signature) {
@@ -105,8 +111,8 @@ export const fakeEscrow: Escrow = {
 /** Test-only handle. App code never imports this. */
 export const fakeEscrowControl = {
   escrow: fakeEscrow,
-  /** The next call of `op` throws `error` (default: a reverted EscrowError) before any state change. */
-  failNext(op: Op, error?: Error) {
+  /** The next call of `op` (or state read) throws `error` (default: a reverted EscrowError) before any change. */
+  failNext(op: Failable, error?: Error) {
     failing.set(op, error ?? new EscrowError('reverted', `fake failure: ${op}`))
   },
   /** The next call of `op` is sent but times out (EscrowError timeout with the hash); see land and revert. */

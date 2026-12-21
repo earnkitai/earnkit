@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { PaymentInfo } from '../chain/payment-info'
-import { apply, feeCents, nextOnClock, type Booking } from './machine'
+import { apply, feeCents, nextOnClock, paymentWindowOk, type Booking } from './machine'
 
 const H = 3600_000
 const D = 24 * H
@@ -55,6 +55,7 @@ function funded(over: Partial<Booking> = {}): Booking {
     captureTx: null,
     voidTx: null,
     pendingTx: null,
+    pendingTxAt: null,
     change: null,
     changeUsed: false,
     declineReason: null,
@@ -254,4 +255,25 @@ test('events from the wrong state are refused', () => {
   assert.ok('error' in apply(funded(), 'approve_change', at(H)))
   assert.ok('error' in apply(funded({ state: 'accepted' }), 'decline', at(H)))
   assert.ok('error' in apply(funded({ state: 'declined' }), 'refund', at(H)))
+})
+
+test('paymentWindowOk: expiries follow policy', () => {
+  const created = T0
+  assert.equal(paymentWindowOk(PI, created, T0), true)
+  const pre = PI.preApprovalExpiry
+  assert.equal(paymentWindowOk({ ...PI, refundExpiry: PI.authorizationExpiry - 1 }, created, T0), false) // refund != authorization
+  assert.equal(paymentWindowOk({ ...PI, preApprovalExpiry: T0.getTime() / 1000 + 36 * 60 }, created, T0), false) // signed window too far out
+  const auth = (s: number) => ({ ...PI, authorizationExpiry: s, refundExpiry: s })
+  assert.equal(paymentWindowOk(auth(pre + 45 * 86400 - 3600), created, T0), true) // 1h tolerance
+  assert.equal(paymentWindowOk(auth(pre + 45 * 86400 - 3601), created, T0), false)
+  assert.equal(paymentWindowOk(auth(pre + 45 * 86400 + 1), created, T0), false)
+  // At funding, the authorization must outlive 21d + 14d + 48h + 48h.
+  assert.equal(paymentWindowOk(PI, created, at(45 * D - 39 * D)), true)
+  assert.equal(paymentWindowOk(PI, created, at(45 * D - 39 * D + 1000)), false)
+})
+
+test('any event on a released booking: already paid out', () => {
+  for (const e of ['refund', 'decline', 'cancel_change', 'release', 'flag'] as const) {
+    assert.deepEqual(apply(funded({ state: 'released' }), e, at(H)), { error: 'This booking was already paid out.' })
+  }
 })

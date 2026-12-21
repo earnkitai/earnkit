@@ -40,10 +40,14 @@ export type BookingChange = {
 }
 
 export type PendingTx = {
-  hash: Hex
+  /** null: nothing in flight, the follow-up just needs a retry (a remainder void that failed outright). */
+  hash: Hex | null
   op: 'authorize' | 'capture' | 'void'
-  /** The effect being run, and the transition it completes when the tx lands (null for authorize). */
-  effect: Effect | 'authorize'
+  /**
+   * The effect being run, and the transition it completes when the tx lands (null for authorize).
+   * void_rest: after a release, void whatever is still capturable (the booking is already released).
+   */
+  effect: Effect | 'authorize' | 'void_rest'
   to: BookingState | null
   kind: string
   /** The transition's patch, JSON (dates as ISO strings). */
@@ -83,6 +87,8 @@ export type Booking = {
   voidTx: Hex | null
   /** A write that timed out; nothing else moves until its receipt resolves it (store.ts). */
   pendingTx: PendingTx | null
+  /** When pending_tx was set; a write with no receipt after PENDING_DROP_MS is treated as dropped. */
+  pendingTxAt: Date | null
   change: BookingChange | null
   changeUsed: boolean
   declineReason: string | null
@@ -123,6 +129,10 @@ const D = 24 * H
 export const PENDING_MS = 30 * 60_000
 /** A signed payment can still be authorized until preApprovalExpiry; abandon only after it plus this grace. */
 export const PENDING_GRACE_MS = 2 * 60_000
+/** A sent write with still no receipt after this is treated as dropped or replaced: settle from chain state. */
+export const PENDING_DROP_MS = 30 * 60_000
+/** The authorization must outlive the longest path: podcast due + one change + reply windows (21d + 14d + 48h + 48h). */
+export const AUTH_MIN_AHEAD_MS = (21 + 14) * D + 48 * H + 48 * H
 /** An approved change must leave the creator at least this long before the new due date. */
 export const MIN_CHANGE_LEAD_MS = 24 * 3600_000
 export const REPLY_MS = 48 * H
@@ -130,6 +140,23 @@ export const FLAG_MS = 48 * H
 export const MAX_CHANGE_MS = 14 * D
 export const DUE_DAYS: Record<Format, number> = { post: 7, video: 10, podcast: 21 }
 const NOTE_MAX = 500
+
+/**
+ * The PaymentInfo's expiries follow policy (buildPaymentInfo): signed within 35 min of creation, refund
+ * expiry = authorization expiry = preApprovalExpiry + 45d (1h tolerance below, none above), and the
+ * authorization outlives the longest booking path from `now` (funding).
+ */
+export function paymentWindowOk(pi: PaymentInfo, createdAt: Date, now: Date): boolean {
+  const pre = pi.preApprovalExpiry * 1000
+  const auth = pi.authorizationExpiry * 1000
+  return (
+    pi.refundExpiry === pi.authorizationExpiry &&
+    pre <= createdAt.getTime() + 35 * 60_000 &&
+    auth >= pre + 45 * D - H &&
+    auth <= pre + 45 * D &&
+    auth >= now.getTime() + AUTH_MIN_AHEAD_MS
+  )
+}
 
 /** fee = round(price x 10%, to the cent). */
 export function feeCents(priceCents: number): number {
@@ -188,6 +215,8 @@ const FROM: Record<Event, BookingState> = {
   refund: 'flagged',
 }
 
+export const PAID_OUT = 'This booking was already paid out.'
+
 const clean = (s: string | undefined) => {
   const t = s?.trim()
   return t ? t : null
@@ -195,6 +224,7 @@ const clean = (s: string | undefined) => {
 
 /** The result of `event` on `b` at `now`. Pure; refuses anything a clock has already overtaken. */
 export function apply(b: Booking, event: Event, now: Date, input: EventInput = {}): Applied | { error: string } {
+  if (b.state === 'released') return { error: PAID_OUT }
   if (b.state !== FROM[event]) return { error: "This booking can't do that now." }
   const due = nextOnClock(b, now)
   if (due && !due.error) return { error: 'This booking has moved on. Refresh to see where it is.' }
