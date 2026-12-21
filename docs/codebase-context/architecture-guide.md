@@ -3491,3 +3491,24 @@ is one, and the paste field. Server actions in `app/b/[code]/actions.ts` start w
 check (`lib/booking/post-check.ts`) reads X once per paste through the spend guard (member scope, $0.005), only after
 every free check passes, and pastes are limited to 10 an hour per user. While a chain write is in flight the page
 shows "Confirming on Base" and no buttons, and refreshes itself.
+
+**v7.1 founder side (Task 5).** The founder's `/b/<code>` is mock 11 (`FounderView`): four steps (Funded, Accepted,
+Live, Paid in Nh), the post as the check read it (`post_text`, `posted_at`; server-rendered, no X embed), Saw it
+(impressions) and Clicked through (unique `/go` visits), and Flag a problem while `live` and before `flag_by`. A
+change to answer is mock 8b. Same or lower price: `act('approve_change')` patches it in place (release captures the
+new total, then voids the rest). Higher price: `startReauth` stores a new PaymentInfo in `bookings.reauth` (new salt,
+maxAmount = new total, same payer); the founder signs it; `submitSignature` routes to `authorizeChange`, which
+rebuilds and compares every field like `authorizeAndFund`, authorizes through the outbox, and only once the chain
+shows it held does `completeReauth` swap `payment_info` to it and move the old one to `stale_payment_info`. A stale
+payment is voided right away and then by `settle` (never blocking, 5 counted tries, then the owner's "Void old
+payment" on `/admin`). Capture only ever uses `payment_info`, so two authorizations are never both captured. Leaving
+`change_requested` any other way moves an unused reauth to stale (a not-held one is just cleared).
+Free first booking (owner amendment): `createBooking` sets `fee_waived` when no booking of the founder ever reached
+`funded`; fee 0 and maxFeeBps 0; `authorizeAndFund` rebuilds with the stored flag and refuses a second waived booking
+once one is funded (advisory lock per founder). `/bookings` lists paid bookings (settled first) with Book again on
+released ones (`/@handle?book=<format>&brief=<code>` prefills brief and link, founder-owned only). `/admin` is a 404
+unless the session is in `KIT_OWNER_X_IDS`: flagged bookings (Release, Refund via `act`), outbox rows in
+`needs_owner` (Mark tx dropped, only when the confirmed nonce is past the row and none of its hashes has a receipt),
+and stale payments out of tries. `/go/<code>` 302s only to the stored https link and counts `(go_code, UTC day,
+sha256(ip + KIT_AUTH_SECRET))` in `go_clicks`, raising `bookings.clicks`. Home shows "Launching something? Book
+creators on X." from 10 live creators, owners not counted.
