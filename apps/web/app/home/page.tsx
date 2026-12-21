@@ -4,6 +4,7 @@ import { Nav } from '../ui/Nav';
 import { getSession } from '../../lib/auth/session';
 import Link from 'next/link';
 import { creatorEarnings, creatorHome, creatorNeedsYou } from '../../lib/home';
+import { hasUnseen } from '../../lib/notify';
 import { now as clockNow } from '../../lib/clock';
 import { FORMAT, day, money } from '../ui/booking/format';
 import { shortAddress } from '../../lib/payout';
@@ -22,7 +23,7 @@ export default async function CreatorHomePage() {
   const me = await creatorHome(session.xUserId);
   if (!me) redirect('/x/start?next=/home');
   if (!me.live) redirect('/claim');
-  const [earned, needs] = await Promise.all([creatorEarnings(session.xUserId), creatorNeedsYou(session.xUserId, clockNow())]);
+  const [earned, needs, unseen] = await Promise.all([creatorEarnings(session.xUserId), creatorNeedsYou(session.xUserId, clockNow()), hasUnseen(session.xUserId)]);
 
   const site = siteUrl();
   const url = `${site}/@${me.handle}`;
@@ -31,7 +32,7 @@ export default async function CreatorHomePage() {
 
   return (
     <div className="sky page">
-      <Nav active="home" signedIn={{ handle: me.handle, avatarUrl: me.avatarUrl }} />
+      <Nav active="home" signedIn={{ handle: me.handle, avatarUrl: me.avatarUrl, unseen }} />
       <main className="hm">
         <div className="hlab mut">Earned</div>
         <div className="htop">
@@ -64,8 +65,8 @@ export default async function CreatorHomePage() {
 
         <PricesPanel initial={me.prices} />
         <TopicsPanel all={[...TOPICS]} initial={me.topics} />
-        <PayoutPanel current={payout} />
-        <EmailPanel initial={me.email ?? ''} />
+        <PayoutPanel current={payout} askEmail={!me.email} />
+        <EmailPanel initial={me.email ?? ''} emailBookings={me.emailBookings} />
 
         <div className="hacts">
           <RefreshButton />

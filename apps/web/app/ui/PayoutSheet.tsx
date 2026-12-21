@@ -30,6 +30,8 @@ export function PaidTo({ name, short, children }: { name: string | null; short: 
  * Pick: get paid on Base (Base Account), or type a wallet, basename or ENS name.
  * Confirm: "Paid to ..." with Change, then `confirmLabel`. `onConfirm` gets what was picked
  * (address or name, checked again on the server) and returns an error message or nothing.
+ * askEmail (Task 9): the confirm step also asks "Where should we tell you about bookings?" (optional);
+ * `confirmLabel` sends what was typed, Skip sends nothing (email undefined).
  */
 export function PayoutSheet({
   open,
@@ -37,15 +39,19 @@ export function PayoutSheet({
   onConfirm,
   confirmLabel,
   note,
+  askEmail,
 }: {
   open: boolean;
   onClose: () => void;
   /** via: 'base' when picked through Base Account, 'wallet' when typed or pasted. */
-  onConfirm: (input: string, via: 'base' | 'wallet') => Promise<string | undefined>;
+  onConfirm: (input: string, via: 'base' | 'wallet', email?: string) => Promise<string | undefined>;
   confirmLabel: string;
   /** A short line under the title, e.g. "Applies to new bookings." */
   note?: string;
+  /** Ask for an email for booking notifications beside the address (optional, Skip allowed). */
+  askEmail?: boolean;
 }) {
+  const [email, setEmail] = useState('');
   const [own, setOwn] = useState(false);
   const [addr, setAddr] = useState('');
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -100,12 +106,13 @@ export function PayoutSheet({
     }
   };
 
-  const confirm = async () => {
+  const confirm = async (skip = false) => {
     if (!picked) return;
     setBusy(true);
     setError(null);
     try {
-      const err = await onConfirm(picked.input, picked.via);
+      const typed = askEmail && !skip && email.trim() ? email.trim() : undefined;
+      const err = await onConfirm(picked.input, picked.via, typed);
       if (err) setError(err);
     } catch {
       setError('Something went wrong. Try again.');
@@ -165,9 +172,42 @@ export function PayoutSheet({
                 Change
               </button>
             </PaidTo>
-            <button ref={go} type="button" className="btn pshgo" disabled={busy} onClick={confirm}>
+            {askEmail && (
+              <form
+                className="pshemail"
+                noValidate
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!busy) confirm();
+                }}
+              >
+                <label htmlFor="psh-email" className="pshel">
+                  Where should we tell you about bookings?
+                </label>
+                <input
+                  id="psh-email"
+                  className="pshin"
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  placeholder="you@example.com (optional)"
+                  maxLength={254}
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setError(null);
+                  }}
+                />
+              </form>
+            )}
+            <button ref={go} type="button" className="btn pshgo" disabled={busy} onClick={() => confirm()}>
               {confirmLabel}
             </button>
+            {askEmail && (
+              <button type="button" className="pshlink" disabled={busy} onClick={() => confirm(true)}>
+                Skip
+              </button>
+            )}
           </>
         ) : (
           <>

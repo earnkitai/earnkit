@@ -55,3 +55,6 @@
   .hemail{max-width:none}
   .hacts{margin-top:36px}
 }
+/* Task 9: booking emails on or off, inline in the note. */
+.hinl{background:transparent;color:var(--ink);font:inherit;font-weight:500;padding:0;text-decoration:underline;text-decoration-color:rgba(15,17,21,.25);text-underline-offset:3px;cursor:pointer}
+.hemailv{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

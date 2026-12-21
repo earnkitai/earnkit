@@ -310,7 +310,7 @@ test('notify: a change, its answer, a flag, a refund and a lapse each map to one
   await act(b.code, OWNER, 'refund', {}, new Date(t.getTime() + 3 * D))
   const c = await funded(t)
   await settle(c.code, new Date(t.getTime() + 3 * D))
-  assert.deepEqual(seen, ['booked', 'change', 'change_answered', 'booked', 'accepted', 'live', 'flagged_owner', 'refunded', 'booked', 'refunded'])
+  assert.deepEqual(seen, ['booked', 'change', 'change_answered', 'booked', 'accepted', 'live', 'flagged_owner', 'refunded', 'booked', 'expired'])
 })
 
 // ---- the grace is recorded only when granted (store rejectSubmission) is covered in post-check.test.ts ----

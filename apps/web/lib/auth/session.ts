@@ -80,15 +80,17 @@ export async function upsertCreatorFromX(u: XUserProfile): Promise<{ id: number 
 }
 
 /** For pages: what Nav needs when someone is signed in. */
-export async function getSignedInNav(): Promise<{ handle: string; avatarUrl: string | null; bookings?: boolean } | undefined> {
+export async function getSignedInNav(): Promise<{ handle: string; avatarUrl: string | null; bookings?: boolean; unseen?: boolean } | undefined> {
   const s = await getSession()
   if (!s) return undefined
   try {
     // bookings: any booking of theirs as a founder was paid (the nav then shows Bookings).
+    // unseen: a notification they have not opened the bell for (Task 9).
     const [r] = await sql`
-      select c.avatar_url, exists (select 1 from kit.bookings b where b.founder_id = c.id and b.funded_at is not null) as bookings
+      select c.avatar_url, exists (select 1 from kit.bookings b where b.founder_id = c.id and b.funded_at is not null) as bookings,
+        exists (select 1 from kit.notifications n where n.user_x_id = ${s.xUserId} and n.seen_at is null) as unseen
       from kit.creators c where c.x_user_id = ${s.xUserId}`
-    return { handle: s.handle, avatarUrl: (r?.avatar_url as string | null) ?? null, bookings: r?.bookings === true }
+    return { handle: s.handle, avatarUrl: (r?.avatar_url as string | null) ?? null, bookings: r?.bookings === true, unseen: r?.unseen === true }
   } catch (e) {
     console.error(`x signin: nav lookup ${e instanceof Error ? e.name + ': ' + e.message : 'failed'}`)
     return { handle: s.handle, avatarUrl: null }

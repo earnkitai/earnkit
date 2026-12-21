@@ -3,6 +3,7 @@ import { Wordmark } from './Logo';
 import { XGlyph } from './XGlyph';
 import { NavMenu } from './NavMenu';
 import { Avatar } from './Avatar';
+import { Bell } from './Bell';
 
 export type NavActive = 'creators' | 'docs' | 'home' | 'bookings';
 
@@ -14,8 +15,8 @@ export function Nav({
   active?: NavActive;
   /** Logo and avatar only, for focused screens (claim, you're live). */
   bare?: boolean;
-  /** bookings: they have a paid booking as a founder, so Bookings shows. */
-  signedIn?: { handle: string; avatarUrl: string | null; bookings?: boolean };
+  /** bookings: they have a paid booking as a founder, so Bookings shows. unseen: the bell's blue dot. */
+  signedIn?: { handle: string; avatarUrl: string | null; bookings?: boolean; unseen?: boolean };
 }) {
   return (
     <nav className="nav" aria-label="Main">
@@ -33,6 +34,7 @@ export function Nav({
         )}
       </div>
       <div className="r">
+        {signedIn && !bare && <Bell unseen={signedIn.unseen === true} />}
         {signedIn ? (
           <Link href="/home" className="avlink" aria-label={`@${signedIn.handle}`}>
             <Avatar url={signedIn.avatarUrl} label={signedIn.handle} size={44} />

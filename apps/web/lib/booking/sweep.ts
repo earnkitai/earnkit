@@ -6,6 +6,7 @@ import { chargeX } from '../x/spend'
 import { getProvider, type XProvider } from '../x/provider'
 import { verifySubmitted } from './post-check'
 import { settleCounted } from './store'
+import { alertsDue, remindDue, retryEmails } from '../notify'
 
 /**
  * The daily sweep (Task 6), the driver for money safety. POST /api/sweep runs it once a day (GitHub
@@ -16,7 +17,9 @@ import { settleCounted } from './store'
  *    may be due (flagged never moves on its own), plus, whatever the state, any booking with a stale
  *    payment, a write pending (pending_tx), or an open operator outbox row (a released booking that still
  *    owes its remainder void included);
- * 3. impressions are read once at day 7 after going live, on the reserved post lane.
+ * 3. impressions are read once at day 7 after going live, on the reserved post lane;
+ * 4. notifications (Task 9): reminders 12 to 36h before a reply or post deadline, the owner's alert for any
+ *    booking that reached needs_owner and was not alerted yet, and the one retry of a failed email.
  *
  * Idempotent, and safe to run twice at once: settle skips a row another settle holds, verifySubmitted and
  * the impressions read each work under a row-level guard. Returns counts.
@@ -35,6 +38,10 @@ export type SweepCounts = {
   impressions: number
   /** Bookings whose step threw (logged by class name; the next run tries again). */
   errors: number
+  /** Task 9: reminder rows written, owner alert rows written, failed emails tried again. */
+  reminders: number
+  alerts: number
+  emailRetries: number
 }
 
 type Deps = { provider?: Pick<XProvider, 'tweetById' | 'ready'> }
@@ -49,7 +56,7 @@ function logged(step: string, e: unknown) {
 }
 
 export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<SweepCounts> {
-  const c: SweepCounts = { checked: 0, live: 0, rejected: 0, waiting: 0, settled: 0, moved: 0, impressions: 0, errors: 0 }
+  const c: SweepCounts = { checked: 0, live: 0, rejected: 0, waiting: 0, settled: 0, moved: 0, impressions: 0, errors: 0, reminders: 0, alerts: 0, emailRetries: 0 }
 
   // 1. Waiting post links, before any clock.
   const waiting = await sql`select id, code from bookings where state = 'accepted' and post_submitted_url is not null order by id`
@@ -105,6 +112,20 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
     } catch (e) {
       c.errors++
       logged('impressions', e)
+    }
+  }
+
+  // 4. Notifications: reminders, owner alerts, the one email retry. Each never blocks the steps above.
+  for (const [step, f] of [
+    ['reminders', () => remindDue(now)],
+    ['alerts', () => alertsDue()],
+    ['emailRetries', () => retryEmails(now)],
+  ] as const) {
+    try {
+      c[step] = await f()
+    } catch (e) {
+      c.errors++
+      logged(step, e)
     }
   }
   return c

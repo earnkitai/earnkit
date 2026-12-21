@@ -22,6 +22,8 @@ export type CreatorHome = {
   prices: PriceSet
   topics: string[]
   email: string | null
+  /** Booking emails on (Task 9). Off after "Turn off booking emails"; saving an email turns them back on. */
+  emailBookings: boolean
   payout: { address: string; name: string | null } | null
   fetchedAt: Date | null
 }
@@ -30,7 +32,7 @@ export type CreatorHome = {
 export async function creatorHome(xUserId: string): Promise<CreatorHome | null> {
   const [c] = await sql`
     select c.handle, c.name, c.avatar_url, c.live, c.price_post, c.price_video, c.price_podcast,
-      c.topics, c.email, c.payout_address, c.payout_name, x.typical_reach, x.fetched_at
+      c.topics, c.email, c.email_bookings, c.payout_address, c.payout_name, x.typical_reach, x.fetched_at
     from creators c left join x_profiles x on x.x_user_id = c.x_user_id
     where c.x_user_id = ${xUserId}`
   if (!c) return null
@@ -47,6 +49,7 @@ export async function creatorHome(xUserId: string): Promise<CreatorHome | null> 
     },
     topics: (c.topics as string[] | null) ?? [],
     email: (c.email as string | null) ?? null,
+    emailBookings: c.email_bookings !== false,
     payout: c.payout_address ? { address: c.payout_address as string, name: (c.payout_name as string | null) ?? null } : null,
     fetchedAt: (c.fetched_at as Date | null) ?? null,
   }
@@ -72,16 +75,35 @@ export async function setTopicsFor(xUserId: string, topics: string[]): Promise<R
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }
 
-/** Optional: blank clears it. The domain is lowercased; the local part is kept as typed. */
+/** The format check alone: null when blank or a valid address, else the one message (Task 9: the email ask). */
+export function checkEmail(input: string): string | null {
+  const raw = typeof input === 'string' ? input.trim() : ''
+  if (!raw) return null
+  return raw.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw) ? BAD_EMAIL : null
+}
+
+/**
+ * Optional: blank clears it. The domain is lowercased; the local part is kept as typed. Saving an address
+ * turns booking emails back on (asking for email is consent to it, Task 9).
+ */
 export async function setEmailFor(xUserId: string, input: string): Promise<Result> {
   const raw = typeof input === 'string' ? input.trim() : ''
   let email: string | null = null
   if (raw) {
-    if (raw.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw)) return { error: BAD_EMAIL }
+    const bad = checkEmail(raw)
+    if (bad) return { error: bad }
     const at = raw.lastIndexOf('@')
     email = raw.slice(0, at) + '@' + raw.slice(at + 1).toLowerCase()
   }
-  const rows = await sql`update creators set email = ${email}, updated_at = now() where x_user_id = ${xUserId} returning id`
+  const rows = await sql`
+    update creators set email = ${email}, email_bookings = (email_bookings or ${email !== null}), updated_at = now()
+    where x_user_id = ${xUserId} returning id`
+  return rows.length ? { ok: true } : { error: SIGN_IN }
+}
+
+/** Booking emails on or off (creator home). The bell keeps every item either way. */
+export async function setEmailBookingsFor(xUserId: string, on: boolean): Promise<Result> {
+  const rows = await sql`update creators set email_bookings = ${on === true}, updated_at = now() where x_user_id = ${xUserId} returning id`
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }
 

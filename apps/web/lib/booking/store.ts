@@ -32,7 +32,7 @@ import {
   type Reauth,
 } from './machine'
 import { newSalt } from './code'
-import { notify, type NotifyKind } from '../notify'
+import { alertOwner, notify, type NotifyKind } from '../notify'
 
 /**
  * Applies machine transitions to kit.bookings under a row lock.
@@ -201,6 +201,8 @@ function toColumns(db: Db, patch: Patch): Record<string, unknown> {
 
 async function writeEvent(db: Db, bookingId: number, kind: string, at: Date, data: Record<string, unknown>) {
   await db`insert into booking_events (booking_id, kind, at, data) values (${bookingId}, ${kind}, ${at}, ${db.json(data as never)})`
+  // Task 9: a booking that reaches needs_owner alerts the owner once the transaction commits.
+  if (kind === 'needs_owner') txLogs.get(db)?.alerts.add(bookingId)
 }
 
 async function lockRow(tx: Tx, code: string): Promise<Booking | null> {
@@ -223,12 +225,13 @@ async function persist(tx: Tx, b: Booking, to: BookingState, patch: Patch, kind:
 // ---- after commit: notifications and the moved count (Task 6) ----
 
 /** What one transaction moved, and the notifications to send once it commits. */
-type TxLog = { moved: number; notices: [NotifyKind, Booking][] }
+type TxLog = { moved: number; notices: [NotifyKind, Booking][]; alerts: Set<number> }
 const txLogs = new WeakMap<object, TxLog>()
 
 /**
  * The notification a persisted transition sends (null: none). Expired, missed and cancelled by the clock
- * give the founder their money back, so they are `refunded` too; abandoned moved no money.
+ * (including a waiting post link that ran out) are `expired` (Task 9, M-6): the founder's money is back.
+ * An owner's refund is `refunded`; abandoned moved no money.
  */
 export function noticeKind(kind: string, from: BookingState, to: BookingState): NotifyKind | null {
   if (from === to) return null
@@ -251,6 +254,7 @@ export function noticeKind(kind: string, from: BookingState, to: BookingState): 
       return 'flagged_owner'
   }
   if (to === 'released') return 'released'
+  if (kind === 'clock' && (to === 'expired' || to === 'missed' || to === 'cancelled')) return 'expired'
   if (to === 'refunded' || to === 'expired' || to === 'missed' || to === 'cancelled') return 'refunded'
   return null
 }
@@ -260,7 +264,7 @@ export function noticeKind(kind: string, from: BookingState, to: BookingState): 
  * the transaction has committed (a rollback sends nothing). notify never throws, so a notification never
  * blocks or undoes a transition.
  */
-async function begin<T>(fn: (tx: Tx) => Promise<T>, log: TxLog = { moved: 0, notices: [] }): Promise<T> {
+async function begin<T>(fn: (tx: Tx) => Promise<T>, log: TxLog = { moved: 0, notices: [], alerts: new Set() }): Promise<T> {
   let r: T
   try {
     r = (await sql.begin((tx) => {
@@ -270,9 +274,11 @@ async function begin<T>(fn: (tx: Tx) => Promise<T>, log: TxLog = { moved: 0, not
   } catch (e) {
     log.moved = 0
     log.notices = []
+    log.alerts.clear()
     throw e
   }
   for (const [k, b] of log.notices) await notify(k, b)
+  for (const id of log.alerts) await alertOwner(id)
   return r
 }
 
@@ -791,7 +797,7 @@ export async function settle(code: string, now: Date = clockNow(), opts: SettleO
 /** settle, also saying how many state moves it made (0 when the row was busy: concurrent settles skip it). */
 export async function settleCounted(code: string, now: Date = clockNow(), opts: SettleOptions = {}): Promise<{ booking: Booking; moved: number }> {
   const failures: Failure[] = []
-  const log: TxLog = { moved: 0, notices: [] }
+  const log: TxLog = { moved: 0, notices: [], alerts: new Set() }
   try {
     await settleLocked(code, now, failures, opts, log)
   } catch (e) {

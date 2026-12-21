@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { migrate, sql } from './db'
 import { isTestDb, resetKitForTests } from './test-db'
 import { goLiveFor } from './creator'
-import { BAD_EMAIL, UPDATED_TODAY, creatorHome, refreshFor, savePricesFor, setEmailFor, setPayoutFor, setTopicsFor } from './home'
+import { BAD_EMAIL, UPDATED_TODAY, checkEmail, creatorHome, refreshFor, savePricesFor, setEmailBookingsFor, setEmailFor, setPayoutFor, setTopicsFor } from './home'
 import { fixtureProvider } from './x/fixture'
 
 const run = isTestDb()
@@ -75,6 +75,21 @@ test('setEmailFor validates, trims, lowercases the domain, and clears', db, asyn
   assert.equal((await creatorHome(ID))?.email, 'Maya@example.com')
   assert.deepEqual(await setEmailFor(ID, '   '), { ok: true })
   assert.equal((await creatorHome(ID))?.email, null)
+})
+
+test('Task 9: emailBookings shows on home; saving an email turns booking emails back on; checkEmail', db, async () => {
+  assert.equal((await creatorHome(ID))?.emailBookings, true)
+  await sql`update creators set email_bookings = false where x_user_id = ${ID}`
+  assert.equal((await creatorHome(ID))?.emailBookings, false)
+  assert.deepEqual(await setEmailFor(ID, 'maya@example.com'), { ok: true })
+  assert.equal((await creatorHome(ID))?.emailBookings, true)
+  assert.deepEqual(await setEmailBookingsFor(ID, false), { ok: true })
+  assert.equal((await creatorHome(ID))?.emailBookings, false)
+  assert.deepEqual(await setEmailBookingsFor(ID, true), { ok: true })
+  assert.equal((await creatorHome(ID))?.emailBookings, true)
+  assert.equal(checkEmail('nope'), BAD_EMAIL)
+  assert.equal(checkEmail(''), null)
+  assert.equal(checkEmail(' a@b.co '), null)
 })
 
 test('setPayoutFor stores a checksummed address and its name; bad addresses change nothing', db, async () => {

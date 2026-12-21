@@ -27,6 +27,18 @@ button{font:inherit;border:0;cursor:pointer}
 .nav .links{display:flex;gap:30px;font-size:14.5px;color:var(--ink2)}
 .nav .links .on{color:var(--ink)}
 .navmenu{display:none;position:relative}
+.bell{position:relative;display:flex}
+.bellbtn{position:relative;background:transparent;color:var(--ink);width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center}
+.bellbtn:hover{background:rgba(15,17,21,.05)}
+.bellbtn:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.belldot{position:absolute;top:10px;right:11px;width:9px;height:9px;border-radius:50%;background:#2563E4;box-shadow:0 0 0 2px #F6F7FB}
+.bellpanel{position:absolute;right:0;top:52px;width:340px;max-height:420px;overflow:auto;border-radius:22px;padding:8px;box-shadow:0 20px 60px rgba(20,30,70,.12);z-index:10}
+.bellpanel ul{list-style:none;margin:0;padding:0}
+.bellitem{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:12px 14px;border-radius:14px;font-size:14.5px;line-height:1.4;color:var(--ink);text-decoration:none}
+.bellitem:hover{background:rgba(15,17,21,.04)}
+.bellitem.new .bellt{font-weight:600}
+.bellw{font-size:12.5px;white-space:nowrap;flex:none}
+.bellnone{padding:14px;font-size:14.5px}
 .burger{background:transparent;color:var(--ink);width:44px;height:44px;display:flex;align-items:center;justify-content:center}
 .menusheet{position:absolute;right:0;top:52px;min-width:180px;border-radius:22px;padding:8px;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(20,30,70,.12)}
 .menusheet a{padding:12px 16px;border-radius:14px;font-size:15px}
@@ -118,6 +130,7 @@ button{font:inherit;border:0;cursor:pointer}
   .nav{padding:0 22px}
   .nav .links,.nav .signin,.nav .avlink{display:none}
   .navmenu{display:block}
+  .bellpanel{position:fixed;left:12px;right:12px;top:70px;width:auto}
   .nav .logo{width:86px;height:16px}
   .hhero{min-height:100svh;display:flex;flex-direction:column;justify-content:center;padding:96px 22px 120px}
   .hhero h1{font-size:40px;line-height:1.04}

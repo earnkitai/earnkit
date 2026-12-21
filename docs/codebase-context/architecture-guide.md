@@ -3554,9 +3554,8 @@ confirmSubmission); after commit each move calls `notify(kind, booking)` (`lib/n
 authorized booked, accept accepted, change change, approve_change / cancel_change / reauthorized change_answered,
 decline declined, live live, flag flagged_owner, to released released, to refunded / expired / missed / cancelled
 refunded. In Task 6 `notify` is a no-op hook (tests observe it with `setNotifyHook`); it never throws. Task 9 replaces
-it with email, the bell and `kit.notifications`; no X DMs in v7.1. The copy is `lib/notify/templates.ts`
-`noticeLine(kind, ctx)`: one short line per kind with its audience, e.g. "Draftbase booked you for a video. $540,
-funded.". A kept write now carries `pending_tx.since` (first failure or send, kept across re-runs). `/admin` also
+it with email, the bell and `kit.notifications`; no X DMs in v7.1. Task 9 replaced `templates.ts` with `lib/notify/copy.ts` (see below), and clock
+expiries now send `expired`. A kept write now carries `pending_tx.since` (first failure or send, kept across re-runs). `/admin` also
 lists `stuck` (a write pending for over a day, or a `tx_reconciled` attempt with no state move after it for over a
 day) and `stale_closed` (a final booking still holding a replaced payment; Void old payment), and shows Release and
 Refund only where `act` would take them (`canRelease`, `canRefund`). The rejection grace is recorded only when it
@@ -3575,3 +3574,33 @@ stopped cron or a failing clock effect shows. `confirmSubmission` and `rejectSub
 `post_submitted_url` still equals the checked link. The sweep checks each waiting link under
 `pg_try_advisory_xact_lock(hashtext('kit.post_verify'), id)`, and tries impressions at most once a day (an
 `impressions_attempt` event before the charge). `creators.payout_via` is migration `009_payout_via.sql`.
+
+**v7.1 notifications (Task 9).** Email plus the bell only; no X DMs. Only what needs the person or moves money:
+booked, change, change answered, accepted, live, paid (released), refunded (an owner refund), declined, expired
+(a clock expiry, M-6: "Booking <code> expired. Your money is back."), the owner's flagged and needs_owner
+alerts, and a reminder before a reply or post deadline. The words live once in `lib/notify/copy.ts`
+(`noticeCopy`): a money-first subject ("Booked: $540 video from Draftbase"), a money line, a one-line headline,
+a muted line and one link (`/b/<code>`, `/admin` for the owner). The bell row is the headline and amount
+("Draftbase booked you · $540"); the email is `renderEmail` (`email-html.ts`): 600px tables with inline CSS,
+Unbounded falling back to Helvetica, the wordmark PNG from `https://earnkit.com/brand/` as the only image, every
+link on `https://earnkit.com`, a plain-text part, and a footer with why it came and a signed "Turn off booking
+emails" link (`/email/off?u=&t=`, HMAC with `KIT_AUTH_SECRET`), plus `List-Unsubscribe` and
+`List-Unsubscribe-Post`. From `EarnKit <bookings@earnkit.com>` through Resend (`send.ts`, the v5 mailer pattern).
+Flow: `notify(kind, booking)` runs after commit (store `begin`), writes one `kit.notifications` row per
+recipient (`dedupe_key` `<code>:<kind>`, so a re-run never doubles), then sends the email in the background so
+mail never blocks or undoes money. The row records why nothing was sent (`email_error`: `no email`, `off`,
+`no key` without `RESEND_API_KEY` or with the test fakes on, `bell only` for an owner's bell copy) or a failure
+(`failed: <status>`), which the daily sweep retries once (`email_tries` at most 2, rows from the last 7 days).
+The owner's emails go to `KIT_OWNER_EMAIL` (skipped when unset) on a `~owner` row; owners in `KIT_OWNER_X_IDS`
+get bell rows. A `needs_owner` event (outbox row seen by settle, retries out, stale voids out) alerts the owner
+after the transaction commits, and the sweep's `alertsDue` catches any booking with a `needs_owner` outbox row
+or event not yet alerted; once per booking. Reminders (`remindDue`): funded (creator, reply_by),
+change_requested (founder, reply_by) and accepted with no waiting link (creator, due_at), once per deadline,
+from the first sweep within 36h of it, so 12 to 36h ahead with a daily sweep. The bell (`app/ui/Bell.tsx`) is a
+client island in the nav left of the avatar: the server renders a blue dot when anything is unseen (no count);
+opening it loads `GET /api/notifications` (latest 20) and `POST` marks all seen. Items needing action also stay
+in Home's Needs you. The email ask: the payout sheet's confirm step asks "Where should we tell you about
+bookings?" (optional, Skip) on claim and on Home when no email is saved; Home shows a saved email with Edit and
+Turn off / Turn on. Saving an address turns booking emails back on. The legacy `EarnKit cron` workflow (the v5
+owner digest email) no longer runs on a schedule. Env: `RESEND_API_KEY` and `KIT_OWNER_EMAIL` on the web service.
+
