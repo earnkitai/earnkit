@@ -22,6 +22,8 @@ test.describe('with creators', () => {
     await expect(page.getByRole('link', { name: /Tom Reyes/ })).toBeVisible();
     await expect(page.getByText('Not Live')).toHaveCount(0);
 
+    // "/" is handled by a client listener: press it only once the page is hydrated.
+    await expect(search).toHaveAttribute('data-ready', '1');
     await page.keyboard.press('/');
     await expect(search).toBeFocused();
     await page.keyboard.type('dev');

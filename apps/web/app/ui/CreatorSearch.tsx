@@ -15,6 +15,8 @@ export function CreatorSearch({ initial }: { initial: CreatorCard[] }) {
   const [list, setList] = useState<CreatorCard[]>(initial);
   const input = useRef<HTMLInputElement>(null);
   const first = useRef(true);
+  // Set once the "/" shortcut is listening (after hydration); tests wait for it.
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
     if (first.current) {
@@ -48,6 +50,7 @@ export function CreatorSearch({ initial }: { initial: CreatorCard[] }) {
       input.current?.focus();
     };
     window.addEventListener('keydown', onKey);
+    setReady(true);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
@@ -69,6 +72,7 @@ export function CreatorSearch({ initial }: { initial: CreatorCard[] }) {
             maxLength={60}
             onChange={(e) => setQ(e.target.value)}
             autoComplete="off"
+            data-ready={ready ? '1' : undefined}
           />
           <kbd aria-hidden="true">/</kbd>
         </label>
