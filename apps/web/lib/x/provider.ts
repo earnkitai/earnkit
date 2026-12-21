@@ -14,9 +14,14 @@ export type XUserProfile = {
 
 export type XPost = { text: string; metrics: PostMetrics }
 
+/** One post read by id (the post check). Links in `text` are expanded (no t.co). Impressions null when X hides them. */
+export type XTweet = { authorId: string; createdAt: Date; text: string; impressions: number | null }
+
 export interface XProvider {
   userByHandle(h: string): Promise<XUserProfile | 'not_found' | 'suspended'>
   recentPosts(userId: string, max: number): Promise<XPost[]>
+  /** One post by id: deleted, protected or unknown is 'not_found'. Costs one post read (X_COSTS.postRead). */
+  tweetById(id: string): Promise<XTweet | 'not_found'>
   /** False when the provider can't call X at all (no credentials). Checked before anything is charged. */
   ready?(): boolean
 }

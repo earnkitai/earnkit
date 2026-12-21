@@ -1,4 +1,5 @@
-import type { XProvider, XUserProfile, XPost } from './provider'
+import type { XProvider, XUserProfile, XPost, XTweet } from './provider'
+import { now as clockNow } from '../clock'
 
 type Fx = { name: string; bio: string; reach: number; posts?: number; protected?: boolean }
 
@@ -35,7 +36,28 @@ function makePosts(reach: number, count: number): XPost[] {
   })
 }
 
+/** Post ids the fixture serves by id (e2e pastes these). */
+export const FIXTURE_POSTS = {
+  /** By maya_builds, made at the moment it is read: always after an accept, before the due date. */
+  mayaLive: '1870000000000000001',
+  /** By devtom: the wrong author for a maya_builds booking. */
+  tomPost: '1870000000000000002',
+  /** By maya_builds, 60 days old: before any accept. */
+  mayaOld: '1870000000000000003',
+} as const
+
+function fixtureTweet(id: string): XTweet | 'not_found' {
+  const at = clockNow()
+  if (id === FIXTURE_POSTS.mayaLive) return { authorId: 'fx-maya_builds', createdAt: at, text: 'Shipping with Draftbase this week.', impressions: 1200 }
+  if (id === FIXTURE_POSTS.tomPost) return { authorId: 'fx-devtom', createdAt: at, text: 'Draftbase is live.', impressions: 900 }
+  if (id === FIXTURE_POSTS.mayaOld) return { authorId: 'fx-maya_builds', createdAt: new Date(at.getTime() - 60 * 86_400_000), text: 'An old post.', impressions: 3000 }
+  return 'not_found'
+}
+
 export const fixtureProvider: XProvider = {
+  async tweetById(id) {
+    return fixtureTweet(id)
+  },
   async userByHandle(h) {
     const key = h.toLowerCase()
     if (key === 'suspended_acct') return 'suspended'

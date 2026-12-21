@@ -26,6 +26,7 @@ function spy(): XProvider & { users: number; posts: number } {
       s.posts++
       return fixtureProvider.recentPosts(id, n)
     },
+    tweetById: fixtureProvider.tweetById,
   }
   return s
 }
@@ -146,6 +147,7 @@ test('provider failure gives busy and never throws', db, async () => {
       throw new Error('boom')
     },
     recentPosts: async () => [],
+    tweetById: fixtureProvider.tweetById,
   }
   assert.equal((await lookup('maya_builds', { provider: bad })).kind, 'busy')
 })
@@ -208,6 +210,7 @@ test('posts endpoint failure is busy and not cached', db, async () => {
     recentPosts: async () => {
       throw new Error('x api 404')
     },
+    tweetById: fixtureProvider.tweetById,
   }
   assert.equal((await lookup('maya_builds', { provider: bad })).kind, 'busy')
   const rows = await sql`select 1 from x_profiles`
@@ -312,6 +315,7 @@ test('lookupSelf: a provider error with a stale cache still answers', db, async 
       throw new Error('x down')
     },
     recentPosts: async () => [],
+    tweetById: fixtureProvider.tweetById,
   }
   const r = await lookupSelf('fx-maya_builds', { provider: broken })
   assert.equal(r.kind, 'claimable')
@@ -325,6 +329,7 @@ function asOnX(handle: string, name: string, avatar: string): XProvider {
       return typeof u === 'string' ? u : { ...u, handle, name, avatarUrl: avatar }
     },
     recentPosts: (id, n) => fixtureProvider.recentPosts(id, n),
+    tweetById: fixtureProvider.tweetById,
   }
 }
 

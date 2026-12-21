@@ -3482,3 +3482,12 @@ The founder's Base Account signs USDC `ReceiveWithAuthorization` (nonce = `getHa
 payer once, then `authorizeAndFund` rebuilds the PaymentInfo, authorizes through the operator outbox and checks the
 chain; it is the only path to `funded`. The founder lands on `/b/<code>` (Booked). The brief can be prefilled from
 the founder's link through `lib/link-preview.ts`, which pins each connection to a vetted public IP (SSRF).
+
+**v7.1 creator booking page (Task 4).** `/b/<code>` goes through `viewFor` (`lib/booking/view.ts`), which settles
+the booking first and returns the viewer's role or null (404 for strangers, never a hint that the booking exists).
+The creator sees mocks 7 and 8: Accept, Change (date at most 14 days later, price, angle note; one per booking) and
+Decline (reason optional, void at once), then after accepting the Paid partnership reminder, the go link when there
+is one, and the paste field. Server actions in `app/b/[code]/actions.ts` start with `act` or `viewFor`. The post
+check (`lib/booking/post-check.ts`) reads X once per paste through the spend guard (member scope, $0.005), only after
+every free check passes, and pastes are limited to 10 an hour per user. While a chain write is in flight the page
+shows "Confirming on Base" and no buttons, and refreshes itself.

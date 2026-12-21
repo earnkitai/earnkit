@@ -1,4 +1,4 @@
-import type { XProvider, XUserProfile, XPost } from './provider'
+import type { XProvider, XUserProfile, XPost, XTweet } from './provider'
 import { largerAvatar } from './avatar'
 
 const BASE = 'https://api.x.com/2'
@@ -44,6 +44,28 @@ export function parsePosts(json: any): XPost[] {
   })
 }
 
+/** t.co links in `text` replaced by their expanded URLs (X shortens every link in a post's text). */
+function expand(text: string, entities: any): string {
+  const urls: any[] = Array.isArray(entities?.urls) ? entities.urls : []
+  let out = text
+  for (const u of urls) {
+    if (typeof u?.url === 'string' && typeof u?.expanded_url === 'string' && u.url) out = out.split(u.url).join(u.expanded_url)
+  }
+  return out
+}
+
+/** GET /2/tweets/:id. No data (deleted, protected, suspended author) or a bad date is 'not_found'. Long posts read note_tweet. */
+export function parseTweet(json: any): XTweet | 'not_found' {
+  const d = json?.data
+  if (!d?.author_id) return 'not_found'
+  const createdAt = new Date(d.created_at)
+  if (Number.isNaN(createdAt.getTime())) return 'not_found'
+  const note = d.note_tweet
+  const text = typeof note?.text === 'string' ? expand(note.text, note.entities) : expand(String(d.text ?? ''), d.entities)
+  const imp = d.public_metrics?.impression_count
+  return { authorId: String(d.author_id), createdAt, text, impressions: typeof imp === 'number' ? imp : null }
+}
+
 /** True when X_BEARER_TOKEN is set. Without it every X call is a 401, so lookups pause instead. */
 export function hasBearerToken(): boolean {
   return (process.env.X_BEARER_TOKEN ?? '').trim() !== ''
@@ -77,5 +99,10 @@ export const realProvider: XProvider = {
       `/users/${encodeURIComponent(userId)}/tweets?max_results=${n}&exclude=replies,retweets&tweet.fields=public_metrics,created_at`,
     )
     return parsePosts(json).slice(0, max)
+  },
+  async tweetById(id) {
+    if (!/^\d{1,20}$/.test(id)) return 'not_found'
+    const json = await get(`/tweets/${id}?tweet.fields=author_id,created_at,public_metrics,entities,note_tweet`, true)
+    return parseTweet(json)
   },
 }
