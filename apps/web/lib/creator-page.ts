@@ -1,3 +1,4 @@
+import { rangeWords } from './worth/worth'
 import type { PriceSet } from './prices'
 
 export type FormatKey = 'post' | 'video' | 'podcast'
@@ -44,7 +45,7 @@ export function bookFormat(v: unknown): FormatKey | null {
 
 /** One-tap X post that tags the creator and links their page. EarnKit never posts. */
 export function inviteHref(handle: string, low: number, high: number, site: string): string {
-  const text = `@${handle} a post from you is worth about $${low.toLocaleString('en-US')} to $${high.toLocaleString('en-US')}. Get booked for it: ${site}/@${handle}`
+  const text = `@${handle} a post from you is worth ${rangeWords({ low, high })}. Get booked for it: ${site}/@${handle}`
   return `https://x.com/intent/post?text=${encodeURIComponent(text)}`
 }
 

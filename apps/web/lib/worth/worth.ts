@@ -68,6 +68,18 @@ export function priceRange(post: number): { low: number; high: number } {
   };
 }
 
+const usd = (n: number) => `$${n.toLocaleString("en-US")}`;
+
+/** The rough price shown for a non-member: "$280–340", or "About $20" when both ends round to the same number. */
+export function rangeLabel(r: { low: number; high: number }): string {
+  return r.low >= r.high ? `About ${usd(r.low)}` : `${usd(r.low)}–${r.high.toLocaleString("en-US")}`;
+}
+
+/** The same price inside a sentence: "about $20" or "about $280 to $340". */
+export function rangeWords(r: { low: number; high: number }): string {
+  return r.low >= r.high ? `about ${usd(r.low)}` : `about ${usd(r.low)} to ${usd(r.high)}`;
+}
+
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
