@@ -1,0 +1,50 @@
+'use server'
+
+import { revalidatePath } from 'next/cache'
+import { getSession } from '../../lib/auth/session'
+import { refreshFor, savePricesFor, setEmailFor, setPayoutFor, setTopicsFor } from '../../lib/home'
+import { resolvePayout } from '../../lib/payout'
+import type { PriceSet } from '../../lib/prices'
+
+type Out = { ok: true } | { error: string }
+const num = (v: unknown) => (typeof v === 'number' ? v : Number(v))
+
+/** Signed-in only; errors come back as a message, nothing is thrown to the client or logged with session data. */
+async function run(what: string, f: (xUserId: string) => Promise<Out>): Promise<Out> {
+  const session = await getSession()
+  if (!session) return { error: 'Sign in again.' }
+  try {
+    const r = await f(session.xUserId)
+    if ('ok' in r) revalidatePath('/home')
+    return r
+  } catch (e) {
+    console.error(`home: ${what} failed ${e instanceof Error ? e.name : 'unknown'}`)
+    return { error: 'Something went wrong. Try again.' }
+  }
+}
+
+export async function savePrices(p: PriceSet): Promise<Out> {
+  const x = p ?? ({} as PriceSet)
+  return run('prices', (id) => savePricesFor(id, { post: num(x.post), video: num(x.video), podcast: num(x.podcast) }))
+}
+
+export async function saveTopics(topics: string[]): Promise<Out> {
+  return run('topics', (id) => setTopicsFor(id, Array.isArray(topics) ? topics.map(String) : []))
+}
+
+export async function saveEmail(email: string): Promise<Out> {
+  return run('email', (id) => setEmailFor(id, String(email ?? '')))
+}
+
+export async function refreshNumbers(): Promise<Out> {
+  return run('refresh', (id) => refreshFor(id))
+}
+
+/** A basename or ENS name is resolved again here; nothing from the client is trusted. */
+export async function savePayout(input: string): Promise<Out> {
+  return run('payout', async (id) => {
+    const w = await resolvePayout(String(input ?? ''))
+    if ('error' in w) return w
+    return setPayoutFor(id, w.address, w.name)
+  })
+}

@@ -1,0 +1,110 @@
+import { sql } from './db'
+import { BAD_ADDRESS, normalisePayout } from './creator'
+import { lookupSelf } from './lookup'
+import { clampPrices, type PriceSet } from './prices'
+import { TOPICS } from './worth/topics'
+import { prices as defaultPrices } from './worth/worth'
+import type { XProvider } from './x/provider'
+
+export const UPDATED_TODAY = 'Updated today already'
+export const BAD_EMAIL = "That isn't an email address."
+export const MAX_TOPICS = 3
+const SIGN_IN = 'Sign in again.'
+const DAY_MS = 86_400_000
+
+type Result = { ok: true } | { error: string }
+
+export type CreatorHome = {
+  handle: string
+  name: string
+  avatarUrl: string | null
+  live: boolean
+  prices: PriceSet
+  topics: string[]
+  email: string | null
+  payout: { address: string; name: string | null } | null
+  fetchedAt: Date | null
+}
+
+/** Everything the creator home shows, keyed on x_user_id. Unset prices come from reach. */
+export async function creatorHome(xUserId: string): Promise<CreatorHome | null> {
+  const [c] = await sql`
+    select c.handle, c.name, c.avatar_url, c.live, c.price_post, c.price_video, c.price_podcast,
+      c.topics, c.email, c.payout_address, c.payout_name, x.typical_reach, x.fetched_at
+    from creators c left join x_profiles x on x.x_user_id = c.x_user_id
+    where c.x_user_id = ${xUserId}`
+  if (!c) return null
+  const d = defaultPrices((c.typical_reach as number | null) ?? 0)
+  return {
+    handle: c.handle as string,
+    name: (c.name as string | null) || (c.handle as string),
+    avatarUrl: (c.avatar_url as string | null) ?? null,
+    live: c.live === true,
+    prices: {
+      post: (c.price_post as number | null) ?? d.post,
+      video: (c.price_video as number | null) ?? d.video,
+      podcast: (c.price_podcast as number | null) ?? d.podcast,
+    },
+    topics: (c.topics as string[] | null) ?? [],
+    email: (c.email as string | null) ?? null,
+    payout: c.payout_address ? { address: c.payout_address as string, name: (c.payout_name as string | null) ?? null } : null,
+    fetchedAt: (c.fetched_at as Date | null) ?? null,
+  }
+}
+
+/** Clamped to $20..$100,000 whole dollars. Live creators only. */
+export async function savePricesFor(xUserId: string, prices: PriceSet): Promise<Result> {
+  const p = clampPrices(prices)
+  const rows = await sql`
+    update creators set price_post = ${p.post}, price_video = ${p.video}, price_podcast = ${p.podcast}, updated_at = now()
+    where x_user_id = ${xUserId} and live = true returning id`
+  return rows.length ? { ok: true } : { error: SIGN_IN }
+}
+
+/** Known topics only, no repeats, at most 3. An empty list is allowed. */
+export async function setTopicsFor(xUserId: string, topics: string[]): Promise<Result> {
+  if (!Array.isArray(topics)) return { error: 'Pick up to 3 topics.' }
+  const list = [...new Set(topics)]
+  if (list.length > MAX_TOPICS) return { error: 'Pick up to 3 topics.' }
+  if (!list.every((t) => (TOPICS as readonly string[]).includes(t))) return { error: 'Pick from the list.' }
+  const rows = await sql`
+    update creators set topics = ${list}, updated_at = now() where x_user_id = ${xUserId} and live = true returning id`
+  return rows.length ? { ok: true } : { error: SIGN_IN }
+}
+
+/** Optional: blank clears it. The domain is lowercased; the local part is kept as typed. */
+export async function setEmailFor(xUserId: string, input: string): Promise<Result> {
+  const raw = typeof input === 'string' ? input.trim() : ''
+  let email: string | null = null
+  if (raw) {
+    if (raw.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw)) return { error: BAD_EMAIL }
+    const at = raw.lastIndexOf('@')
+    email = raw.slice(0, at) + '@' + raw.slice(at + 1).toLowerCase()
+  }
+  const rows = await sql`update creators set email = ${email}, updated_at = now() where x_user_id = ${xUserId} returning id`
+  return rows.length ? { ok: true } : { error: SIGN_IN }
+}
+
+/** Applies to new bookings. The address is checked again here; the name is display only. */
+export async function setPayoutFor(xUserId: string, address: string, name: string | null): Promise<Result> {
+  const addr = normalisePayout(typeof address === 'string' ? address : '')
+  if (!addr) return { error: BAD_ADDRESS }
+  const rows = await sql`
+    update creators set payout_address = ${addr}, payout_name = ${name || null}, updated_at = now()
+    where x_user_id = ${xUserId} and live = true returning id`
+  return rows.length ? { ok: true } : { error: SIGN_IN }
+}
+
+/**
+ * Fresh numbers from X, at most once a day (keyed on x_profiles.fetched_at). Goes through lookupSelf
+ * (member budget), which also brings name, handle and photo up to date.
+ */
+export async function refreshFor(xUserId: string, opts: { provider?: XProvider } = {}): Promise<Result> {
+  const [before] = await sql`select fetched_at from x_profiles where x_user_id = ${xUserId}`
+  const was = (before?.fetched_at as Date | undefined)?.getTime() ?? 0
+  if (was && Date.now() - was < DAY_MS) return { error: UPDATED_TODAY }
+  await lookupSelf(xUserId, { refresh: true, provider: opts.provider })
+  const [after] = await sql`select fetched_at from x_profiles where x_user_id = ${xUserId}`
+  const now = (after?.fetched_at as Date | undefined)?.getTime() ?? 0
+  return now > was ? { ok: true } : { error: "Couldn't reach X. Try again later." }
+}

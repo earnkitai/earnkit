@@ -24,6 +24,7 @@ export function Nav({
         </Link>
         {!bare && (
           <div className="links">
+            {signedIn && <Link href="/home" className={active === 'home' ? 'on' : undefined}>Home</Link>}
             <Link href="/creators" className={active === 'creators' ? 'on' : undefined}>Find creators</Link>
             <Link href="/docs" className={active === 'docs' ? 'on' : undefined}>Docs</Link>
           </div>

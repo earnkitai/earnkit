@@ -427,3 +427,15 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/lib/creator.ts` `syncCreatorFromX(user)`: after every fresh X read (`fetchAndStore`, so `lookup` and `lookupSelf`), a creator's handle, name and photo follow X (handle moved from another creator parks that one, as at sign-in); no-op for non-creators; failures are logged, never fail the lookup
 - `apps/web/app/ui/Avatar.tsx` (client): every avatar `<img>` (Nav, WorthResult, CreatorSearch, creator page via `CreatorAvatar`) falls back to the initial circle on a dead URL, including errors before hydration
 - Fixture mode: `lib/x/fixture.ts` and `e2e/helpers/seed.ts` use local `public/fixtures/<handle>.png` (written by `scripts/fixture-avatars.mts`); `few_posts` has none so the fallback stays covered
+
+## v7 web app (apps/web), Payout wallet names, confirm and change
+
+- `apps/web/lib/payout.ts`: `resolvePayout(input, resolver?, {timeoutMs})` turns an address, basename (`name.base.eth`) or ENS name into `{address (checksummed), name}` or `{error}` ("We couldn't find that name." / "That isn't a Base address."); 4s timeout, never throws, 5-minute per-resolver memo so check + save cost one lookup. `viemResolver()`: forward via mainnet `getEnsAddress` (basenames resolve through CCIP), reverse via the Basenames L2 resolver on Base (verified forward) or mainnet `getEnsName`. RPCs from `KIT_ETH_RPC_URL` / `KIT_BASE_RPC_URL` (public fallbacks). `fixtureResolver` (maya.base.eth, vitalik.eth) when `KIT_FIXTURE_X=1` outside production. `shortAddress` = `0xA2a2…9f00`
+- `kit.creators.payout_name` (migration `004_payout_name.sql`): display only; `payout_address` is what gets paid. `goLiveFor(..., address, name?)` stores it
+- `apps/web/app/ui/payout-actions.ts` `checkPayout` (signed-in only server action) and `app/ui/PayoutSheet.tsx`: pick (Get paid on Base, or own wallet/name with Paste) then confirm ("Paid to <name or short address>", Change, then `confirmLabel`). `onConfirm` gets the picked input; servers resolve it again, nothing from the client is trusted. `PaidTo` is reused on /home
+
+## v7 web app (apps/web), Creator home /home
+
+- `apps/web/lib/home.ts`: `creatorHome`, `savePricesFor` (clamped, live only), `setTopicsFor` (known topics, no repeats, max 3), `setEmailFor` (optional, server-validated, blank clears; no email is sent in v7.0), `setPayoutFor`, `refreshFor` (once per 24h keyed on `x_profiles.fetched_at`, "Updated today already"; goes through `lookupSelf({refresh:true})` so name, handle and photo update)
+- `apps/web/app/home/page.tsx` (signed out to `/x/start?next=/home`, not live to `/claim`), `HomePanels.tsx` (page link copy, prices chips + Edit steppers, topics, payout row + sheet, email, refresh), `actions.ts`, `home.css`. Sign out is a POST form to `/x/signout`. Nav shows a Home link when signed in
+- `apps/web/e2e/creator-home.spec.ts`
