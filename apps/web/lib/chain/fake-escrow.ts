@@ -1,11 +1,14 @@
-import { keccak256, toHex, type Hex } from 'viem'
+import { isAddressEqual, keccak256, toHex, zeroAddress, type Hex } from 'viem'
 import { chainConfig } from './config'
-import { paymentInfoHash, withZeroPayer, type PaymentInfo } from './payment-info'
-import { EscrowError, type Escrow, type EscrowState } from './escrow'
+import { now as clockNow } from '../clock'
+import { captureFeeReceiver, paymentInfoHash, withZeroPayer, type PaymentInfo } from './payment-info'
+import { EscrowError, type EscrowState } from './errors'
+import type { Escrow } from './escrow'
 
 /**
  * In-memory escrow for tests and e2e (KIT_FAKE_ESCROW=1, never in production; see getEscrow).
- * State is keyed by salt and follows the v1.1.0 contract rules we rely on.
+ * State is keyed by salt and follows the v1.1.0 contract rules we rely on, including its expiry and
+ * fee receiver checks. "now" is lib/clock now() unless a test injects one with setClock.
  */
 type Op = 'authorize' | 'capture' | 'void'
 type Call = { op: Op; salt: string; args: unknown[] }
@@ -14,6 +17,11 @@ const store = new Map<string, EscrowState>()
 const calls: Call[] = []
 const failing = new Set<Op>()
 let txCount = 0
+let clock: (() => Date) | null = null
+
+function nowS(): number {
+  return Math.floor((clock ?? clockNow)().getTime() / 1000)
+}
 
 function key(pi: PaymentInfo) {
   return pi.salt.toString()
@@ -44,16 +52,21 @@ export const fakeEscrow: Escrow = {
     begin('authorize', pi, [signature])
     const s = read(pi)
     if (s.collected) throw new EscrowError('already_collected', 'payment already collected')
+    if (nowS() >= pi.preApprovalExpiry) throw new EscrowError('reverted', 'escrow refused: AfterPreApprovalExpiry')
     store.set(key(pi), { collected: true, capturable: pi.maxAmount, refundable: 0n })
     return tx()
   },
   async capture(pi, amount, fee) {
     begin('capture', pi, [amount, fee])
     const s = read(pi)
-    if (amount <= 0n || amount > s.capturable) throw new EscrowError('nothing_capturable', 'nothing capturable for that amount')
+    if (amount <= 0n) throw new EscrowError('bad_amount', 'amount must be above zero')
+    if (nowS() >= pi.authorizationExpiry) throw new EscrowError('reverted', 'escrow refused: AfterAuthorizationExpiry')
+    if (amount > s.capturable) throw new EscrowError('nothing_capturable', 'nothing capturable for that amount')
     const minFee = (amount * BigInt(pi.minFeeBps)) / 10_000n
     const maxFee = (amount * BigInt(pi.maxFeeBps)) / 10_000n
     if (fee < minFee || fee > maxFee) throw new EscrowError('bad_amount', 'fee out of range')
+    if (fee > 0n && isAddressEqual(captureFeeReceiver(pi), zeroAddress))
+      throw new EscrowError('reverted', 'escrow refused: ZeroFeeReceiver (a fee needs a fee receiver)')
     store.set(key(pi), { collected: true, capturable: s.capturable - amount, refundable: s.refundable + amount })
     return tx()
   },
@@ -73,10 +86,15 @@ export const fakeEscrowControl = {
   failNext(op: Op) {
     failing.add(op)
   },
+  /** Replace the fake's clock (null restores lib/clock now()). */
+  setClock(fn: (() => Date) | null) {
+    clock = fn
+  },
   calls: calls as readonly Call[],
   reset() {
     store.clear()
     calls.length = 0
     failing.clear()
+    clock = null
   },
 }

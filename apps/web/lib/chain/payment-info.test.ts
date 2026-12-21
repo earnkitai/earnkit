@@ -1,9 +1,9 @@
-import { test, afterEach } from 'node:test'
+import { test, afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { privateKeyToAccount } from 'viem/accounts'
 import { chainConfig, COLLECTOR_ADDRESS, ESCROW_ADDRESS, USDC_ADDRESS } from './config'
 import { buildPaymentInfo, cents, paymentInfoHash, receiveAuthTypedData, usdcUnits } from './payment-info'
-import { getEscrow } from './escrow'
+import { getEscrow, EscrowError } from './escrow'
 import { fakeEscrowControl } from './fake-escrow'
 
 // Anvil's well-known dev key 0. Never a real key.
@@ -21,6 +21,8 @@ function setEnv(env: Partial<Record<(typeof KEYS)[number], string>>) {
   for (const k of KEYS) delete process.env[k]
   Object.assign(process.env, env)
 }
+// The fake checks expiries against its clock; pin it to the NOW these payment infos are built from.
+beforeEach(() => fakeEscrowControl.setClock(() => NOW))
 afterEach(() => {
   for (const k of KEYS) {
     if (saved[k] === undefined) delete process.env[k]
@@ -215,5 +217,67 @@ test('fake escrow: failNext makes only the next call of that op throw, with no s
   await assert.rejects(e.capture(p, 594_000000n, 54_000000n), /fake failure/)
   assert.equal((await e.state(p)).capturable, 594_000000n)
   await e.capture(p, 594_000000n, 54_000000n)
+  assert.equal((await e.state(p)).capturable, 0n)
+})
+
+test('fake escrow: a zero amount is bad_amount, not nothing_capturable', async () => {
+  setEnv({ KIT_FAKE_ESCROW: '1', KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
+  const e = getEscrow()
+  const p = pi(59400, 10n)
+  await e.authorize(p, '0x1234')
+  await assert.rejects(e.capture(p, 0n, 0n), (x: unknown) => x instanceof EscrowError && x.code === 'bad_amount')
+  await assert.rejects(e.capture(p, -1n, 0n), (x: unknown) => x instanceof EscrowError && x.code === 'bad_amount')
+  await assert.rejects(e.capture(p, 600_000000n, 0n), (x: unknown) => x instanceof EscrowError && x.code === 'nothing_capturable')
+})
+
+test('fake escrow: authorize is refused at or after preApprovalExpiry (injected clock)', async () => {
+  setEnv({ KIT_FAKE_ESCROW: '1', KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
+  const e = getEscrow()
+  const p = pi(59400, 11n)
+  fakeEscrowControl.setClock(() => new Date(p.preApprovalExpiry * 1000))
+  await assert.rejects(e.authorize(p, '0x1234'), (x: unknown) => x instanceof EscrowError && x.code === 'reverted' && /preApproval/i.test(x.message))
+  assert.equal((await e.state(p)).collected, false)
+  fakeEscrowControl.setClock(() => new Date(p.preApprovalExpiry * 1000 - 1000))
+  await e.authorize(p, '0x1234')
+  assert.equal((await e.state(p)).collected, true)
+})
+
+test('fake escrow: capture is refused at or after authorizationExpiry; void still works', async () => {
+  setEnv({ KIT_FAKE_ESCROW: '1', KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
+  const e = getEscrow()
+  const p = pi(59400, 12n)
+  await e.authorize(p, '0x1234')
+  fakeEscrowControl.setClock(() => new Date(p.authorizationExpiry * 1000))
+  await assert.rejects(e.capture(p, 594_000000n, 54_000000n), (x: unknown) => x instanceof EscrowError && /authorization/i.test(x.message))
+  assert.equal((await e.state(p)).capturable, 594_000000n)
+  await e.void(p)
+  assert.equal((await e.state(p)).capturable, 0n)
+})
+
+test('fake escrow: the default clock is lib/clock now(), which honours KIT_NOW_OFFSET_MS', async () => {
+  setEnv({ KIT_FAKE_ESCROW: '1', KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
+  const e = getEscrow()
+  fakeEscrowControl.setClock(null)
+  const p = buildPaymentInfo({ payer: PAYER, receiver: CREATOR, totalCents: 59400, salt: 13n, now: new Date() })
+  const prev = process.env.KIT_NOW_OFFSET_MS
+  process.env.KIT_NOW_OFFSET_MS = String(31 * 60 * 1000) // 31 minutes later: the signature has lapsed
+  try {
+    await assert.rejects(e.authorize(p, '0x1234'), /preApproval/i)
+  } finally {
+    if (prev === undefined) delete process.env.KIT_NOW_OFFSET_MS
+    else process.env.KIT_NOW_OFFSET_MS = prev
+  }
+  await e.authorize(p, '0x1234')
+})
+
+test('fake escrow: a fee above 0 needs a non-zero fee receiver', async () => {
+  const ZERO = '0x0000000000000000000000000000000000000000'
+  setEnv({ KIT_FAKE_ESCROW: '1', KIT_OPERATOR_PRIVATE_KEY: OP_KEY, KIT_FEE_ADDRESS: ZERO })
+  const e = getEscrow()
+  const p = pi(59400, 14n)
+  assert.equal(p.feeReceiver, ZERO)
+  await e.authorize(p, '0x1234')
+  await assert.rejects(e.capture(p, 594_000000n, 54_000000n), (x: unknown) => x instanceof EscrowError && /fee receiver/i.test(x.message))
+  await e.capture(p, 594_000000n, 0n) // no fee: no receiver needed
   assert.equal((await e.state(p)).capturable, 0n)
 })

@@ -132,6 +132,11 @@ export function paymentInfoHash(pi: PaymentInfo, chainId: number, escrow: Addres
   return keccak256(encodeAbiParameters([{ type: 'uint256' }, { type: 'address' }, { type: 'bytes32' }], [BigInt(chainId), escrow, inner]))
 }
 
+/** The feeReceiver passed to capture: the one the PaymentInfo pins, else the configured one (the contract allows either). */
+export function captureFeeReceiver(pi: PaymentInfo): Address {
+  return pi.feeReceiver.toLowerCase() === zeroAddress ? chainConfig().feeReceiver : pi.feeReceiver
+}
+
 export function withZeroPayer(pi: PaymentInfo): PaymentInfo {
   return { ...pi, payer: zeroAddress }
 }

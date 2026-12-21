@@ -201,6 +201,7 @@ test('capture with a fee over 10% is refused by simulation, nothing sent', opts,
   await realEscrow.authorize(pi, signature)
   const nonceBefore = await pub().getTransactionCount({ address: operator.address })
   await assert.rejects(realEscrow.capture(pi, usdcUnits(10000), usdcUnits(1001)), (e: unknown) => e instanceof EscrowError && e.code === 'bad_amount')
+  await assert.rejects(realEscrow.capture(pi, 0n, 0n), (e: unknown) => e instanceof EscrowError && e.code === 'bad_amount')
   assert.equal(await pub().getTransactionCount({ address: operator.address }), nonceBefore)
   await realEscrow.void(pi)
 })

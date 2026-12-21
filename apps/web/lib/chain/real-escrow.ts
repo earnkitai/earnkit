@@ -6,14 +6,14 @@ import {
   http,
   isAddressEqual,
   WaitForTransactionReceiptTimeoutError,
-  zeroAddress,
   type Hex,
 } from 'viem'
 import { base, baseSepolia } from 'viem/chains'
 import { chainConfig, operatorAccount } from './config'
 import { escrowAbi } from './abi'
-import { withZeroPayer, type PaymentInfo } from './payment-info'
-import { EscrowError, type Escrow, type EscrowState } from './escrow'
+import { captureFeeReceiver, withZeroPayer, type PaymentInfo } from './payment-info'
+import { EscrowError, type EscrowState } from './errors'
+import type { Escrow } from './escrow'
 
 const RECEIPT_TIMEOUT_MS = 60_000
 
@@ -79,13 +79,16 @@ async function send(pi: PaymentInfo, w: Write): Promise<Hex> {
     if (name) throw new EscrowError('reverted', `escrow refused: ${name}`)
     throw e
   }
+  // From here on the tx was sent: every error carries its hash so the caller re-reads state before retrying.
   try {
     const receipt = await pub.waitForTransactionReceipt({ hash, timeout: RECEIPT_TIMEOUT_MS })
     if (receipt.status !== 'success') throw new EscrowError('reverted', `${w.functionName} reverted`, hash)
   } catch (e) {
+    if (e instanceof EscrowError) throw e
     if (e instanceof WaitForTransactionReceiptTimeoutError)
       throw new EscrowError('timeout', `${w.functionName} sent but no receipt within 60s`, hash)
-    throw e
+    const detail = e instanceof Error ? e.message.split('\n')[0] : String(e)
+    throw new EscrowError('unknown', `${w.functionName} sent, then failed: ${detail}`, hash)
   }
   return hash
 }
@@ -106,10 +109,10 @@ export const realEscrow: Escrow = {
   },
   async capture(pi, amount, fee) {
     const s = await readState(pi)
-    if (amount <= 0n || amount > s.capturable) throw new EscrowError('nothing_capturable', 'nothing capturable for that amount')
+    if (amount <= 0n) throw new EscrowError('bad_amount', 'amount must be above zero')
+    if (amount > s.capturable) throw new EscrowError('nothing_capturable', 'nothing capturable for that amount')
     // A PaymentInfo with a fee receiver pins it; otherwise the configured one gets the fee.
-    const feeReceiver = isAddressEqual(pi.feeReceiver, zeroAddress) ? chainConfig().feeReceiver : pi.feeReceiver
-    return send(pi, { functionName: 'capture', args: [pi, amount, fee, feeReceiver] })
+    return send(pi, { functionName: 'capture', args: [pi, amount, fee, captureFeeReceiver(pi)] })
   },
   async void(pi) {
     if ((await readState(pi)).capturable === 0n) throw new EscrowError('nothing_capturable', 'nothing to void')
