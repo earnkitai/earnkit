@@ -333,7 +333,7 @@ for (const which of ['original', 'replacement'] as const) {
     const ap = await act(b.code, founder, 'approve_change', {}, new Date(t.getTime() + 2 * H))
     assert.ok(!('error' in ap) && ap.totalCents === 22000)
     await act(b.code, creator, 'accept', {}, new Date(t.getTime() + 3 * H))
-    await act(b.code, creator, 'live', { liveUrl: 'https://x.com/a/status/1', postId: '1' }, new Date(t.getTime() + 2 * D))
+    await act(b.code, creator, 'live', { liveUrl: `https://x.com/a/status/${people}`, postId: String(people) }, new Date(t.getTime() + 2 * D))
     const due = new Date(t.getTime() + 4 * D + H)
 
     process.env.KIT_RECEIPT_TIMEOUT_MS = '1500'
@@ -393,7 +393,9 @@ test('Task 3 flow: createBooking typed data, signed as Base Account would (from 
   })
   const payer0 = await usdc(payer.address)
   assert.deepEqual(await submitSignature(r.code, 'fx-tom', payer.address, signature), { ok: true })
-  assert.equal(await usdc(payer.address), payer0 - 594_000000n)
+  // tom's first booking: no fee, and the escrow accepted a PaymentInfo with maxFeeBps 0 (owner amendment 2026-12-21).
+  assert.equal(r.paymentInfo.maxFeeBps, 0)
+  assert.equal(await usdc(payer.address), payer0 - 540_000000n)
   const [b] = await sql`select state, payer from bookings where code = ${r.code}`
   assert.equal(b.state, 'funded')
   assert.equal(b.payer, payer.address)

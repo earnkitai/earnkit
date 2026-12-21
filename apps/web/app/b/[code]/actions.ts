@@ -4,10 +4,12 @@ import { getSession } from '../../../lib/auth/session'
 import { act } from '../../../lib/booking/store'
 import { viewFor } from '../../../lib/booking/view'
 import { checkPost } from '../../../lib/booking/post-check'
+import { approveChange, cancelChange, flagBooking, type Reauthorize } from '../../../lib/booking/change'
+import { chainConfig } from '../../../lib/chain/config'
 import { makeLimiter } from '../../../lib/rate-limit'
 
 /**
- * The creator's actions on /b/<code>. Each one starts with viewFor (which settles first) and goes on only
+ * The creator's and the founder's actions on /b/<code>. Each one starts with viewFor (which settles first) and goes on only
  * for the booking's creator; act checks the role again under the row lock. Store errors are shown as they are.
  */
 
@@ -107,6 +109,55 @@ export async function liveAction(code: string, url: string): Promise<Result> {
     return done(await act(String(code), { xUserId: s.xUserId }, 'live', { liveUrl: r.url, postId: r.postId, impressions: r.impressions ?? undefined, postText: r.text, postedAt: r.createdAt }))
   } catch (e) {
     logged('live', e)
+    return { error: WRONG }
+  }
+}
+
+// ---- the founder (Task 5) ----
+
+async function asFounder(code: string): Promise<{ xUserId: string } | { error: string }> {
+  const s = await getSession()
+  if (!s) return { error: SIGN_IN }
+  if (!CODE.test(String(code))) return { error: NOT_YOURS }
+  if (!actLimit(s.xUserId)) return { error: TOO_MANY }
+  if ((await viewFor(String(code), s))?.role !== 'founder') return { error: NOT_YOURS }
+  return { xUserId: s.xUserId }
+}
+
+/**
+ * Approve the creator's change. Same or lower price: done. Higher: the new payment to sign (then payAction
+ * with the signature: the server authorizes it, then voids the old one).
+ */
+export async function approveChangeAction(code: string): Promise<Result | (Reauthorize & { chainId: number })> {
+  try {
+    const f = await asFounder(code)
+    if ('error' in f) return f
+    const r = await approveChange(String(code), f.xUserId)
+    return 'reauthorize' in r ? { ...r, chainId: chainConfig().chainId } : r
+  } catch (e) {
+    logged('approve', e)
+    return { error: WRONG }
+  }
+}
+
+export async function cancelChangeAction(code: string): Promise<Result> {
+  try {
+    const f = await asFounder(code)
+    if ('error' in f) return f
+    return await cancelChange(String(code), f.xUserId)
+  } catch (e) {
+    logged('cancel', e)
+    return { error: WRONG }
+  }
+}
+
+export async function flagAction(code: string, note?: string): Promise<Result> {
+  try {
+    const f = await asFounder(code)
+    if ('error' in f) return f
+    return await flagBooking(String(code), f.xUserId, typeof note === 'string' ? note : undefined)
+  } catch (e) {
+    logged('flag', e)
     return { error: WRONG }
   }
 }

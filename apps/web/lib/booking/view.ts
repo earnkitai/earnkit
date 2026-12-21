@@ -8,7 +8,7 @@ export type Role = 'creator' | 'founder' | 'owner'
 export type BookingView = {
   role: Role
   booking: Booking
-  creator: { handle: string; name: string }
+  creator: { handle: string; name: string; avatarUrl: string | null }
   /** site: the founder link's host, without www (null without a link). */
   founder: { handle: string; name: string; site: string | null }
   /** A chain write is in flight (pending_tx, or an outbox row still signed, sent or waiting on the owner). */
@@ -56,7 +56,7 @@ export async function viewFor(code: string, session: { xUserId: string } | null,
   const role: Role | null = id === b.creatorId ? 'creator' : id === b.founderId ? 'founder' : ownerXIds().includes(session.xUserId) ? 'owner' : null
   if (!role) return null
 
-  const people = await sql`select id, handle, coalesce(nullif(name, ''), handle) as name from creators where id in (${b.creatorId}, ${b.founderId})`
+  const people = await sql`select id, handle, coalesce(nullif(name, ''), handle) as name, avatar_url from creators where id in (${b.creatorId}, ${b.founderId})`
   const c = people.find((p) => Number(p.id) === b!.creatorId)
   const f = people.find((p) => Number(p.id) === b!.founderId)
   const rows = await txsToResolve(b.id, b.pendingNonce)
@@ -70,7 +70,7 @@ export async function viewFor(code: string, session: { xUserId: string } | null,
   return {
     role,
     booking: b,
-    creator: { handle: String(c?.handle ?? ''), name: String(c?.name ?? '') },
+    creator: { handle: String(c?.handle ?? ''), name: String(c?.name ?? ''), avatarUrl: (c?.avatar_url as string | null) ?? null },
     founder: { handle: String(f?.handle ?? ''), name: String(f?.name ?? ''), site: siteOf(b.link) },
     confirming,
     finishing,

@@ -42,3 +42,24 @@ export async function seed(withCreators = true): Promise<void> {
     await sql.end();
   }
 }
+
+/**
+ * The founder already had a booking reach funded, so their next one pays the 10% fee (the first is free:
+ * owner amendment 2026-12-21). Inserts a released booking of theirs with another seeded creator.
+ */
+export async function spendFreeBooking(founderHandle: string, creatorHandle = 'ana_ships'): Promise<void> {
+  const sql = postgres(url(), { max: 1, onnotice: () => {} });
+  try {
+    // The founder as test sign-in makes them (x id fx-<handle>), holding the handle like upsertCreatorFromX does.
+    const lc = founderHandle.toLowerCase();
+    await sql`update kit.creators set handle_lc = '~' || x_user_id where handle_lc = ${lc} and x_user_id <> ${`fx-${founderHandle}`}`;
+    await sql`insert into kit.creators (x_user_id, handle, handle_lc, name) values (${`fx-${founderHandle}`}, ${founderHandle}, ${lc}, ${founderHandle})
+      on conflict (x_user_id) do nothing`;
+    await sql`
+      insert into kit.bookings (code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, fee_waived, state, salt, funded_at, released_at, closed_at)
+      select 'spentfree2', c.id, f.id, 'post', 'Earlier booking', 9500, 0, 9500, true, 'released', '1', now() - interval '20 days', now() - interval '10 days', now() - interval '10 days'
+      from kit.creators c, kit.creators f where c.handle_lc = ${creatorHandle} and f.x_user_id = ${`fx-${founderHandle}`}`;
+  } finally {
+    await sql.end();
+  }
+}

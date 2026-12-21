@@ -14,7 +14,8 @@ export function Nav({
   active?: NavActive;
   /** Logo and avatar only, for focused screens (claim, you're live). */
   bare?: boolean;
-  signedIn?: { handle: string; avatarUrl: string | null };
+  /** bookings: they have a paid booking as a founder, so Bookings shows. */
+  signedIn?: { handle: string; avatarUrl: string | null; bookings?: boolean };
 }) {
   return (
     <nav className="nav" aria-label="Main">
@@ -26,6 +27,7 @@ export function Nav({
           <div className="links">
             {signedIn && <Link href="/home" className={active === 'home' ? 'on' : undefined}>Home</Link>}
             <Link href="/creators" className={active === 'creators' ? 'on' : undefined}>Find creators</Link>
+            {signedIn?.bookings && <Link href="/bookings" className={active === 'bookings' ? 'on' : undefined}>Bookings</Link>}
             <Link href="/docs" className={active === 'docs' ? 'on' : undefined}>Docs</Link>
           </div>
         )}

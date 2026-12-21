@@ -17,6 +17,7 @@ import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
 import { rangeLabel } from '../../../lib/worth/worth';
 import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement, inviteHref } from '../../../lib/creator-page';
 import { normaliseHandle } from '../../../lib/handle';
+import { firstBookingFree } from '../../../lib/booking/create';
 import { lookup, type LookupResult } from '../../../lib/lookup';
 import { allowColdLookup, clientIp, makeLimiter } from '../../../lib/rate-limit';
 import { siteUrl } from '../../../lib/site';
@@ -119,13 +120,14 @@ export default async function CreatorPageView({ params, searchParams }: Props) {
   const signedIn = await getSignedInNav();
   const site = siteUrl();
   const book = r.kind === 'member' ? bookFormat(sp.book) : null;
-  const viewer = book && r.kind === 'member' ? await bookViewer(r.creator.handle) : null;
+  const briefCode = typeof sp.brief === 'string' ? sp.brief : null;
+  const viewer = book && r.kind === 'member' ? await bookViewer(r.creator.handle, briefCode) : null;
 
   return (
     <div className="sky page cp">
       <Nav signedIn={signedIn} />
       <main>
-        {r.kind === 'member' && <Member creator={r.creator} site={site} book={book} viewer={viewer} />}
+        {r.kind === 'member' && <Member creator={r.creator} site={site} book={book} viewer={viewer} briefCode={briefCode} />}
         {r.kind === 'other' && <Claim o={r.result} site={site} />}
         {r.kind === 'message' && (
           <>
@@ -144,14 +146,32 @@ export default async function CreatorPageView({ params, searchParams }: Props) {
 }
 
 /** Who opens the book sheet: null when signed out; self when it is their own page; their saved email. */
-async function bookViewer(handle: string): Promise<{ self: boolean; email: string | null } | null> {
+type Viewer = { self: boolean; email: string | null; firstFree: boolean; prefill: { brief: string; link: string | null } | null };
+
+/**
+ * The signed-in person booking. firstFree: no booking of theirs ever reached funded (the server decides again).
+ * prefill (Book again): ?brief=<code> of one of their own bookings with this creator; anything else is ignored.
+ */
+async function bookViewer(handle: string, briefCode: unknown): Promise<Viewer | null> {
   const s = await getSession();
   if (!s) return null;
   try {
-    const [me] = await sql`select handle_lc, email from kit.creators where x_user_id = ${s.xUserId}`;
-    return { self: me?.handle_lc === handle.toLowerCase(), email: (me?.email as string | null) ?? null };
+    const [me] = await sql`select id, handle_lc, email from kit.creators where x_user_id = ${s.xUserId}`;
+    let prefill: Viewer['prefill'] = null;
+    if (me && typeof briefCode === 'string' && /^[a-z2-7]{10}$/.test(briefCode)) {
+      const [b] = await sql`
+        select b.brief, b.link from kit.bookings b join kit.creators c on c.id = b.creator_id
+        where b.code = ${briefCode} and b.founder_id = ${me.id} and c.handle_lc = ${handle.toLowerCase()}`;
+      if (b) prefill = { brief: String(b.brief), link: (b.link as string | null) ?? null };
+    }
+    return {
+      self: me?.handle_lc === handle.toLowerCase(),
+      email: (me?.email as string | null) ?? null,
+      firstFree: await firstBookingFree(s.xUserId),
+      prefill,
+    };
   } catch {
-    return { self: s.handle.toLowerCase() === handle.toLowerCase(), email: null };
+    return { self: s.handle.toLowerCase() === handle.toLowerCase(), email: null, firstFree: false, prefill: null };
   }
 }
 
@@ -160,11 +180,13 @@ function Member({
   site,
   book,
   viewer,
+  briefCode,
 }: {
   creator: CreatorPage;
   site: string;
   book: ReturnType<typeof bookFormat>;
-  viewer: { self: boolean; email: string | null } | null;
+  viewer: Viewer | null;
+  briefCode: string | null;
 }) {
   const bio = bioLine(c.bio);
   const eng = formatEngagement(c.engagement);
@@ -205,7 +227,7 @@ function Member({
           <OfferRow key={f.key} format={f.key} price={c.prices[f.key]} href={`/@${c.handle}?book=${f.key}`} />
         ))}
       </div>
-      {book && <BookSheet creator={c} format={book} viewer={viewer} />}
+      {book && <BookSheet creator={c} format={book} viewer={viewer} briefCode={briefCode} />}
     </>
   );
 }

@@ -10,7 +10,9 @@ import { makeLimiter } from '../../lib/rate-limit'
 const SIGN_IN = 'Sign in again.'
 const TOO_MANY = 'Too many tries. Wait a minute.'
 const WRONG = 'Something went wrong. Try again.'
-const bookLimit = makeLimiter(10, 60_000)
+/** Bookings one person may start a minute. KIT_BOOK_PER_MINUTE overrides 10 (e2e only: the suite books as devtom often). */
+const perMinute = Number(process.env.KIT_BOOK_PER_MINUTE)
+const bookLimit = makeLimiter(Number.isInteger(perMinute) && perMinute > 0 ? perMinute : 10, 60_000)
 const payLimit = makeLimiter(20, 60_000)
 const previewLimit = makeLimiter(10, 60_000)
 const balanceLimit = makeLimiter(20, 60_000)

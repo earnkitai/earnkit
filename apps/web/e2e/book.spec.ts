@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import postgres from 'postgres';
-import { seed } from './helpers/seed';
+import { seed, spendFreeBooking } from './helpers/seed';
 
 // Needs the server started with KIT_FAKE_ESCROW=1 (playwright.config.ts): the escrow is the in-memory fake.
 const SHOTS = join(__dirname, '../../../shots');
@@ -37,6 +37,8 @@ async function testSigner(page: Page, balance?: string) {
 
 test.beforeEach(async () => {
   await seed();
+  // devtom's first booking would be free (change.test.ts, booking-founder.spec.ts): these check the 10% fee.
+  await spendFreeBooking('devtom');
   await db((sql) => sql`update kit.creators set price_video = 540, payout_address = ${MAYA_WALLET} where handle_lc = 'maya_builds'`);
 });
 
@@ -112,7 +114,7 @@ test('a brief is required before paying', async ({ page }) => {
   const sheet = page.getByRole('dialog');
   await sheet.getByRole('button', { name: 'Pay on Base' }).click();
   await expect(sheet.getByRole('alert')).toHaveText('Add a brief.');
-  const [{ n }] = await db((sql) => sql`select count(*)::int as n from kit.bookings`);
+  const [{ n }] = await db((sql) => sql`select count(*)::int as n from kit.bookings where code <> 'spentfree2'`);
   expect(n).toBe(0);
 });
 

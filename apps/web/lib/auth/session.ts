@@ -80,12 +80,15 @@ export async function upsertCreatorFromX(u: XUserProfile): Promise<{ id: number 
 }
 
 /** For pages: what Nav needs when someone is signed in. */
-export async function getSignedInNav(): Promise<{ handle: string; avatarUrl: string | null } | undefined> {
+export async function getSignedInNav(): Promise<{ handle: string; avatarUrl: string | null; bookings?: boolean } | undefined> {
   const s = await getSession()
   if (!s) return undefined
   try {
-    const [r] = await sql`select avatar_url from kit.creators where x_user_id = ${s.xUserId}`
-    return { handle: s.handle, avatarUrl: (r?.avatar_url as string | null) ?? null }
+    // bookings: any booking of theirs as a founder was paid (the nav then shows Bookings).
+    const [r] = await sql`
+      select c.avatar_url, exists (select 1 from kit.bookings b where b.founder_id = c.id and b.funded_at is not null) as bookings
+      from kit.creators c where c.x_user_id = ${s.xUserId}`
+    return { handle: s.handle, avatarUrl: (r?.avatar_url as string | null) ?? null, bookings: r?.bookings === true }
   } catch (e) {
     console.error(`x signin: nav lookup ${e instanceof Error ? e.name + ': ' + e.message : 'failed'}`)
     return { handle: s.handle, avatarUrl: null }

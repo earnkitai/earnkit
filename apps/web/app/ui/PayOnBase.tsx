@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ArrowUpRight, PencilSimple } from '@phosphor-icons/react';
 import { BasePayButton } from './BasePayButton';
 import { balanceAction, bookAction, payAction, previewAction } from '../book/actions';
+import { getSigner, typedDataJson, usdc, type Provider } from './base-signer';
 
 const money = (n: number) => `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 const ADD_FUNDS = 'https://keys.coinbase.com';
@@ -13,47 +14,6 @@ const MAX_BRIEF = 1000;
 const REUSE_MS = 20 * 60_000;
 
 type Created = Extract<Awaited<ReturnType<typeof bookAction>>, { code: string }>;
-type Signer = { address: string; sign: (json: string) => Promise<string>; balance?: string };
-
-/**
- * Playwright's stand-in for Base Account (set only by e2e, with KIT_FAKE_ESCROW=1). The server never
- * trusts it: the fake escrow is chosen on the server alone, and the real escrow checks every signature.
- */
-type TestSigner = { address: string; balance?: string; signTypedData: (json: string) => Promise<string> };
-declare global {
-  interface Window {
-    __kitTestSigner?: TestSigner;
-  }
-}
-
-const EIP712_DOMAIN = [
-  { name: 'name', type: 'string' },
-  { name: 'version', type: 'string' },
-  { name: 'chainId', type: 'uint256' },
-  { name: 'verifyingContract', type: 'address' },
-];
-
-type Provider = { request: (a: { method: string; params?: unknown[] }) => Promise<unknown> };
-
-async function baseSigner(chainId: number, cache: { current: Provider | null }): Promise<Signer | null> {
-  if (!cache.current) {
-    const { createBaseAccountSDK } = await import('@base-org/account');
-    cache.current = createBaseAccountSDK({ appName: 'EarnKit', appChainIds: [chainId] }).getProvider() as Provider;
-  }
-  const p = cache.current;
-  const accounts = (await p.request({ method: 'eth_requestAccounts' })) as string[];
-  const address = accounts?.[0];
-  if (!address) return null;
-  try {
-    await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: `0x${chainId.toString(16)}` }] });
-  } catch {
-    // Already on it, or the wallet picks the chain from the signature's domain.
-  }
-  return {
-    address,
-    sign: async (json) => (await p.request({ method: 'eth_signTypedData_v4', params: [address, json] })) as string,
-  };
-}
 
 /**
  * The book form inside the sheet: link, brief (prefilled from the link), optional email, the money
@@ -66,29 +26,40 @@ export function PayOnBase({
   formatLabel,
   price,
   fee,
+  firstFree = false,
   email: savedEmail,
+  prefill,
 }: {
   handle: string;
   format: string;
   formatLabel: string;
   price: number;
   fee: number;
+  /** The founder's first booking: no fee (the server decides again when it creates the booking). */
+  firstFree?: boolean;
   email: string | null;
+  /** Book again: the brief and link of an earlier booking of theirs. */
+  prefill?: { brief: string; link: string | null } | null;
 }) {
   const router = useRouter();
-  const total = Math.round((price + fee) * 100) / 100;
-  const [link, setLink] = useState('');
-  const [brief, setBrief] = useState('');
+  const shownFee = firstFree ? 0 : fee;
+  const shownTotal = Math.round((price + shownFee) * 100) / 100;
+  const [link, setLink] = useState(prefill?.link ?? '');
+  const [brief, setBrief] = useState(prefill?.brief ?? '');
   const [email, setEmail] = useState(savedEmail ?? '');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [short, setShort] = useState(false);
+  const [short, setShort] = useState<string | null>(null);
+  /** M4: one Pay at a time, even before React re-renders the disabled button. */
+  const paying = useRef(false);
+  /** M3: the total the server built the payment for (6 decimals), once a booking exists. */
+  const [serverTotal, setServerTotal] = useState<{ format: string; total: string } | null>(null);
   const [filling, setFilling] = useState(false);
   const created = useRef<{ key: string; at: number; r: Created; sig?: { address: string; signature: string } } | null>(null);
   const provider = useRef<Provider | null>(null);
   const briefRef = useRef<HTMLTextAreaElement>(null);
 
-  const prefill = async () => {
+  const fillFromLink = async () => {
     const url = link.trim();
     if (!url.startsWith('https://') || brief.trim()) return;
     setFilling(true);
@@ -105,15 +76,16 @@ export function PayOnBase({
   };
 
   const pay = async () => {
-    if (busy) return;
+    if (busy || paying.current) return;
     setError(null);
-    setShort(false);
+    setShort(null);
     if (!brief.trim()) {
       setError('Add a brief.');
       briefRef.current?.focus();
       return;
     }
     const key = JSON.stringify([handle, format, brief.trim(), link.trim(), email.trim()]);
+    paying.current = true;
     try {
       setBusy('Paying');
       let c = created.current;
@@ -124,31 +96,23 @@ export function PayOnBase({
           return;
         }
         c = created.current = { key, at: Date.now(), r };
+        setServerTotal({ format, total: usdc(r.paymentInfo.maxAmount) });
       }
 
       if (!c.sig) {
         setBusy('Confirm in Base');
-        // Dropped from production builds entirely: only `next dev` under Playwright can use it.
-        const test = process.env.NODE_ENV !== 'production' && typeof window !== 'undefined' ? window.__kitTestSigner : undefined;
-        const signer: Signer | null = test
-          ? { address: test.address, balance: test.balance, sign: (json) => test.signTypedData(json) }
-          : await baseSigner(c.r.chainId, provider);
+        const signer = await getSigner(c.r.chainId, provider);
         if (!signer) {
           setError("Couldn't reach Base. Try again.");
           return;
         }
         const have = signer.balance ?? (await balanceAction(signer.address));
+        // M3: what the server will authorize, not the sheet's own sum.
         if (have !== null && BigInt(have) < BigInt(c.r.paymentInfo.maxAmount)) {
-          setShort(true);
+          setShort(usdc(c.r.paymentInfo.maxAmount));
           return;
         }
-        const td = c.r.typedData;
-        const json = JSON.stringify({
-          ...td,
-          types: { EIP712Domain: EIP712_DOMAIN, ...td.types },
-          message: { ...td.message, from: signer.address },
-        });
-        const signature = await signer.sign(json);
+        const signature = await signer.sign(typedDataJson(c.r.typedData, signer.address));
         c.sig = { address: signer.address, signature };
       }
 
@@ -165,6 +129,7 @@ export function PayOnBase({
       const code = (e as { code?: number })?.code;
       if (code !== 4001) setError("Couldn't reach Base. Try again.");
     } finally {
+      paying.current = false;
       setBusy(null);
     }
   };
@@ -172,7 +137,7 @@ export function PayOnBase({
   if (short)
     return (
       <div className="bkshort">
-        <p className="bkneed">You need {money(total)} USDC on Base.</p>
+        <p className="bkneed">You need {short} USDC on Base.</p>
         <a className="btn ghost bkadd" href={ADD_FUNDS} target="_blank" rel="noopener noreferrer">
           Add funds <ArrowUpRight size={14} />
         </a>
@@ -199,7 +164,7 @@ export function PayOnBase({
           maxLength={500}
           value={link}
           onChange={(e) => setLink(e.target.value)}
-          onBlur={prefill}
+          onBlur={fillFromLink}
         />
       </label>
       <label className="brief bkbrief">
@@ -236,11 +201,11 @@ export function PayOnBase({
         </div>
         <div>
           <span className="mut">Fee</span>
-          <span>{money(fee)}</span>
+          <span>{firstFree ? '$0 · first booking' : money(shownFee)}</span>
         </div>
         <div className="tot">
           <span>Total</span>
-          <span>{money(total)}</span>
+          <span>{serverTotal?.format === format ? serverTotal.total : money(shownTotal)}</span>
         </div>
       </div>
       {error && (

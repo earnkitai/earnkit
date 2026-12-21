@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import postgres from 'postgres';
-import { seed } from './helpers/seed';
+import { seed, spendFreeBooking } from './helpers/seed';
 
 // The server runs with KIT_FIXTURE_X=1 and KIT_FAKE_ESCROW=1 (playwright.config.ts).
 const SHOTS = join(__dirname, '../../../shots');
@@ -45,6 +45,8 @@ const row = (code: string) => db(async (sql) => (await sql`select * from kit.boo
 
 test.beforeEach(async () => {
   await seed();
+  // devtom's first booking would be free (change.test.ts, booking-founder.spec.ts): these check the 10% fee.
+  await spendFreeBooking('devtom');
 });
 
 test('maya_builds: funded, accept, paste a post, live', async ({ page }) => {

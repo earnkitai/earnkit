@@ -17,17 +17,21 @@ export function BookSheet({
   creator,
   format,
   viewer,
+  briefCode,
 }: {
   creator: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet };
   format: FormatKey;
-  /** null: signed out. */
-  viewer: { self: boolean; email: string | null } | null;
+  /** Book again: the earlier booking's code, kept on the format links. */
+  briefCode?: string | null;
+  /** null: signed out. firstFree: their first booking has no fee. prefill: Book again from an earlier booking. */
+  viewer: { self: boolean; email: string | null; firstFree?: boolean; prefill?: { brief: string; link: string | null } | null } | null;
 }) {
   const page = `/@${creator.handle}`;
   const price = creator.prices[format];
   const fee = Math.round(price * 10) / 100;
   const label = FORMATS.find((f) => f.key === format)!.label;
   const next = `${page}?book=${format}`;
+  const brief = viewer?.prefill ? (briefCode ?? '') : '';
   return (
     <div className="bkwrap">
       <Link href={page} scroll={false} className="bkdim" aria-hidden="true" tabIndex={-1} />
@@ -47,7 +51,7 @@ export function BookSheet({
           {FORMATS.map((f) => (
             <Link
               key={f.key}
-              href={`${page}?book=${f.key}`}
+              href={`${page}?book=${f.key}${viewer?.prefill ? `&brief=${brief}` : ''}`}
               scroll={false}
               replace
               role="tab"
@@ -59,7 +63,16 @@ export function BookSheet({
           ))}
         </div>
         {viewer && !viewer.self ? (
-          <PayOnBase handle={creator.handle} format={format} formatLabel={label} price={price} fee={fee} email={viewer.email} />
+          <PayOnBase
+            handle={creator.handle}
+            format={format}
+            formatLabel={label}
+            price={price}
+            fee={fee}
+            firstFree={viewer.firstFree}
+            email={viewer.email}
+            prefill={viewer.prefill}
+          />
         ) : (
           <>
             {viewer?.self ? (

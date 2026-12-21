@@ -1,9 +1,21 @@
 import { headers } from 'next/headers';
+import Link from 'next/link';
+import { ArrowRight } from '@phosphor-icons/react/dist/ssr';
 import { Nav } from './ui/Nav';
 import { Footer } from './ui/Footer';
 import { HandleBox } from './ui/HandleBox';
 import { HowItWorks } from './ui/HowItWorks';
 import { getSignedInNav } from '../lib/auth/session';
+import { FOUNDER_LINE_MIN, liveCreatorCount } from '../lib/booking/list';
+
+/** The founder line shows once real creators are on the shelf (owner, 2026-12-21: "otherwise it would look bad"). */
+async function founderLine(): Promise<boolean> {
+  try {
+    return (await liveCreatorCount()) >= FOUNDER_LINE_MIN;
+  } catch {
+    return false;
+  }
+}
 
 async function siteUrl(): Promise<string> {
   const fixed = process.env.KIT_SITE_URL?.replace(/\/$/, '');
@@ -17,7 +29,7 @@ async function siteUrl(): Promise<string> {
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
 export default async function Home({ searchParams }: Props) {
-  const [signedIn, site, sp] = await Promise.all([getSignedInNav(), siteUrl(), searchParams]);
+  const [signedIn, site, sp, founders] = await Promise.all([getSignedInNav(), siteUrl(), searchParams, founderLine()]);
   // /x/start and /x/callback send a failed sign-in here with ?signin=failed.
   const signinFailed = sp.signin === 'failed';
   return (
@@ -33,6 +45,11 @@ export default async function Home({ searchParams }: Props) {
             </p>
           )}
           <HandleBox id="hero" site={site} label="Look up your worth" />
+          {founders && (
+            <Link href="/creators" className="hfound">
+              Launching something? Book creators on X. <ArrowRight size={14} aria-hidden="true" />
+            </Link>
+          )}
         </section>
         <HowItWorks />
         <section className="hclose">
