@@ -92,7 +92,3 @@ create table if not exists kit.go_clicks (
   ip_hash text not null,
   primary key (go_code, day, ip_hash)
 );
-
--- Task 6: how the creator picked their payout address ('base': Base Account, 'wallet': their own), for the
--- paid page's "In your Base Account" or "In your wallet". Null for addresses saved before this column.
-alter table kit.creators add column if not exists payout_via text;

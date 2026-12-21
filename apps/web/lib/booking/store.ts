@@ -1305,14 +1305,16 @@ export const REJECTED_GRACE_MS = 24 * 3600_000
  * The sweep checked a waiting post link and X definitely refused it: the submission is cleared, the reason
  * kept for the creator, and the due clock runs again. If the due date has passed and the grace is unused, the
  * creator gets 24h from now, capped at the due date + 24h (due_before_grace keeps the date it moved from).
- * A second rejection gets no grace. False when nothing was waiting (or the row is busy).
+ * A second rejection gets no grace. False when nothing was waiting, the waiting link is no longer `checkedUrl`, or
+ * the row is busy.
  */
-export async function rejectSubmission(code: string, reason: string, now: Date = clockNow()): Promise<boolean> {
+export async function rejectSubmission(code: string, reason: string, now: Date, checkedUrl: string): Promise<boolean> {
   try {
     return await sql.begin(async (tx) => {
       await tx`set local lock_timeout = '5s'`
       const b = await lockRow(tx, code)
-      if (!b || b.state !== 'accepted' || !b.postSubmittedUrl || !b.dueAt) return false
+      // Only the link that was checked: the creator may have pasted a new one meanwhile.
+      if (!b || b.state !== 'accepted' || !b.postSubmittedUrl || b.postSubmittedUrl !== checkedUrl || !b.dueAt) return false
       // A grace is granted (and recorded) only when it gives the creator time: the new due date is ahead.
       const graceDue = new Date(Math.min(now.getTime(), b.dueAt.getTime()) + REJECTED_GRACE_MS)
       const grace = now.getTime() >= b.dueAt.getTime() && b.dueBeforeGrace === null && graceDue.getTime() > now.getTime()
@@ -1334,9 +1336,10 @@ export async function rejectSubmission(code: string, reason: string, now: Date =
 /**
  * The sweep checked a waiting post link with X and it passed (post-check.ts verifySubmitted): the booking goes
  * live with the post's data, even past the hold (machine.ts confirmSubmitted), never through the clocks
- * first. No role check: the sweep acts for the creator, on the link the creator submitted.
+ * first. No role check: the sweep acts for the creator, on the link the creator submitted, and only while that
+ * link (`checkedUrl`) is still the one waiting.
  */
-export async function confirmSubmission(code: string, input: EventInput, now: Date = clockNow()): Promise<Booking | { error: string }> {
+export async function confirmSubmission(code: string, input: EventInput, now: Date, checkedUrl: string): Promise<Booking | { error: string }> {
   if (!(await getBooking(code))) return { error: NOT_FOUND }
   const failures: Failure[] = []
   let refused: { error: string } | null
@@ -1351,6 +1354,8 @@ export async function confirmSubmission(code: string, input: EventInput, now: Da
       if (res.failure) failures.push(res.failure)
       if (res.status === 'resolved') b = (await lockRow(tx, code))!
       if (b.pendingTx) return { error: EFFECT_ERROR }
+      // Only the link that was checked: the creator may have pasted a new one meanwhile.
+      if (b.postSubmittedUrl !== checkedUrl) return { error: CANT }
       const r = confirmSubmitted(b, now, input)
       if ('error' in r) return r
       const m = await transition(tx, b, r.state, r.effect, r.patch, 'live', now, { by: 'sweep' })

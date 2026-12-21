@@ -148,14 +148,15 @@ export async function verifySubmitted(code: string, deps: Deps = {}): Promise<'l
   const now = deps.now ?? clockNow()
   const b = await getBooking(code)
   if (!b || b.state !== 'accepted' || !b.postSubmittedUrl) return 'none'
-  const r = await checkPost(b, b.postSubmittedUrl, { ...deps, now, count: false })
+  const url = b.postSubmittedUrl
+  const r = await checkPost(b, url, { ...deps, now, count: false })
   if ('unverified' in r) return 'waiting'
   if ('error' in r) {
     if (NOT_DEFINITE.has(r.error)) return 'waiting'
-    return (await rejectSubmission(code, r.error, now)) ? 'rejected' : 'waiting'
+    return (await rejectSubmission(code, r.error, now, url)) ? 'rejected' : 'waiting'
   }
-  const a = await confirmSubmission(code, { liveUrl: r.url, postId: r.postId, impressions: r.impressions ?? undefined, postText: r.text, postedAt: r.createdAt }, now)
+  const a = await confirmSubmission(code, { liveUrl: r.url, postId: r.postId, impressions: r.impressions ?? undefined, postText: r.text, postedAt: r.createdAt }, now, url)
   if (!('error' in a)) return 'live'
-  if (a.error === POST_USED) return (await rejectSubmission(code, POST_USED, now)) ? 'rejected' : 'waiting'
+  if (a.error === POST_USED) return (await rejectSubmission(code, POST_USED, now, url)) ? 'rejected' : 'waiting'
   return 'waiting'
 }

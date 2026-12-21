@@ -6,7 +6,7 @@ import { droppedAction, refundAction, releaseAction, voidOldAction } from './act
 
 type Item = {
   code: string;
-  why: 'flagged' | 'tx' | 'old_payment' | 'stuck' | 'stale_closed';
+  why: 'flagged' | 'tx' | 'old_payment' | 'stuck' | 'stale_closed' | 'overdue';
   nonce?: number;
   canDrop?: boolean;
   /** act would take it now (lib/booking/admin.ts). */

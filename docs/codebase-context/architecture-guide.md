@@ -3567,3 +3567,11 @@ Base Account (`creators.payout_via = 'base'`, set by the payout sheet) or "In yo
 capture, Done to /home. A missed booking whose waiting link expired says "We couldn't confirm your post in time.".
 The fake escrow keeps its state on `globalThis` so route handlers and server actions (separate Next bundles) share
 one fake chain. Env: `KIT_CRON_SECRET` on the web service and as a GitHub repo secret.
+Fix round 1: a confirmed late post is refused when `now + FLAG_MS` reaches the authorization expiry minus 1h
+(`CONFIRM_MARGIN_MS`), so the hold runs out into missed and a void instead of a release that can't capture.
+`/admin` lists `overdue`: any non-final, non-flagged booking whose clock (live `flag_by`, funded or change_requested
+`reply_by`, accepted `due_at + 72h`, pending its abandon deadline) is more than a day past, with a plain reason, so a
+stopped cron or a failing clock effect shows. `confirmSubmission` and `rejectSubmission` act only while
+`post_submitted_url` still equals the checked link. The sweep checks each waiting link under
+`pg_try_advisory_xact_lock(hashtext('kit.post_verify'), id)`, and tries impressions at most once a day (an
+`impressions_attempt` event before the charge). `creators.payout_via` is migration `009_payout_via.sql`.

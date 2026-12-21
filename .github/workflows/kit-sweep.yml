@@ -17,4 +17,4 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: POST https://earnkit.com/api/sweep
-        run: curl -fsS -X POST -H "Authorization: Bearer ${{ secrets.KIT_CRON_SECRET }}" https://earnkit.com/api/sweep
+        run: curl -fsS --max-time 60 -X POST -H "Authorization: Bearer ${{ secrets.KIT_CRON_SECRET }}" https://earnkit.com/api/sweep

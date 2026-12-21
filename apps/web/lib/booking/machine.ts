@@ -186,6 +186,8 @@ export const REPLY_MS = 48 * H
 /** A waiting post link holds the missed clock at most this long past the due date. */
 export const SUBMISSION_HOLD_MS = 72 * H
 export const FLAG_MS = 48 * H
+/** A late confirmed post must leave its release at least this long before the authorization expires. */
+export const CONFIRM_MARGIN_MS = H
 export const MAX_CHANGE_MS = 14 * D
 export const DUE_DAYS: Record<Format, number> = { post: 7, video: 10, podcast: 21 }
 const NOTE_MAX = 500
@@ -434,5 +436,9 @@ function liveApplied(now: Date, input: EventInput): Applied | { error: string } 
 export function confirmSubmitted(b: Booking, now: Date, input: EventInput): Applied | { error: string } {
   if (b.state !== 'accepted' || !b.postSubmittedUrl || !b.postSubmittedAt || !b.dueAt || b.postSubmittedAt.getTime() >= b.dueAt.getTime())
     return { error: "This booking can't do that now." }
+  // The release at flag_by must still be capturable: never go live so late that the flag window ends within
+  // an hour of the authorization expiry. The hold then runs out into missed and a void (the founder is refunded).
+  if (b.paymentInfo && now.getTime() + FLAG_MS >= b.paymentInfo.authorizationExpiry * 1000 - CONFIRM_MARGIN_MS)
+    return { error: 'Too late to release this payment. It goes back to the founder.' }
   return liveApplied(now, input)
 }

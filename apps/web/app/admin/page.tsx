@@ -19,6 +19,7 @@ const WHY = {
   old_payment: 'Old payment still held',
   stuck: 'Stuck for over a day',
   stale_closed: 'Closed, old payment still held',
+  overdue: 'Clock overdue',
 } as const;
 
 /**

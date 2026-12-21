@@ -52,10 +52,14 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
   const c: SweepCounts = { checked: 0, live: 0, rejected: 0, waiting: 0, settled: 0, moved: 0, impressions: 0, errors: 0 }
 
   // 1. Waiting post links, before any clock.
-  const waiting = await sql`select code from bookings where state = 'accepted' and post_submitted_url is not null order by id`
+  const waiting = await sql`select id, code from bookings where state = 'accepted' and post_submitted_url is not null order by id`
   for (const r of waiting) {
     try {
-      const v = await verifySubmitted(String(r.code), { provider: deps.provider, now })
+      // One check per link at a time: a second sweep running now skips it (no second X charge).
+      const v = await sql.begin(async (tx) => {
+        const [{ ok }] = await tx`select pg_try_advisory_xact_lock(hashtext('kit.post_verify'), ${Number(r.id)}::int) as ok`
+        return ok ? verifySubmitted(String(r.code), { provider: deps.provider, now }) : ('none' as const)
+      })
       if (v === 'none') continue
       c.checked++
       c[v]++
@@ -108,7 +112,8 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
 
 /**
  * One day-7 read, under a per-booking advisory lock (a second sweep at the same moment skips it) and only
- * while impressions_d7 is still empty, so it is charged and stored once. Charged to the post lane, the
+ * while impressions_d7 is still empty, so it is charged and stored once. At most one try a day
+ * (an impressions_attempt event, written before the charge). Charged to the post lane, the
  * reserved last 10% of the X cap. False when the lane is out, X can't be read, or the post is gone.
  */
 async function readImpressions(id: number, postId: string, provider: Pick<XProvider, 'tweetById'>, now: Date): Promise<boolean> {
@@ -117,6 +122,10 @@ async function readImpressions(id: number, postId: string, provider: Pick<XProvi
     if (!ok) return false
     const [b] = await tx`select impressions_d7 from bookings where id = ${id}`
     if (!b || b.impressions_d7 !== null) return false
+    // At most one try a day, recorded whatever comes of it.
+    const [tried] = await tx`select 1 from booking_events where booking_id = ${id} and kind = 'impressions_attempt' and at > ${new Date(now.getTime() - D)} limit 1`
+    if (tried) return false
+    await tx`insert into booking_events (booking_id, kind, at, data) values (${id}, 'impressions_attempt', ${now}, ${tx.json({ postId })})`
     if (!(await chargeX(X_COSTS.postRead, 'post', now))) return false
     let post: Awaited<ReturnType<XProvider['tweetById']>>
     try {

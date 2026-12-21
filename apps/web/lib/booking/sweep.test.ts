@@ -8,7 +8,7 @@ import { fakeEscrowControl } from '../chain/fake-escrow'
 import { getEscrow } from '../chain/escrow'
 import { chargeX } from '../x/spend'
 import type { XTweet } from '../x/provider'
-import { act, authorizeAndFund, getBooking, insertBooking, settle } from './store'
+import { act, authorizeAndFund, confirmSubmission, getBooking, insertBooking, rejectSubmission, settle } from './store'
 import { pastePost } from './post-check'
 import { newCode, newSalt } from './code'
 import type { Booking } from './machine'
@@ -358,7 +358,8 @@ test('/admin lists stuck retries over a day old and closed bookings holding a st
   await act(flagged.code, TOM, 'flag', {}, new Date(t.getTime() + 2 * D + H))
   const items = await bookingsNeedingOwner(late)
   const by = (code: string) => items.filter((i) => i.code === code)
-  assert.deepEqual(by(stuck.code).map((i) => [i.why, i.canRelease, i.canRefund]), [['stuck', false, false]])
+  // Its flag_by (t + 4d) is also more than a day past: overdue too (fix round 1, I-2).
+  assert.deepEqual(by(stuck.code).map((i) => [i.why, i.canRelease, i.canRefund]), [['stuck', false, false], ['overdue', false, false]])
   assert.deepEqual(by(closed.code).map((i) => [i.why, i.canRelease, i.canRefund]), [['stale_closed', false, false]])
   assert.deepEqual(by(flagged.code).map((i) => [i.why, i.canRelease, i.canRefund]), [['flagged', true, true]])
 })
@@ -393,4 +394,96 @@ test('a kept write is stamped with since, kept across re-runs, and listed as stu
   await sweep(later)
   assert.equal((await getBooking(b.code))!.pendingTx, null)
   assert.deepEqual(await bookingsNeedingOwner(later), [])
+})
+
+// ---- Task 6 fix round 1 ----
+
+test('r1 I-1: a confirm whose flag window would end past the capture limit is refused; the hold expires into missed and a void', db, async () => {
+  const t = clockNow()
+  const b = await accepted(t)
+  await pastePost(b, MAYA, 'https://x.com/maya/status/1870000000000000003', { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
+  // A due date pushed late (a change, then the grace): the link waits into day 44 of a 45-day authorization.
+  await sql`update bookings set due_at = ${new Date(t.getTime() + 43 * D)} where id = ${b.id}`
+  const post = { authorId: 'fx-maya', createdAt: new Date(t.getTime() + 2 * H), text: 'x', impressions: 1, kind: 'post' as const }
+  const day44 = new Date(t.getTime() + 44 * D)
+  const c = await sweep(day44, { provider: provider(post) })
+  assert.equal(c.live, 0)
+  let s = (await getBooking(b.code))!
+  assert.equal(s.state, 'accepted')
+  assert.equal(s.liveAt, null)
+  // The hold runs out at due + 72h: missed, voided, never captured.
+  await sweep(new Date(t.getTime() + 43 * D + 72 * H), { provider: provider(post) })
+  s = (await getBooking(b.code))!
+  assert.equal(s.state, 'missed')
+  assert.ok(s.voidTx)
+  assert.equal(ops('capture'), 0)
+})
+
+test('r1 I-2: /admin lists every clock more than a day overdue (not flagged), with a plain reason', db, async () => {
+  const t = clockNow()
+  const lv = await live(t) // flag_by t + 4d
+  const fu = await funded(t) // reply_by t + 2d
+  const ac = await accepted(t) // due t + 10d
+  const { maya, tom } = await cast()
+  const salt = newSalt()
+  const pi = buildPaymentInfo({ payer: PAYER, receiver: WALLET, totalCents: 59400, salt, now: t })
+  const pe = await insertBooking({ code: newCode(), creatorId: maya, founderId: tom, format: 'video', brief: 'x', link: null, goCode: null, priceCents: 54000, salt: salt.toString(), paymentInfo: pi, payer: PAYER, now: t })
+  const overdue = async (at: Date) => (await bookingsNeedingOwner(at)).filter((i) => i.why === 'overdue').map((i) => [i.code, i.note])
+  // Due, but not a day overdue yet: only the pending one (its window closed at t + 32 min) is past a day at t + 2d.
+  assert.deepEqual((await overdue(new Date(t.getTime() + 2 * D + H))).map(([code]) => code), [pe.code])
+  const late = new Date(t.getTime() + 16 * D)
+  const items = new Map((await overdue(late)).map(([code, note]) => [code, note]))
+  assert.equal(items.size, 4)
+  assert.match(String(items.get(lv.code)), /^Release was due /)
+  assert.match(String(items.get(fu.code)), /^Reply was due /)
+  assert.match(String(items.get(ac.code)), /^Close was due /)
+  assert.match(String(items.get(pe.code)), /^Abandon was due /)
+  // Flagged and final bookings are never overdue.
+  await sweep(late)
+  assert.deepEqual(await overdue(late), [])
+})
+
+test('r1 M-2: a reject or confirm for a link the creator has since replaced does nothing', db, async () => {
+  const t = clockNow()
+  const b = await accepted(t)
+  const A = 'https://x.com/maya/status/1870000000000000004'
+  const B = 'https://x.com/maya/status/1870000000000000005'
+  await pastePost(b, MAYA, A, { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
+  await pastePost((await getBooking(b.code))!, MAYA, B, { provider: provider(null), now: new Date(t.getTime() + 4 * H) })
+  const at = new Date(t.getTime() + 5 * H)
+  assert.equal(await rejectSubmission(b.code, "We can't see that post.", at, A), false)
+  const r = await confirmSubmission(b.code, { liveUrl: A, postId: '1870000000000000004' }, at, A)
+  assert.ok('error' in r)
+  const s = (await getBooking(b.code))!
+  assert.equal(s.state, 'accepted')
+  assert.equal(s.postSubmittedUrl, B)
+  assert.equal(s.postRejectReason, null)
+  assert.equal(await rejectSubmission(b.code, "We can't see that post.", at, B), true)
+})
+
+test('r1 M-3: two sweeps at once read a waiting link from X once', db, async () => {
+  const t = clockNow()
+  const b = await accepted(t)
+  await pastePost(b, MAYA, 'https://x.com/maya/status/1870000000000000006', { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
+  const p = provider({ authorId: 'fx-maya', createdAt: new Date(t.getTime() + 2 * H), text: 'x', impressions: 1, kind: 'post' as const })
+  const at = new Date(t.getTime() + 5 * H)
+  await Promise.all([sweep(at, { provider: p }), sweep(at, { provider: p })])
+  assert.equal(p.reads, 1)
+  assert.equal((await getBooking(b.code))!.state, 'live')
+})
+
+test('r1 M-5: impressions are tried at most once a day, and each try is recorded', db, async () => {
+  const t = clockNow()
+  const b = await live(t)
+  const liveAt = (await getBooking(b.code))!.liveAt!
+  const down = provider(null)
+  const day7 = new Date(liveAt.getTime() + 7 * D + H)
+  await sweep(day7, { provider: down })
+  await sweep(new Date(day7.getTime() + 2 * H), { provider: down })
+  assert.equal(down.reads, 1)
+  assert.equal((await kinds(b.id)).filter((k) => k === 'impressions_attempt').length, 1)
+  const up = provider({ authorId: 'fx-maya', createdAt: liveAt, text: 'x', impressions: 900, kind: 'post' as const })
+  await sweep(new Date(day7.getTime() + D), { provider: up })
+  assert.equal(up.reads, 1)
+  assert.equal((await getBooking(b.code))!.impressionsD7, 900)
 })
