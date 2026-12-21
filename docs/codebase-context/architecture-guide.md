@@ -3417,6 +3417,8 @@ Tests: `lib/v5/docs.test.ts` (8 tests).
 
 ## v7: the new web app (apps/web), the creator marketplace
 
+**Agents (v7.0.3, 2026-12-21):** `earnkit.com/mcp` is now the v7 app's read-only MCP (`find_creators`, `worth`, no auth). It replaced the old grant-inbox MCP at that exact path; `/mcp/brain` (Chief) and `/.well-known/*` still reach the old app through the fallback rewrite. Booking tools come in v7.2.
+
 `apps/web` is a separate Next 16.4.6 app (React 19, plain CSS, tsx tests, Playwright e2e on :3107). It replaces
 `apps/frontend` at earnkit.com; `apps/frontend` is not edited by v7 and keeps serving what it served.
 

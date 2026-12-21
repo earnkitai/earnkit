@@ -388,6 +388,12 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/app/creators/page.tsx` + `app/ui/CreatorSearch.tsx`: server-rendered list, client refinement (200ms debounce, abort stale, "/" focus); styles `.fblock/.fsearch/.fchips/.fcard` in globals.css
 - `apps/web/e2e/helpers/seed.ts`: truncates and seeds creators for e2e (test DB only)
 
+## v7.0.3 agents (apps/web), read-only MCP
+- `apps/web/app/mcp/route.ts`: stateless Streamable HTTP MCP at exactly `/mcp` (POST only; GET/DELETE 405; 20 req/min per IP via `makeLimiter`; JSON-RPC batches 400). `/mcp/brain` and other legacy paths still fall through to the old app.
+- `apps/web/lib/mcp/tools.ts`: `find_creators(query?, topic?, max_price?)` over `searchCreators`; `worth(handle)` over `lookup()` with the same per-IP cold limit and X spend guard as `/api/worth`; fixed error text, never DB messages.
+- `apps/web/app/.well-known/oauth-protected-resource/mcp/route.ts`: 404, so clients don't think `/mcp` needs OAuth.
+- `apps/web/lib/test-db-url.ts`: `isTestDb` = local host + `earnkit_test` or `earnkit_test_<name>` (one private test DB per worktree).
+
 ## v7 web app (apps/web), Docs, Brand kit, SEO and AEO
 
 - `apps/web/lib/docs-copy.ts`: the Docs written once (sections, 8-question FAQ, `faqJsonLd`, `docsMarkdown`, `[text](url)` link helpers); feeds `/docs`, `/llms-full.txt` and the FAQPage JSON-LD. Numbers come from `lib/worth/config.ts`
