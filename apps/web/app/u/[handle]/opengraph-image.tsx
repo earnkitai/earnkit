@@ -22,10 +22,10 @@ async function liveCreator(raw: string): Promise<Card | null> {
   const handle = normaliseHandle(decodeURIComponent(raw));
   if (!handle) return null;
   const [c] = await sql`
-    select handle_lc, price_post, avatar_url from creators
+    select handle, price_post, avatar_url from creators
     where handle_lc = ${handle} and live = true and price_post is not null`;
   if (!c) return null;
-  return { handle: c.handle_lc as string, post: c.price_post as number, avatar: (c.avatar_url as string | null) ?? null };
+  return { handle: c.handle as string, post: c.price_post as number, avatar: (c.avatar_url as string | null) ?? null };
 }
 
 /** The avatar as a data URI, or null. Only X's image host; a slow or broken avatar never breaks the card. */

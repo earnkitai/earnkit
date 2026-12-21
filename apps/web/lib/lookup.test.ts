@@ -50,7 +50,7 @@ test('cold lookup of maya_builds is other and writes x_profiles', db, async () =
   assert.equal(r.reach, 38200)
   assert.deepEqual(r.range, { low: 160, high: 200 })
   assert.equal(r.name, 'Maya Chen')
-  assert.equal(r.avatarUrl, null)
+  assert.equal(r.avatarUrl, '/fixtures/maya_builds.png')
   const [p] = await sql`select * from x_profiles where handle_lc = 'maya_builds'`
   assert.equal(p.x_user_id, 'fx-maya_builds')
   assert.equal(p.typical_reach, 38200)
@@ -235,13 +235,14 @@ test('real provider parsers handle captured X shapes', () => {
       username: 'Maya_Builds',
       name: 'Maya Chen',
       description: 'AI agents',
-      profile_image_url: 'https://pbs.twimg.com/a.jpg',
+      profile_image_url: 'https://pbs.twimg.com/profile_images/1/a_normal.jpg',
       protected: false,
       public_metrics: { followers_count: 9000 },
     },
   })
+  // X's own casing, and the 400px photo instead of the blurry 48px "_normal" one.
   assert.deepEqual(u, {
-    id: '123', handle: 'maya_builds', name: 'Maya Chen', avatarUrl: 'https://pbs.twimg.com/a.jpg',
+    id: '123', handle: 'Maya_Builds', name: 'Maya Chen', avatarUrl: 'https://pbs.twimg.com/profile_images/1/a_400x400.jpg',
     bio: 'AI agents', followers: 9000, protected: false,
   })
   assert.equal(parseUser({ errors: [{ title: 'Forbidden', detail: 'User has been suspended: [x].' }] }), 'suspended')
@@ -313,4 +314,45 @@ test('lookupSelf: a provider error with a stale cache still answers', db, async 
   }
   const r = await lookupSelf('fx-maya_builds', { provider: broken })
   assert.equal(r.kind, 'claimable')
+})
+
+/** The fixture provider, but X shows this account as `handle`, `name` and `avatar`. */
+function asOnX(handle: string, name: string, avatar: string): XProvider {
+  return {
+    async userByHandle(h) {
+      const u = await fixtureProvider.userByHandle(h)
+      return typeof u === 'string' ? u : { ...u, handle, name, avatarUrl: avatar }
+    },
+    recentPosts: (id, n) => fixtureProvider.recentPosts(id, n),
+  }
+}
+
+test('lookup shows the handle as X writes it; matching stays lowercase', db, async () => {
+  const r = await lookup('maya_builds', { provider: asOnX('Maya_Builds', 'Maya Chen', '/fixtures/maya_builds.png') })
+  assert.equal(r.kind, 'other')
+  if (r.kind !== 'other') return
+  assert.equal(r.handle, 'Maya_Builds')
+  const [p] = await sql`select handle, handle_lc from x_profiles where x_user_id = 'fx-maya_builds'`
+  assert.deepEqual([p.handle, p.handle_lc], ['Maya_Builds', 'maya_builds'])
+  // Served from cache in any case, still X's casing.
+  const again = await lookup('MAYA_BUILDS')
+  assert.equal(again.kind === 'other' && again.handle, 'Maya_Builds')
+})
+
+test('lookupSelf writes the fresh X name, handle and photo back to the creator', db, async () => {
+  await addCreator('fx-maya_builds', 'maya_builds', true)
+  await sql`update creators set name = 'Old Name', avatar_url = 'https://pbs.twimg.com/old.jpg' where x_user_id = 'fx-maya_builds'`
+  const r = await lookupSelf('fx-maya_builds', { provider: asOnX('Maya_Builds', 'Maya C.', 'https://pbs.twimg.com/new_400x400.jpg') })
+  assert.equal(r.kind, 'member')
+  if (r.kind !== 'member') return
+  assert.equal(r.handle, 'Maya_Builds')
+  const [c] = await sql`select handle, handle_lc, name, avatar_url from creators where x_user_id = 'fx-maya_builds'`
+  assert.deepEqual([c.handle, c.handle_lc, c.name, c.avatar_url], ['Maya_Builds', 'maya_builds', 'Maya C.', 'https://pbs.twimg.com/new_400x400.jpg'])
+})
+
+test('a public lookup never rewrites someone who is not a creator, nor parks a creator', db, async () => {
+  await addCreator('someone-else', 'maya_builds', true)
+  await lookup('maya_builds', { provider: asOnX('Maya_Builds', 'Maya Chen', '/x.png') })
+  const rows = await sql`select x_user_id, handle_lc from creators order by x_user_id`
+  assert.deepEqual(rows.map((r) => [r.x_user_id, r.handle_lc]), [['someone-else', 'maya_builds']])
 })

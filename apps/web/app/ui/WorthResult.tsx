@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { LookupResult } from '../../lib/lookup';
 import { XGlyph } from './XGlyph';
+import { Avatar } from './Avatar';
 
 const CLAIM = '/x/start?next=/claim';
 const num = (n: number) => n.toLocaleString('en-US');
@@ -17,16 +18,8 @@ export function inviteHref(handle: string, low: number, high: number, site: stri
   return `https://x.com/intent/post?text=${encodeURIComponent(text)}`;
 }
 
-function Avatar({ name, handle, url }: { name: string; handle: string; url: string | null }) {
-  if (url) {
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img src={url} alt="" width={46} height={46} className="av rav" />;
-  }
-  return (
-    <span className="av a1 rav" aria-hidden="true">
-      {(name || handle).charAt(0).toUpperCase()}
-    </span>
-  );
+function ResultAvatar({ name, handle, url }: { name: string; handle: string; url: string | null }) {
+  return <Avatar url={url} label={name || handle} size={46} className="av rav" fallbackClassName="av a1 rav" />;
 }
 
 /** The card under a handle box. `site` is used in the invite post. */
@@ -38,7 +31,7 @@ export function WorthResult({ result, site }: { result: LookupResult; site: stri
       return (
         <div className="result g">
           <div className="who">
-            <Avatar name={result.name} handle={result.handle} url={result.avatarUrl} />
+            <ResultAvatar name={result.name} handle={result.handle} url={result.avatarUrl} />
             <div>
               <div className="ext price">${num(result.prices.post)}</div>
               <div className="mut rsub">a post · {num(result.reach)} see a typical one</div>
@@ -58,7 +51,7 @@ export function WorthResult({ result, site }: { result: LookupResult; site: stri
       return (
         <div className="result g two">
           <div className="who">
-            <Avatar name={result.name} handle={result.handle} url={result.avatarUrl} />
+            <ResultAvatar name={result.name} handle={result.handle} url={result.avatarUrl} />
             <div>
               <div className="ext price range">${num(result.range.low)}–{num(result.range.high)}</div>
               <div className="mut rsub">a post · not on EarnKit yet</div>

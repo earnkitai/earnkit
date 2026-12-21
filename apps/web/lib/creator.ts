@@ -2,6 +2,7 @@ import { getAddress, isAddress, zeroAddress } from 'viem'
 import { sql } from './db'
 import { clampPrices, type PriceSet } from './prices'
 import { prices as defaultPrices } from './worth/worth'
+import type { XUserProfile } from './x/provider'
 
 export const BAD_ADDRESS = "That isn't a Base address."
 
@@ -15,10 +16,11 @@ export type CreatorState = {
 
 export async function creatorByXUserId(xUserId: string): Promise<CreatorState | null> {
   const [c] = await sql`
-    select handle_lc, name, avatar_url, live, price_post from creators where x_user_id = ${xUserId}`
+    select handle, name, avatar_url, live, price_post from creators where x_user_id = ${xUserId}`
   if (!c) return null
   return {
-    handle: c.handle_lc as string,
+    // As X writes it; handle_lc is only for matching.
+    handle: c.handle as string,
     name: (c.name as string | null) ?? null,
     avatarUrl: (c.avatar_url as string | null) ?? null,
     live: c.live === true,
@@ -99,4 +101,24 @@ export async function liveCreatorByHandle(handle: string): Promise<CreatorPage |
       podcast: (c.price_podcast as number | null) ?? d.podcast,
     },
   }
+}
+
+/**
+ * After a fresh X read: if this account is a creator, their name, handle (as X writes it) and photo
+ * follow X. Nothing happens for anyone else. If the handle moved here from another creator, that one
+ * is parked (as at sign-in) so the unique index never blocks the rightful owner.
+ */
+export async function syncCreatorFromX(u: XUserProfile): Promise<void> {
+  const lc = u.handle.toLowerCase()
+  if (!lc) return
+  await sql.begin(async (tx) => {
+    const [me] = await tx`select 1 from creators where x_user_id = ${u.id}`
+    if (!me) return
+    await tx`update creators set handle_lc = '~' || x_user_id where handle_lc = ${lc} and x_user_id <> ${u.id}`
+    await tx`
+      update creators set handle = ${u.handle}, handle_lc = ${lc}, name = ${u.name},
+        avatar_url = ${u.avatarUrl}, updated_at = now()
+      where x_user_id = ${u.id}
+        and (handle, handle_lc, name, avatar_url) is distinct from (${u.handle}, ${lc}, ${u.name}, ${u.avatarUrl})`
+  })
 }

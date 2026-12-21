@@ -419,3 +419,11 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/app/u/[handle]/page.tsx`: member view (head, stats, 3 `OfferRow`s, `?book=<format>` opens `BookSheet`), claim view for non-members (range, Claim it with X, Invite them; noindex) via `lookup(..., {scope:'public'})` rate-limited 20/min per IP like /api/worth; busy, private and too-few-posts reuse `WorthResult`; invalid, reserved or unknown handles are `notFound()`. `generateMetadata` sets the absolute title, canonical `/@handle`, og/twitter image `/@handle/opengraph-image`. One `resolve` per request via React `cache`
 - `apps/web/app/ui/OfferRow.tsx`, `BookSheet.tsx` (v7.0 placeholder: price, 10% fee, total, disabled "Booking opens soon"; v7.1 replaces it), `CreatorAvatar.tsx`; styles in `app/ui/creator.css`, scoped under `.cp`
 - `apps/web/e2e/creator-page.spec.ts`
+
+## v7 web app (apps/web), X photo, name and handle exactly as on X
+
+- Display always uses the stored `handle` (X's casing, e.g. `Maya_Builds`); `handle_lc` is only the match key. `kit.x_profiles.handle` (migration `003_x_profiles_handle.sql`) holds X's casing for non-members; `lib/lookup.ts` `whoOf` prefers creator handle, then x_profiles.handle, then handle_lc
+- `apps/web/lib/x/avatar.ts` `largerAvatar` (`_normal` to `_400x400`), used by `lib/x/real.ts` `parseUser` and re-exported from `lib/auth/x-oauth.ts`. `parseUser` keeps X's casing
+- `apps/web/lib/creator.ts` `syncCreatorFromX(user)`: after every fresh X read (`fetchAndStore`, so `lookup` and `lookupSelf`), a creator's handle, name and photo follow X (handle moved from another creator parks that one, as at sign-in); no-op for non-creators; failures are logged, never fail the lookup
+- `apps/web/app/ui/Avatar.tsx` (client): every avatar `<img>` (Nav, WorthResult, CreatorSearch, creator page via `CreatorAvatar`) falls back to the initial circle on a dead URL, including errors before hydration
+- Fixture mode: `lib/x/fixture.ts` and `e2e/helpers/seed.ts` use local `public/fixtures/<handle>.png` (written by `scripts/fixture-avatars.mts`); `few_posts` has none so the fallback stays covered

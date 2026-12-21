@@ -2,6 +2,8 @@ import type { XProvider, XUserProfile, XPost } from './provider'
 
 type Fx = { name: string; bio: string; reach: number; posts?: number; protected?: boolean }
 
+// Photos are local files (public/fixtures, scripts/fixture-avatars.mts), never an external host.
+// few_posts has none so the initial fallback stays covered.
 const FIXTURES: Record<string, Fx> = {
   maya_builds: { name: 'Maya Chen', bio: 'Building AI agents and LLM tools. Shipping every week.', reach: 38200 },
   devtom: { name: 'Tom Reyes', bio: 'Developer tools, SDK and API design. Open source.', reach: 42000 },
@@ -43,7 +45,7 @@ export const fixtureProvider: XProvider = {
       id: `fx-${key}`,
       handle: key,
       name: fx.name,
-      avatarUrl: null,
+      avatarUrl: key === 'few_posts' ? null : `/fixtures/${key}.png`,
       bio: fx.bio,
       followers: Math.round(fx.reach / 4),
       protected: fx.protected === true,

@@ -99,6 +99,23 @@ test.describe('a live member', () => {
       expect(img.headers()['content-type'], path).toContain('image/png');
     }
   });
+
+  test('shows the X photo, and name and handle exactly as on X', async ({ page }) => {
+    await db((sql) => sql`update kit.creators set handle = 'Maya_Builds' where handle_lc = 'maya_builds'`);
+    await page.goto('/@maya_builds');
+    await expect(page.locator('.cphead img.av')).toHaveAttribute('src', '/fixtures/maya_builds.png');
+    await expect(page.getByText('@Maya_Builds · Building AI tools in public')).toBeVisible();
+    await expect(page).toHaveTitle('Maya Chen (@Maya_Builds) on EarnKit: $180 a post');
+    const canonical = await page.locator('link[rel="canonical"]').getAttribute('href');
+    expect(new URL(canonical!).pathname).toBe('/@Maya_Builds');
+  });
+
+  test('a dead photo URL falls back to the initial, never a broken image', async ({ page }) => {
+    await db((sql) => sql`update kit.creators set avatar_url = '/fixtures/gone.png' where handle_lc = 'devtom'`);
+    await page.goto('/@devtom');
+    await expect(page.locator('.cphead .av.a1')).toHaveText('T');
+    await expect(page.locator('.cphead img')).toHaveCount(0);
+  });
 });
 
 test.describe('not a member', () => {

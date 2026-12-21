@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import type { XUserProfile } from '../x/provider'
+import { largerAvatar } from '../x/avatar'
 
 export const X_SCOPES = 'users.read tweet.read'
 const AUTHORIZE = 'https://x.com/i/oauth2/authorize'
@@ -55,7 +56,7 @@ async function call(url: string, init: RequestInit, what: string): Promise<Respo
   }
 }
 
-export const largerAvatar = (u: string | null | undefined): string | null => (u ? u.replace('_normal', '_400x400') : null)
+export { largerAvatar }
 
 /** Trades the code for a token, reads the account once, drops the token. */
 export async function exchangeCode(code: string, nonce: string, secret: string, org: string): Promise<XUserProfile> {

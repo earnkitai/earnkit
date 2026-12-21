@@ -1,4 +1,5 @@
 import type { XProvider, XUserProfile, XPost } from './provider'
+import { largerAvatar } from './avatar'
 
 const BASE = 'https://api.x.com/2'
 
@@ -16,9 +17,9 @@ export function parseUser(json: any): XUserProfile | 'not_found' | 'suspended' {
   }
   return {
     id: String(d.id),
-    handle: String(d.username ?? '').toLowerCase(),
+    handle: String(d.username ?? ''),
     name: String(d.name ?? ''),
-    avatarUrl: typeof d.profile_image_url === 'string' ? d.profile_image_url : null,
+    avatarUrl: largerAvatar(typeof d.profile_image_url === 'string' ? d.profile_image_url : null),
     bio: String(d.description ?? ''),
     followers: Number(d.public_metrics?.followers_count ?? 0),
     protected: d.protected === true,

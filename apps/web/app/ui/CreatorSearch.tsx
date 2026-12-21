@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { MagnifyingGlass } from '@phosphor-icons/react';
+import { Avatar } from './Avatar';
 import { formatReach } from '../../lib/worth/worth';
 import type { CreatorCard } from '../../lib/search';
 
@@ -101,12 +102,7 @@ export function CreatorSearch({ initial }: { initial: CreatorCard[] }) {
           {list.map((c) => (
             <Link key={c.handle} href={`/@${c.handle}`} className="fcard g">
               <div className="fwho">
-                {c.avatarUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={c.avatarUrl} alt="" width={44} height={44} className="fav" />
-                ) : (
-                  <span className="fav ffall" aria-hidden="true">{c.name.charAt(0).toUpperCase()}</span>
-                )}
+                <Avatar url={c.avatarUrl} label={c.name} size={44} className="fav" fallbackClassName="fav ffall" />
                 <div className="fnm">
                   <div className="fname">{c.name}</div>
                   <div className="fhandle">@{c.handle}</div>

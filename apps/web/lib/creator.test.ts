@@ -33,7 +33,7 @@ test('goLiveFor sets clamped prices, checksummed payout, live, and copies topics
   assert.deepEqual(c.topics, ['AI', 'Dev tools'])
   const s = await creatorByXUserId('u1')
   assert.equal(s?.live, true)
-  assert.equal(s?.handle, 'maya_builds')
+  assert.equal(s?.handle, 'Maya_Builds')
   assert.equal(s?.pricePost, 181)
 })
 
@@ -75,4 +75,9 @@ test('liveCreatorByHandle reads a live creator from the DB, any case, stored han
   // Unset video and podcast prices come from reach.
   assert.deepEqual(c.prices, { post: 180, video: 540, podcast: 300 })
   assert.equal(await liveCreatorByHandle('nobody'), null)
+})
+
+test('creatorByXUserId shows the handle as X writes it, not the lowercase key', db, async () => {
+  const s = await creatorByXUserId('u1')
+  assert.equal(s?.handle, 'Maya_Builds')
 })

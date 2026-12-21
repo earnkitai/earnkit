@@ -1,4 +1,5 @@
 import { sql } from './db'
+import { syncCreatorFromX } from './creator'
 import { normaliseHandle } from './handle'
 import { WORTH } from './worth/config'
 import { engagement, inferTopics, priceRange, prices, selectRecent, typicalReach } from './worth/worth'
@@ -17,6 +18,7 @@ export type LookupResult =
 
 type Profile = {
   x_user_id: string
+  handle: string | null
   handle_lc: string
   name: string | null
   avatar_url: string | null
@@ -35,13 +37,19 @@ function logFailure(err: unknown) {
 
 async function cachedByHandle(handle: string): Promise<Profile | undefined> {
   const [row] = await sql<Profile[]>`
-    select x_user_id, handle_lc, name, avatar_url, protected, typical_reach, engagement, fetched_at
+    select x_user_id, handle, handle_lc, name, avatar_url, protected, typical_reach, engagement, fetched_at
     from x_profiles where handle_lc = ${handle} order by fetched_at desc limit 1`
   return row
 }
 
+/** Name, handle and photo as X shows them. handle_lc is only for matching. */
+function whoOf(p: Profile, handle: string | null = null): Who {
+  const shown = handle || p.handle || p.handle_lc
+  return { handle: shown, name: p.name || shown, avatarUrl: p.avatar_url }
+}
+
 async function fromProfile(p: Profile): Promise<LookupResult> {
-  const who: Who = { handle: p.handle_lc, name: p.name ?? p.handle_lc, avatarUrl: p.avatar_url }
+  const who = whoOf(p)
   if (p.protected) return { kind: 'protected' }
   if (p.typical_reach == null) return { kind: 'too_few_posts' }
   const reach = p.typical_reach
@@ -105,17 +113,20 @@ async function fetchAndStore(
   }
   const handleLc = user.handle.toLowerCase()
   const [row] = await sql<Profile[]>`
-    insert into x_profiles (x_user_id, handle_lc, name, avatar_url, bio, followers, protected,
+    insert into x_profiles (x_user_id, handle, handle_lc, name, avatar_url, bio, followers, protected,
       typical_reach, engagement, posts_counted, topics, fetched_at)
-    values (${user.id}, ${handleLc}, ${user.name}, ${user.avatarUrl}, ${user.bio}, ${user.followers},
+    values (${user.id}, ${user.handle}, ${handleLc}, ${user.name}, ${user.avatarUrl}, ${user.bio}, ${user.followers},
       ${user.protected}, ${reach}, ${eng == null ? null : eng.toFixed(4)}, ${counted}, ${topics}, now())
     on conflict (x_user_id) do update set
-      handle_lc = excluded.handle_lc, name = excluded.name, avatar_url = excluded.avatar_url,
+      handle = excluded.handle, handle_lc = excluded.handle_lc, name = excluded.name, avatar_url = excluded.avatar_url,
       bio = excluded.bio, followers = excluded.followers, protected = excluded.protected,
       typical_reach = excluded.typical_reach, engagement = excluded.engagement,
       posts_counted = excluded.posts_counted, topics = excluded.topics, fetched_at = excluded.fetched_at
-    returning x_user_id, handle_lc, name, avatar_url, protected, typical_reach, engagement, fetched_at`
+    returning x_user_id, handle, handle_lc, name, avatar_url, protected, typical_reach, engagement, fetched_at`
   await sql`delete from x_misses where handle_lc = ${handleLc}`
+  // A creator's name, handle and photo follow X; avatar URLs die when the photo changes.
+  // Best effort: a failed write-back never fails the lookup.
+  await syncCreatorFromX(user).catch(logFailure)
   return { profile: row }
 }
 
@@ -155,17 +166,17 @@ export async function lookup(
 
 async function cachedById(xUserId: string): Promise<Profile | undefined> {
   const [row] = await sql<Profile[]>`
-    select x_user_id, handle_lc, name, avatar_url, protected, typical_reach, engagement, fetched_at
+    select x_user_id, handle, handle_lc, name, avatar_url, protected, typical_reach, engagement, fetched_at
     from x_profiles where x_user_id = ${xUserId}`
   return row
 }
 
-type SelfCreator = { handle_lc: string; live: boolean; price_post: number | null; price_video: number | null; price_podcast: number | null }
+type SelfCreator = { handle: string; handle_lc: string; live: boolean; price_post: number | null; price_video: number | null; price_podcast: number | null }
 
 function selfFromProfile(p: Profile, c: SelfCreator): LookupResult {
   if (p.protected) return { kind: 'protected' }
   if (p.typical_reach == null) return { kind: 'too_few_posts' }
-  const who: Who = { handle: p.handle_lc, name: p.name ?? p.handle_lc, avatarUrl: p.avatar_url }
+  const who = whoOf(p, c.handle)
   const reach = p.typical_reach
   const eng = p.engagement == null ? null : Number(p.engagement)
   const d = prices(reach)
@@ -194,7 +205,7 @@ export async function lookupSelf(
   let creator: SelfCreator | undefined
   try {
     ;[creator] = await sql<SelfCreator[]>`
-      select handle_lc, live, price_post, price_video, price_podcast from creators where x_user_id = ${xUserId}`
+      select handle, handle_lc, live, price_post, price_video, price_podcast from creators where x_user_id = ${xUserId}`
     if (!creator) return { kind: 'not_found' }
     cached = await cachedById(xUserId)
     const fresh = cached && Date.now() - cached.fetched_at.getTime() < WORTH.cacheDays * DAY_MS
@@ -207,7 +218,7 @@ export async function lookupSelf(
     }
     // The handle now belongs to someone else on X: never show their numbers as ours.
     if (out.profile.x_user_id !== xUserId) return cached ? selfFromProfile(cached, creator) : { kind: 'not_found' }
-    return selfFromProfile(out.profile, creator)
+    return selfFromProfile(out.profile, { ...creator, handle: out.profile.handle || creator.handle })
   } catch (err) {
     logFailure(err)
     return cached && creator ? selfFromProfile(cached, creator) : { kind: 'busy' }

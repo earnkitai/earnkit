@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { Wordmark } from './Logo';
 import { XGlyph } from './XGlyph';
 import { NavMenu } from './NavMenu';
+import { Avatar } from './Avatar';
 
 export type NavActive = 'creators' | 'docs' | 'home' | 'bookings';
 
@@ -31,12 +32,7 @@ export function Nav({
       <div className="r">
         {signedIn ? (
           <Link href="/home" className="avlink" aria-label={`@${signedIn.handle}`}>
-            {signedIn.avatarUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={signedIn.avatarUrl} alt="" width={44} height={44} className="av" />
-            ) : (
-              <span className="av a1" aria-hidden="true">{signedIn.handle.charAt(0).toUpperCase()}</span>
-            )}
+            <Avatar url={signedIn.avatarUrl} label={signedIn.handle} size={44} />
           </Link>
         ) : (
           <a href="/x/start?next=/home" className="btn navbtn signin">
