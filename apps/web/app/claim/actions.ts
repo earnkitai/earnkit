@@ -2,7 +2,7 @@
 
 import { redirect } from 'next/navigation'
 import { getSession } from '../../lib/auth/session'
-import { goLiveFor } from '../../lib/creator'
+import { goLiveChecked } from '../../lib/go-live'
 import { TOO_MANY, payoutAllowed, resolvePayout } from '../../lib/payout'
 import type { PriceSet } from '../../lib/prices'
 
@@ -11,6 +11,7 @@ const num = (v: unknown) => (typeof v === 'number' ? v : Number(v))
 /**
  * Sets the three prices (clamped), the payout address (checksummed; a basename or ENS name is resolved
  * here again, never trusted from the client) and live = true, then goes to /live.
+ * Refused unless X says the account can go live (never protected, unknown, busy or paused).
  * Problems come back as a message; nothing is thrown to the client.
  */
 export async function goLive(prices: PriceSet, payout: string): Promise<{ error: string }> {
@@ -21,7 +22,7 @@ export async function goLive(prices: PriceSet, payout: string): Promise<{ error:
     const p = prices ?? ({} as PriceSet)
     const w = await resolvePayout(String(payout ?? ''))
     if ('error' in w) return w
-    const r = await goLiveFor(session.xUserId, { post: num(p.post), video: num(p.video), podcast: num(p.podcast) }, w.address, w.name)
+    const r = await goLiveChecked(session.xUserId, { post: num(p.post), video: num(p.video), podcast: num(p.podcast) }, w.address, w.name)
     if ('error' in r) return r
   } catch (e) {
     console.error(`claim: go live failed ${e instanceof Error ? e.message : 'unknown'}`)
