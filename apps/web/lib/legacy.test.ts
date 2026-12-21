@@ -19,18 +19,25 @@ test('legacyRewrites: set gives one fallback catch-all, trailing slash trimmed, 
   assert.deepEqual(r.afterFiles, [])
 })
 
-test('xCallbackTarget: new cookie present stays with the new app', () => {
-  assert.equal(xCallbackTarget({ KIT_LEGACY_ORIGIN: O }, true, '?code=a&state=b'), null)
+const COOKIE = JSON.stringify({ state: 'st1', nonce: 'n', next: '/claim' })
+
+test('xCallbackTarget: cookie state equal to ?state stays with the new app (plain or URL-encoded cookie)', () => {
+  assert.equal(xCallbackTarget({ KIT_LEGACY_ORIGIN: O }, COOKIE, '?code=a&state=st1'), null)
+  assert.equal(xCallbackTarget({ KIT_LEGACY_ORIGIN: O }, encodeURIComponent(COOKIE), '?code=a&state=st1'), null)
+})
+
+test('xCallbackTarget: a cookie whose state differs goes to the old app', () => {
+  assert.equal(xCallbackTarget({ KIT_LEGACY_ORIGIN: O }, COOKIE, '?code=a&state=other'), `${O}/x/callback?code=a&state=other`)
+  assert.equal(xCallbackTarget({ KIT_LEGACY_ORIGIN: O }, COOKIE, '?code=a'), `${O}/x/callback?code=a`)
+  assert.equal(xCallbackTarget({ KIT_LEGACY_ORIGIN: O }, 'not json', '?state=st1'), `${O}/x/callback?state=st1`)
+  assert.equal(xCallbackTarget({ KIT_LEGACY_ORIGIN: O }, JSON.stringify({ state: '' }), '?state='), `${O}/x/callback?state=`)
 })
 
 test('xCallbackTarget: legacy env unset stays with the new app', () => {
-  assert.equal(xCallbackTarget({}, false, '?code=a&state=b'), null)
-})
-
-test('xCallbackTarget: neither cookie nor env stays with the new app', () => {
-  assert.equal(xCallbackTarget({}, false, ''), null)
+  assert.equal(xCallbackTarget({}, undefined, '?code=a&state=b'), null)
+  assert.equal(xCallbackTarget({}, COOKIE, '?code=a&state=other'), null)
 })
 
 test('xCallbackTarget: no cookie and env set goes to the old app with the query intact', () => {
-  assert.equal(xCallbackTarget({ KIT_LEGACY_ORIGIN: O }, false, '?code=a%20b&state=s&x=1'), `${O}/x/callback?code=a%20b&state=s&x=1`)
+  assert.equal(xCallbackTarget({ KIT_LEGACY_ORIGIN: O }, undefined, '?code=a%20b&state=s&x=1'), `${O}/x/callback?code=a%20b&state=s&x=1`)
 })

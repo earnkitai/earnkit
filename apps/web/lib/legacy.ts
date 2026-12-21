@@ -17,17 +17,41 @@ export function legacyRewrites(env: Record<string, string | undefined>) {
   return { beforeFiles: [], afterFiles: [], fallback: [{ source: '/:path*', destination: `${origin}/:path*` }] }
 }
 
+/** The state inside the new app's OAuth cookie (JSON {state, nonce, next}, maybe URL-encoded), or null. */
+export function oauthCookieState(value: string | undefined): string | null {
+  if (!value) return null
+  for (const text of [value, safeDecode(value)]) {
+    try {
+      const v = JSON.parse(text ?? '') as { state?: unknown }
+      if (typeof v?.state === 'string' && v.state) return v.state
+    } catch {}
+  }
+  return null
+}
+
+function safeDecode(v: string): string | null {
+  try {
+    return decodeURIComponent(v)
+  } catch {
+    return null
+  }
+}
+
 /**
  * /x/callback is registered once with X and used by both apps. The new app starts its sign-in with a
- * state cookie; a request without it belongs to the old app. Returns the URL to proxy to, or null to
- * let the new route handle it.
+ * state cookie; only a callback whose ?state equals that cookie's state is the new app's (a stale
+ * cookie from an abandoned sign-in must not swallow an old-app callback). Everything else goes to
+ * the old app. The signature is checked by the route, not here. Returns the URL to proxy to, or null
+ * to let the new route handle it.
  */
 export function xCallbackTarget(
   env: Record<string, string | undefined>,
-  hasNewOauthCookie: boolean,
+  oauthCookie: string | undefined,
   search: string,
 ): string | null {
   const origin = legacyOrigin(env)
-  if (!origin || hasNewOauthCookie) return null
+  if (!origin) return null
+  const mine = oauthCookieState(oauthCookie)
+  if (mine && new URLSearchParams(search).get('state') === mine) return null
   return `${origin}/x/callback${search}`
 }

@@ -5,12 +5,12 @@ import { xCallbackTarget, OAUTH_COOKIE_NAME } from './lib/legacy';
 /**
  * Creator pages: /@handle is the public URL, served by app/u/[handle] (a rewrite, so the address bar
  * keeps /@handle). A bare /u/handle is a 308 to /@handle; /u/handle/opengraph-image is left alone.
- * /x/callback is shared with the old app (one URL registered with X): without the new app's OAuth state
- * cookie it is proxied to KIT_LEGACY_ORIGIN, query intact.
+ * /x/callback is shared with the old app (one URL registered with X): unless ?state equals the state in
+ * the new app's OAuth cookie, it is proxied to KIT_LEGACY_ORIGIN, query intact.
  */
 export function proxy(request: NextRequest) {
   if (request.nextUrl.pathname === '/x/callback') {
-    const target = xCallbackTarget(process.env, request.cookies.has(OAUTH_COOKIE_NAME), request.nextUrl.search);
+    const target = xCallbackTarget(process.env, request.cookies.get(OAUTH_COOKIE_NAME)?.value, request.nextUrl.search);
     return target ? NextResponse.rewrite(new URL(target)) : NextResponse.next();
   }
   const r = creatorRoute(request.nextUrl.pathname);
