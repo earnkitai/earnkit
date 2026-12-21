@@ -37,13 +37,14 @@ export function normalisePayout(input: string): `0x${string}` | null {
 }
 
 /**
- * Sets prices (clamped), the payout address and live = true. Fills topics from the X profile
+ * Sets prices (clamped), the payout address (and the name it was picked by) and live = true. Fills topics from the X profile
  * when the creator has none yet. Returns an error message instead of throwing.
  */
 export async function goLiveFor(
   xUserId: string,
   prices: PriceSet,
   payoutAddress: string,
+  payoutName: string | null = null,
 ): Promise<{ ok: true } | { error: string }> {
   const addr = normalisePayout(typeof payoutAddress === 'string' ? payoutAddress : '')
   if (!addr) return { error: BAD_ADDRESS }
@@ -51,7 +52,7 @@ export async function goLiveFor(
   const rows = await sql`
     update creators c set
       price_post = ${p.post}, price_video = ${p.video}, price_podcast = ${p.podcast},
-      payout_address = ${addr}, live = true, updated_at = now(),
+      payout_address = ${addr}, payout_name = ${payoutName || null}, live = true, updated_at = now(),
       topics = case when cardinality(c.topics) = 0
         then coalesce((select x.topics from x_profiles x where x.x_user_id = c.x_user_id), c.topics)
         else c.topics end

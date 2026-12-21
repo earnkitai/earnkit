@@ -50,7 +50,7 @@ test('an invalid address shows the error and stays on /claim', async ({ page }) 
   await expect(sheet.getByRole('button', { name: 'Get paid on Base' })).toBeVisible();
   await sheet.getByRole('button', { name: 'Use my own wallet' }).click();
   await sheet.getByRole('textbox', { name: 'Wallet address' }).fill('0x123');
-  await sheet.getByRole('button', { name: 'Save' }).click();
+  await sheet.getByRole('button', { name: 'Next' }).click();
   await expect(sheet.getByText("That isn't a Base address.")).toBeVisible();
   await expect(page).toHaveURL(/\/claim$/);
 });
@@ -62,7 +62,9 @@ test('go live with my own wallet lands on You\'re live, with the share and the c
   const sheet = page.getByRole('dialog', { name: 'Where should founders pay you?' });
   await sheet.getByRole('button', { name: 'Use my own wallet' }).click();
   await sheet.getByRole('textbox', { name: 'Wallet address' }).fill(DEAD);
-  await sheet.getByRole('button', { name: 'Save' }).click();
+  await sheet.getByRole('button', { name: 'Next' }).click();
+  await expect(sheet.getByText('Paid to 0x0000…dEaD')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
   await expect(page.getByRole('heading', { name: "You're live" })).toBeVisible();
   await expect(page.getByText(/\/@maya_builds$/)).toBeVisible();
@@ -78,6 +80,21 @@ test('go live with my own wallet lands on You\'re live, with the share and the c
   // Live now: /claim goes home.
   const again = await page.request.get('/claim', { maxRedirects: 0 });
   expect(again.headers()['location']).toContain('/home');
+});
+
+test('go live with a basename: confirm shows the name, saves the resolved address', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Go live' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Where should founders pay you?' });
+  await sheet.getByRole('button', { name: 'Use my own wallet' }).click();
+  await sheet.getByRole('textbox', { name: 'Wallet address or name' }).fill('nobody.base.eth');
+  await sheet.getByRole('button', { name: 'Next' }).click();
+  await expect(sheet.getByText("We couldn't find that name.")).toBeVisible();
+  await sheet.getByRole('textbox', { name: 'Wallet address or name' }).fill('maya.base.eth');
+  await sheet.getByRole('button', { name: 'Next' }).click();
+  await expect(sheet.getByText('Paid to maya.base.eth')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Go live' }).click();
+  await expect(page).toHaveURL(/\/live$/);
 });
 
 test('signed in but not live, /live goes back to /claim', async ({ page }) => {
@@ -106,7 +123,9 @@ test('the share card is a 1200x630 PNG for a live creator and for anyone else', 
   const sheet = page.getByRole('dialog', { name: 'Where should founders pay you?' });
   await sheet.getByRole('button', { name: 'Use my own wallet' }).click();
   await sheet.getByRole('textbox', { name: 'Wallet address' }).fill(DEAD);
-  await sheet.getByRole('button', { name: 'Save' }).click();
+  await sheet.getByRole('button', { name: 'Next' }).click();
+  await expect(sheet.getByText('Paid to 0x0000…dEaD')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
 
   for (const path of ['/u/maya_builds/opengraph-image', '/u/nobody_here/opengraph-image']) {
