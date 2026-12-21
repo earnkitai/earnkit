@@ -439,3 +439,11 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/lib/home.ts`: `creatorHome`, `savePricesFor` (clamped, live only), `setTopicsFor` (known topics, no repeats, max 3), `setEmailFor` (optional, server-validated, blank clears; no email is sent in v7.0), `setPayoutFor`, `refreshFor` (once per 24h keyed on `x_profiles.fetched_at`, "Updated today already"; goes through `lookupSelf({refresh:true})` so name, handle and photo update)
 - `apps/web/app/home/page.tsx` (signed out to `/x/start?next=/home`, not live to `/claim`), `HomePanels.tsx` (page link copy, prices chips + Edit steppers, topics, payout row + sheet, email, refresh), `actions.ts`, `home.css`. Sign out is a POST form to `/x/signout`. Nav shows a Home link when signed in
 - `apps/web/e2e/creator-home.spec.ts`
+
+## v7 web app (apps/web), Legacy passthrough and deploy
+
+- `apps/web/lib/legacy.ts`: `legacyRewrites(env)` (with `KIT_LEGACY_ORIGIN` set, one `fallback` rewrite `/:path*` to the old service; unset gives none), `xCallbackTarget(env, hasNewOauthCookie, search)` (where `/x/callback` goes), `OAUTH_COOKIE_NAME` (must equal `OAUTH_COOKIE` in `lib/auth/x-oauth.ts`, pinned by a test). Tests in `lib/legacy.test.ts`
+- `apps/web/next.config.ts`: `rewrites()` returns `legacyRewrites(process.env)`. Fallback runs after every apps/web page, route and file, so the new app's own paths always win
+- `apps/web/proxy.ts`: matcher also covers `/x/callback`; without the `kit_x_oauth` cookie and with `KIT_LEGACY_ORIGIN` set it rewrites to `${KIT_LEGACY_ORIGIN}/x/callback` with the query intact
+- `apps/web/package.json`: `engines.node >=20`
+- Foundation files (Tasks 2 to 5, listed here for one place to look): `db/migrations/001..005` (schema `kit`), `scripts/migrate.mts` (`pnpm --filter web migrate`), `lib/db.ts`, `lib/auth/session.ts` (signed `kit_session` cookie, 30 days), `lib/auth/x-oauth.ts` (PKCE start and callback, `kit_x_oauth` state cookie), `app/x/{start,callback,signout}/route.ts`, `lib/x/{provider,real,fixture,costs,spend,avatar}.ts`, `lib/worth/{config,worth,topics}.ts`, `lib/handle.ts`, `lib/rate-limit.ts`, `app/api/worth/route.ts`, `app/page.tsx` (home with the handle box)
