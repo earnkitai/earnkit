@@ -99,5 +99,7 @@ export function chainConfig(): ChainConfig {
  * stores it, so rows of another chain (Sepolia rows on mainnet) never move a nonce, a sweep or a list.
  */
 export function currentChainId(): 8453 | 84532 {
-  return chainConfig().chainId
+  // Reads only the chain name, never the fee check, so pages that take no payment keep working
+  // even if KIT_FEE_ADDRESS is missing on mainnet. Payment paths still go through chainConfig().
+  return CHAIN_ID[chainName()]
 }

@@ -1,7 +1,7 @@
 import { test, afterEach, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { privateKeyToAccount } from 'viem/accounts'
-import { chainConfig, COLLECTOR_ADDRESS, ESCROW_ADDRESS, USDC_ADDRESS } from './config'
+import { chainConfig, currentChainId, COLLECTOR_ADDRESS, ESCROW_ADDRESS, USDC_ADDRESS } from './config'
 import { buildPaymentInfo, cents, paymentInfoHash, receiveAuthTypedData, usdcUnits, type PaymentInfo } from './payment-info'
 import { getEscrow, operatorCall, EscrowError, type EscrowCall, type Fees } from './escrow'
 import { asEscrowError, redactedMessage } from './errors'
@@ -432,4 +432,19 @@ test('fake mempool: lostResponseNext takes the tx, then throws; drop evicts; use
   assert.equal(await e.confirmedNonce(), v.nonce + 1)
   assert.equal(await e.receipt(v.hash), 'pending')
   assert.equal((await e.state(q)).capturable, 594_000000n)
+})
+
+test('currentChainId reads the chain on mainnet even when KIT_FEE_ADDRESS is unset', () => {
+  const prev = { c: process.env.KIT_CHAIN, f: process.env.KIT_FEE_ADDRESS }
+  process.env.KIT_CHAIN = 'base'
+  delete process.env.KIT_FEE_ADDRESS
+  try {
+    assert.equal(currentChainId(), 8453)
+    assert.throws(() => chainConfig())
+  } finally {
+    if (prev.c === undefined) delete process.env.KIT_CHAIN
+    else process.env.KIT_CHAIN = prev.c
+    if (prev.f === undefined) delete process.env.KIT_FEE_ADDRESS
+    else process.env.KIT_FEE_ADDRESS = prev.f
+  }
 })
