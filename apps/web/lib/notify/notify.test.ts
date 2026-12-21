@@ -3,10 +3,9 @@ import assert from 'node:assert/strict'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { now as clockNow } from '../clock'
-import { buildPaymentInfo } from '../chain/payment-info'
 import { fakeEscrowControl } from '../chain/fake-escrow'
-import { act, authorizeAndFund, insertBooking, settle } from '../booking/store'
-import { newCode, newSalt } from '../booking/code'
+import { act, authorizeAndFund, settle } from '../booking/store'
+import { seedAccept, seedPayment, seedRequest } from '../booking/test-seed'
 import type { Booking } from '../booking/machine'
 import { sweep } from '../booking/sweep'
 import {
@@ -49,11 +48,21 @@ async function cast() {
   ids ??= { maya: await person('fx-maya', 'maya_builds', 'Maya', 'maya@example.com', WALLET), tom: await person('fx-tom', 'draftbase', 'Draftbase', 'tom@example.com') }
   return ids
 }
-async function funded(t: Date): Promise<Booking> {
+/** Tom's request to Maya at `t` (no notice until Task 7 adds the request kinds). */
+async function requested(t: Date): Promise<Booking> {
   const { maya, tom } = await cast()
-  const salt = newSalt()
-  const pi = buildPaymentInfo({ payer: PAYER, receiver: WALLET, totalCents: 59400, salt, now: t })
-  const b = await insertBooking({ code: newCode(), creatorId: maya, founderId: tom, format: 'video', brief: 'Show the app', link: null, goCode: null, priceCents: 54000, salt: salt.toString(), paymentInfo: pi, payer: PAYER, now: t })
+  return seedRequest({ creatorId: maya, founderId: tom, now: t })
+}
+
+/**
+ * Requested, accepted and paid at `t` (due t + 10d). The yes is written straight to the row, so the only
+ * notice is the one funding sends ('booked' to the creator); the accept notice has its own test.
+ */
+async function funded(t: Date): Promise<Booking> {
+  const b = await requested(t)
+  await sql`update bookings set state = 'accepted', accepted_at = ${t}, due_at = ${new Date(t.getTime() + 10 * D)}, receiver = ${WALLET},
+    reply_by = ${new Date(t.getTime() + 48 * H)} where id = ${b.id}`
+  await seedPayment(b.code, t, { payer: PAYER })
   const r = await authorizeAndFund(b.code, 'fx-tom', '0x1234', PAYER, t)
   assert.ok(!('error' in r), 'error' in r ? r.error : '')
   await notificationsIdle()
@@ -189,29 +198,29 @@ test('the bell: latest first, unseen until marked, per person', db, async () => 
   assert.deepEqual(await listNotifications('fx-nobody'), [])
 })
 
-test('accept tells the founder; a clock expiry sends expired (M-6), not refunded', db, async () => {
+test('accept tells the founder; a missed clock sends expired (M-6), not refunded', db, async () => {
   const t = clockNow()
-  const a = await funded(t)
-  await act(a.code, MAYA, 'accept', {}, new Date(t.getTime() + H))
+  const a = await requested(t)
+  await seedAccept(a.code, MAYA.xUserId, WALLET, new Date(t.getTime() + H))
   await notificationsIdle()
   const b = await funded(t)
-  await settle(b.code, new Date(t.getTime() + 3 * D))
+  await settle(b.code, new Date(t.getTime() + 10 * D + H))
   await notificationsIdle()
   const tom = await rows('fx-tom')
   assert.deepEqual(tom.map((r) => [r.kind, r.booking_code]), [['accepted', a.code], ['expired', b.code]])
   assert.equal(tom[1].title, `Booking ${b.code} expired. Your money is back.`)
   assert.equal(tom[1].body, '$594')
-  assert.deepEqual(sent.map((m) => m.subject), ['Booked: $540 video from Draftbase', 'Accepted: $594 video with Maya', 'Booked: $540 video from Draftbase', 'Expired: $594 back to you'])
+  assert.deepEqual(sent.map((m) => m.subject), ['Accepted: $594 video with Maya', 'Booked: $540 video from Draftbase', 'Expired: $594 back to you'])
 })
 
 test('reminders: one per deadline, from the first sweep within 36h of it', db, async () => {
   const t = clockNow()
-  const b = await funded(t) // reply_by = t + 48h
-  await sweep(new Date(t.getTime() + 6 * H)) // 42h left: too early
+  const b = await requested(t) // reply_by = t + 72h
+  await sweep(new Date(t.getTime() + 30 * H)) // 42h left: too early
   await notificationsIdle()
   assert.equal((await rows('fx-maya')).filter((r) => r.kind === 'reminder').length, 0)
-  await sweep(new Date(t.getTime() + 20 * H)) // 28h left
-  await sweep(new Date(t.getTime() + 30 * H)) // again: no second reminder
+  await sweep(new Date(t.getTime() + 44 * H)) // 28h left
+  await sweep(new Date(t.getTime() + 54 * H)) // again: no second reminder
   await notificationsIdle()
   const r = (await rows('fx-maya')).filter((x) => x.kind === 'reminder')
   assert.equal(r.length, 1)
@@ -219,8 +228,12 @@ test('reminders: one per deadline, from the first sweep within 36h of it', db, a
   assert.equal(r[0].title, 'Draftbase is waiting for your answer')
   assert.ok(sent.some((m) => /^\$540 video from Draftbase: reply by /.test(m.subject)))
 
-  // Accepted: a reminder to post, for the due date.
-  await act(b.code, MAYA, 'accept', {}, new Date(t.getTime() + 31 * H))
+  // Paid (funded): a reminder to post, for the due date.
+  const yes = new Date(t.getTime() + 55 * H)
+  await seedAccept(b.code, MAYA.xUserId, WALLET, yes, new Date(t.getTime() + 10 * D))
+  await seedPayment(b.code, yes, { payer: PAYER })
+  const f = await authorizeAndFund(b.code, 'fx-tom', '0x1234', PAYER, yes)
+  assert.ok(!('error' in f) && f.state === 'funded')
   await sweep(new Date(t.getTime() + 9 * D)) // due at t + 10d
   await notificationsIdle()
   const post = (await rows('fx-maya')).filter((x) => x.kind === 'reminder')

@@ -4,8 +4,6 @@ import { getSession } from '../../../lib/auth/session'
 import { act } from '../../../lib/booking/store'
 import { viewFor } from '../../../lib/booking/view'
 import { pastePost } from '../../../lib/booking/post-check'
-import { approveChange, cancelChange, flagBooking, type Reauthorize } from '../../../lib/booking/change'
-import { chainConfig } from '../../../lib/chain/config'
 import { makeLimiter } from '../../../lib/rate-limit'
 
 /**
@@ -20,7 +18,6 @@ const TOO_MANY = 'Too many tries. Wait a minute.'
 const WRONG = 'Something went wrong. Try again.'
 const NOT_YOURS = "You can't do that on this booking."
 const CODE = /^[a-z2-7]{10}$/
-const D = 86_400_000
 
 const actLimit = makeLimiter(20, 60_000)
 /** Each paste may read X once ($0.005): 10 an hour per creator keeps the $20 cap out of reach. */
@@ -62,36 +59,11 @@ export async function declineAction(code: string, reason?: string): Promise<Resu
   }
 }
 
-/**
- * date: the new due day, YYYY-MM-DD (UTC). The time of day stays the booking's, so "5 days later" is exactly
- * 5 days. price: whole dollars, only when the creator asks for a different one. note: the angle, optional.
- */
-export async function changeAction(code: string, input: { date: string; price?: number | null; note?: string }): Promise<Result> {
-  const s = await getSession()
-  if (!s) return { error: SIGN_IN }
-  if (!CODE.test(String(code))) return { error: NOT_YOURS }
-  if (!actLimit(s.xUserId)) return { error: TOO_MANY }
-  try {
-    const v = await viewFor(String(code), s)
-    if (!v || v.role !== 'creator') return { error: NOT_YOURS }
-    const due = v.booking.dueAt
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(input?.date ?? ''))
-    if (!due || !m) return { error: 'Pick a new date.' }
-    const day = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
-    const dueAt = new Date(day + (due.getTime() % D))
-    if (Number.isNaN(dueAt.getTime())) return { error: 'Pick a new date.' }
-    let priceCents: number | undefined
-    if (input?.price !== undefined && input.price !== null) {
-      const p = Number(input.price)
-      if (!Number.isFinite(p) || p < 1 || p > 1_000_000) return { error: 'Pick a price of $1 or more.' }
-      priceCents = Math.round(p * 100)
-    }
-    const note = typeof input?.note === 'string' ? input.note.slice(0, 500) : undefined
-    return done(await act(String(code), { xUserId: s.xUserId }, 'change', { dueAt, priceCents, note }))
-  } catch (e) {
-    logged('change', e)
-    return { error: WRONG }
-  }
+/** v7.2 stub until Task 4 (the creator's counter replaces the v7.1 change). */
+const NOT_NOW = "This booking can't do that now."
+
+export async function changeAction(_code: string, _input: { date: string; price?: number | null; note?: string }): Promise<Result> {
+  return { error: NOT_NOW }
 }
 
 /**
@@ -125,38 +97,12 @@ async function asFounder(code: string): Promise<{ xUserId: string } | { error: s
   return { xUserId: s.xUserId }
 }
 
-/**
- * Approve the creator's change. Same or lower price: done. Higher: the new payment to sign (then payAction
- * with the signature: the server authorizes it, then voids the old one).
- */
-export async function approveChangeAction(code: string): Promise<Result | (Reauthorize & { chainId: number })> {
-  try {
-    const f = await asFounder(code)
-    if ('error' in f) return f
-    const r = await approveChange(String(code), f.xUserId)
-    return 'reauthorize' in r ? { ...r, chainId: chainConfig().chainId } : r
-  } catch (e) {
-    logged('approve', e)
-    return { error: WRONG }
-  }
-}
-
-export async function cancelChangeAction(code: string): Promise<Result> {
-  try {
-    const f = await asFounder(code)
-    if ('error' in f) return f
-    return await cancelChange(String(code), f.xUserId)
-  } catch (e) {
-    logged('cancel', e)
-    return { error: WRONG }
-  }
-}
-
+/** v7.2 stub until Task 6: flag takes a reason (FlagReason) there; without one act refuses it. */
 export async function flagAction(code: string, note?: string): Promise<Result> {
   try {
     const f = await asFounder(code)
     if ('error' in f) return f
-    return await flagBooking(String(code), f.xUserId, typeof note === 'string' ? note : undefined)
+    return done(await act(String(code), f, 'flag', { note: typeof note === 'string' ? note.slice(0, 500) : undefined }))
   } catch (e) {
     logged('flag', e)
     return { error: WRONG }

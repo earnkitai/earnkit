@@ -2,8 +2,8 @@ import { test, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
-import { insertBooking } from './store'
-import { newCode, newSalt } from './code'
+import { insertRequest } from './store'
+import { newCode } from './code'
 import { followGo, ipHash } from './go'
 
 const run = isTestDb()
@@ -14,8 +14,11 @@ const savedSecret = process.env.KIT_AUTH_SECRET
 async function booking(link: string | null): Promise<{ id: number; goCode: string | null }> {
   const [c] = await sql`insert into creators (x_user_id, handle, handle_lc, name) values (${'fx-maya' + newCode()}, 'maya', ${'maya' + newCode()}, 'Maya') returning id`
   const [f] = await sql`insert into creators (x_user_id, handle, handle_lc, name) values (${'fx-tom' + newCode()}, 'tom', ${'tom' + newCode()}, 'Tom') returning id`
-  const b = await insertBooking({ code: newCode(), creatorId: Number(c.id), founderId: Number(f.id), format: 'post', brief: 'Hi', link, goCode: link ? newCode() : null, priceCents: 18000, salt: newSalt().toString() })
-  return { id: b.id, goCode: b.goCode }
+  const b = await insertRequest({ code: newCode(), creatorId: Number(c.id), founderId: Number(f.id), format: 'post', brief: 'Hi', link, mustTag: null, priceCents: 18000, preferredAt: new Date(Date.now() + 10 * 86_400_000) })
+  // v7.2 writes no go_code (Task 8 removes /go); a v7.1 row's code is seeded here so the redirect stays covered.
+  const goCode = link ? newCode() : null
+  await sql`update bookings set go_code = ${goCode} where id = ${b.id}`
+  return { id: b.id, goCode }
 }
 const clicks = async (id: number) => Number((await sql`select clicks from bookings where id = ${id}`)[0].clicks ?? 0)
 

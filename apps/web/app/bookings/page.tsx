@@ -17,12 +17,16 @@ export const dynamic = 'force-dynamic';
 function stateLine(b: ListedBooking): string {
   const who = firstName(b.creator.name, b.creator.handle);
   switch (b.state) {
-    case 'funded':
+    case 'requested':
       return `Waiting for ${who}`;
-    case 'change_requested':
-      return `${who} suggested a change`;
+    case 'countered':
+      return `${who} sent a counter`;
     case 'accepted':
-      return 'Accepted';
+      return 'Accepted, not paid';
+    case 'funded':
+      return 'Locked';
+    case 'lapsed':
+      return 'Closed';
     case 'live':
       return 'Live';
     case 'flagged':
@@ -30,11 +34,11 @@ function stateLine(b: ListedBooking): string {
     case 'released':
       return 'Paid';
     case 'declined':
-      return 'Declined, money back';
+      return 'Declined';
     case 'expired':
-      return 'Expired, money back';
+      return 'Expired';
     case 'cancelled':
-      return 'Cancelled, money back';
+      return 'Cancelled';
     case 'missed':
       return 'Missed, money back';
     case 'refunded':

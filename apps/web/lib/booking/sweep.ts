@@ -62,7 +62,7 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
   // 1. Waiting post links, before any clock.
   // Only the running chain's bookings: another chain's rows never move here (C1).
   const chainId = currentChainId()
-  const waiting = await sql`select id, code from bookings where chain_id = ${chainId} and state = 'accepted' and post_submitted_url is not null order by id`
+  const waiting = await sql`select id, code from bookings where chain_id = ${chainId} and state = 'funded' and post_submitted_url is not null order by id`
   for (const r of waiting) {
     try {
       // One check per link at a time: a second sweep running now skips it (no second X charge).
@@ -82,11 +82,9 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
   // 2. Settle. The clock columns pick a superset; settle decides exactly.
   const due = await sql`
     select b.code from bookings b
-    where b.chain_id = ${chainId} and ((b.state = 'pending' and b.created_at <= ${new Date(now.getTime() - 30 * 60_000)})
-      or (b.state in ('funded', 'change_requested') and b.reply_by <= ${now})
-      or (b.state = 'accepted' and b.due_at <= ${now})
+    where b.chain_id = ${chainId} and ((b.state in ('requested', 'countered', 'accepted') and b.reply_by <= ${now})
+      or (b.state = 'funded' and b.due_at <= ${now})
       or (b.state = 'live' and b.flag_by <= ${now})
-      or b.stale_payment_info is not null
       or b.pending_tx is not null
       or exists (select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner')))
     order by b.id`

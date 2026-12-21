@@ -171,7 +171,7 @@ export async function creatorNeedsYou(xUserId: string, now: Date = new Date()): 
   const list = () => sql`
     select b.code, b.state, b.reply_by, b.due_at, b.format, b.price_cents, coalesce(nullif(f.name, ''), f.handle) as founder
     from bookings b join creators c on c.id = b.creator_id join creators f on f.id = b.founder_id
-    where b.chain_id = ${currentChainId()} and c.x_user_id = ${xUserId} and (b.state = 'funded' or (b.state = 'accepted' and b.post_submitted_url is null))
+    where b.chain_id = ${currentChainId()} and c.x_user_id = ${xUserId} and (b.state = 'requested' or (b.state = 'funded' and b.post_submitted_url is null))
     order by b.id limit 50`
   const first = await list()
   for (const r of first) await settle(String(r.code), now).catch(() => null)
@@ -179,8 +179,8 @@ export async function creatorNeedsYou(xUserId: string, now: Date = new Date()): 
   return rows
     .map((r) => ({
       code: String(r.code),
-      what: r.state === 'funded' ? ('reply' as const) : ('post' as const),
-      by: (r.state === 'funded' ? r.reply_by : r.due_at) as Date,
+      what: r.state === 'requested' ? ('reply' as const) : ('post' as const),
+      by: (r.state === 'requested' ? r.reply_by : r.due_at) as Date,
       format: r.format as NeedsYouItem['format'],
       priceCents: Number(r.price_cents),
       founder: String(r.founder),

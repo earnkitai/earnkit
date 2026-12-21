@@ -58,12 +58,6 @@ export function parsePostUrl(raw: string): { postId: string; url: string } | nul
   return { postId: m[2], url: `https://x.com/${m[1]}/status/${m[2]}` }
 }
 
-/** True when `text` has earnkit.com/go/<code> (any scheme or www), not as the start of a longer code. */
-function hasGoLink(text: string, code: string): boolean {
-  const esc = code.replace(/[^a-z0-9]/gi, '')
-  return new RegExp(`(?:^|[^a-z0-9.])(?:www\\.)?earnkit\\.com/go/${esc}(?![a-z0-9])`, 'i').test(text)
-}
-
 type Deps = { provider?: Pick<XProvider, 'tweetById' | 'ready'>; now?: Date }
 
 const CANT = "This booking can't do that now."
@@ -81,7 +75,7 @@ export type Unverified = { unverified: 'off' | 'cap' | 'unreachable'; postId: st
 export async function checkPost(b: Booking, url: string, deps: Deps & { count?: boolean } = {}): Promise<Checked | Unverified | { error: string }> {
   const parsed = parsePostUrl(url)
   if (!parsed) return { error: NOT_X }
-  if (b.state !== 'accepted' || !b.acceptedAt || !b.dueAt) return { error: CANT }
+  if (b.state !== 'funded' || !b.acceptedAt || !b.dueAt) return { error: CANT }
 
   const [c] = await sql`select x_user_id, handle from creators where id = ${b.creatorId}`
   if (!c) return { error: CANT }
@@ -116,7 +110,7 @@ export async function checkPost(b: Booking, url: string, deps: Deps & { count?: 
   const acceptedSec = Math.floor(b.acceptedAt.getTime() / 1000) * 1000
   if (post.createdAt.getTime() < acceptedSec) return { error: 'That post is from before you accepted.' }
   if (post.createdAt.getTime() > b.dueAt.getTime()) return { error: 'That post is after the due date.' }
-  if (b.goCode && !hasGoLink(post.text, b.goCode)) return { error: `Add your link: earnkit.com/go/${b.goCode}` }
+  // v7.2: the go link is gone; Task 6 checks the must-have link and tag (hasMustLink, hasMustTag) here.
   return { postId: parsed.postId, impressions: post.impressions, url: parsed.url, text: post.text, createdAt: post.createdAt }
 }
 
@@ -148,7 +142,7 @@ const NOT_DEFINITE = new Set([CANT, TOO_MANY, NOT_X])
 export async function verifySubmitted(code: string, deps: Deps = {}): Promise<'live' | 'rejected' | 'waiting' | 'none'> {
   const now = deps.now ?? clockNow()
   const b = await getBooking(code)
-  if (!b || b.state !== 'accepted' || !b.postSubmittedUrl) return 'none'
+  if (!b || b.state !== 'funded' || !b.postSubmittedUrl) return 'none'
   const url = b.postSubmittedUrl
   const r = await checkPost(b, url, { ...deps, now, count: false })
   if ('unverified' in r) return 'waiting'

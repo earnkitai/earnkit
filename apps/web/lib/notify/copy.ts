@@ -24,7 +24,8 @@ export type NoticeBooking = {
   replyBy: Date | null
   dueAt: Date | null
   flagBy: Date | null
-  change: { dueAt: string; priceCents: number | null; totalCents: number | null; answer: 'approved' | 'cancelled' | null } | null
+  /** v7.1 change (read from the row; Task 7 replaces it with the counter). */
+  change?: { dueAt: string; priceCents: number | null; totalCents: number | null; answer: 'approved' | 'cancelled' | null } | null
 }
 export type Person = { name: string; handle: string }
 export type NoticeContext = { booking: NoticeBooking; founder: Person; creator: Person }
@@ -142,7 +143,7 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext): Notice {
     case 'reminder':
       if (b.state === 'change_requested')
         return { ...base, to: 'founder', subject: `${T} held: answer ${C}'s change by ${reply}`, amount: T, money: `${T} held`, headline: `${C} is waiting for your answer`, note: `Answer by ${reply}. If not, it comes back to you.`, details: row('founder', b.change ? day(new Date(b.change.dueAt)) : due) }
-      if (b.state === 'accepted')
+      if (b.state === 'funded')
         return { ...base, to: 'creator', subject: `${P} ${f} for ${F}: post by ${due}`, amount: P, money: `${P} for a ${f}`, headline: `Your ${f} for ${F} is due`, note: `Post by ${due} or it returns to ${F}.`, details: row('creator') }
       return { ...base, to: 'creator', subject: `${P} ${f} from ${F}: reply by ${reply}`, amount: P, money: `${P} for a ${f}`, headline: `${F} is waiting for your answer`, note: `Reply by ${reply} or it returns to ${F}.`, details: row('creator') }
   }

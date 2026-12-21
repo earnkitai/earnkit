@@ -2,42 +2,17 @@
 
 import { isAddress, type Address, type Hex } from 'viem'
 import { getSession } from '../../lib/auth/session'
-import { bookPerMinute, createBooking, submitSignature, usdcBalance, type Created } from '../../lib/booking/create'
-import { chainConfig } from '../../lib/chain/config'
-import { linkPreview } from '../../lib/link-preview'
+import { submitSignature, usdcBalance } from '../../lib/booking/create'
 import { makeLimiter } from '../../lib/rate-limit'
 
 const SIGN_IN = 'Sign in again.'
 const TOO_MANY = 'Too many tries. Wait a minute.'
-const WRONG = 'Something went wrong. Try again.'
-/** Bookings one person may start a minute (bookPerMinute: KIT_BOOK_PER_MINUTE counts outside production only). */
-const bookLimit = makeLimiter(bookPerMinute(), 60_000)
 const payLimit = makeLimiter(20, 60_000)
-const previewLimit = makeLimiter(10, 60_000)
 const balanceLimit = makeLimiter(20, 60_000)
 
 /** Errors are logged by name only: never the session, the brief, the wallet or a raw RPC message. */
 function logged(what: string, e: unknown) {
   console.error(`book: ${what} failed ${e instanceof Error ? e.name : 'unknown'}`)
-}
-
-export async function bookAction(input: {
-  handle: string
-  format: string
-  brief: string
-  link?: string
-  email?: string
-}): Promise<(Created & { chainId: number }) | { error: string }> {
-  const s = await getSession()
-  if (!s) return { error: SIGN_IN }
-  if (!bookLimit(s.xUserId)) return { error: TOO_MANY }
-  try {
-    const r = await createBooking(s.xUserId, String(input?.handle ?? ''), String(input?.format ?? ''), String(input?.brief ?? ''), input?.link ? String(input.link) : undefined, input?.email ? String(input.email) : undefined)
-    return 'error' in r ? r : { ...r, chainId: chainConfig().chainId }
-  } catch (e) {
-    logged('create', e)
-    return { error: WRONG }
-  }
 }
 
 export async function payAction(code: string, payer: string, signature: string): Promise<{ ok: true } | { error: string }> {
@@ -49,17 +24,6 @@ export async function payAction(code: string, payer: string, signature: string):
   } catch (e) {
     logged('pay', e)
     return { error: "The payment didn't go through. Try again in a minute." }
-  }
-}
-
-/** Signed in only: it fetches a URL someone typed (see lib/link-preview.ts for the SSRF rules). */
-export async function previewAction(url: string): Promise<{ title?: string; description?: string } | null> {
-  const s = await getSession()
-  if (!s || !previewLimit(s.xUserId)) return null
-  try {
-    return await linkPreview(String(url ?? ''))
-  } catch {
-    return null
   }
 }
 

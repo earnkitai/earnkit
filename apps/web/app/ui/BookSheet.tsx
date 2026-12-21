@@ -3,14 +3,14 @@ import { X } from '@phosphor-icons/react/dist/ssr';
 import { FORMATS, type FormatKey } from '../../lib/creator-page';
 import type { PriceSet } from '../../lib/prices';
 import { CreatorAvatar } from './CreatorAvatar';
-import { PayOnBase } from './PayOnBase';
 import { XGlyph } from './XGlyph';
 
 const money = (n: number) => `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 
 /**
  * Book a creator (mock 6a). Server-rendered from ?book=<format>: the format seg and closing are links.
- * Signed out: Continue with X comes first, then the money rows. Signed in: the book form and Pay on Base.
+ * Signed out: Continue with X comes first, then the money rows. v7.2: until Task 3 adds the request form,
+ * a signed-in founder sees the money rows only.
  * Centred card on desktop; on a phone it rises from the bottom.
  */
 export function BookSheet({
@@ -62,22 +62,11 @@ export function BookSheet({
             </Link>
           ))}
         </div>
-        {viewer && !viewer.self ? (
-          <PayOnBase
-            handle={creator.handle}
-            format={format}
-            formatLabel={label}
-            price={price}
-            fee={fee}
-            firstFree={viewer.firstFree}
-            email={viewer.email}
-            prefill={viewer.prefill}
-          />
-        ) : (
+        {
           <>
             {viewer?.self ? (
               <p className="mut bknote">This is your page. Share it so founders can book you.</p>
-            ) : (
+            ) : viewer ? null : (
               <a href={`/x/start?next=${encodeURIComponent(next)}`} className="btn bkcx" aria-label="Continue with X">
                 Continue with <XGlyph />
               </a>
@@ -97,7 +86,7 @@ export function BookSheet({
               </div>
             </div>
           </>
-        )}
+        }
       </div>
     </div>
   );

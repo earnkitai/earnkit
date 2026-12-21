@@ -3,16 +3,16 @@ import assert from 'node:assert/strict'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { now as clockNow } from '../clock'
-import { buildPaymentInfo } from '../chain/payment-info'
 import { fakeEscrowControl } from '../chain/fake-escrow'
-import { authorizeAndFund, insertBooking } from './store'
-import { newCode, newSalt } from './code'
+import { authorizeAndFund } from './store'
+import { seedAccept, seedPayment, seedRequest } from './test-seed'
 import type { Booking } from './machine'
 import { finishingLine, viewFor } from './view'
 
 const run = isTestDb() && process.env.KIT_FAKE_ESCROW === '1'
 const db = { skip: run ? false : 'needs DATABASE_URL=earnkit_test and KIT_FAKE_ESCROW=1' }
 const H = 3600_000
+const D = 24 * H
 const PAYER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8'
 const WALLET = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC'
 const savedOwners = process.env.KIT_OWNER_X_IDS
@@ -27,9 +27,9 @@ async function funded(t: Date): Promise<Booking> {
   const creatorId = await person('fx-maya', 'maya_builds', 'Maya Chen', WALLET)
   const founderId = await person('fx-tom', 'devtom', 'Tom Reyes')
   await person('fx-ana', 'ana_ships', 'Ana Lima')
-  const salt = newSalt()
-  const pi = buildPaymentInfo({ payer: PAYER, receiver: WALLET, totalCents: 59400, salt, now: t })
-  const b = await insertBooking({ code: newCode(), creatorId, founderId, format: 'video', brief: 'Show the app', link: 'https://www.draftbase.app/launch', goCode: newCode(), priceCents: 54000, salt: salt.toString(), paymentInfo: pi, payer: PAYER, now: t })
+  const b = await seedRequest({ creatorId, founderId, link: 'https://www.draftbase.app/launch', now: t })
+  await seedAccept(b.code, 'fx-maya', WALLET, t)
+  await seedPayment(b.code, t, { payer: PAYER })
   const f = await authorizeAndFund(b.code, 'fx-tom', '0x1234', PAYER, t)
   assert.ok(!('error' in f))
   return f
@@ -54,7 +54,7 @@ after(async () => {
 test('M5: a stranger viewing a booking never settles it (the role is checked first)', db, async () => {
   const t = clockNow()
   const b = await funded(t)
-  const late = new Date(t.getTime() + 49 * H) // past reply_by: a settle would expire it and void
+  const late = new Date(t.getTime() + 10 * D + H) // past due: a settle would miss it and void
   assert.equal(await viewFor(b.code, as('fx-ana'), late), null)
   assert.equal(await viewFor(b.code, as('fx-nobody'), late), null)
   const [r] = await sql`select state from bookings where id = ${b.id}`
@@ -62,7 +62,7 @@ test('M5: a stranger viewing a booking never settles it (the role is checked fir
   assert.equal(fakeEscrowControl.calls.filter((c) => c.op === 'void').length, 0)
   // The creator's view settles it.
   const v = await viewFor(b.code, as('fx-maya'), late)
-  assert.equal(v?.booking.state, 'expired')
+  assert.equal(v?.booking.state, 'missed')
 })
 
 test('viewFor: null for a stranger, no session, an unknown code or a malformed one', db, async () => {
@@ -87,11 +87,11 @@ test('viewFor: the creator, the founder and the owner each get their role, plus 
   assert.equal((await viewFor(b.code, as('fx-owner')))?.role, 'owner')
 })
 
-test('viewFor settles first: a funded booking past its reply window reads as expired', db, async () => {
+test('viewFor settles first: a funded booking past its due date reads as missed', db, async () => {
   const t = clockNow()
   const b = await funded(t)
-  const v = await viewFor(b.code, as('fx-maya'), new Date(t.getTime() + 49 * H))
-  assert.equal(v?.booking.state, 'expired')
+  const v = await viewFor(b.code, as('fx-maya'), new Date(t.getTime() + 10 * D + H))
+  assert.equal(v?.booking.state, 'missed')
   assert.equal(fakeEscrowControl.calls.filter((c) => c.op === 'void').length, 1)
 })
 
@@ -130,6 +130,6 @@ test('viewFor: finishing for released with a write open, and for a write waiting
 
 test('finishingLine: "Paid." only for released', () => {
   assert.equal(finishingLine('released'), 'Paid. EarnKit is finishing up.')
-  for (const st of ['funded', 'declined', 'expired', 'cancelled', 'missed', 'refunded', 'live', 'flagged'] as const)
+  for (const st of ['requested', 'countered', 'accepted', 'funded', 'declined', 'expired', 'lapsed', 'cancelled', 'missed', 'refunded', 'live', 'flagged'] as const)
     assert.equal(finishingLine(st), 'EarnKit is finishing up. Nothing for you to do.')
 })

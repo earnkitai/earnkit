@@ -214,8 +214,8 @@ export async function alertOwner(bookingId: number): Promise<number> {
 // ---- the daily sweep's part ----
 
 /**
- * Reminders before a deadline: funded (the creator replies by reply_by), change_requested (the founder
- * answers by reply_by), accepted with no waiting link (the creator posts by due_at). One per person per
+ * Reminders before a deadline: requested (the creator replies by reply_by), funded with no waiting link
+ * (the creator posts by due_at). Task 7 adds the counter and pay reminders. One per person per
  * deadline; the first sweep within REMIND_WITHIN_MS of it sends it, so with a daily sweep it lands 12 to 36h
  * ahead. Returns how many were written.
  */
@@ -223,12 +223,12 @@ export async function remindDue(now: Date): Promise<number> {
   const until = new Date(now.getTime() + REMIND_WITHIN_MS)
   const due = await sql`
     select * from bookings
-    where chain_id = ${currentChainId()} and ((state in ('funded', 'change_requested') and reply_by > ${now} and reply_by <= ${until})
-       or (state = 'accepted' and post_submitted_url is null and due_at > ${now} and due_at <= ${until}))
+    where chain_id = ${currentChainId()} and ((state = 'requested' and reply_by > ${now} and reply_by <= ${until})
+       or (state = 'funded' and post_submitted_url is null and due_at > ${now} and due_at <= ${until}))
     order by id`
   let n = 0
   for (const r of due) {
-    const deadline = (r.state === 'accepted' ? r.due_at : r.reply_by) as Date
+    const deadline = (r.state === 'funded' ? r.due_at : r.reply_by) as Date
     try {
       n += (await record('reminder', sourceFromRow(r), `${r.code}:reminder:${deadline.toISOString()}`)).length
     } catch (e) {

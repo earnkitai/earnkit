@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { Nav } from '../../ui/Nav';
 import { getSession, getSignedInNav } from '../../../lib/auth/session';
@@ -47,7 +46,7 @@ export default async function BookingPage({ params }: { params: Promise<{ code: 
           <Paid priceCents={b.priceCents} via={v.payoutVia} basescan={basescan(b.captureTx)} />
         ) : v.role !== 'founder' ? (
           <CreatorBooking v={v} now={now} readOnly={v.role === 'owner'} />
-        ) : b.state === 'funded' && !b.change && !v.confirming && b.replyBy && b.dueAt ? (
+        ) : b.state === 'funded' && !v.confirming && b.replyBy && b.dueAt ? (
           <Booked
             totalCents={b.totalCents}
             creatorName={v.creator.name}
@@ -57,18 +56,8 @@ export default async function BookingPage({ params }: { params: Promise<{ code: 
             dueAt={b.dueAt}
             basescan={basescan(b.authTx)}
           />
-        ) : b.state !== 'pending' && b.state !== 'abandoned' ? (
-          <FounderView v={v} now={now} />
         ) : (
-          <div className="sheet bkd">
-            <h1 className="bkdt">{b.state === 'pending' ? 'Waiting for your payment' : 'This booking is closed'}</h1>
-            <p className="mut bkdn">{b.state === 'pending' ? 'Nothing was charged yet.' : 'Any money held went back to you.'}</p>
-            <div className="bkda">
-              <Link className="btn sm" href={`/@${v.creator.handle}`}>
-                Back to @{v.creator.handle}
-              </Link>
-            </div>
-          </div>
+          <FounderView v={v} now={now} />
         )}
       </main>
     </div>

@@ -2,7 +2,7 @@ import { sql, operatorSql } from '../db'
 import { now as clockNow } from '../clock'
 import { currentChainId } from '../chain/config'
 import { dropEligible, markDropped } from '../chain/outbox'
-import { act, getBooking, ownerVoidStale, ownerXIds } from './store'
+import { act, getBooking, ownerXIds } from './store'
 import { apply, FINAL_STATES, type Booking, type BookingState } from './machine'
 
 /**
@@ -22,10 +22,10 @@ const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'n
 /** The clock a non-final, non-flagged booking waits on, and its plain reason when it is overdue. */
 const OVERDUE: Partial<Record<BookingState, string>> = {
   live: 'Release',
-  funded: 'Reply',
-  change_requested: 'Reply',
-  accepted: 'Close',
-  pending: 'Abandon',
+  requested: 'Reply',
+  countered: 'Reply',
+  accepted: 'Pay',
+  funded: 'Close',
 }
 
 type Done = { ok: true } | { error: string }
@@ -75,15 +75,14 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
         select 1 from booking_events r where r.booking_id = b.id and r.kind = 'tx_reconciled' and r.at < ${dayAgo}
           and r.id > coalesce((select max(m.id) from booking_events m where m.booking_id = b.id and (m.data ? 'from' or m.kind = 'created')), 0)
       )`
-  // The clock each state waits on (accepted: the longest the post hold can keep it, due + 72h; pending: the
-  // later of 30 minutes and the payment window plus 2 minutes, as machine.ts nextOnClock).
+  // The clock each state waits on (funded: the longest the post hold can keep it, due + 24h, as machine.ts
+  // nextOnClock; live: the payout time, when the re-read decides).
   const clockDue = sql`case b.state
         when 'live' then b.flag_by
-        when 'funded' then b.reply_by
-        when 'change_requested' then b.reply_by
-        when 'accepted' then b.due_at + interval '72 hours'
-        when 'pending' then greatest(b.created_at + interval '30 minutes',
-          coalesce(to_timestamp((b.payment_info->>'preApprovalExpiry')::bigint) + interval '2 minutes', b.created_at))
+        when 'requested' then b.reply_by
+        when 'countered' then b.reply_by
+        when 'accepted' then b.reply_by
+        when 'funded' then b.due_at + interval '24 hours'
       end`
   const txs = await operatorSql`select nonce, booking_id, op, note from operator_txs where chain_id = ${chainId} and status = 'needs_owner' order by nonce`
   const txIds = txs.map((t) => Number(t.booking_id))
@@ -133,9 +132,13 @@ export async function ownerRefund(code: string, xUserId: string, now: Date = clo
   return done(await act(code, { xUserId }, 'refund', {}, now))
 }
 
-export async function ownerVoidOld(code: string, xUserId: string, now: Date = clockNow()): Promise<Done> {
+/**
+ * v7.2: a higher price no longer replaces a payment (haggling happens before money), so nothing writes
+ * stale_payment_info and there is no old payment to void. Kept for the admin button until Task 8 removes it.
+ */
+export async function ownerVoidOld(_code: string, xUserId: string, _now: Date = clockNow()): Promise<Done> {
   if (!isOwner(xUserId)) return { error: NOT_YOU }
-  return done(await ownerVoidStale(code, { xUserId }, now))
+  return { error: 'There is no old payment to void.' }
 }
 
 const DROP_ERRORS = {

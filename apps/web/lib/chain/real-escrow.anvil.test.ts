@@ -19,9 +19,9 @@ import { realEscrow } from './real-escrow'
 import { getOperatorTx, resolveOperatorTx, sendOperatorTx } from './outbox'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
-import { act, authorizeAndFund, insertBooking, settle } from '../booking/store'
-import { newCode } from '../booking/code'
-import { createBooking, submitSignature } from '../booking/create'
+import { act, authorizeAndFund, getBooking, settle } from '../booking/store'
+import { submitSignature } from '../booking/create'
+import { seedAccept, seedPayment, seedRequest } from '../booking/test-seed'
 
 const ON = process.env.KIT_ANVIL === '1' && isTestDb()
 
@@ -337,28 +337,27 @@ for (const which of ['original', 'replacement'] as const) {
       values (${'anvil-c' + people}, ${'ac' + people}, ${'ac' + people}, 'c', ${receiver}) returning id`
     const [f] = await sql`insert into creators (x_user_id, handle, handle_lc, name) values (${'anvil-f' + people}, ${'af' + people}, ${'af' + people}, 'f') returning id`
     const { pi, signature } = await signed(59400)
-    const b = await insertBooking({
-      code: newCode(), creatorId: Number(c.id), founderId: Number(f.id), format: 'video', brief: 'Show the app', link: null, goCode: null,
-      priceCents: 54000, salt: pi.salt.toString(), paymentInfo: pi, payer: payer.address, now: t,
-    })
+    // Request, the creator's yes (receiver fixed), then the signed PaymentInfo stored as preparePayment would.
+    const b = await seedRequest({ creatorId: Number(c.id), founderId: Number(f.id), now: t })
+    await seedAccept(b.code, 'anvil-c' + people, receiver, t)
+    const stored = { ...pi, maxAmount: pi.maxAmount.toString(), salt: pi.salt.toString() }
+    await sql`update bookings set payment_info = ${sql.json(stored as never)}, salt = ${pi.salt.toString()}, payer = ${payer.address}, payment_built_at = ${t} where id = ${b.id}`
     const payer0 = await usdc(payer.address)
     const recv0 = await usdc(receiver)
     const fee0 = await usdc(feeReceiver)
     const funded = await authorizeAndFund(b.code, 'anvil-f' + people, signature, payer.address, t)
     assert.ok(!('error' in funded) && funded.state === 'funded', 'error' in funded ? funded.error : '')
     const creator = { xUserId: 'anvil-c' + people }
-    const founder = { xUserId: 'anvil-f' + people }
-    assert.ok(!('error' in (await act(b.code, creator, 'change', { dueAt: new Date(t.getTime() + 12 * D), priceCents: 20000 }, new Date(t.getTime() + H)))))
-    const ap = await act(b.code, founder, 'approve_change', {}, new Date(t.getTime() + 2 * H))
-    assert.ok(!('error' in ap) && ap.totalCents === 22000)
-    await act(b.code, creator, 'accept', {}, new Date(t.getTime() + 3 * H))
     await act(b.code, creator, 'live', { liveUrl: `https://x.com/a/status/${people}`, postId: String(people) }, new Date(t.getTime() + 2 * D))
-    const due = new Date(t.getTime() + 4 * D + H)
+    // v7.2 never lowers a held price; a $220 total is seeded on the live row so the remainder void is exercised.
+    await sql`update bookings set price_cents = 20000, fee_cents = 2000, total_cents = 22000 where id = ${b.id}`
+    const due = new Date(t.getTime() + 3 * D + H)
+    const PRESENT = { seen: { post: 'present' as const } }
 
     process.env.KIT_RECEIPT_TIMEOUT_MS = '1500'
     await rpcCall('evm_setAutomine', [false])
     try {
-      assert.equal((await settle(b.code, due)).state, 'live') // the capture is held in the mempool
+      assert.equal((await settle(b.code, due, PRESENT)).state, 'live') // the capture is held in the mempool
       const held = (await sql`select pending_nonce from bookings where id = ${b.id}`)[0].pending_nonce
       const row1 = (await getOperatorTx(Number(held)))!
       assert.equal(row1.op, 'capture')
@@ -395,27 +394,24 @@ for (const which of ['original', 'replacement'] as const) {
   })
 }
 
-test('Task 3 flow: createBooking typed data, signed as Base Account would (from = wallet), funds through submitSignature', opts, async () => {
+test('pay flow: an accepted request, its typed data signed as Base Account would (from = wallet), funds through submitSignature', opts, async () => {
   await setUsdc(payer.address, usdcUnits(100_000))
-  await sql`insert into creators (x_user_id, handle, handle_lc, name, live, payout_address, price_video) values ('fx-maya', 'maya_builds', 'maya_builds', 'Maya Chen', true, ${receiver}, 540)`
-  await sql`insert into creators (x_user_id, handle, handle_lc, name) values ('fx-tom', 'devtom', 'devtom', 'Tom')`
-  const r = await createBooking('fx-tom', 'maya_builds', 'video', 'Show the app', undefined, undefined, await chainNow())
-  assert.ok(!('error' in r), 'error' in r ? r.error : '')
-  // What PayOnBase sends to eth_signTypedData_v4: the server's typed data with from set to the connected wallet.
-  const td = r.typedData
-  const m = td.message
-  const signature = await payer.signTypedData({
-    domain: { ...td.domain, chainId: Number(td.domain.chainId) },
-    types: td.types,
-    primaryType: td.primaryType,
-    message: { from: payer.address, to: m.to, value: BigInt(m.value), validAfter: BigInt(m.validAfter), validBefore: BigInt(m.validBefore), nonce: m.nonce },
-  })
+  const [maya] = await sql`insert into creators (x_user_id, handle, handle_lc, name, live, payout_address, price_video) values ('fx-maya', 'maya_builds', 'maya_builds', 'Maya Chen', true, ${receiver}, 540) returning id`
+  const [tom] = await sql`insert into creators (x_user_id, handle, handle_lc, name) values ('fx-tom', 'devtom', 'devtom', 'Tom') returning id`
+  const now = await chainNow()
+  const req = await seedRequest({ creatorId: Number(maya.id), founderId: Number(tom.id), now })
+  await seedAccept(req.code, 'fx-maya', receiver, now)
+  // Task 5's preparePayment stand-in: payer 0x0 (the wallet is not known yet), tom's first booking has no fee.
+  const pi = (await seedPayment(req.code, now, { feeWaived: true })).paymentInfo!
+  const td = receiveAuthTypedData(pi, await realEscrow.nonce(pi))
+  const signature = await payer.signTypedData({ ...td, message: { ...td.message, from: payer.address } })
   const payer0 = await usdc(payer.address)
-  assert.deepEqual(await submitSignature(r.code, 'fx-tom', payer.address, signature), { ok: true })
+  assert.deepEqual(await submitSignature(req.code, 'fx-tom', payer.address, signature), { ok: true })
   // tom's first booking: no fee, and the escrow accepted a PaymentInfo with maxFeeBps 0 (owner amendment 2026-12-21).
-  assert.equal(r.paymentInfo.maxFeeBps, 0)
+  assert.equal(pi.maxFeeBps, 0)
   assert.equal(await usdc(payer.address), payer0 - 540_000000n)
-  const [b] = await sql`select state, payer from bookings where code = ${r.code}`
+  assert.equal((await getBooking(req.code))!.paymentInfo!.payer, payer.address)
+  const [b] = await sql`select state, payer from bookings where code = ${req.code}`
   assert.equal(b.state, 'funded')
   assert.equal(b.payer, payer.address)
 })

@@ -128,14 +128,14 @@ test('expired (M-6): the ruling copy, money back, and why', () => {
 })
 
 test('reminders: reply, answer a change, post', () => {
-  const reply = noticeCopy('reminder', ctx({ state: 'funded' }))
+  const reply = noticeCopy('reminder', ctx({ state: 'requested' }))
   assert.equal(reply.to, 'creator')
   assert.equal(reply.subject, '$540 video from Draftbase: reply by Dec 22')
   assert.equal(reply.note, 'Reply by Dec 22 or it returns to Draftbase.')
   const answer = noticeCopy('reminder', ctx({ state: 'change_requested', replyBy: new Date(T.getTime() + D) }))
   assert.equal(answer.to, 'founder')
   assert.equal(answer.subject, "$594 held: answer Maya's change by Dec 22")
-  const post = noticeCopy('reminder', ctx({ state: 'accepted', dueAt: new Date(T.getTime() + D) }))
+  const post = noticeCopy('reminder', ctx({ state: 'funded', dueAt: new Date(T.getTime() + D) }))
   assert.equal(post.to, 'creator')
   assert.equal(post.subject, '$540 video for Draftbase: post by Dec 22')
   assert.equal(post.note, 'Post by Dec 22 or it returns to Draftbase.')

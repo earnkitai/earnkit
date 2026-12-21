@@ -1,12 +1,10 @@
 import Link from 'next/link';
 import { ArrowUpRight, Check, CircleNotch, Coins, HandTap, LockSimple } from '@phosphor-icons/react/dist/ssr';
 import { finishingLine, type BookingView } from '../../../lib/booking/view';
-import { needsReauth } from '../../../lib/booking/machine';
 import { formatReach } from '../../../lib/worth/worth';
 import { CreatorAvatar } from '../CreatorAvatar';
 import { AutoRefresh } from './AutoRefresh';
 import { FlagButton } from './FlagButton';
-import { FounderChange } from './FounderChange';
 import { Steps, type Step } from './Steps';
 import { FORMAT, day, firstName, money } from './format';
 
@@ -90,59 +88,8 @@ export function FounderView({ v, now }: { v: BookingView; now: Date }) {
       return <Closed title="Missed" line={`${first} didn't post by the due date. Your ${total} is back with you.`} />;
     case 'refunded':
       return <Closed title="Refunded" line={`EarnKit reviewed it. Your ${total} is back with you.`} />;
-
-    case 'change_requested': {
-      const c = b.change;
-      const newDue = c ? new Date(c.dueAt) : null;
-      const higher = needsReauth(b);
-      return (
-        <div className="sheet bkd cb">
-          <p className="mut fvsug">{first} suggested a change</p>
-          <div className="fvwho">
-            <CreatorAvatar name={v.creator.name} handle={v.creator.handle} url={v.creator.avatarUrl} size={42} />
-            <div className="cbname">{name}</div>
-          </div>
-          <div className="cbrows">
-            <div className="cbrowi">
-              <span className="mut">{f.label} by</span>
-              <span>
-                {newDue && b.dueAt && newDue.getTime() !== b.dueAt.getTime() ? (
-                  <>
-                    <s className="fnt">{day(b.dueAt)}</s> <b>{day(newDue)}</b>
-                  </>
-                ) : (
-                  <b>{b.dueAt ? day(b.dueAt) : ''}</b>
-                )}
-              </span>
-            </div>
-            <div className="cbrowi">
-              <span className="mut">Total</span>
-              <span className="ext fvamt">
-                {c?.totalCents ? (
-                  <>
-                    <s className="fnt">{total}</s> {money(c.totalCents)}
-                  </>
-                ) : (
-                  total
-                )}
-              </span>
-            </div>
-          </div>
-          {c?.note && <p className="cbbrief">&ldquo;{c.note}&rdquo;</p>}
-          {higher && c?.totalCents && (
-            <p className="mut fvline">
-              You pay {money(c.totalCents)} on Base. Your {total} comes back once it&apos;s in.
-            </p>
-          )}
-          <FounderChange code={b.code} creatorHandle={v.creator.handle} higher={higher} />
-          {b.replyBy && (
-            <p className="fnt cbby">
-              Answer by {day(b.replyBy)}. If not, your {total} comes back.
-            </p>
-          )}
-        </div>
-      );
-    }
+    case 'lapsed':
+      return <Closed title="Closed" line="Nothing was charged." />;
   }
 
   // funded, accepted, live, flagged, released: where it is, the post, the numbers (mock 11).
@@ -208,12 +155,6 @@ export function FounderView({ v, now }: { v: BookingView; now: Date }) {
               <div className="ext fvn">{saw !== null ? formatReach(saw) : 'Soon'}</div>
               <div className="mut fvl">Saw it</div>
             </div>
-            {b.goCode && (
-              <div>
-                <div className="ext fvn">{formatReach(b.clicks ?? 0)}</div>
-                <div className="mut fvl">Clicked through</div>
-              </div>
-            )}
           </div>
           {canFlag && <FlagButton code={b.code} creator={first} />}
         </div>
