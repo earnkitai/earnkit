@@ -1,0 +1,61 @@
+import { test, beforeEach, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { migrate, sql } from './db'
+import { isTestDb, resetKitForTests } from './test-db'
+import { creatorByXUserId, goLiveFor } from './creator'
+
+const run = isTestDb()
+const db = { skip: !run }
+const DEAD = '0x000000000000000000000000000000000000dEaD'
+
+beforeEach(async () => {
+  if (!run) return
+  await migrate()
+  await resetKitForTests()
+  await sql`insert into creators (x_user_id, handle, handle_lc, name) values ('u1', 'Maya_Builds', 'maya_builds', 'Maya Chen')`
+  await sql`insert into x_profiles (x_user_id, handle_lc, typical_reach, topics, fetched_at)
+    values ('u1', 'maya_builds', 38200, ${['AI', 'Dev tools']}, now())`
+})
+after(async () => {
+  if (run) {
+    await resetKitForTests()
+    await sql.end()
+  }
+})
+
+test('goLiveFor sets clamped prices, checksummed payout, live, and copies topics', db, async () => {
+  const r = await goLiveFor('u1', { post: 180.6, video: -4, podcast: 1e9 }, DEAD.toLowerCase())
+  assert.deepEqual(r, { ok: true })
+  const [c] = await sql`select * from creators where x_user_id = 'u1'`
+  assert.equal(c.live, true)
+  assert.deepEqual([c.price_post, c.price_video, c.price_podcast], [181, 20, 100000])
+  assert.equal(c.payout_address, DEAD)
+  assert.deepEqual(c.topics, ['AI', 'Dev tools'])
+  const s = await creatorByXUserId('u1')
+  assert.equal(s?.live, true)
+  assert.equal(s?.handle, 'maya_builds')
+  assert.equal(s?.pricePost, 181)
+})
+
+test('goLiveFor keeps topics the creator already has', db, async () => {
+  await sql`update creators set topics = ${['Design']} where x_user_id = 'u1'`
+  await goLiveFor('u1', { post: 180, video: 540, podcast: 300 }, DEAD)
+  const [c] = await sql`select topics from creators where x_user_id = 'u1'`
+  assert.deepEqual(c.topics, ['Design'])
+})
+
+test('goLiveFor rejects a bad address and changes nothing', db, async () => {
+  for (const bad of ['', 'maya.eth', '0x123', '0x000000000000000000000000000000000000DEAd', '0x0000000000000000000000000000000000000000']) {
+    const r = await goLiveFor('u1', { post: 180, video: 540, podcast: 300 }, bad)
+    assert.deepEqual(r, { error: "That isn't a Base address." }, bad)
+  }
+  const [c] = await sql`select live, payout_address from creators where x_user_id = 'u1'`
+  assert.equal(c.live, false)
+  assert.equal(c.payout_address, null)
+})
+
+test('goLiveFor for an unknown account asks to sign in again', db, async () => {
+  const r = await goLiveFor('nobody', { post: 180, video: 540, podcast: 300 }, DEAD)
+  assert.ok('error' in r)
+  assert.equal(await creatorByXUserId('nobody'), null)
+})

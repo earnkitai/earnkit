@@ -1,0 +1,83 @@
+/* Claim (reveal), payout sheet, you're live. Mock sections 2 and 3. */
+.act{min-height:100svh}
+.claim,.live{flex:1;width:100%;max-width:520px;margin:0 auto;padding:140px 0 80px;text-align:center;display:flex;flex-direction:column;align-items:center}
+.ckick{font-size:15px}
+.cworth{font-size:120px;letter-spacing:-.055em;line-height:1;margin-top:14px}
+.creach{font-size:14px;margin-top:16px}
+.cmsg{font-size:17px;line-height:1.5;color:var(--ink);max-width:420px;margin-top:40px}
+.cretry{margin-top:24px}
+.claim .offers{margin-top:44px;width:100%;text-align:left;border-radius:26px;padding:6px}
+.cmsg + .offers{margin-top:32px}
+.of{display:flex;align-items:center;justify-content:space-between;padding:18px;border-radius:20px;gap:12px}
+.of+.of{border-top:1px solid var(--hair);border-radius:0}
+.ofl{display:flex;align-items:center;gap:14px;min-width:0}
+.ofn{font-size:15px;font-weight:500;white-space:nowrap}
+.ic{width:40px;height:40px;border-radius:12px;background:rgba(15,17,21,.05);display:flex;align-items:center;justify-content:center;flex:none}
+.stp{display:flex;align-items:center;gap:10px;flex:none}
+.stpb{background:transparent;color:var(--ink3);display:flex;padding:2px;border-radius:999px;transition:color .15s}
+.stpb:hover:not(:disabled){color:var(--ink)}
+.stpb:disabled{opacity:.35;cursor:default}
+.stpb:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.stpv{display:inline-flex;align-items:baseline;justify-content:center;min-width:72px;font-size:19px;cursor:text;border-radius:10px;padding:2px 4px}
+.stpv:focus-within{background:rgba(255,255,255,.8);box-shadow:0 0 0 2px rgba(143,168,255,.35)}
+.stpv input{font:inherit;letter-spacing:inherit;color:var(--ink);background:transparent;border:0;outline:0;padding:0;min-width:2ch;field-sizing:content;text-align:left}
+.cgrow{flex:0 0 0}
+.cgo{margin-top:32px;padding:16px 34px}
+.btn:disabled{opacity:.6;cursor:default}
+
+/* Payout sheet */
+.psh{position:fixed;inset:0;z-index:20;background:rgba(14,18,34,.22);display:flex;align-items:center;justify-content:center;padding:20px;animation:pshdim .18s ease-out both}
+.pshc{width:400px;max-width:100%;border-radius:30px;padding:30px 26px 22px;background:rgba(255,255,255,.97);border:1px solid #fff;backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);box-shadow:0 30px 90px rgba(14,20,60,.2);text-align:center;animation:pshin .22s ease-out both}
+.pshgrab{display:none}
+.psht{font-size:20px;font-weight:600;letter-spacing:-.01em}
+.pshs{font-size:13.5px;line-height:1.5;margin:8px 0 22px}
+.pshlink{background:transparent;color:var(--ink);font-size:14px;font-weight:500;margin-top:16px;padding:6px 10px;text-decoration:underline;text-decoration-color:rgba(15,17,21,.25);text-underline-offset:3px}
+.pshown{display:flex;gap:8px;margin-top:14px}
+.pshin{flex:1;min-width:0;height:48px;border-radius:999px;border:1px solid var(--hair);background:#fff;padding:0 18px;font:inherit;font-size:14px;color:var(--ink);outline:0}
+.pshin:focus{box-shadow:0 0 0 4px rgba(143,168,255,.22);border-color:rgba(15,17,21,.2)}
+.pshown .btn{height:48px;padding:0 20px}
+.psherr{font-size:13px;color:#B42318;min-height:18px;margin-top:10px}
+.psherr:empty{margin-top:0;min-height:0}
+@keyframes pshdim{from{opacity:0}to{opacity:1}}
+@keyframes pshin{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+
+/* You're live */
+.tick{width:56px;height:56px;border-radius:50%;background:var(--green);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 8px 24px rgba(31,138,91,.3)}
+.lh{font-weight:600;font-size:24px;letter-spacing:-.015em;margin-top:16px}
+.lurl{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:15px}
+.lurl .btn{padding:6px 12px;font-size:12.5px}
+.livecard{width:100%;height:auto;aspect-ratio:1200/630;border-radius:18px;margin-top:32px;box-shadow:0 24px 60px rgba(20,30,70,.18);background:#0B0C0F}
+.lshare{margin-top:32px;padding:16px 34px;min-width:240px}
+.llater{font-size:14.5px;margin-top:16px;padding:6px 12px}
+.llater:hover{color:var(--ink)}
+
+@media (prefers-reduced-motion:reduce){.psh,.pshc{animation:none}}
+
+@media (max-width:760px){
+  .claim,.live{padding:96px 22px calc(26px + env(safe-area-inset-bottom));min-height:100svh}
+  .ckick{font-size:14.5px}
+  .cworth{font-size:80px;margin-top:10px}
+  .creach{font-size:12.5px;margin-top:12px}
+  .cmsg{font-size:15.5px;margin-top:24px}
+  .claim .offers{margin-top:28px;padding:2px;border-radius:24px}
+  .of{padding:13px 12px;gap:8px}
+  .ofl{gap:10px}
+  .ofn{font-size:14px;font-weight:400}
+  .ic{width:34px;height:34px}
+  .ic svg{width:17px;height:17px}
+  .stp{gap:4px}
+  .stpb svg{width:23px;height:23px}
+  .stpv{font-size:15px;min-width:56px}
+  .cgrow{flex:1 0 24px}
+  .cgo,.lshare{width:100%;padding:16px;margin-top:0}
+  .psh{align-items:flex-end;padding:0}
+  .pshc{width:100%;background:#FCFCFD;border-radius:28px 28px 0 0;padding:12px 18px calc(22px + env(safe-area-inset-bottom));border-bottom:0;animation-name:pshup}
+  .pshgrab{display:block;width:36px;height:5px;border-radius:999px;background:rgba(15,17,21,.15);margin:0 auto 18px}
+  .pshs{margin-bottom:18px}
+  .tick{width:48px;height:48px;margin-top:10px}
+  .tick svg{width:22px;height:22px}
+  .lh{font-size:20px;margin-top:14px}
+  .lurl{font-size:13.5px;margin-top:6px}
+  .livecard{margin-top:28px;border-radius:14px}
+}
+@keyframes pshup{from{transform:translateY(100%)}to{transform:none}}

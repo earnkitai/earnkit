@@ -8,8 +8,11 @@ export type NavActive = 'creators' | 'docs' | 'home' | 'bookings';
 export function Nav({
   active,
   signedIn,
+  bare,
 }: {
   active?: NavActive;
+  /** Logo and avatar only, for focused screens (claim, you're live). */
+  bare?: boolean;
   signedIn?: { handle: string; avatarUrl: string | null };
 }) {
   return (
@@ -18,10 +21,12 @@ export function Nav({
         <Link href="/" aria-label="EarnKit home" className="logolink">
           <Wordmark className="logo" width={108} height={20} />
         </Link>
-        <div className="links">
-          <Link href="/creators" className={active === 'creators' ? 'on' : undefined}>Find creators</Link>
-          <Link href="/docs" className={active === 'docs' ? 'on' : undefined}>Docs</Link>
-        </div>
+        {!bare && (
+          <div className="links">
+            <Link href="/creators" className={active === 'creators' ? 'on' : undefined}>Find creators</Link>
+            <Link href="/docs" className={active === 'docs' ? 'on' : undefined}>Docs</Link>
+          </div>
+        )}
       </div>
       <div className="r">
         {signedIn ? (
@@ -38,7 +43,7 @@ export function Nav({
             Continue with <XGlyph />
           </a>
         )}
-        <NavMenu />
+        {!bare && <NavMenu />}
       </div>
     </nav>
   );

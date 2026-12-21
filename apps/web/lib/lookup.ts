@@ -152,3 +152,64 @@ export async function lookup(
     }
   }
 }
+
+async function cachedById(xUserId: string): Promise<Profile | undefined> {
+  const [row] = await sql<Profile[]>`
+    select x_user_id, handle_lc, name, avatar_url, protected, typical_reach, engagement, fetched_at
+    from x_profiles where x_user_id = ${xUserId}`
+  return row
+}
+
+type SelfCreator = { handle_lc: string; live: boolean; price_post: number | null; price_video: number | null; price_podcast: number | null }
+
+function selfFromProfile(p: Profile, c: SelfCreator): LookupResult {
+  if (p.protected) return { kind: 'protected' }
+  if (p.typical_reach == null) return { kind: 'too_few_posts' }
+  const who: Who = { handle: p.handle_lc, name: p.name ?? p.handle_lc, avatarUrl: p.avatar_url }
+  const reach = p.typical_reach
+  const eng = p.engagement == null ? null : Number(p.engagement)
+  const d = prices(reach)
+  if (c.live) {
+    return {
+      kind: 'member',
+      ...who,
+      reach,
+      engagement: eng,
+      prices: { post: c.price_post ?? d.post, video: c.price_video ?? d.video, podcast: c.price_podcast ?? d.podcast },
+    }
+  }
+  return { kind: 'claimable', ...who, reach, engagement: eng, prices: d }
+}
+
+/**
+ * The signed-in creator's own worth. Keyed on x_user_id, charged with the member budget.
+ * Not live: 'claimable' with prices from reach. Live: 'member' with stored prices.
+ * A stale cache still answers when X is busy or down.
+ */
+export async function lookupSelf(
+  xUserId: string,
+  opts: { refresh?: boolean; provider?: XProvider } = {},
+): Promise<LookupResult> {
+  let cached: Profile | undefined
+  let creator: SelfCreator | undefined
+  try {
+    ;[creator] = await sql<SelfCreator[]>`
+      select handle_lc, live, price_post, price_video, price_podcast from creators where x_user_id = ${xUserId}`
+    if (!creator) return { kind: 'not_found' }
+    cached = await cachedById(xUserId)
+    const fresh = cached && Date.now() - cached.fetched_at.getTime() < WORTH.cacheDays * DAY_MS
+    if (cached && fresh && !opts.refresh) return selfFromProfile(cached, creator)
+
+    const out = await fetchAndStore(creator.handle_lc, opts.provider ?? getProvider(), 'member')
+    if ('result' in out) {
+      if (out.result.kind === 'busy') return cached ? selfFromProfile(cached, creator) : { kind: 'busy' }
+      return out.result
+    }
+    // The handle now belongs to someone else on X: never show their numbers as ours.
+    if (out.profile.x_user_id !== xUserId) return cached ? selfFromProfile(cached, creator) : { kind: 'not_found' }
+    return selfFromProfile(out.profile, creator)
+  } catch (err) {
+    logFailure(err)
+    return cached && creator ? selfFromProfile(cached, creator) : { kind: 'busy' }
+  }
+}

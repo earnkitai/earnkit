@@ -399,3 +399,14 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/app/docs/page.tsx`, `app/brand/page.tsx`, `app/terms/page.tsx`, `app/privacy/page.tsx` (`app/ui/LegalPage.tsx`), `app/not-found.tsx`, `app/error.tsx`; styles in `app/content.css`
 - `apps/web/scripts/brand-assets.mts` (`pnpm --filter web brand-assets`): writes `public/brand/*` (logo SVG/PNG ink and white, badge.svg with text as paths via satori, badge@2x.png, earnkit-brand.zip, deterministic) plus `app/icon.svg` and `app/apple-icon.png`. Commit the output
 - `apps/web/e2e/seo.spec.ts`: sitemap, robots, llms, social cards/canonical/titles, JSON-LD, brand files, 404
+
+## v7 web app (apps/web), Claim, go live, share card
+
+- `apps/web/lib/prices.ts`: `clampPrice` (whole dollars, $20 to $100,000, unreadable becomes $20), `stepUp`/`stepDown` (niceRound step of the current value, snapped to the grid), `clampPrices`
+- `apps/web/lib/creator.ts`: `creatorByXUserId`, `normalisePayout` (viem `isAddress` strict + `getAddress`, zero address refused), `goLiveFor(xUserId, prices, address)` (clamped prices, checksummed payout, live, updated_at, topics copied from x_profiles when empty; returns `{ok}` or `{error}`)
+- `apps/web/lib/lookup.ts` `lookupSelf(xUserId)`: the signed-in creator's own worth, keyed on x_user_id, member budget; `claimable` (prices from reach) or `member` (stored prices); stale cache answers when X is busy
+- `apps/web/app/claim/page.tsx` + `ClaimForm.tsx` + `actions.ts` (`goLive` server action, redirects to /live): the reveal; signed out to /x/start, live to /home; busy, too few posts (20/60/35) and private states
+- `apps/web/app/ui/PriceStepper.tsx` (minus, tap-to-type number, plus), `app/ui/PayoutSheet.tsx` (bottom sheet on phones, centred card on desktop; Base Account `eth_requestAccounts` via dynamic import of `@base-org/account`, or "Use my own wallet"); styles in `app/ui/activate.css`
+- `apps/web/app/live/page.tsx`: You're live, copyable page URL, the card preview, X intent share, Later to /home
+- `apps/web/app/u/[handle]/opengraph-image.tsx`: the black share card (1200x630, nodejs); avatar fetched only from pbs.twimg.com as a data URI; not a live creator gives the site card. `/@handle` rewrite to `/u/handle` arrives with the creator page
+- `apps/web/e2e/claim.spec.ts`

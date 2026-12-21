@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { sql } from './db'
 import { migrate } from './db'
 import { isTestDb, resetKitForTests } from './test-db'
-import { lookup } from './lookup'
+import { lookup, lookupSelf } from './lookup'
 import { chargeX, currentMonth } from './x/spend'
 import { fixtureProvider } from './x/fixture'
 import { parsePosts, parseUser } from './x/real'
@@ -257,4 +257,60 @@ test('real provider parsers handle captured X shapes', () => {
   assert.equal(posts[0].metrics.reposts, 2)
   assert.ok(Number.isNaN(posts[1].metrics.impressions))
   assert.deepEqual(parsePosts({}), [])
+})
+
+async function addCreator(id: string, handle: string, live = false) {
+  await sql`insert into creators (x_user_id, handle, handle_lc, live, price_post, price_video, price_podcast)
+    values (${id}, ${handle}, ${handle}, ${live}, ${live ? 250 : null}, ${live ? 700 : null}, ${live ? 400 : null})`
+}
+
+test('lookupSelf: a not-yet-live creator is claimable with prices from reach, charged as member', db, async () => {
+  await addCreator('fx-maya_builds', 'maya_builds')
+  process.env.KIT_X_MONTHLY_CAP_USD = '0.15' // public scope would only get 70% (0.105) and refuse the 0.11 read
+  const r = await lookupSelf('fx-maya_builds', { provider: fixtureProvider })
+  assert.equal(r.kind, 'claimable')
+  if (r.kind !== 'claimable') return
+  assert.equal(r.handle, 'maya_builds')
+  assert.equal(r.name, 'Maya Chen')
+  assert.equal(r.reach, 38200)
+  assert.deepEqual(r.prices, { post: 180, video: 540, podcast: 300 })
+})
+
+test('lookupSelf: a live creator gets stored prices; cache is reused', db, async () => {
+  await addCreator('fx-maya_builds', 'maya_builds', true)
+  const p = spy()
+  const r = await lookupSelf('fx-maya_builds', { provider: p })
+  assert.equal(r.kind, 'member')
+  if (r.kind !== 'member') return
+  assert.deepEqual(r.prices, { post: 250, video: 700, podcast: 400 })
+  await lookupSelf('fx-maya_builds', { provider: p })
+  assert.deepEqual([p.users, p.posts], [1, 1])
+})
+
+test('lookupSelf: too few posts and protected pass through', db, async () => {
+  await addCreator('fx-few_posts', 'few_posts')
+  await addCreator('fx-locked_acct', 'locked_acct')
+  assert.equal((await lookupSelf('fx-few_posts', { provider: fixtureProvider })).kind, 'too_few_posts')
+  assert.equal((await lookupSelf('fx-locked_acct', { provider: fixtureProvider })).kind, 'protected')
+})
+
+test('lookupSelf: unknown account is not_found; cap reached with no cache is busy', db, async () => {
+  assert.equal((await lookupSelf('nobody', { provider: fixtureProvider })).kind, 'not_found')
+  await addCreator('fx-maya_builds', 'maya_builds')
+  process.env.KIT_X_MONTHLY_CAP_USD = '0.05'
+  assert.equal((await lookupSelf('fx-maya_builds', { provider: fixtureProvider })).kind, 'busy')
+})
+
+test('lookupSelf: a provider error with a stale cache still answers', db, async () => {
+  await addCreator('fx-maya_builds', 'maya_builds')
+  await lookupSelf('fx-maya_builds', { provider: fixtureProvider })
+  await sql`update x_profiles set fetched_at = now() - interval '8 days'`
+  const broken: XProvider = {
+    userByHandle: async () => {
+      throw new Error('x down')
+    },
+    recentPosts: async () => [],
+  }
+  const r = await lookupSelf('fx-maya_builds', { provider: broken })
+  assert.equal(r.kind, 'claimable')
 })
