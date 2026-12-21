@@ -1,0 +1,47 @@
+/* Creator home. Mock section 9. */
+.hm{flex:1;width:100%;max-width:760px;margin:0 auto;padding:130px 0 80px;display:flex;flex-direction:column}
+.hlab{font-size:14px}
+.htop{display:flex;align-items:flex-end;justify-content:space-between;gap:16px}
+.hearn{font-size:64px;letter-spacing:-.05em;line-height:1;margin-top:6px}
+.hlink{gap:7px}
+.hlinkm{display:none}
+.hh{font-weight:600;font-size:15px;margin:40px 0 12px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.hhint{font-weight:400;font-size:13px}
+.hcard{border-radius:22px;padding:4px}
+.hcard.hempty{padding:20px 22px;font-size:14px}
+.hm .offers{padding:6px;border-radius:26px}
+.hchips{display:flex;gap:10px;flex-wrap:wrap}
+.hchip{display:inline-flex;align-items:center;gap:7px;font-size:14px;padding:10px 16px;border-radius:999px;color:var(--ink2);border:1px solid var(--hair);background:rgba(255,255,255,.55);font-family:inherit}
+.hedit{color:var(--ink);cursor:pointer}
+.hedit:hover{background:#fff}
+.hchipt{border:1px solid var(--hair);background:rgba(255,255,255,.55);cursor:pointer}
+.hchipt:disabled{opacity:.4;cursor:default}
+.hchip:focus-visible,.hchipt:focus-visible,.hsignout:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.hrow{display:flex;gap:10px;margin-top:14px}
+.herr{font-size:13px;color:#B42318;margin-top:8px}
+.herr:empty,.hok:empty{display:none}
+.hok{font-size:13px;color:var(--green);margin-top:8px}
+.hnote{font-size:13px;margin-top:10px}
+.hnote:empty{display:none}
+.hemail{display:flex;gap:8px;max-width:460px}
+.hemail .btn{height:48px;padding:0 22px}
+.hacts{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:48px;padding-top:22px;border-top:1px solid var(--hair);flex-wrap:wrap}
+.hrefresh{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.hrefresh .hnote{margin-top:0}
+.hsignout{background:transparent;font-size:14px;padding:8px 4px;cursor:pointer}
+.hsignout:hover{color:var(--ink)}
+
+@media (max-width:760px){
+  .hm{padding:96px 22px calc(26px + env(safe-area-inset-bottom));min-height:100svh}
+  .hlab{font-size:13.5px;margin-top:14px}
+  .hearn{font-size:52px;margin-top:4px}
+  .hlinkd{display:none}
+  .hlinkm{display:flex;width:100%;padding:14px;margin-top:28px}
+  .hh{font-size:14.5px;margin:30px 0 10px}
+  .hcard{border-radius:20px;padding:2px}
+  .hcard.hempty{padding:16px 18px;font-size:13.5px}
+  .hchips{gap:8px}
+  .hchip{font-size:13.5px;padding:9px 14px}
+  .hemail{max-width:none}
+  .hacts{margin-top:36px}
+}

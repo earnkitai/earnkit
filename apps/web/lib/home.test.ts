@@ -1,0 +1,138 @@
+import { test, beforeEach, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { migrate, sql } from './db'
+import { isTestDb, resetKitForTests } from './test-db'
+import { goLiveFor } from './creator'
+import { BAD_EMAIL, UPDATED_TODAY, creatorHome, refreshFor, savePricesFor, setEmailFor, setPayoutFor, setTopicsFor } from './home'
+import { fixtureProvider } from './x/fixture'
+
+const run = isTestDb()
+const db = { skip: !run }
+const DEAD = '0x000000000000000000000000000000000000dEaD'
+const ID = 'fx-maya_builds'
+
+beforeEach(async () => {
+  if (!run) return
+  await migrate()
+  await resetKitForTests()
+  await sql`insert into creators (x_user_id, handle, handle_lc, name, avatar_url, live, price_post, price_video, price_podcast, payout_address, topics)
+    values (${ID}, 'Maya_Builds', 'maya_builds', 'Old Name', '/old.png', true, 180, 540, 300, ${DEAD}, ${['AI']})`
+  await sql`insert into x_profiles (x_user_id, handle_lc, typical_reach, fetched_at)
+    values (${ID}, 'maya_builds', 38200, now() - interval '2 days')`
+})
+after(async () => {
+  if (run) {
+    await resetKitForTests()
+    await sql.end()
+  }
+})
+
+test('creatorHome reads prices, topics, email, payout and when numbers were fetched', db, async () => {
+  const h = await creatorHome(ID)
+  assert.ok(h)
+  assert.equal(h.handle, 'Maya_Builds')
+  assert.equal(h.live, true)
+  assert.deepEqual(h.prices, { post: 180, video: 540, podcast: 300 })
+  assert.deepEqual(h.topics, ['AI'])
+  assert.equal(h.email, null)
+  assert.deepEqual(h.payout, { address: DEAD, name: null })
+  assert.ok(h.fetchedAt instanceof Date)
+  assert.equal(await creatorHome('nobody'), null)
+})
+
+test('creatorHome fills unset prices from reach', db, async () => {
+  await sql`update creators set price_video = null, price_podcast = null where x_user_id = ${ID}`
+  const h = await creatorHome(ID)
+  assert.deepEqual(h?.prices, { post: 180, video: 540, podcast: 300 })
+})
+
+test('savePricesFor clamps and saves; not live changes nothing', db, async () => {
+  assert.deepEqual(await savePricesFor(ID, { post: 5, video: 600.4, podcast: 1e9 }), { ok: true })
+  const [c] = await sql`select price_post, price_video, price_podcast from creators where x_user_id = ${ID}`
+  assert.deepEqual([c.price_post, c.price_video, c.price_podcast], [20, 600, 100000])
+  await sql`update creators set live = false where x_user_id = ${ID}`
+  assert.ok('error' in (await savePricesFor(ID, { post: 99, video: 99, podcast: 99 })))
+})
+
+test('setTopicsFor keeps known topics only, no repeats, at most 3', db, async () => {
+  assert.deepEqual(await setTopicsFor(ID, ['Design', 'AI', 'Design']), { ok: true })
+  const [c] = await sql`select topics from creators where x_user_id = ${ID}`
+  assert.deepEqual(c.topics, ['Design', 'AI'])
+  assert.deepEqual(await setTopicsFor(ID, []), { ok: true })
+  assert.ok('error' in (await setTopicsFor(ID, ['AI', 'Crypto', 'Design', 'Startups'])))
+  assert.ok('error' in (await setTopicsFor(ID, ['Cooking'])))
+  assert.ok('error' in (await setTopicsFor(ID, 'AI' as unknown as string[])))
+  const [d] = await sql`select topics from creators where x_user_id = ${ID}`
+  assert.deepEqual(d.topics, [])
+})
+
+test('setEmailFor validates, trims, lowercases the domain, and clears', db, async () => {
+  assert.deepEqual(await setEmailFor(ID, '  Maya@Example.COM '), { ok: true })
+  assert.equal((await creatorHome(ID))?.email, 'Maya@example.com')
+  for (const bad of ['maya', 'maya@', '@x.com', 'maya@x', 'a b@x.com', `${'a'.repeat(250)}@x.com`, 'a@b.com\nBcc: c@d.com']) {
+    assert.deepEqual(await setEmailFor(ID, bad), { error: BAD_EMAIL }, bad)
+  }
+  assert.equal((await creatorHome(ID))?.email, 'Maya@example.com')
+  assert.deepEqual(await setEmailFor(ID, '   '), { ok: true })
+  assert.equal((await creatorHome(ID))?.email, null)
+})
+
+test('setPayoutFor stores a checksummed address and its name; bad addresses change nothing', db, async () => {
+  const MAYA = '0x5a5A5a5a5A5a5a5a5a5A5a5A5A5a5a5A5A5A5A5A'
+  assert.deepEqual(await setPayoutFor(ID, MAYA.toLowerCase(), 'maya.base.eth'), { ok: true })
+  assert.deepEqual((await creatorHome(ID))?.payout, { address: MAYA, name: 'maya.base.eth' })
+  assert.deepEqual(await setPayoutFor(ID, DEAD, null), { ok: true })
+  assert.deepEqual((await creatorHome(ID))?.payout, { address: DEAD, name: null })
+  assert.ok('error' in (await setPayoutFor(ID, '0x123', 'x.eth')))
+  assert.deepEqual((await creatorHome(ID))?.payout, { address: DEAD, name: null })
+})
+
+test('goLiveFor stores the payout name too', db, async () => {
+  await sql`update creators set live = false where x_user_id = ${ID}`
+  await goLiveFor(ID, { post: 180, video: 540, podcast: 300 }, DEAD, 'dead.eth')
+  assert.deepEqual((await creatorHome(ID))?.payout, { address: DEAD, name: 'dead.eth' })
+})
+
+test('refreshFor: once per 24h, through lookupSelf, so name, handle and photo update', db, async () => {
+  const r1 = await refreshFor(ID, { provider: fixtureProvider })
+  assert.deepEqual(r1, { ok: true })
+  const [c] = await sql`select handle, name, avatar_url from creators where x_user_id = ${ID}`
+  assert.deepEqual([c.handle, c.name, c.avatar_url], ['maya_builds', 'Maya Chen', '/fixtures/maya_builds.png'])
+  const [p] = await sql`select fetched_at > now() - interval '1 minute' as fresh from x_profiles where x_user_id = ${ID}`
+  assert.equal(p.fresh, true)
+  assert.deepEqual(await refreshFor(ID, { provider: fixtureProvider }), { error: UPDATED_TODAY })
+  assert.equal(UPDATED_TODAY, 'Updated today already')
+})
+
+test('refreshFor when X fails keeps the old numbers and says try later', db, async () => {
+  const down = { ...fixtureProvider, userByHandle: async () => { throw new Error('x down') } }
+  const r = await refreshFor(ID, { provider: down })
+  assert.ok('error' in r)
+  assert.notEqual(r.error, UPDATED_TODAY)
+  // A failed attempt still uses up today's refresh.
+  assert.deepEqual(await refreshFor(ID, { provider: fixtureProvider }), { error: UPDATED_TODAY })
+})
+
+test('two refreshes at once make one X call', db, async () => {
+  let calls = 0
+  const counting = {
+    ...fixtureProvider,
+    userByHandle: async (h: string) => {
+      calls++
+      await new Promise((r) => setTimeout(r, 50))
+      return fixtureProvider.userByHandle(h)
+    },
+  }
+  const out = await Promise.all([refreshFor(ID, { provider: counting }), refreshFor(ID, { provider: counting })])
+  assert.equal(calls, 1)
+  assert.equal(out.filter((r) => 'ok' in r).length, 1)
+  assert.equal(out.filter((r) => 'error' in r && r.error === UPDATED_TODAY).length, 1)
+})
+
+test('numbers fetched within 24h (e.g. at claim) count as today\'s refresh', db, async () => {
+  await sql`update x_profiles set fetched_at = now() - interval '1 hour' where x_user_id = ${ID}`
+  let calls = 0
+  const counting = { ...fixtureProvider, userByHandle: async (h: string) => (calls++, fixtureProvider.userByHandle(h)) }
+  assert.deepEqual(await refreshFor(ID, { provider: counting }), { error: UPDATED_TODAY })
+  assert.equal(calls, 0)
+})

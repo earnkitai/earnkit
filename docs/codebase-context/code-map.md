@@ -380,3 +380,79 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `.github/workflows/earnkit-cron.yml`: The one daily job (POST /api/cron): v6.1.16 Task 16 fails the job when curl fails or the answer's `failed` is not empty (one `::error::` line each); v6.1.17 Task 3 (L30-14): a 4xx or 5xx fails it, a 5xx or a timeout is tried once more after 10 minutes (`RETRY_AFTER_S`, job timeout 30 minutes), a missing `CRON_SECRET` fails it unless the repo variable `EARNKIT_CRON_PAUSED` is `true`; v6.1.19 L44-14: `post()` removes `body.json` first, so a failed retry never prints the first try's body
 - `README.md`: What EarnKit is and how to connect an agent
 - `docs/screening-pilot.md`: The screening pilot for a program in one page: the CSV, the command, the tiers, what is read, the message to send
+
+## v7 web app (apps/web), Find creators
+
+- `apps/web/lib/search.ts`: `searchCreators` (live creators with a post price and reach; ILIKE over name, handle, bio, topics with % and _ escaped; exact topic match; sorted price per reach then reach)
+- `apps/web/app/api/creators/route.ts`: GET ?q&topic&max_price, no-store, validated
+- `apps/web/app/creators/page.tsx` + `app/ui/CreatorSearch.tsx`: server-rendered list, client refinement (200ms debounce, abort stale, "/" focus); styles `.fblock/.fsearch/.fchips/.fcard` in globals.css
+- `apps/web/e2e/helpers/seed.ts`: truncates and seeds creators for e2e (test DB only)
+
+## v7 web app (apps/web), Docs, Brand kit, SEO and AEO
+
+- `apps/web/lib/docs-copy.ts`: the Docs written once (sections, 8-question FAQ, `faqJsonLd`, `docsMarkdown`, `[text](url)` link helpers); feeds `/docs`, `/llms-full.txt` and the FAQPage JSON-LD. Numbers come from `lib/worth/config.ts`
+- `apps/web/lib/llms.ts`: `/llms.txt` in llmstxt.org format; `app/llms.txt/route.ts`, `app/llms-full.txt/route.ts` serve text/plain, cached 1h
+- `apps/web/lib/site.ts`: `siteUrl()` (KIT_SITE_URL, fallback localhost:3107), X/LinkedIn URLs, escrow address + Basescan link, site card size/alt
+- `apps/web/lib/meta.ts`: `pageMeta(title, description)`; pages must not set their own `openGraph`/`twitter` or they drop the site card. Root layout sets metadataBase, title template `%s · EarnKit`, `canonical: './'` (each page its own canonical), og/twitter images, Organization + WebSite JSON-LD (`app/ui/JsonLd.tsx`)
+- `apps/web/lib/og/fonts.tsx`: `ogFonts()` (Unbounded 500, Inter 400/600 TTFs in `assets/fonts`, OFL files alongside), `OgWordmark`, `OgMark` for next/og; `lib/og/site-card.tsx` renders `app/opengraph-image.tsx` and `app/twitter-image.tsx`
+- `apps/web/app/sitemap.ts` (static pages + every live `/@handle`, lastModified = updated_at), `app/robots.ts` (disallows /x/, /api/, /claim, /live, /home, /admin, /b/)
+- `apps/web/app/docs/page.tsx`, `app/brand/page.tsx`, `app/terms/page.tsx`, `app/privacy/page.tsx` (`app/ui/LegalPage.tsx`), `app/not-found.tsx`, `app/error.tsx`; styles in `app/content.css`
+- `apps/web/scripts/brand-assets.mts` (`pnpm --filter web brand-assets`): writes `public/brand/*` (logo SVG/PNG ink and white, badge.svg with text as paths via satori, badge@2x.png, earnkit-brand.zip, deterministic) plus `app/icon.svg` and `app/apple-icon.png`. Commit the output
+- `apps/web/e2e/seo.spec.ts`: sitemap, robots, llms, social cards/canonical/titles, JSON-LD, brand files, 404
+
+## v7 web app (apps/web), Claim, go live, share card
+
+- `apps/web/lib/prices.ts`: `clampPrice` (whole dollars, $20 to $100,000, unreadable becomes $20), `stepUp`/`stepDown` (niceRound step of the current value, snapped to the grid), `clampPrices`
+- `apps/web/lib/creator.ts`: `creatorByXUserId`, `normalisePayout` (viem `isAddress` strict + `getAddress`, zero address refused), `goLiveFor(xUserId, prices, address)` (clamped prices, checksummed payout, live, updated_at, topics copied from x_profiles when empty; returns `{ok}` or `{error}`)
+- `apps/web/lib/lookup.ts` `lookupSelf(xUserId)`: the signed-in creator's own worth, keyed on x_user_id, member budget; `claimable` (prices from reach) or `member` (stored prices); stale cache answers when X is busy
+- `apps/web/app/claim/page.tsx` + `ClaimForm.tsx` + `actions.ts` (`goLive` server action, redirects to /live): the reveal; signed out to /x/start, live to /home; busy, too few posts (20/60/35) and private states
+- `apps/web/app/ui/PriceStepper.tsx` (minus, tap-to-type number, plus), `app/ui/PayoutSheet.tsx` (bottom sheet on phones, centred card on desktop; Base Account `eth_requestAccounts` via dynamic import of `@base-org/account`, or "Use my own wallet"); styles in `app/ui/activate.css`
+- `apps/web/app/live/page.tsx`: You're live, copyable page URL, the card preview, X intent share, Later to /home
+- `apps/web/app/u/[handle]/opengraph-image.tsx`: the black share card (1200x630, nodejs); avatar fetched only from pbs.twimg.com as a data URI; not a live creator gives the site card. Also served at `/@handle/opengraph-image` through the proxy rewrite
+- `apps/web/e2e/claim.spec.ts`
+
+## v7 web app (apps/web), Creator page /@handle
+
+- `apps/web/proxy.ts` (Next 16 proxy, not middleware): `/@handle` and anything under it (also `%40`) is rewritten to `/u/handle`; a bare `/u/handle` is a 308 to `/@handle`; `/u/handle/opengraph-image` is left alone. Rule lives in `lib/creator-page.ts` `creatorRoute`
+- `apps/web/lib/creator-page.ts`: `FORMATS` (post, video, podcast labels and descriptions), `creatorRoute`, `formatEngagement` (1 decimal %), `bioLine`, `bookFormat` (the `?book=` param), `inviteHref` (X post intent tagging the handle, linking `/@handle`), `creatorJsonLd` (ProfilePage > Person, 3 USD Offers)
+- `apps/web/lib/creator.ts` `liveCreatorByHandle(handle)`: a live creator from the DB only (never X), any case, stored handle case kept; unset video/podcast prices from reach
+- `apps/web/app/u/[handle]/page.tsx`: member view (head, stats, 3 `OfferRow`s, `?book=<format>` opens `BookSheet`), claim view for non-members (range, Claim it with X, Invite them; noindex) via `lookup(..., {scope:'public'})` rate-limited 20/min per IP like /api/worth; busy, private and too-few-posts reuse `WorthResult`; invalid, reserved or unknown handles are `notFound()`. `generateMetadata` sets the absolute title, canonical `/@handle`, og/twitter image `/@handle/opengraph-image`. One `resolve` per request via React `cache`
+- `apps/web/app/ui/OfferRow.tsx`, `BookSheet.tsx` (v7.0 placeholder: price, 10% fee, total, disabled "Booking opens soon"; v7.1 replaces it), `CreatorAvatar.tsx`; styles in `app/ui/creator.css`, scoped under `.cp`
+- `apps/web/e2e/creator-page.spec.ts`
+
+## v7 web app (apps/web), X photo, name and handle exactly as on X
+
+- Display always uses the stored `handle` (X's casing, e.g. `Maya_Builds`); `handle_lc` is only the match key. `kit.x_profiles.handle` (migration `003_x_profiles_handle.sql`) holds X's casing for non-members; `lib/lookup.ts` `whoOf` prefers creator handle, then x_profiles.handle, then handle_lc
+- `apps/web/lib/x/avatar.ts` `largerAvatar` (`_normal` to `_400x400`), used by `lib/x/real.ts` `parseUser` and re-exported from `lib/auth/x-oauth.ts`. `parseUser` keeps X's casing
+- `apps/web/lib/creator.ts` `syncCreatorFromX(user)`: after every fresh X read (`fetchAndStore`, so `lookup` and `lookupSelf`), a creator's handle, name and photo follow X (handle moved from another creator parks that one, as at sign-in); no-op for non-creators; failures are logged, never fail the lookup
+- `apps/web/app/ui/Avatar.tsx` (client): every avatar `<img>` (Nav, WorthResult, CreatorSearch, creator page via `CreatorAvatar`) falls back to the initial circle on a dead URL, including errors before hydration
+- Fixture mode: `lib/x/fixture.ts` and `e2e/helpers/seed.ts` use local `public/fixtures/<handle>.png` (written by `scripts/fixture-avatars.mts`); `few_posts` has none so the fallback stays covered
+
+## v7 web app (apps/web), Payout wallet names, confirm and change
+
+- `apps/web/lib/payout.ts`: `resolvePayout(input, resolver?, {timeoutMs})` turns an address, basename (`name.base.eth`) or ENS name into `{address (checksummed), name}` or `{error}` ("We couldn't find that name." / "That isn't a Base address."); 4s timeout, never throws, 5-minute per-resolver memo so check + save cost one lookup. `viemResolver()`: forward via mainnet `getEnsAddress` (basenames resolve through CCIP), reverse via the Basenames L2 resolver on Base (verified forward) or mainnet `getEnsName`. RPCs from `KIT_ETH_RPC_URL` / `KIT_BASE_RPC_URL` (public fallbacks). `fixtureResolver` (maya.base.eth, vitalik.eth) when `KIT_FIXTURE_X=1` outside production. `shortAddress` = `0xA2a2…9f00`
+- `kit.creators.payout_name` (migration `004_payout_name.sql`): display only; `payout_address` is what gets paid. `goLiveFor(..., address, name?)` stores it
+- `apps/web/app/ui/payout-actions.ts` `checkPayout` (signed-in only server action) and `app/ui/PayoutSheet.tsx`: pick (Get paid on Base, or own wallet/name with Paste) then confirm ("Paid to <name or short address>", Change, then `confirmLabel`). `onConfirm` gets the picked input; servers resolve it again, nothing from the client is trusted. `PaidTo` is reused on /home
+
+## v7 web app (apps/web), Creator home /home
+
+- `apps/web/lib/home.ts`: `creatorHome`, `savePricesFor` (clamped, live only), `setTopicsFor` (known topics, no repeats, max 3), `setEmailFor` (optional, server-validated, blank clears; no email is sent in v7.0), `setPayoutFor`, `refreshFor` (once per 24h keyed on `x_profiles.fetched_at`, "Updated today already"; goes through `lookupSelf({refresh:true})` so name, handle and photo update)
+- `apps/web/app/home/page.tsx` (signed out to `/x/start?next=/home`, not live to `/claim`), `HomePanels.tsx` (page link copy, prices chips + Edit steppers, topics, payout row + sheet, email, refresh), `actions.ts`, `home.css`. Sign out is a POST form to `/x/signout`. Nav shows a Home link when signed in
+- `apps/web/e2e/creator-home.spec.ts`
+
+## v7 web app (apps/web), Legacy passthrough and deploy
+
+- `apps/web/lib/legacy.ts`: `legacyRewrites(env)` (with `KIT_LEGACY_ORIGIN` set, one `fallback` rewrite `/:path*` to the old service; unset gives none), `xCallbackTarget(env, oauthCookieValue, search)` (where `/x/callback` goes: the new app only when the cookie's state equals `?state`), `oauthCookieState`, `OAUTH_COOKIE_NAME` (must equal `OAUTH_COOKIE` in `lib/auth/x-oauth.ts`, pinned by a test). Tests in `lib/legacy.test.ts`
+- `apps/web/next.config.ts`: `rewrites()` returns `legacyRewrites(process.env)`; `experimental.proxyTimeout` 120000. Fallback runs after every apps/web page, route and file, so the new app's own paths always win
+- `apps/web/proxy.ts`: matcher also covers `/x/callback`; unless the `kit_x_oauth` cookie's state equals `?state`, and with `KIT_LEGACY_ORIGIN` set, it rewrites to `${KIT_LEGACY_ORIGIN}/x/callback` with the query intact
+- `apps/web/package.json`: `engines.node >=20`
+- Foundation files (Tasks 2 to 5, listed here for one place to look): `db/migrations/001..006` (006: `x_spend_day`, public spend per UTC day) (schema `kit`), `scripts/migrate.mts` (`pnpm --filter web migrate`), `lib/db.ts`, `lib/auth/session.ts` (signed `kit_session` cookie, 30 days), `lib/auth/x-oauth.ts` (PKCE start and callback, `kit_x_oauth` state cookie), `app/x/{start,callback,signout}/route.ts`, `lib/x/{provider,real,fixture,costs,spend,avatar}.ts`, `lib/worth/{config,worth,topics}.ts`, `lib/handle.ts`, `lib/rate-limit.ts`, `app/api/worth/route.ts`, `app/page.tsx` (home with the handle box)
+
+## v7.0 fix wave (before merge)
+
+- `apps/web/lib/x/spend.ts`: `currentDay`, `daysInMonth`, `publicDailyLimit` (cap * 0.7 / days in month); `hasHeadroom` and `chargeX` (optional `now`) check the daily slice for the public scope, atomically with the month row; member scope keeps the full monthly cap
+- `apps/web/lib/rate-limit.ts`: `ipKey` (IPv6 /64, IPv4-mapped forms as IPv4), `clientIp` (right-most `x-forwarded-for`, `x-real-ip` only without it), `allowColdLookup(ip)` (10 cold lookups per IP per 24h, shared by `/api/worth` and `/@handle`; `KIT_IP_DAILY_LOOKUPS` overrides for e2e)
+- `apps/web/lib/lookup.ts`: `lookup(..., { allowCold })` spends the IP allowance only on a cache miss; `paused` result when the provider is not `ready()` (real provider: `X_BEARER_TOKEN` unset or blank), before any charge
+- `apps/web/lib/go-live.ts`: `goLiveChecked` (used by `app/claim/actions.ts`): refuses unless `lookupSelf` is `claimable`, `too_few_posts` or `member`
+- `apps/web/app/page.tsx`: `?signin=failed` shows "Sign-in didn't work. Try again."
+- `apps/web/app/ui/CreatorSearch.tsx`: `data-ready="1"` on the search input once the "/" shortcut listens (e2e waits for it)

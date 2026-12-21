@@ -1,0 +1,84 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DOCS_SECTIONS, FAQ, docsMarkdown, faqJsonLd, linkParts, stripLinks } from './docs-copy';
+import { llmsTxt } from './llms';
+import { prices } from './worth/worth';
+
+const all = () => JSON.stringify({ DOCS_SECTIONS, FAQ }) + llmsTxt('https://earnkit.com') + docsMarkdown('https://earnkit.com');
+
+test('docs copy has the sections from the brief, in order', () => {
+  assert.deepEqual(
+    DOCS_SECTIONS.map((s) => s.title),
+    ['How it works', 'Fees', 'Your money', 'Prices and reach', 'Posting on X', 'Changes and refunds', 'For agents'],
+  );
+});
+
+test('eight FAQ questions, valid FAQPage shape, no link syntax in answers', () => {
+  assert.equal(FAQ.length, 8);
+  const j = faqJsonLd();
+  assert.equal(j['@type'], 'FAQPage');
+  assert.equal(j.mainEntity.length, 8);
+  for (const q of j.mainEntity) assert.doesNotMatch(q.acceptedAnswer.text, /\]\(/);
+});
+
+test('copy has no em dashes and no emojis', () => {
+  assert.doesNotMatch(all(), /\u2014/);
+  assert.doesNotMatch(all(), /\p{Extended_Pictographic}/u);
+});
+
+const sectionText = (id: string) => {
+  const s = DOCS_SECTIONS.find((x) => x.id === id);
+  assert.ok(s, id);
+  return s.blocks.flatMap((b) => [b.h ?? '', ...b.p]).join(' ');
+};
+const faq = (start: string) => {
+  const f = FAQ.find((x) => x.q.startsWith(start));
+  assert.ok(f, start);
+  return f.a;
+};
+
+test('each section says its facts', () => {
+  const facts: Record<string, string[]> = {
+    'how-it-works': ['Base Account or your own wallet', '48 hours', 'Post within 7 days', 'Video within 10 days', 'Podcast or Space within 21 days'],
+    fees: ['Creators pay nothing', '10% on top', 'every refund is 100%'],
+    'your-money': ['never holds your money', 'AuthCaptureEscrow', '0xf96815976523E00e65Be8f34cA5e64b4f41EB19c', 'basescan.org/address/0xf96815976523E00e65Be8f34cA5e64b4f41EB19c', 'Basescan'],
+    'prices-and-reach': ['last 20 original posts', 'past 90 days', 'fewer than 5 posts', '$4.70', 'never go below $20', '3 times a post', '1.67 times a post', '7 days'],
+    'posting-on-x': ['Paid partnership', 'EU, the UK or Australia', 'never posts for you'],
+    'changes-and-refunds': ['one change per booking', 'up to 14 days later', '48 hours to flag', 'within 2 days'],
+    'for-agents': ['coming soon', '/llms.txt'],
+  };
+  for (const [id, want] of Object.entries(facts)) {
+    const t = sectionText(id);
+    for (const w of want) assert.ok(t.includes(w), `${id}: ${w}`);
+  }
+  assert.ok(faq('Can I use EarnKit outside the US?').includes('EU, the UK or Australia'));
+  assert.ok(faq('What does EarnKit cost creators?').includes('Nothing'));
+  assert.ok(faq('Does EarnKit post for me?').startsWith('No.'));
+});
+
+test('the pricing example matches the worth engine', () => {
+  const p = prices(38200);
+  const fee = Math.round(p.post * 1.1);
+  assert.ok(sectionText('prices-and-reach').includes(`38,200 people seeing a typical post means $${p.post} a post`));
+  assert.ok(sectionText('fees').includes(`A $${p.post} post costs the founder $${fee}, and the creator gets $${p.post}`));
+  assert.ok(faq('How much should I charge').includes(`$${p.post} a post, $${p.video} a video and $${p.podcast} a podcast mention`));
+  const llms = llmsTxt('https://earnkit.com');
+  assert.ok(llms.includes(`a post is $${p.post}, a video $${p.video} and a podcast mention $${p.podcast}`));
+});
+
+test('link helpers', () => {
+  assert.equal(stripLinks('see [Docs](/docs) now'), 'see Docs now');
+  assert.deepEqual(linkParts('a [b](/c) d'), [{ text: 'a ' }, { text: 'b', href: '/c' }, { text: ' d' }]);
+  assert.match(docsMarkdown('https://earnkit.com'), /\]\(https:\/\/earnkit\.com\/llms\.txt\)/);
+});
+
+test('llms.txt follows llmstxt.org: H1, summary quote, link sections, MCP marked v7.2', () => {
+  const t = llmsTxt('https://earnkit.com');
+  assert.ok(t.startsWith('# EarnKit\n\n> '));
+  assert.match(t, /^## /m);
+  assert.match(t, /- \[Docs\]\(https:\/\/earnkit\.com\/docs\)/);
+  assert.match(t, /- \[Find creators\]\(https:\/\/earnkit\.com\/creators\)/);
+  assert.match(t, /- \[Brand kit\]\(https:\/\/earnkit\.com\/brand\)/);
+  assert.match(t, /v7\.2/);
+  assert.ok(t.includes('Know your worth'));
+});

@@ -1,0 +1,37 @@
+{
+  "name": "web",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "next dev -p 3107",
+    "build": "next build",
+    "start": "next start",
+    "test": "tsx --test --test-concurrency=1 \"lib/**/*.test.ts\"",
+    "e2e": "playwright test",
+    "migrate": "tsx scripts/migrate.mts",
+    "brand-assets": "tsx scripts/brand-assets.mts"
+  },
+  "dependencies": {
+    "@base-org/account": "^2.6.0",
+    "@phosphor-icons/react": "^2.1.10",
+    "next": "16.4.6",
+    "postgres": "^3.4.9",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "viem": "^2.58.14"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "jszip": "^3.10.2",
+    "satori": "^0.67.1",
+    "tsx": "4.23.15",
+    "typescript": "^5"
+  }
+}

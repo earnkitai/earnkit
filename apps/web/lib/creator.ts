@@ -1,0 +1,125 @@
+import { getAddress, isAddress, zeroAddress } from 'viem'
+import { sql } from './db'
+import { clampPrices, type PriceSet } from './prices'
+import { prices as defaultPrices } from './worth/worth'
+import type { XUserProfile } from './x/provider'
+
+export const BAD_ADDRESS = "That isn't a Base address."
+
+export type CreatorState = {
+  handle: string
+  name: string | null
+  avatarUrl: string | null
+  live: boolean
+  pricePost: number | null
+}
+
+export async function creatorByXUserId(xUserId: string): Promise<CreatorState | null> {
+  const [c] = await sql`
+    select handle, name, avatar_url, live, price_post from creators where x_user_id = ${xUserId}`
+  if (!c) return null
+  return {
+    // As X writes it; handle_lc is only for matching.
+    handle: c.handle as string,
+    name: (c.name as string | null) ?? null,
+    avatarUrl: (c.avatar_url as string | null) ?? null,
+    live: c.live === true,
+    pricePost: (c.price_post as number | null) ?? null,
+  }
+}
+
+/** A payout address we can send USDC on Base to: valid, checksum-correct if mixed case, never the zero address. */
+export function normalisePayout(input: string): `0x${string}` | null {
+  const a = input.trim()
+  if (!isAddress(a)) return null
+  const out = getAddress(a)
+  return out === zeroAddress ? null : out
+}
+
+/**
+ * Sets prices (clamped), the payout address (and the name it was picked by) and live = true. Fills topics from the X profile
+ * when the creator has none yet. Returns an error message instead of throwing.
+ */
+export async function goLiveFor(
+  xUserId: string,
+  prices: PriceSet,
+  payoutAddress: string,
+  payoutName: string | null = null,
+): Promise<{ ok: true } | { error: string }> {
+  const addr = normalisePayout(typeof payoutAddress === 'string' ? payoutAddress : '')
+  if (!addr) return { error: BAD_ADDRESS }
+  const p = clampPrices(prices)
+  const rows = await sql`
+    update creators c set
+      price_post = ${p.post}, price_video = ${p.video}, price_podcast = ${p.podcast},
+      payout_address = ${addr}, payout_name = ${payoutName || null}, live = true, updated_at = now(),
+      topics = case when cardinality(c.topics) = 0
+        then coalesce((select x.topics from x_profiles x where x.x_user_id = c.x_user_id), c.topics)
+        else c.topics end
+    where c.x_user_id = ${xUserId}
+    returning c.id`
+  if (rows.length === 0) return { error: 'Sign in again to go live.' }
+  return { ok: true }
+}
+
+export type CreatorPage = {
+  /** The stored handle, in the case the creator signed up with. */
+  handle: string
+  name: string
+  avatarUrl: string | null
+  bio: string | null
+  reach: number | null
+  engagement: number | null
+  prices: PriceSet
+}
+
+/**
+ * A live creator's public page, from the DB only (never X). Matches the handle in any case.
+ * Unset prices come from reach, the same defaults the claim page offers.
+ */
+export async function liveCreatorByHandle(handle: string): Promise<CreatorPage | null> {
+  const h = handle.trim().replace(/^@/, '').toLowerCase()
+  if (!h) return null
+  const [c] = await sql`
+    select c.handle, c.handle_lc, coalesce(c.name, x.name) as name,
+      coalesce(c.avatar_url, x.avatar_url) as avatar_url, coalesce(c.bio, x.bio) as bio,
+      x.typical_reach, x.engagement, c.price_post, c.price_video, c.price_podcast
+    from creators c left join x_profiles x on x.x_user_id = c.x_user_id
+    where c.handle_lc = ${h} and c.live = true`
+  if (!c) return null
+  const reach = (c.typical_reach as number | null) ?? null
+  const d = defaultPrices(reach ?? 0)
+  return {
+    handle: (c.handle as string) || (c.handle_lc as string),
+    name: (c.name as string | null) || (c.handle as string),
+    avatarUrl: (c.avatar_url as string | null) ?? null,
+    bio: (c.bio as string | null) ?? null,
+    reach,
+    engagement: c.engagement == null ? null : Number(c.engagement),
+    prices: {
+      post: (c.price_post as number | null) ?? d.post,
+      video: (c.price_video as number | null) ?? d.video,
+      podcast: (c.price_podcast as number | null) ?? d.podcast,
+    },
+  }
+}
+
+/**
+ * After a fresh X read: if this account is a creator, their name, handle (as X writes it) and photo
+ * follow X. Nothing happens for anyone else. If the handle moved here from another creator, that one
+ * is parked (as at sign-in) so the unique index never blocks the rightful owner.
+ */
+export async function syncCreatorFromX(u: XUserProfile): Promise<void> {
+  const lc = u.handle.toLowerCase()
+  if (!lc) return
+  await sql.begin(async (tx) => {
+    const [me] = await tx`select 1 from creators where x_user_id = ${u.id}`
+    if (!me) return
+    await tx`update creators set handle_lc = '~' || x_user_id where handle_lc = ${lc} and x_user_id <> ${u.id}`
+    await tx`
+      update creators set handle = ${u.handle}, handle_lc = ${lc}, name = ${u.name},
+        avatar_url = ${u.avatarUrl}, updated_at = now()
+      where x_user_id = ${u.id}
+        and (handle, handle_lc, name, avatar_url) is distinct from (${u.handle}, ${lc}, ${u.name}, ${u.avatarUrl})`
+  })
+}

@@ -29,7 +29,11 @@
     "programs:check": "tsx apps/frontend/scripts/programs-sync.mts --check",
     "screen": "tsx apps/frontend/scripts/screen.mts",
     "backtest": "tsx apps/frontend/scripts/backtest.mts",
-    "og:image": "tsx apps/frontend/scripts/og-image.mts"
+    "og:image": "tsx apps/frontend/scripts/og-image.mts",
+    "dev:web": "pnpm --filter web dev",
+    "build:web": "pnpm --filter web build",
+    "start:web": "pnpm --filter web start",
+    "test:web": "pnpm --filter web test"
   },
   "pnpm": {
     "overrides": {

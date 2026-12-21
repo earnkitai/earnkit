@@ -1,0 +1,79 @@
+/* Creator page /@handle, claim view and book sheet. Mock section 4 (and 6a for the sheet). Scoped under .cp. */
+.cp main{flex:1;width:100%;max-width:720px;margin:0 auto;padding:140px 24px 80px}
+.cp .cphead{display:flex;align-items:center;gap:20px}
+.cp .cphead h1{font-size:24px;font-weight:600;letter-spacing:-.015em}
+.cp .cpsub{font-size:15px;margin-top:4px;overflow-wrap:anywhere}
+.cp .cpstats{display:flex;gap:56px;margin:48px 0 40px}
+.cp .cpn{font-size:34px;line-height:1.1}
+.cp .cpl{font-size:13.5px;margin-top:6px}
+.cp .cpl .short{display:none}
+.cp .offers{border-radius:26px;padding:6px}
+.cp .of{display:flex;align-items:center;justify-content:space-between;padding:18px;border-radius:20px;gap:12px}
+.cp .of+.of{border-top:1px solid var(--hair);border-radius:0}
+.cp .ofl{display:flex;align-items:center;gap:14px;min-width:0}
+.cp .ic{width:40px;height:40px;border-radius:12px;background:rgba(15,17,21,.05);display:flex;align-items:center;justify-content:center;flex:none}
+.cp .oft{font-size:16px;font-weight:500}
+.cp .oft .short{display:none}
+.cp .ofd{font-size:13px;margin-top:2px}
+.cp .ofr{display:flex;align-items:center;gap:18px;flex:none}
+.cp .ofp{font-size:22px}
+.cp .ofb{padding:9px 20px}
+.cp .btn:focus-visible,.cp .bkx:focus-visible,.cp .seg a:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+
+/* Claim view: someone not on EarnKit yet */
+.cp .claimcard{margin-top:40px;border-radius:28px;padding:28px;box-shadow:0 20px 60px rgba(30,40,90,.10)}
+.cp .crange{font-size:52px;letter-spacing:-.05em;line-height:1}
+.cp .crsub{font-size:14px;margin-top:10px}
+.cp .cracts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:26px}
+.cp .cpmsg{margin-top:40px}
+
+/* Book sheet */
+.bkwrap{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:20px}
+.bkdim{position:absolute;inset:0;background:rgba(14,18,34,.22);animation:bkdim .18s ease-out both}
+.sheet.bk{position:relative;width:380px;max-width:100%;border-radius:30px;padding:26px;background:rgba(255,255,255,.94);border:1px solid #fff;backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);box-shadow:0 30px 90px rgba(14,20,60,.2);animation:bkin .22s ease-out both}
+.bkgrab{display:none;width:36px;height:5px;border-radius:999px;background:rgba(15,17,21,.15);margin:0 auto 14px}
+.bkhead{display:flex;align-items:center;gap:12px}
+.bkname{font-weight:600}
+.bkh{font-size:12.5px}
+.bkx{margin-left:auto;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:var(--ink2);background:rgba(15,17,21,.05)}
+.bkx:hover{color:var(--ink)}
+.bk .seg{display:flex;gap:4px;padding:4px;border-radius:999px;background:rgba(15,17,21,.06);margin:18px 0 14px}
+.bk .seg a{flex:1;text-align:center;padding:9px 0;border-radius:999px;font-size:13.5px;color:var(--ink2)}
+.bk .seg a.on{background:#fff;color:var(--ink);font-weight:500;box-shadow:0 1px 5px rgba(0,0,0,.08)}
+.bk .sum>div{display:flex;justify-content:space-between;padding:5px 0;font-size:14px}
+.bk .sum .tot{border-top:1px solid var(--hair);margin-top:8px;padding-top:12px;font-weight:600}
+.bk .bksoon{margin-top:16px}
+.bk .bksoon:disabled{background:rgba(15,17,21,.08);color:var(--ink2);cursor:default}
+@keyframes bkdim{from{opacity:0}}
+@keyframes bkin{from{opacity:0;transform:translateY(8px) scale(.98)}}
+@media (prefers-reduced-motion:reduce){.bkdim,.sheet.bk{animation:none}}
+
+@media (max-width:760px){
+  .cp main{padding:104px 22px 56px}
+  .cp .cphead{flex-direction:column;align-items:flex-start;gap:14px}
+  .cp .cphead .av{width:68px!important;height:68px!important}
+  .cp .cphead h1{font-size:21px}
+  .cp .cpsub{font-size:13.5px;margin-top:2px}
+  .cp .cpsub .bio{display:none}
+  .cp .cpstats{gap:30px;margin:26px 0 24px}
+  .cp .cpn{font-size:24px}
+  .cp .cpl{font-size:12px;margin-top:4px}
+  .cp .cpl .long{display:none}
+  .cp .cpl .short{display:inline}
+  .cp .offers{padding:2px}
+  .cp .of{padding:14px 12px}
+  .cp .ofl{gap:10px}
+  .cp .ic{width:34px;height:34px}
+  .cp .oft{font-size:14.5px;font-weight:400}
+  .cp .oft .long,.cp .ofd{display:none}
+  .cp .oft .short{display:inline}
+  .cp .ofr{gap:10px}
+  .cp .ofp{font-size:16px}
+  .cp .ofb{padding:8px 14px}
+  .cp .claimcard{padding:22px}
+  .cp .crange{font-size:40px}
+  .cp .cracts{grid-template-columns:1fr}
+  .bkwrap{align-items:flex-end;padding:0}
+  .sheet.bk{width:100%;border-radius:28px 28px 0 0;padding:12px 18px calc(26px + env(safe-area-inset-bottom));background:rgba(255,255,255,.98)}
+  .bkgrab{display:block}
+}
