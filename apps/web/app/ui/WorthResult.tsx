@@ -2,6 +2,7 @@ import Link from 'next/link';
 import type { LookupResult } from '../../lib/lookup';
 import { XGlyph } from './XGlyph';
 import { Avatar } from './Avatar';
+import { rangeLabel, rangeWords } from '../../lib/worth/worth';
 
 const CLAIM = '/x/start?next=/claim';
 const num = (n: number) => n.toLocaleString('en-US');
@@ -15,7 +16,7 @@ const MESSAGES = {
 } as const;
 
 export function inviteHref(handle: string, low: number, high: number, site: string): string {
-  const text = `@${handle} your posts are worth about $${low}–${high} on EarnKit. Claim it: ${site}/claim`;
+  const text = `@${handle} your posts are worth ${rangeWords({ low, high })} on EarnKit. Claim it: ${site}/claim`;
   return `https://x.com/intent/post?text=${encodeURIComponent(text)}`;
 }
 
@@ -54,7 +55,7 @@ export function WorthResult({ result, site }: { result: LookupResult; site: stri
           <div className="who">
             <ResultAvatar name={result.name} handle={result.handle} url={result.avatarUrl} />
             <div>
-              <div className="ext price range">${num(result.range.low)}–{num(result.range.high)}</div>
+              <div className="ext price range">{rangeLabel(result.range)}</div>
               <div className="mut rsub">a post · not on EarnKit yet</div>
             </div>
           </div>

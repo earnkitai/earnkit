@@ -23,7 +23,7 @@ test('maya_builds shows a range and Claim it with', async ({ page }) => {
   const href = await invite.getAttribute('href');
   expect(href).toMatch(/^https:\/\/x\.com\/intent\/post\?text=/);
   const text = new URL(href!).searchParams.get('text');
-  expect(text).toMatch(/^@maya_builds your posts are worth about \$160–200 on EarnKit\. Claim it: https?:\/\/[^ ]+\/claim$/);
+  expect(text).toMatch(/^@maya_builds your posts are worth about \$160 to \$200 on EarnKit\. Claim it: https?:\/\/[^ ]+\/claim$/);
 });
 
 test('a pasted profile URL works', async ({ page }) => {

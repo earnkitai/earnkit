@@ -13,6 +13,7 @@ import { CreatorAvatar } from '../../ui/CreatorAvatar';
 import { WorthResult } from '../../ui/WorthResult';
 import { getSignedInNav } from '../../../lib/auth/session';
 import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
+import { rangeLabel } from '../../../lib/worth/worth';
 import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement, inviteHref } from '../../../lib/creator-page';
 import { normaliseHandle } from '../../../lib/handle';
 import { lookup, type LookupResult } from '../../../lib/lookup';
@@ -196,7 +197,7 @@ function Claim({ o, site }: { o: Other; site: string }) {
       </div>
       <div className="claimcard g">
         <div className="ext crange">
-          {usd(o.range.low)}–{o.range.high.toLocaleString('en-US')}
+          {rangeLabel(o.range)}
         </div>
         <div className="mut crsub">a post · not on EarnKit yet</div>
         <div className="cracts">
