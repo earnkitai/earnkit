@@ -1,0 +1,64 @@
+-- v7.1 bookings: a founder pays for a creator's format through the Commerce Payments escrow on Base.
+-- Money is in whole cents. payment_info holds the escrow PaymentInfo with bigints as decimal strings.
+create table if not exists kit.bookings (
+  id bigserial primary key,
+  code text unique not null,
+  creator_id bigint not null references kit.creators(id),
+  founder_id bigint not null references kit.creators(id),
+  format text not null check (format in ('post', 'video', 'podcast')),
+  brief text not null,
+  link text,
+  go_code text unique,
+  price_cents int not null check (price_cents > 0),
+  fee_cents int not null check (fee_cents >= 0),
+  total_cents int not null check (total_cents = price_cents + fee_cents),
+  state text not null default 'pending' check (state in (
+    'pending', 'funded', 'change_requested', 'accepted', 'live', 'flagged', 'released',
+    'declined', 'expired', 'cancelled', 'missed', 'refunded', 'abandoned')),
+  funded_at timestamptz,
+  reply_by timestamptz,
+  due_at timestamptz,
+  accepted_at timestamptz,
+  live_at timestamptz,
+  flag_by timestamptz,
+  released_at timestamptz,
+  closed_at timestamptz,
+  live_url text,
+  post_id text,
+  payer text,
+  payment_info jsonb,
+  salt text not null,
+  auth_tx text,
+  capture_tx text,
+  void_tx text,
+  change jsonb,
+  change_used boolean not null default false,
+  decline_reason text,
+  flag_note text,
+  impressions int,
+  impressions_d7 int,
+  clicks int,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists bookings_state_idx on kit.bookings (state);
+create index if not exists bookings_creator_idx on kit.bookings (creator_id);
+create index if not exists bookings_founder_idx on kit.bookings (founder_id);
+
+-- Every transition, plus effect_failed and escrow_expired, for the record and for retries.
+create table if not exists kit.booking_events (
+  id bigserial primary key,
+  booking_id bigint not null references kit.bookings(id) on delete cascade,
+  kind text not null,
+  at timestamptz not null default now(),
+  data jsonb
+);
+create index if not exists booking_events_booking_idx on kit.booking_events (booking_id, id);
+
+-- Unique clicks on earnkit.com/go/<code> per UTC day. ip_hash is sha256(ip + secret), never the raw IP.
+create table if not exists kit.go_clicks (
+  go_code text not null,
+  day date not null,
+  ip_hash text not null,
+  primary key (go_code, day, ip_hash)
+);

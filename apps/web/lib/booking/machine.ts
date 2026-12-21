@@ -1,0 +1,269 @@
+import type { Address, Hex } from 'viem'
+import { usdcUnits, type PaymentInfo } from '../chain/payment-info'
+
+/**
+ * The booking state machine. Pure: no DB, no chain, no clock reads. The store (store.ts) locks the row,
+ * asks this module what happens, runs the escrow effect, then persists the patch.
+ */
+
+export type BookingState =
+  | 'pending' // signature not yet authorized
+  | 'funded'
+  | 'change_requested'
+  | 'accepted'
+  | 'live'
+  | 'flagged'
+  | 'released'
+  | 'declined'
+  | 'expired'
+  | 'cancelled'
+  | 'missed'
+  | 'refunded'
+  | 'abandoned' // pending for 30 minutes; no money moved
+
+export type Format = 'post' | 'video' | 'podcast'
+
+/** States that never move again. */
+export const FINAL_STATES: readonly BookingState[] = ['released', 'declined', 'expired', 'cancelled', 'missed', 'refunded', 'abandoned']
+
+export type BookingChange = {
+  /** The new due date, ISO. */
+  dueAt: string
+  note: string | null
+  /** Set only when the creator asks for a different price. */
+  priceCents: number | null
+  feeCents: number | null
+  totalCents: number | null
+  /** When the creator asked, ISO. */
+  at: string
+  answer: 'approved' | 'cancelled' | null
+}
+
+/** One kit.bookings row, camelCase. paymentInfo is parsed (bigints), salt stays a decimal string. */
+export type Booking = {
+  id: number
+  code: string
+  creatorId: number
+  founderId: number
+  format: Format
+  brief: string
+  link: string | null
+  goCode: string | null
+  priceCents: number
+  feeCents: number
+  totalCents: number
+  state: BookingState
+  fundedAt: Date | null
+  replyBy: Date | null
+  dueAt: Date | null
+  acceptedAt: Date | null
+  liveAt: Date | null
+  flagBy: Date | null
+  releasedAt: Date | null
+  closedAt: Date | null
+  liveUrl: string | null
+  postId: string | null
+  payer: Address | null
+  paymentInfo: PaymentInfo | null
+  salt: string
+  authTx: Hex | null
+  captureTx: Hex | null
+  voidTx: Hex | null
+  change: BookingChange | null
+  changeUsed: boolean
+  declineReason: string | null
+  flagNote: string | null
+  impressions: number | null
+  impressionsD7: number | null
+  clicks: number | null
+  createdAt: Date
+  updatedAt: Date
+}
+
+export type Event = 'authorized' | 'accept' | 'change' | 'approve_change' | 'cancel_change' | 'decline' | 'live' | 'flag' | 'release' | 'refund'
+
+/** What each event reads. Unused fields are ignored. */
+export type EventInput = {
+  /** authorized (paymentInfo and payer fall back to the stored ones) */
+  paymentInfo?: PaymentInfo
+  payer?: Address
+  authTx?: Hex
+  /** change */
+  dueAt?: Date
+  priceCents?: number
+  /** change, flag */
+  note?: string
+  /** decline */
+  reason?: string
+  /** live */
+  liveUrl?: string
+  postId?: string
+  impressions?: number
+}
+
+export type Effect = 'void' | 'capture'
+export type Patch = Partial<Omit<Booking, 'id' | 'code' | 'creatorId' | 'founderId' | 'createdAt' | 'updatedAt'>>
+export type ClockStep = { state: BookingState; effect?: Effect; error?: 'escrow_expired' }
+export type Applied = { state: BookingState; patch: Patch; effect?: Effect }
+
+const H = 3600_000
+const D = 24 * H
+export const PENDING_MS = 30 * 60_000
+export const REPLY_MS = 48 * H
+export const FLAG_MS = 48 * H
+export const MAX_CHANGE_MS = 14 * D
+export const DUE_DAYS: Record<Format, number> = { post: 7, video: 10, podcast: 21 }
+const NOTE_MAX = 500
+
+/** fee = round(price x 10%, to the cent). */
+export function feeCents(priceCents: number): number {
+  return Math.round(priceCents / 10)
+}
+
+const plus = (d: Date, ms: number) => new Date(d.getTime() + ms)
+const reached = (now: Date, t: Date | null) => t !== null && now.getTime() >= t.getTime()
+/** Capture is refused by the contract from authorizationExpiry on, so we never try. */
+export function pastCaptureLimit(b: Booking, now: Date): boolean {
+  return b.paymentInfo !== null && now.getTime() >= b.paymentInfo.authorizationExpiry * 1000
+}
+
+/** The fields every transition into `to` sets. */
+export function transitionPatch(to: BookingState, now: Date): Patch {
+  if (to === 'released') return { releasedAt: now, closedAt: now }
+  if (FINAL_STATES.includes(to)) return { closedAt: now }
+  return {}
+}
+
+/** The clock step due at `now`, or null. Flagged and final bookings never move on their own. */
+export function nextOnClock(b: Booking, now: Date): ClockStep | null {
+  switch (b.state) {
+    case 'pending':
+      return reached(now, plus(b.createdAt, PENDING_MS)) ? { state: 'abandoned' } : null
+    case 'funded':
+      return reached(now, b.replyBy) ? { state: 'expired', effect: 'void' } : null
+    case 'change_requested':
+      return reached(now, b.replyBy) ? { state: 'cancelled', effect: 'void' } : null
+    case 'accepted':
+      return reached(now, b.dueAt) ? { state: 'missed', effect: 'void' } : null
+    case 'live':
+      if (!reached(now, b.flagBy)) return null
+      // Unreachable with a 45-day authorization; if it happens, the owner decides.
+      if (pastCaptureLimit(b, now)) return { state: 'live', error: 'escrow_expired' }
+      return { state: 'released', effect: 'capture' }
+    default:
+      return null
+  }
+}
+
+const FROM: Record<Event, BookingState> = {
+  authorized: 'pending',
+  accept: 'funded',
+  change: 'funded',
+  decline: 'funded',
+  approve_change: 'change_requested',
+  cancel_change: 'change_requested',
+  live: 'accepted',
+  flag: 'live',
+  release: 'flagged',
+  refund: 'flagged',
+}
+
+const clean = (s: string | undefined) => {
+  const t = s?.trim()
+  return t ? t : null
+}
+
+/** The result of `event` on `b` at `now`. Pure; refuses anything a clock has already overtaken. */
+export function apply(b: Booking, event: Event, now: Date, input: EventInput = {}): Applied | { error: string } {
+  if (b.state !== FROM[event]) return { error: "This booking can't do that now." }
+  const due = nextOnClock(b, now)
+  if (due && !due.error) return { error: 'This booking has moved on. Refresh to see where it is.' }
+
+  switch (event) {
+    case 'authorized': {
+      // The payment info may be stored at creation; the input wins when given.
+      const pi = input.paymentInfo ?? b.paymentInfo
+      const payer = input.payer ?? b.payer
+      if (!pi || !payer || !input.authTx) return { error: 'The payment is missing.' }
+      if (pi.salt.toString() !== b.salt || pi.maxAmount !== usdcUnits(b.totalCents) || pi.payer.toLowerCase() !== payer.toLowerCase())
+        return { error: "The payment doesn't match this booking." }
+      return {
+        state: 'funded',
+        patch: {
+          fundedAt: now,
+          replyBy: plus(now, REPLY_MS),
+          dueAt: plus(now, DUE_DAYS[b.format] * D),
+          payer,
+          paymentInfo: pi,
+          authTx: input.authTx,
+        },
+      }
+    }
+    case 'accept':
+      return { state: 'accepted', patch: { acceptedAt: now } }
+    case 'change': {
+      if (b.changeUsed) return { error: 'One change per booking.' }
+      const d = input.dueAt
+      if (!(d instanceof Date) || Number.isNaN(d.getTime())) return { error: 'Pick a new date.' }
+      if (d.getTime() <= now.getTime()) return { error: 'Pick a date in the future.' }
+      if (b.dueAt && d.getTime() > b.dueAt.getTime() + MAX_CHANGE_MS) return { error: 'A new date can be at most 14 days after the due date.' }
+      let price: Pick<BookingChange, 'priceCents' | 'feeCents' | 'totalCents'> = { priceCents: null, feeCents: null, totalCents: null }
+      if (input.priceCents !== undefined && input.priceCents !== b.priceCents) {
+        if (!Number.isSafeInteger(input.priceCents) || input.priceCents <= 0) return { error: 'Pick a price above $0.' }
+        const fee = feeCents(input.priceCents)
+        price = { priceCents: input.priceCents, feeCents: fee, totalCents: input.priceCents + fee }
+      }
+      const note = clean(input.note)
+      if (note && note.length > NOTE_MAX) return { error: `Keep the note under ${NOTE_MAX} characters.` }
+      return {
+        state: 'change_requested',
+        patch: {
+          change: { dueAt: d.toISOString(), note, ...price, at: now.toISOString(), answer: null },
+          changeUsed: true,
+          replyBy: plus(now, REPLY_MS),
+        },
+      }
+    }
+    case 'approve_change': {
+      const c = b.change
+      if (!c) return { error: 'There is no change to answer.' }
+      // A higher total needs a fresh authorization of the new amount (Task 5), not a patch.
+      if (c.totalCents !== null && c.totalCents > b.totalCents) return { error: 'A higher price needs a new payment.' }
+      const price = c.priceCents !== null && c.feeCents !== null && c.totalCents !== null ? { priceCents: c.priceCents, feeCents: c.feeCents, totalCents: c.totalCents } : {}
+      return {
+        state: 'funded',
+        patch: { ...price, dueAt: new Date(c.dueAt), replyBy: plus(now, REPLY_MS), change: { ...c, answer: 'approved' } },
+      }
+    }
+    case 'cancel_change':
+      return {
+        state: 'cancelled',
+        effect: 'void',
+        patch: { ...transitionPatch('cancelled', now), ...(b.change ? { change: { ...b.change, answer: 'cancelled' as const } } : {}) },
+      }
+    case 'decline': {
+      const reason = clean(input.reason)
+      if (reason && reason.length > NOTE_MAX) return { error: `Keep the reason under ${NOTE_MAX} characters.` }
+      return { state: 'declined', effect: 'void', patch: { ...transitionPatch('declined', now), declineReason: reason } }
+    }
+    case 'live': {
+      const url = clean(input.liveUrl)
+      const postId = clean(input.postId)
+      if (!url || !postId) return { error: 'Paste a link to your post on X.' }
+      const impressions = Number.isSafeInteger(input.impressions) ? input.impressions! : null
+      return { state: 'live', patch: { liveAt: now, flagBy: plus(now, FLAG_MS), liveUrl: url, postId, impressions } }
+    }
+    case 'flag': {
+      // The clock guard above lets escrow_expired through, so check the window here too.
+      if (reached(now, b.flagBy)) return { error: 'The 48 hours to flag this have passed.' }
+      const note = clean(input.note)
+      if (note && note.length > NOTE_MAX) return { error: `Keep the note under ${NOTE_MAX} characters.` }
+      return { state: 'flagged', patch: { flagNote: note } }
+    }
+    case 'release':
+      if (pastCaptureLimit(b, now)) return { error: 'The escrow authorization has expired, so this can only be refunded.' }
+      return { state: 'released', effect: 'capture', patch: transitionPatch('released', now) }
+    case 'refund':
+      return { state: 'refunded', effect: 'void', patch: transitionPatch('refunded', now) }
+  }
+}
