@@ -456,3 +456,13 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/lib/go-live.ts`: `goLiveChecked` (used by `app/claim/actions.ts`): refuses unless `lookupSelf` is `claimable`, `too_few_posts` or `member`
 - `apps/web/app/page.tsx`: `?signin=failed` shows "Sign-in didn't work. Try again."
 - `apps/web/app/ui/CreatorSearch.tsx`: `data-ready="1"` on the search input once the "/" shortcut listens (e2e waits for it)
+
+## v7.1 web app (apps/web), Chain layer: Commerce Payments escrow on Base
+
+- `apps/web/lib/chain/config.ts`: `chainConfig()` from `KIT_CHAIN` (`base-sepolia` default, or `base`), `KIT_RPC_URL`, `KIT_OPERATOR_PRIVATE_KEY`, `KIT_FEE_ADDRESS`. `operator` and `feeReceiver` are lazy getters: no key throws on read (message never has the key), except with the fake escrow on (`FAKE_OPERATOR`). `operatorAccount()` is used only by the real escrow. Addresses: `ESCROW_ADDRESS`, `COLLECTOR_ADDRESS` (v1.1.0), `USDC_ADDRESS`, `USDC_DOMAIN_NAME` (mainnet "USD Coin", Sepolia "USDC", read on chain). `fakeEscrowOn()` = `KIT_FAKE_ESCROW=1` and not production
+- `apps/web/lib/chain/payment-info.ts`: `PaymentInfo` (12 fields, contract order), `buildPaymentInfo` (maxAmount = total, fee bps 0 to 1000, pre-approval now + 30 min, authorization and refund now + 45 days), `receiveAuthTypedData(pi, nonce)` (USDC `ReceiveWithAuthorization` to the collector), `paymentInfoHash` (off-chain mirror of `getHash`), `cents`, `usdcUnits` (cents x 10^4)
+- `apps/web/lib/chain/escrow.ts`: `Escrow` interface (nonce, hash, state, authorize, capture, void), `EscrowError` with `code` (`already_collected`, `nothing_capturable`, `bad_amount`, `wrong_operator`, `reverted`, `timeout`), `getEscrow()`
+- `apps/web/lib/chain/real-escrow.ts`: viem clients per call; reads `getHash` and `paymentState` on chain; each write checks state, simulates (reverts caught before sending), sends, waits 60s for a successful receipt
+- `apps/web/lib/chain/fake-escrow.ts`: in-memory escrow keyed by salt; `fakeEscrowControl` (tests only): `failNext(op)`, `calls`, `reset()`
+- `apps/web/lib/chain/abi.ts`: escrow ABI (calls we use plus all errors), `erc20Abi`
+- Tests: `payment-info.test.ts` (unit, fake escrow); `real-escrow.anvil.test.ts` runs only with `KIT_ANVIL=1` (forks Base Sepolia with anvil, funds the payer through the USDC balance slot 9)
