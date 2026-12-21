@@ -14,6 +14,7 @@ import { CreatorAvatar } from '../../ui/CreatorAvatar';
 import { WorthResult } from '../../ui/WorthResult';
 import { getSession, getSignedInNav } from '../../../lib/auth/session';
 import { sql } from '../../../lib/db';
+import { currentChainId } from '../../../lib/chain/config';
 import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
 import { rangeLabel } from '../../../lib/worth/worth';
 import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement, inviteHref } from '../../../lib/creator-page';
@@ -162,7 +163,7 @@ async function bookViewer(handle: string, briefCode: unknown): Promise<Viewer | 
     if (me && typeof briefCode === 'string' && /^[a-z2-7]{10}$/.test(briefCode)) {
       const [b] = await sql`
         select b.brief, b.link from kit.bookings b join kit.creators c on c.id = b.creator_id
-        where b.code = ${briefCode} and b.founder_id = ${me.id} and c.handle_lc = ${handle.toLowerCase()}`;
+        where b.chain_id = ${currentChainId()} and b.code = ${briefCode} and b.founder_id = ${me.id} and c.handle_lc = ${handle.toLowerCase()}`;
       if (b) prefill = { brief: String(b.brief), link: (b.link as string | null) ?? null };
     }
     return {

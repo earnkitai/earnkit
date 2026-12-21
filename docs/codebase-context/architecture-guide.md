@@ -3471,8 +3471,11 @@ rebuilds on a variable change. `experimental.proxyTimeout` is 120000 ms so long 
 **Railway service `web`.** Built with nixpacks: build `pnpm install --frozen-lockfile && pnpm --filter web build`,
 predeploy `pnpm --filter web migrate`, start `pnpm --filter web start`. Env: `DATABASE_URL`, `KIT_AUTH_SECRET`,
 `KIT_SITE_URL`, `X_CLIENT_ID`, `X_CLIENT_SECRET`, `X_BEARER_TOKEN`, `KIT_X_MONTHLY_CAP_USD`,
-`KIT_LEGACY_ORIGIN`, and optionally `KIT_ETH_RPC_URL` and `KIT_BASE_RPC_URL`. `KIT_FIXTURE_X` is never set in
-production. Node `>=20` (`engines`). Cutover order: deploy `web`, check it on its own domain with
+`KIT_LEGACY_ORIGIN`, and optionally `KIT_ETH_RPC_URL` and `KIT_BASE_RPC_URL`. Bookings (v7.1) add `KIT_CHAIN`,
+`KIT_OPERATOR_PRIVATE_KEY` (a fresh key used only for bookings), `KIT_RPC_URL` (required: a dedicated Base RPC,
+never the public default), `KIT_CRON_SECRET`, `RESEND_API_KEY`, `KIT_OWNER_EMAIL`, `KIT_OWNER_X_IDS`, and on mainnet
+`KIT_FEE_ADDRESS` (required; `chainConfig()` throws without it). `KIT_FIXTURE_X` and `KIT_FAKE_ESCROW` are never set in
+production (both are ignored there anyway). Node `>=20` (`engines`). Cutover order: deploy `web`, check it on its own domain with
 `KIT_LEGACY_ORIGIN` set, then move the earnkit.com domain from the old service to `web`.
 
 **v7.1 book and pay (Task 3).** The book sheet on `/@handle?book=<format>` is server-rendered; signed in it holds
@@ -3627,3 +3630,26 @@ audited escrow, refunds by rule, Basescan. `apps/web/scripts/sepolia-smoke.mts` 
 (`KIT_CHAIN=base-sepolia`, refuses any other chain): a throwaway payer gets 1 test USDC, leg 1 authorizes and captures $0.55
 with a $0.05 fee, leg 2 authorizes $0.40 and voids; it prints tx hashes and exits non-zero on any balance mismatch. Without
 `KIT_OPERATOR_PRIVATE_KEY` (or with `--dry-run`) it prints the plan and builds and signs nothing.
+
+**v7.1 final review fixes.** Bookings and the operator outbox are scoped to a chain. `kit.bookings.chain_id` and
+`kit.operator_txs.chain_id` are `not null`, the outbox key is `(chain_id, nonce)`, and every booking and outbox query
+filters by `currentChainId()` (`lib/chain/config.ts`, the running `KIT_CHAIN`) and every insert stores it: the nonce
+allocation, outbox resolution, settle, the sweep, `/bookings`, `/admin`, notifications' booking reads, Home's Earned and
+Needs you, the nav, Book again, post reuse, and the free first booking (`freeFirstUsed`). So Sepolia rows never move a
+mainnet nonce, a mainnet sweep or list, or the mainnet free booking; switching `KIT_CHAIN` hides the other chain's
+bookings (their `/b/<code>` 404s). `/go/<code>` and the bell's rows are not scoped. Mainnet needs a fee address:
+`chainConfig()` throws when `KIT_CHAIN=base` and `KIT_FEE_ADDRESS` is unset or not an address (the owner's Safe on
+Base, `0xc8A889577446153e28D42254B75238Ae31EC7D57`), so every booking path refuses rather than paying fees to the
+operator. A capture is never sent twice: `runEffect('capture')` treats the booking's `capture_tx`, or a landed capture
+row in this chain's outbox for the booking's salt, as done before it reads the chain, so a lagging RPC that still reads
+`refundable 0` can't lead to a second capture. An authorize that lands after the founder's wait funds the booking on
+the next settle, under the same lock, when the chain shows it collected with `capturable = maxAmount` and nothing
+captured (`fundLanded`, from the rerun of a landed authorize and from `reconcileLanded`); otherwise it stays pending and
+its abandon clock voids what is held. `viewFor` checks the role on the stored row before it settles, so a stranger never
+triggers chain reads or writes. The X fixture is honoured only when `NODE_ENV !== 'production'`. `feeCents` refuses a
+price under `MIN_PRICE_CENTS` ($1) and asserts the fee is at most 10% of the total (the escrow's `maxFeeBps` 1000);
+`createBooking` refuses such a price and a change under $1 says "Pick a price of $1 or more.". The sweep workflow's
+curl waits up to 300s. `scripts/sepolia-smoke.mts` bypasses the outbox, so it is run only while no Sepolia booking has
+a write in flight; it refuses itself when it can read the DB and finds an unresolved 84532 outbox row or pending write.
+Required production env for the web service now includes `KIT_RPC_URL` (a dedicated Base RPC, never the public
+default) and, on mainnet, `KIT_FEE_ADDRESS`.

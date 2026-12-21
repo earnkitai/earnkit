@@ -9,6 +9,12 @@
  *   2. authorize $0.40 and void: the payer is whole again
  * (the second leg is $0.40, not $0.55, because the payer only holds $1.00 and $0.55 is spent in leg 1).
  * Prints tx hashes (never a key) and exits non-zero on any mismatch. It refuses to run on any chain but Base Sepolia.
+ *
+ * Run it ONLY while no Base Sepolia booking has a write in flight. It sends operator transactions directly,
+ * bypassing the outbox (kit.operator_txs), so its nonces can take a slot an outbox write is waiting in (that
+ * write would then need the owner). When DATABASE_URL is set it checks this itself and refuses while any
+ * chain 84532 outbox row is unresolved (signed, sent or needs_owner) or any 84532 booking has a pending write;
+ * without DATABASE_URL (or if the DB can't be read) it warns and the operator must check by hand.
  */
 import { createPublicClient, createWalletClient, http, isAddressEqual, parseAbi, type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
@@ -16,6 +22,7 @@ import { baseSepolia } from 'viem/chains'
 import { chainConfig, fakeEscrowOn, operatorAccount } from '../lib/chain/config'
 import { getEscrow, operatorCall, type EscrowCall } from '../lib/chain/escrow'
 import { buildPaymentInfo, receiveAuthTypedData } from '../lib/chain/payment-info'
+import postgres from 'postgres'
 
 const FUND = 1_000_000n // 1 USDC
 const LEG1_TOTAL = 550_000n // $0.55
@@ -41,6 +48,28 @@ if (dry) {
   console.log('  leg 1: authorize 0.55 -> capture 0.55 with fee 0.05 (receiver +0.50, fee receiver +0.05)')
   console.log('  leg 2: authorize 0.40 -> void (payer back to its balance before leg 2)')
   process.exit(0)
+}
+
+// No write of the outbox may be in flight on Base Sepolia: this script bypasses it (see the header).
+if (process.env.DATABASE_URL?.trim()) {
+  const db = postgres(process.env.DATABASE_URL, { max: 1, onnotice: () => {} })
+  let open: number | null = null
+  try {
+    const [r] = await db`
+      select (select count(*)::int from kit.operator_txs where chain_id = 84532 and status in ('signed', 'sent', 'needs_owner'))
+           + (select count(*)::int from kit.bookings where chain_id = 84532 and pending_tx is not null) as n`
+    open = Number(r.n)
+  } catch {
+    console.warn('WARNING: could not read kit.operator_txs; make sure no Base Sepolia booking has a write in flight')
+  } finally {
+    await db.end({ timeout: 5 })
+  }
+  if (open !== null && open > 0) {
+    console.error(`refusing to run: ${open} Base Sepolia outbox write(s) are unresolved; run it once they land`)
+    process.exit(2)
+  }
+} else {
+  console.warn('WARNING: no DATABASE_URL; make sure no Base Sepolia booking has a write in flight (this script bypasses the outbox)')
 }
 
 const fail = (msg: string): never => {

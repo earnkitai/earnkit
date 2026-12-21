@@ -554,3 +554,18 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/e2e/journey.spec.ts`: full booking journey at desktop and 390px (screenshots `shots/v71-task7-*`)
 - `apps/web/scripts/sepolia-smoke.mts`: real-escrow smoke on Base Sepolia only (authorize + capture with fee, authorize + void); dry-run without the operator key
 - `apps/web/lib/docs-copy.ts` ("How booking works" block, refunds by rule), `lib/llms.ts` (booking paragraph), `app/privacy/page.tsx` ("Payments go through an audited escrow contract on Base.")
+
+## v7.1 web app (apps/web), final review fixes
+
+- `db/migrations/007_bookings.sql` and `008_operator_txs.sql` (edited in place, never deployed): `bookings.chain_id int not null` and `operator_txs.chain_id int not null`; the outbox key is `(chain_id, nonce)`; indexes lead with `chain_id`; the post id is unique per chain (`bookings_post_id_uniq` on `(chain_id, post_id)`)
+- `lib/chain/config.ts`: `currentChainId()` (the running chain's id, used by every booking and outbox query and insert); `chainConfig()` throws when `KIT_CHAIN=base` and `KIT_FEE_ADDRESS` is unset or invalid
+- Chain-scoped queries (`chain_id = currentChainId()`): `lib/chain/outbox.ts` (all reads, updates, the nonce `max` and the insert), `lib/booking/store.ts` (`lockRow`, `getBooking`, settle, `insertBooking`, `freeFirstUsed`, `landedAuthorize`, `landedCapture`), `sweep.ts`, `list.ts`, `admin.ts`, `create.ts` (open-payment count), `post-check.ts` (post reuse), `lib/notify/index.ts` (`alertOwner`, `remindDue`, `alertsDue`), `lib/home.ts` (Earned, Needs you), `lib/auth/session.ts` (Bookings in the nav), `app/u/[handle]/page.tsx` (Book again prefill). Not scoped: `go.ts` (a `/go` link posted on X keeps working) and the bell's `kit.notifications`
+- `lib/booking/store.ts`: `landedCapture` and the I3 rule in `runEffect('capture')` (skip when `capture_tx` is set or the outbox has a landed capture for the salt, before reading the chain); `fundLanded` (M1: an authorize that landed after the wait funds a pending booking when the chain shows it held in full; from `resolvePending`'s rerun and from `reconcileLanded`)
+- `lib/booking/machine.ts`: `MIN_PRICE_CENTS` ($1); `feeCents` throws under it and asserts the fee is at most 10% of the total; a change under $1 is "Pick a price of $1 or more."
+- `lib/booking/view.ts`: the role is checked on the stored row before settling (M5)
+- `lib/x/provider.ts`: `KIT_FIXTURE_X` only outside production (I4)
+- `lib/chain/fake-escrow.ts`: `fakeEscrowControl.staleReads(view)` (a lagging RPC: state reads pass through `view`)
+- `scripts/sepolia-smoke.mts`: header warning (it bypasses the outbox) and a refusal while any 84532 outbox row is unresolved or any 84532 booking has `pending_tx` (when `DATABASE_URL` is readable)
+- `.github/workflows/kit-sweep.yml`: curl `--max-time 300`
+- `playwright.config.ts`: `KIT_CHAIN: 'base-sepolia'` on the e2e server; `e2e/helpers/seed.ts` `E2E_CHAIN_ID` (84532) on seeded bookings
+- Tests: `lib/booking/chain-scope.test.ts` (C1), `lib/chain/payment-info.test.ts` (I1), `lib/booking/store.test.ts` (I3, M1), `lib/x/provider.test.ts` (I4), `lib/booking/view.test.ts` (M5), `lib/booking/machine.test.ts` (M7)

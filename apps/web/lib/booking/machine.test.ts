@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { PaymentInfo } from '../chain/payment-info'
-import { apply, feeCents, nextOnClock, paymentWindowOk, type Booking } from './machine'
+import { apply, feeCents, MIN_PRICE_CENTS, nextOnClock, paymentWindowOk, type Booking } from './machine'
 
 const H = 3600_000
 const D = 24 * H
@@ -83,6 +83,20 @@ test('fee is 10% of the price, rounded to the cent', () => {
   assert.equal(feeCents(18000), 1800)
   assert.equal(feeCents(2005), 201) // $20.05 -> $2.005 -> $2.01
   assert.equal(feeCents(2004), 200)
+})
+
+test('M7: the fee never exceeds 10% of the total (the escrow maxFeeBps is 1000); tiny prices are refused', () => {
+  assert.equal(MIN_PRICE_CENTS, 100)
+  for (let p = MIN_PRICE_CENTS; p <= 20000; p++) {
+    const f = feeCents(p)
+    assert.ok(f * 10 <= p + f, `price ${p}: fee ${f} is over 10% of ${p + f}`)
+  }
+  assert.equal(feeCents(5, true), 0)
+  // Below the minimum, rounding could push the fee past 10% of the total ($0.05 -> $0.01 fee on $0.06).
+  assert.throws(() => feeCents(5), /fee/)
+  assert.throws(() => feeCents(99), /minimum/)
+  assert.deepEqual(apply(funded(), 'change', at(H), { dueAt: at(12 * D), priceCents: 99 }), { error: 'Pick a price of $1 or more.' })
+  assert.ok(!('error' in apply(funded(), 'change', at(H), { dueAt: at(12 * D), priceCents: 100 })))
 })
 
 test('clock: funded past the 48h reply window expires and voids', () => {

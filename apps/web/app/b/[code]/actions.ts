@@ -83,7 +83,7 @@ export async function changeAction(code: string, input: { date: string; price?: 
     let priceCents: number | undefined
     if (input?.price !== undefined && input.price !== null) {
       const p = Number(input.price)
-      if (!Number.isFinite(p) || p <= 0 || p > 1_000_000) return { error: 'Pick a price above $0.' }
+      if (!Number.isFinite(p) || p < 1 || p > 1_000_000) return { error: 'Pick a price of $1 or more.' }
       priceCents = Math.round(p * 100)
     }
     const note = typeof input?.note === 'string' ? input.note.slice(0, 500) : undefined

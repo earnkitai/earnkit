@@ -29,5 +29,6 @@ export interface XProvider {
 }
 
 export function getProvider(): XProvider {
-  return process.env.KIT_FIXTURE_X === '1' ? fixtureProvider : realProvider
+  // The fixture is a test fake: never in production, whatever the env says (I4).
+  return process.env.KIT_FIXTURE_X === '1' && process.env.NODE_ENV !== 'production' ? fixtureProvider : realProvider
 }

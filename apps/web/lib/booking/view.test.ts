@@ -51,6 +51,20 @@ after(async () => {
   }
 })
 
+test('M5: a stranger viewing a booking never settles it (the role is checked first)', db, async () => {
+  const t = clockNow()
+  const b = await funded(t)
+  const late = new Date(t.getTime() + 49 * H) // past reply_by: a settle would expire it and void
+  assert.equal(await viewFor(b.code, as('fx-ana'), late), null)
+  assert.equal(await viewFor(b.code, as('fx-nobody'), late), null)
+  const [r] = await sql`select state from bookings where id = ${b.id}`
+  assert.equal(r.state, 'funded')
+  assert.equal(fakeEscrowControl.calls.filter((c) => c.op === 'void').length, 0)
+  // The creator's view settles it.
+  const v = await viewFor(b.code, as('fx-maya'), late)
+  assert.equal(v?.booking.state, 'expired')
+})
+
 test('viewFor: null for a stranger, no session, an unknown code or a malformed one', db, async () => {
   const b = await funded(clockNow())
   assert.equal(await viewFor(b.code, as('fx-ana')), null)

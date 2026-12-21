@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { sql } from '../db'
+import { currentChainId } from '../chain/config'
 import { authSecret } from '../auth/session'
 import { displayName, noticeCopy, type NoticeBooking, type NoticeKind, type NotifyKind, type Person } from './copy'
 import { EMAIL_FROM, EMAIL_ORIGIN, renderEmail, type RenderedEmail } from './email-html'
@@ -201,7 +202,7 @@ export async function notify(kind: NotifyKind, booking: NoticeSource): Promise<v
 /** The owner's alert for a booking that reached needs_owner: once per booking (bell for owners, one email). */
 export async function alertOwner(bookingId: number): Promise<number> {
   try {
-    const [r] = await sql`select * from bookings where id = ${bookingId}`
+    const [r] = await sql`select * from bookings where chain_id = ${currentChainId()} and id = ${bookingId}`
     if (!r) return 0
     return (await record('owner_alert', sourceFromRow(r), `${r.code}:owner_alert`)).length
   } catch (e) {
@@ -222,8 +223,8 @@ export async function remindDue(now: Date): Promise<number> {
   const until = new Date(now.getTime() + REMIND_WITHIN_MS)
   const due = await sql`
     select * from bookings
-    where (state in ('funded', 'change_requested') and reply_by > ${now} and reply_by <= ${until})
-       or (state = 'accepted' and post_submitted_url is null and due_at > ${now} and due_at <= ${until})
+    where chain_id = ${currentChainId()} and ((state in ('funded', 'change_requested') and reply_by > ${now} and reply_by <= ${until})
+       or (state = 'accepted' and post_submitted_url is null and due_at > ${now} and due_at <= ${until}))
     order by id`
   let n = 0
   for (const r of due) {
@@ -239,9 +240,10 @@ export async function remindDue(now: Date): Promise<number> {
 
 /** Owner alerts the transaction hook missed: every booking with a needs_owner outbox row or event. */
 export async function alertsDue(): Promise<number> {
+  const chainId = currentChainId()
   const rows = await sql`
     select b.id from bookings b
-    where (exists (select 1 from operator_txs o where o.booking_id = b.id and o.status = 'needs_owner')
+    where b.chain_id = ${chainId} and (exists (select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status = 'needs_owner')
         or exists (select 1 from booking_events e where e.booking_id = b.id and e.kind = 'needs_owner'))
       and not exists (select 1 from notifications n where n.booking_code = b.code and n.kind = 'owner_alert')
     order by b.id`

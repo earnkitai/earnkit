@@ -40,12 +40,20 @@ function siteOf(link: string | null): string | null {
 }
 
 /**
- * Who is looking at /b/<code>, and what they see. The read path: settle first (it never waits; a busy row
- * reads as it stands). Null for anyone who is not the creator, the founder or an owner, and for an unknown
- * code, so the page answers 404 and never says whether a booking exists.
+ * Who is looking at /b/<code>, and what they see. The role is checked first, on the row as it stands (M5): a
+ * stranger never triggers a settle (no chain reads or writes on their request). Then the read path: settle
+ * (it never waits; a busy row reads as it stands). Null for anyone who is not the creator, the founder or an
+ * owner, and for an unknown code, so the page answers 404 and never says whether a booking exists.
  */
 export async function viewFor(code: string, session: { xUserId: string } | null, now: Date = clockNow()): Promise<BookingView | null> {
   if (!session || typeof code !== 'string' || !CODE.test(code)) return null
+  const found = await getBooking(code)
+  if (!found) return null
+  const [me] = await sql`select id from creators where x_user_id = ${session.xUserId}`
+  const id = me ? Number(me.id) : null
+  const role: Role | null = id === found.creatorId ? 'creator' : id === found.founderId ? 'founder' : ownerXIds().includes(session.xUserId) ? 'owner' : null
+  if (!role) return null
+
   // settle throws only for an unknown code; anything else falls back to the row as it stands.
   let b: Booking | null
   try {
@@ -54,11 +62,6 @@ export async function viewFor(code: string, session: { xUserId: string } | null,
     b = await getBooking(code)
   }
   if (!b) return null
-
-  const [me] = await sql`select id from creators where x_user_id = ${session.xUserId}`
-  const id = me ? Number(me.id) : null
-  const role: Role | null = id === b.creatorId ? 'creator' : id === b.founderId ? 'founder' : ownerXIds().includes(session.xUserId) ? 'owner' : null
-  if (!role) return null
 
   const people = await sql`select id, handle, coalesce(nullif(name, ''), handle) as name, avatar_url, payout_via from creators where id in (${b.creatorId}, ${b.founderId})`
   const c = people.find((p) => Number(p.id) === b!.creatorId)

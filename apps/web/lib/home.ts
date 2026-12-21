@@ -1,4 +1,5 @@
 import { sql } from './db'
+import { currentChainId } from './chain/config'
 import { settle } from './booking/store'
 import { BAD_ADDRESS, normalisePayout, payoutVia, type PayoutVia } from './creator'
 import { lookupSelf } from './lookup'
@@ -146,7 +147,7 @@ export async function creatorEarnings(xUserId: string): Promise<number> {
   const [r] = await sql`
     select coalesce(sum(b.price_cents), 0)::bigint as cents
     from bookings b join creators c on c.id = b.creator_id
-    where c.x_user_id = ${xUserId} and b.state = 'released'`
+    where b.chain_id = ${currentChainId()} and c.x_user_id = ${xUserId} and b.state = 'released'`
   return Number(r.cents)
 }
 
@@ -170,7 +171,7 @@ export async function creatorNeedsYou(xUserId: string, now: Date = new Date()): 
   const list = () => sql`
     select b.code, b.state, b.reply_by, b.due_at, b.format, b.price_cents, coalesce(nullif(f.name, ''), f.handle) as founder
     from bookings b join creators c on c.id = b.creator_id join creators f on f.id = b.founder_id
-    where c.x_user_id = ${xUserId} and (b.state = 'funded' or (b.state = 'accepted' and b.post_submitted_url is null))
+    where b.chain_id = ${currentChainId()} and c.x_user_id = ${xUserId} and (b.state = 'funded' or (b.state = 'accepted' and b.post_submitted_url is null))
     order by b.id limit 50`
   const first = await list()
   for (const r of first) await settle(String(r.code), now).catch(() => null)

@@ -101,7 +101,7 @@ test('receiveAuthTypedData: USDC ReceiveWithAuthorization to the collector for m
 })
 
 test('receiveAuthTypedData: mainnet domain is "USD Coin" on 8453', () => {
-  setEnv({ KIT_CHAIN: 'base', KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
+  setEnv({ KIT_CHAIN: 'base', KIT_OPERATOR_PRIVATE_KEY: OP_KEY, KIT_FEE_ADDRESS: FEE })
   const td = receiveAuthTypedData(pi(), `0x${'00'.repeat(32)}`)
   assert.deepEqual(td.domain, { name: 'USD Coin', version: '2', chainId: 8453, verifyingContract: USDC_ADDRESS.base })
 })
@@ -119,13 +119,13 @@ test('chainConfig: defaults to Base Sepolia', () => {
 })
 
 test('chainConfig: KIT_CHAIN=base picks 8453 and mainnet USDC; KIT_RPC_URL overrides', () => {
-  setEnv({ KIT_CHAIN: 'base', KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
+  setEnv({ KIT_CHAIN: 'base', KIT_OPERATOR_PRIVATE_KEY: OP_KEY, KIT_FEE_ADDRESS: FEE })
   const c = chainConfig()
   assert.equal(c.chainId, 8453)
   assert.equal(c.usdc, '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913')
   assert.equal(c.escrow, ESCROW_ADDRESS)
   assert.equal(c.rpcUrl, 'https://mainnet.base.org')
-  setEnv({ KIT_CHAIN: 'base', KIT_RPC_URL: 'http://127.0.0.1:9999', KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
+  setEnv({ KIT_CHAIN: 'base', KIT_RPC_URL: 'http://127.0.0.1:9999', KIT_OPERATOR_PRIVATE_KEY: OP_KEY, KIT_FEE_ADDRESS: FEE })
   assert.equal(chainConfig().rpcUrl, 'http://127.0.0.1:9999')
 })
 
@@ -134,6 +134,20 @@ test('chainConfig: an unknown chain or a bad fee address throws', () => {
   assert.throws(() => chainConfig(), /KIT_CHAIN/)
   setEnv({ KIT_FEE_ADDRESS: 'nope' })
   assert.throws(() => chainConfig(), /KIT_FEE_ADDRESS/)
+})
+
+test('chainConfig: mainnet refuses to run without a valid KIT_FEE_ADDRESS (never the operator)', () => {
+  setEnv({ KIT_CHAIN: 'base', KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
+  assert.throws(() => chainConfig(), /KIT_FEE_ADDRESS must be set/)
+  setEnv({ KIT_CHAIN: 'base', KIT_OPERATOR_PRIVATE_KEY: OP_KEY, KIT_FEE_ADDRESS: '  ' })
+  assert.throws(() => chainConfig(), /KIT_FEE_ADDRESS must be set/)
+  setEnv({ KIT_CHAIN: 'base', KIT_OPERATOR_PRIVATE_KEY: OP_KEY, KIT_FEE_ADDRESS: '0x1234' })
+  assert.throws(() => chainConfig(), /KIT_FEE_ADDRESS/)
+  setEnv({ KIT_CHAIN: 'base', KIT_OPERATOR_PRIVATE_KEY: OP_KEY, KIT_FEE_ADDRESS: FEE })
+  assert.equal(chainConfig().feeReceiver, FEE)
+  // Sepolia may still fall back to the operator.
+  setEnv({ KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
+  assert.equal(chainConfig().feeReceiver, OP)
 })
 
 test('chainConfig: no operator key still works with the fake escrow, never echoes the key', () => {

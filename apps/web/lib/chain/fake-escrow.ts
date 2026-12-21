@@ -49,7 +49,7 @@ type Shared = {
   receipts: Map<Hex, TxReceiptStatus>
   pool: Map<Hex, Pooled>
   balances: Map<string, bigint>
-  v: { fees: Fees; confirmed: number; seq: number; lostResponses: number; clock: (() => Date) | null }
+  v: { fees: Fees; confirmed: number; seq: number; lostResponses: number; clock: (() => Date) | null; staleView?: ((s: EscrowState) => EscrowState) | null }
 }
 const SHARED = Symbol.for('earnkit.fakeEscrow')
 const g = globalThis as unknown as Record<symbol, Shared | undefined>
@@ -64,7 +64,7 @@ const S: Shared = (g[SHARED] ??= {
   receipts: new Map(),
   pool: new Map(),
   balances: new Map(),
-  v: { fees: { ...DEFAULT_FEES }, confirmed: 0, seq: 0, lostResponses: 0, clock: null },
+  v: { fees: { ...DEFAULT_FEES }, confirmed: 0, seq: 0, lostResponses: 0, clock: null, staleView: null },
 })
 const { store, calls, sent, mined, failing, slow, held, receipts, pool, balances } = S
 const V = S.v
@@ -178,7 +178,8 @@ export const fakeEscrow: Escrow = {
   },
   async state(pi) {
     failIfQueued('state')
-    return readKey(key(pi))
+    const s = readKey(key(pi))
+    return V.staleView ? V.staleView(s) : s
   },
   async receipt(hash) {
     return receipts.get(hash) ?? 'pending'
@@ -290,6 +291,13 @@ export const fakeEscrowControl = {
     store.set(key(c.args[0]), r.next)
     r.move()
   },
+  /**
+   * A lagging RPC node: state reads return `view(real state)` until cleared with null. Writes still
+   * simulate and mine against the real state (as the node that takes them would).
+   */
+  staleReads(view: ((s: EscrowState) => EscrowState) | null) {
+    V.staleView = view
+  },
   /** The fee estimate the fake reports (default 0.01 gwei max, 0.001 gwei tip). */
   setFees(f: Fees) {
     V.fees = { ...f }
@@ -325,5 +333,6 @@ export const fakeEscrowControl = {
     V.seq = 0
     V.lostResponses = 0
     V.clock = null
+    V.staleView = null
   },
 }

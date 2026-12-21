@@ -2,7 +2,7 @@ import { getAddress, isAddressEqual, type Address, type Hex } from 'viem'
 import type { Sql, TransactionSql } from 'postgres'
 import { sql } from '../db'
 import { now as clockNow } from '../clock'
-import { chainConfig } from '../chain/config'
+import { chainConfig, currentChainId } from '../chain/config'
 import { getEscrow, type EscrowCall } from '../chain/escrow'
 import { IN_FLIGHT, landedWithIntent, resolveOperatorTx, sendOperatorTx, txsToResolve, type TxIntent } from '../chain/outbox'
 import { operatorSql } from '../db'
@@ -206,7 +206,7 @@ async function writeEvent(db: Db, bookingId: number, kind: string, at: Date, dat
 }
 
 async function lockRow(tx: Tx, code: string): Promise<Booking | null> {
-  const [r] = await tx`select * from bookings where code = ${code} for update`
+  const [r] = await tx`select * from bookings where chain_id = ${currentChainId()} and code = ${code} for update`
   return r ? toBooking(r) : null
 }
 
@@ -332,8 +332,10 @@ async function write(bookingId: number, call: EscrowCall, now: Date, intent: TxI
 
 /**
  * Runs one effect through the escrow after reading its state, so a retry never moves money twice.
- * - capture: only when nothing was captured yet (refundable 0), for the whole total; if anything was
- *   captured it counts as done (never a second capture). Anything still capturable afterwards (a lower
+ * - capture: only when nothing was captured yet, for the whole total. A capture we know landed (the booking's
+ *   capture_tx, or a landed capture row in the outbox for this salt on this chain) counts as done before the
+ *   chain is read, so a lagging RPC that still reads refundable 0 never leads to a second capture (I3). If the
+ *   chain shows anything captured it counts as done too. Anything still capturable afterwards (a lower
  *   approved price) is voided; if that void fails the capture still counts (rest).
  * - void: if anything was captured (refundable > 0) it is not a refund: already_captured, no state move.
  *   Skipped when nothing is capturable.
@@ -354,7 +356,11 @@ async function runEffect(b: Booking, effect: RunEffect, now: Date, progress: Rec
   if (effect === 'void' && s.refundable > 0n) throw new EscrowError('already_captured', 'nothing to void: the payment was already captured')
   if (effect === 'capture') {
     const total = usdcUnits(b.totalCents)
-    if (s.refundable > 0n) {
+    const known = b.captureTx ?? (await landedCapture(b.id, b.salt))
+    if (known) {
+      data.captureSkipped = true
+      data.captureKnown = known
+    } else if (s.refundable > 0n) {
       data.captureSkipped = true
       if (s.refundable !== total) data.capturedOnChain = s.refundable.toString()
     } else {
@@ -539,7 +545,12 @@ async function resolvePending(tx: Tx, b: Booking, now: Date): Promise<Resolved> 
       const c = await completeReauth(tx, { ...bb, pendingTx: null, pendingNonce: null }, now, null, by)
       return { status: 'resolved', failure: c.failure ?? undefined }
     }
-    if (!p || p.effect === 'authorize' || !p.to) return { status: 'resolved' }
+    // An authorize that landed after the wait funds the booking here, under the same lock (M1).
+    if (p?.effect === 'authorize') {
+      await fundLanded(tx, { ...bb, pendingTx: null, pendingNonce: null }, now, by)
+      return { status: 'resolved' }
+    }
+    if (!p || !p.to) return { status: 'resolved' }
     const keep: Patch = {}
     if (bb.captureTx) keep.captureTx = bb.captureTx
     if (bb.voidTx) keep.voidTx = bb.voidTx
@@ -628,12 +639,42 @@ async function reconcileLanded(tx: Tx, code: string, now: Date): Promise<Resolve
       const res = await transition(tx, b, it.to as BookingState, it.effect, { ...loadPatch(it.patch), ...keep }, it.kind, now, { ...it.data, reconciledNonce: row.nonce })
       return { status: res.moved ? 'resolved' : 'pending', failure: res.failure ?? undefined }
     }
+    if (it.effect === 'authorize' && b.state === 'pending' && salt === b.salt) {
+      const f = await fundLanded(tx, b, now, 'reconciled')
+      if (f === 'unreadable') return { status: 'pending' }
+      if (f === 'funded') return { status: 'resolved' }
+      continue
+    }
     if (it.effect === 'reauthorize' && b.reauth && !b.stalePaymentInfo && salt === b.reauth.paymentInfo.salt.toString()) {
       const c = await completeReauth(tx, b, now, row.landedHash, 'reconciled')
       return { status: 'resolved', failure: c.failure ?? undefined }
     }
   }
   return null
+}
+
+/**
+ * M1: our authorize for this booking landed after the founder's wait. Under the row lock, a pending booking is
+ * funded when the chain shows the payment collected with capturable = maxAmount and nothing captured (the
+ * same check authorizeAndFund makes). The PaymentInfo was checked field by field before the authorize was
+ * sent. Anything else leaves it pending (its abandon clock voids whatever is held). 'unreadable': the chain
+ * could not be read, so nothing else should move now.
+ */
+async function fundLanded(tx: Tx, b: Booking, now: Date, by: string): Promise<'funded' | 'no' | 'unreadable'> {
+  const pi = b.paymentInfo
+  if (b.state !== 'pending' || !pi || !b.payer) return 'no'
+  let s
+  try {
+    s = await getEscrow().state(pi)
+  } catch {
+    return 'unreadable'
+  }
+  if (!s.collected || s.capturable !== pi.maxAmount || s.refundable !== 0n) return 'no'
+  const authTx = b.authTx ?? (await landedAuthorize(b.id, b.salt))
+  const a = apply(b, 'authorized', now, { authTx: authTx ?? undefined })
+  if ('error' in a) return 'no'
+  await persist(tx, b, a.state, { ...a.patch, pendingTx: null, pendingNonce: null }, 'authorized', now, { by, authTx })
+  return 'funded'
 }
 
 /**
@@ -688,11 +729,21 @@ async function sweepStale(tx: Tx, b: Booking, now: Date, force = false): Promise
   }
 }
 
+/** The hash of our capture that landed for this booking and salt on this chain, if the outbox has one. */
+async function landedCapture(bookingId: number, salt: string): Promise<Hex | null> {
+  const [r] = await operatorSql`
+    select landed_hash from operator_txs
+    where chain_id = ${currentChainId()} and booking_id = ${bookingId} and op = 'capture' and status = 'landed'
+      and call->'args'->0->'salt'->>'$n' = ${salt}
+    order by nonce desc limit 1`
+  return (r?.landed_hash as Hex | undefined) ?? null
+}
+
 /** The hash of our authorize that landed for this booking and salt, if the outbox has one. */
 async function landedAuthorize(bookingId: number, salt: string): Promise<Hex | null> {
   const [r] = await operatorSql`
     select landed_hash from operator_txs
-    where booking_id = ${bookingId} and op = 'authorize' and status = 'landed' and call->'args'->0->'salt'->>'$n' = ${salt}
+    where chain_id = ${currentChainId()} and booking_id = ${bookingId} and op = 'authorize' and status = 'landed' and call->'args'->0->'salt'->>'$n' = ${salt}
     order by nonce desc limit 1`
   return (r?.landed_hash as Hex | undefined) ?? null
 }
@@ -734,7 +785,7 @@ async function completeReauth(tx: Tx, b: Booking, now: Date, authTx: Hex | null,
 // ---- public ----
 
 export async function getBooking(code: string): Promise<Booking | null> {
-  const [r] = await sql`select * from bookings where code = ${code}`
+  const [r] = await sql`select * from bookings where chain_id = ${currentChainId()} and code = ${code}`
   return r ? toBooking(r) : null
 }
 
@@ -765,9 +816,9 @@ export async function insertBooking(n: NewBooking): Promise<Booking> {
   const fee = feeCents(n.priceCents, waived)
   return sql.begin(async (tx) => {
     const [r] = await tx`
-      insert into bookings (code, creator_id, founder_id, format, brief, link, go_code, price_cents, fee_cents, total_cents,
+      insert into bookings (chain_id, code, creator_id, founder_id, format, brief, link, go_code, price_cents, fee_cents, total_cents,
         fee_waived, state, salt, payment_info, payer, created_at, updated_at)
-      values (${n.code}, ${n.creatorId}, ${n.founderId}, ${n.format}, ${n.brief}, ${n.link}, ${n.goCode}, ${n.priceCents}, ${fee},
+      values (${currentChainId()}, ${n.code}, ${n.creatorId}, ${n.founderId}, ${n.format}, ${n.brief}, ${n.link}, ${n.goCode}, ${n.priceCents}, ${fee},
         ${n.priceCents + fee}, ${waived}, 'pending', ${n.salt}, ${n.paymentInfo ? tx.json(storePaymentInfo(n.paymentInfo) as never) : null},
         ${n.payer ?? null}, ${now}, ${now})
       returning *`
@@ -813,7 +864,7 @@ export async function settleCounted(code: string, now: Date = clockNow(), opts: 
 /** settle's transaction: resolve, sweep a stale payment, then the clocks. */
 async function settleLocked(code: string, now: Date, failures: Failure[], opts: SettleOptions, log: TxLog): Promise<void> {
   await begin(async (tx) => {
-    const [r] = await tx`select * from bookings where code = ${code} for update skip locked`
+    const [r] = await tx`select * from bookings where chain_id = ${currentChainId()} and code = ${code} for update skip locked`
     if (!r) return // unknown, or busy: read below
     let b = toBooking(r)
     const res = await resolvePending(tx, b, now)
@@ -962,14 +1013,16 @@ export const FREE_USED = 'Your free first booking is already used. Book again.'
 /**
  * True when another booking of this founder used the free first booking: it reached funded, or it is a waived
  * booking whose authorize may still land (pending_tx set, or an outbox row still signed, sent or waiting on
- * the owner). `except`: the booking asking.
+ * the owner). `except`: the booking asking. Only the running chain counts: a Sepolia booking never uses the
+ * mainnet free booking.
  */
 export async function freeFirstUsed(db: Db, founderId: number, except: number | null = null): Promise<boolean> {
+  const chainId = currentChainId()
   const [used] = await db`
     select 1 from bookings b
-    where b.founder_id = ${founderId} and b.id <> ${except ?? -1}
+    where b.chain_id = ${chainId} and b.founder_id = ${founderId} and b.id <> ${except ?? -1}
       and (b.funded_at is not null or (b.fee_waived and (b.pending_tx is not null or exists (
-        select 1 from operator_txs o where o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner')))))
+        select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner')))))
     limit 1`
   return !!used
 }

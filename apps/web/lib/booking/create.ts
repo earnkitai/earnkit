@@ -5,13 +5,13 @@ import { now as clockNow } from '../clock'
 import { liveCreatorByHandle } from '../creator'
 import { normaliseHandle } from '../handle'
 import { BAD_EMAIL, setEmailFor } from '../home'
-import { chainConfig, fakeEscrowOn } from '../chain/config'
+import { chainConfig, currentChainId, fakeEscrowOn } from '../chain/config'
 import { getEscrow } from '../chain/escrow'
 import { erc20Abi } from '../chain/abi'
 import { redactedMessage } from '../chain/errors'
 import { buildPaymentInfo, cents, MAX_FEE_BPS, receiveAuthTypedData, type PaymentInfo } from '../chain/payment-info'
 import { authorizeAndFund, authorizeChange, freeFirstUsed, getBooking, insertBooking } from './store'
-import { feeCents, PENDING_MS, type Format } from './machine'
+import { feeCents, MIN_PRICE_CENTS, PENDING_MS, type Format } from './machine'
 import { newCode, newSalt } from './code'
 
 /**
@@ -116,10 +116,12 @@ export async function createBooking(
 
   const [{ n }] = await sql`
     select count(*)::int as n from bookings
-    where founder_id = ${founder.id} and state = 'pending' and created_at > ${new Date(now.getTime() - PENDING_MS)}`
+    where chain_id = ${currentChainId()} and founder_id = ${founder.id} and state = 'pending' and created_at > ${new Date(now.getTime() - PENDING_MS)}`
   if (n >= MAX_OPEN) return { error: 'Too many open payments. Try again in a few minutes.' }
 
   const priceCents = cents(page.prices[format as Format])
+  // M7: never a price whose rounded fee could pass 10% of the total (the escrow's cap). Page prices are $20+.
+  if (!Number.isSafeInteger(priceCents) || priceCents < MIN_PRICE_CENTS) return { error: "They can't take bookings yet." }
   const feeWaived = await firstIsFree(Number(founder.id))
   const salt = newSalt()
   // Same `now` as the insert: authorizeAndFund refuses a window that starts later than created_at.

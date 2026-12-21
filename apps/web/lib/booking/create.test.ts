@@ -27,8 +27,8 @@ async function person(xId: string, handle: string, o: { live?: boolean; payout?:
 /** Tom already had a booking reach funded, so the fee applies (his first one is free: change.test.ts). */
 async function spentFreeBooking() {
   await sql`
-    insert into bookings (code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, fee_waived, state, salt, funded_at, closed_at)
-    select 'spentfree2', m.id, t.id, 'post', 'Earlier', 18000, 0, 18000, true, 'released', '1', now() - interval '20 days', now() - interval '10 days'
+    insert into bookings (chain_id, code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, fee_waived, state, salt, funded_at, closed_at)
+    select 84532, 'spentfree2', m.id, t.id, 'post', 'Earlier', 18000, 0, 18000, true, 'released', '1', now() - interval '20 days', now() - interval '10 days'
     from creators m, creators t where m.x_user_id = ${MAYA} and t.x_user_id = ${TOM}`
 }
 

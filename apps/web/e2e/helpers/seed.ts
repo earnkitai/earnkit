@@ -26,6 +26,9 @@ export const SEED: SeedCreator[] = [
   { id: 'e2e7', handle: 'hidden_one', name: 'Not Live', topics: ['AI'], reach: 9000, price: 50, live: false },
 ];
 
+/** The e2e server runs on the default chain, Base Sepolia (KIT_CHAIN unset): seeded bookings are on it. */
+export const E2E_CHAIN_ID = 84532;
+
 /** Empties the kit tables (test DB only), then optionally inserts SEED. */
 export async function seed(withCreators = true): Promise<void> {
   const sql = postgres(url(), { max: 1, onnotice: () => {} });
@@ -57,8 +60,8 @@ export async function spendFreeBooking(founderHandle: string, creatorHandle = 'a
     await sql`insert into kit.creators (x_user_id, handle, handle_lc, name) values (${`fx-${founderHandle}`}, ${founderHandle}, ${lc}, ${founderHandle})
       on conflict (x_user_id) do nothing`;
     await sql`
-      insert into kit.bookings (code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, fee_waived, state, salt, funded_at, released_at, closed_at)
-      select 'spentfree2', c.id, f.id, 'post', 'Earlier booking', 9500, 0, 9500, true, 'released', '1', now() - interval '20 days', now() - interval '10 days', now() - interval '10 days'
+      insert into kit.bookings (chain_id, code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, fee_waived, state, salt, funded_at, released_at, closed_at)
+      select ${E2E_CHAIN_ID}, 'spentfree2', c.id, f.id, 'post', 'Earlier booking', 9500, 0, 9500, true, 'released', '1', now() - interval '20 days', now() - interval '10 days', now() - interval '10 days'
       from kit.creators c, kit.creators f where c.handle_lc = ${creatorHandle} and f.x_user_id = ${`fx-${founderHandle}`}`;
   } finally {
     await sql.end();

@@ -125,8 +125,8 @@ test('checkPost: a non-X link, a booking not accepted, or a post used elsewhere 
   const p = provider({ authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 0, kind: 'post' as const })
   assert.deepEqual(await checkPost(b, 'nope', { provider: p, now: new Date(t.getTime() + 3 * H) }), { error: 'Paste a link to your post on X.' })
   assert.deepEqual(await checkPost({ ...b, state: 'funded' }, URL_OF(), { provider: p, now: new Date(t.getTime() + 3 * H) }), { error: "This booking can't do that now." })
-  const [other] = await sql`insert into bookings (code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, state, salt, post_id, created_at, updated_at)
-    values (${newCode()}, ${b.creatorId}, ${b.founderId}, 'post', 'x', 100, 10, 110, 'released', '1', '999', now(), now()) returning id`
+  const [other] = await sql`insert into bookings (chain_id, code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, state, salt, post_id, created_at, updated_at)
+    values (84532, ${newCode()}, ${b.creatorId}, ${b.founderId}, 'post', 'x', 100, 10, 110, 'released', '1', '999', now(), now()) returning id`
   assert.ok(other)
   assert.deepEqual(await checkPost(b, URL_OF('999'), { provider: p, now: new Date(t.getTime() + 3 * H) }), { error: 'That post is already used for another booking.' })
   assert.equal(p.reads, 0)

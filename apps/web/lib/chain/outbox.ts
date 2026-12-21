@@ -1,6 +1,7 @@
 import { parseGwei, type Hex } from 'viem'
 import { operatorSql } from '../db'
 import { fromJson, operatorCall, toJson, type EscrowCall, type OperatorCall } from './call'
+import { currentChainId } from './config'
 import { getEscrow, type Fees } from './escrow'
 import { EscrowError, type TxReceiptStatus } from './errors'
 
@@ -31,6 +32,9 @@ import { EscrowError, type TxReceiptStatus } from './errors'
  *
  * Rows are written on their own pool (operatorSql), never inside a booking transaction: the commit must
  * happen before broadcast, whatever the caller's transaction does later.
+ *
+ * Chains: nonces are per chain. Every row stores chain_id, the key is (chain_id, nonce), and every query
+ * here reads and moves only the running chain's rows (currentChainId).
  */
 
 export type TxStatus = 'signed' | 'sent' | 'landed' | 'reverted' | 'dropped' | 'needs_owner'
@@ -100,7 +104,7 @@ function toTx(r: Row): OperatorTx {
 }
 
 export async function getOperatorTx(nonce: number): Promise<OperatorTx | null> {
-  const [r] = await operatorSql`select *, call::text as call_text from operator_txs where nonce = ${nonce}`
+  const [r] = await operatorSql`select *, call::text as call_text from operator_txs where chain_id = ${currentChainId()} and nonce = ${nonce}`
   return r ? toTx(r) : null
 }
 
@@ -108,7 +112,7 @@ export async function getOperatorTx(nonce: number): Promise<OperatorTx | null> {
 export async function txsToResolve(bookingId: number, pendingNonce: number | null): Promise<OperatorTx[]> {
   const rows = await operatorSql`
     select *, call::text as call_text from operator_txs
-    where booking_id = ${bookingId} and (status in ('signed', 'sent', 'needs_owner') or nonce = ${pendingNonce ?? -1})
+    where chain_id = ${currentChainId()} and booking_id = ${bookingId} and (status in ('signed', 'sent', 'needs_owner') or nonce = ${pendingNonce ?? -1})
     order by nonce`
   return rows.map(toTx)
 }
@@ -117,7 +121,7 @@ export async function txsToResolve(bookingId: number, pendingNonce: number | nul
 export async function landedWithIntent(bookingId: number): Promise<OperatorTx[]> {
   const rows = await operatorSql`
     select *, call::text as call_text from operator_txs
-    where booking_id = ${bookingId} and status = 'landed' and intent is not null
+    where chain_id = ${currentChainId()} and booking_id = ${bookingId} and status = 'landed' and intent is not null
     order by nonce`
   return rows.map(toTx)
 }
@@ -144,14 +148,14 @@ async function setStatus(nonce: number, status: TxStatus, extra: { hash?: Hex; n
   await operatorSql`
     update operator_txs set status = ${status}, landed_hash = coalesce(${extra.hash ?? null}, landed_hash),
       note = coalesce(${extra.note ?? null}, note), updated_at = now()
-    where nonce = ${nonce} and status in ('signed', 'sent', 'needs_owner')`
+    where chain_id = ${currentChainId()} and nonce = ${nonce} and status in ('signed', 'sent', 'needs_owner')`
 }
 
 async function needsOwner(nonce: number, note: string) {
   console.error('[outbox] needs_owner', nonce, note)
   await operatorSql`
     update operator_txs set status = 'needs_owner', note = ${note}, updated_at = now()
-    where nonce = ${nonce} and status in ('signed', 'sent')`
+    where chain_id = ${currentChainId()} and nonce = ${nonce} and status in ('signed', 'sent')`
 }
 
 /** Broadcasts a recorded raw tx. Never throws: the row already holds its hash, the receipt decides. */
@@ -162,7 +166,7 @@ async function broadcast(nonce: number, raw: Hex): Promise<boolean> {
     logFailure('broadcast failed', nonce, e)
     return false
   }
-  await operatorSql`update operator_txs set status = 'sent', updated_at = now() where nonce = ${nonce} and status = 'signed'`.catch(() => {})
+  await operatorSql`update operator_txs set status = 'sent', updated_at = now() where chain_id = ${currentChainId()} and nonce = ${nonce} and status = 'signed'`.catch(() => {})
   return true
 }
 
@@ -207,14 +211,15 @@ export async function sendOperatorTx(bookingId: number, call: EscrowCall, now: D
   const fee: Fees = { maxFeePerGas: fees.maxFeePerGas, maxPriorityFeePerGas: fees.maxPriorityFeePerGas > fees.maxFeePerGas ? fees.maxFeePerGas : fees.maxPriorityFeePerGas }
   // Read before the lock, so a slow node never holds it. Stale is safe: max+1 below covers our own sends.
   const chain = await escrow.confirmedNonce()
+  const chainId = currentChainId()
   const t = await operatorSql.begin(async (db) => {
     await db`select pg_advisory_xact_lock(hashtext('kit.operator_txs'))`
-    const [m] = await db`select max(nonce) as n from operator_txs`
+    const [m] = await db`select max(nonce) as n from operator_txs where chain_id = ${chainId}`
     const nonce = Math.max(chain, m.n === null ? 0 : Number(m.n) + 1)
     const { raw, hash } = await escrow.sign(c, { nonce, gas, fees: fee })
     await db`
-      insert into operator_txs (nonce, booking_id, op, call, hashes, raw_last, max_fee, prio_fee, gas, status, sent_at, intent)
-      values (${nonce}, ${bookingId}, ${call.op}, ${db.json(JSON.parse(toJson(c)))}, ${db.array([hash])}, ${raw},
+      insert into operator_txs (chain_id, nonce, booking_id, op, call, hashes, raw_last, max_fee, prio_fee, gas, status, sent_at, intent)
+      values (${chainId}, ${nonce}, ${bookingId}, ${call.op}, ${db.json(JSON.parse(toJson(c)))}, ${db.array([hash])}, ${raw},
         ${fee.maxFeePerGas.toString()}, ${fee.maxPriorityFeePerGas.toString()}, ${gas.toString()}, 'signed', ${now},
         ${intent ? db.json(intent as never) : null})`
     return { nonce, hash, raw }
@@ -251,14 +256,14 @@ async function replace(tx: OperatorTx, now: Date): Promise<void> {
   let signed: { raw: Hex; hash: Hex } | null
   try {
     signed = await operatorSql.begin(async (db) => {
-      const [r] = await db`select status, replacements from operator_txs where nonce = ${tx.nonce} for update`
+      const [r] = await db`select status, replacements from operator_txs where chain_id = ${currentChainId()} and nonce = ${tx.nonce} for update`
       if (!r || !IN_FLIGHT.includes(r.status) || r.replacements !== tx.replacements) return null // someone else moved it
       const s = await escrow.sign(tx.call, { nonce: tx.nonce, gas: tx.gas, fees: { maxFeePerGas: maxFee, maxPriorityFeePerGas: prio } })
       await db`
         update operator_txs set hashes = array_append(hashes, ${s.hash}::text), raw_last = ${s.raw}, max_fee = ${maxFee.toString()},
           prio_fee = ${prio.toString()}, replacements = replacements + 1, broadcast_fails = 0, status = 'signed',
           sent_at = ${now}, updated_at = now()
-        where nonce = ${tx.nonce}`
+        where chain_id = ${currentChainId()} and nonce = ${tx.nonce}`
       return s
     })
   } catch (e) {
@@ -286,12 +291,12 @@ async function sendReplacement(nonce: number, raw: Hex, fails: number): Promise<
     }
     await operatorSql`
       update operator_txs set broadcast_fails = ${fails + 1}, updated_at = now()
-      where nonce = ${nonce} and status in ('signed', 'sent') and raw_last = ${raw}`
+      where chain_id = ${currentChainId()} and nonce = ${nonce} and status in ('signed', 'sent') and raw_last = ${raw}`
     return false
   }
   await operatorSql`
     update operator_txs set status = 'sent', broadcast_fails = 0, updated_at = now()
-    where nonce = ${nonce} and status in ('signed', 'sent') and raw_last = ${raw}`
+    where chain_id = ${currentChainId()} and nonce = ${nonce} and status in ('signed', 'sent') and raw_last = ${raw}`
   return true
 }
 
@@ -352,7 +357,7 @@ export async function markDropped(nonce: number): Promise<DropResult> {
   if ('error' in c) return c
   const done = await operatorSql`
     update operator_txs set status = 'dropped', note = coalesce(note, '') || ' owner:dropped', updated_at = now()
-    where nonce = ${nonce} and status = 'needs_owner' returning nonce`
+    where chain_id = ${currentChainId()} and nonce = ${nonce} and status = 'needs_owner' returning nonce`
   return done.length ? { ok: true } : { error: 'not_waiting' }
 }
 

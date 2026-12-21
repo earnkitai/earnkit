@@ -1,5 +1,6 @@
 import { sql } from '../db'
 import { now as clockNow } from '../clock'
+import { currentChainId } from '../chain/config'
 import { ownerXIds, settle } from './store'
 import { FINAL_STATES, type BookingState, type Format } from './machine'
 
@@ -24,7 +25,7 @@ async function rows(founderXId: string) {
   return sql`
     select b.code, b.format, b.state, b.total_cents, b.created_at, c.handle, coalesce(nullif(c.name, ''), c.handle) as name, c.avatar_url
     from bookings b join creators f on f.id = b.founder_id join creators c on c.id = b.creator_id
-    where f.x_user_id = ${founderXId} and b.funded_at is not null
+    where b.chain_id = ${currentChainId()} and f.x_user_id = ${founderXId} and b.funded_at is not null
     order by b.created_at desc limit ${MAX}`
 }
 

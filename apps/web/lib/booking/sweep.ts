@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { sql } from '../db'
 import { now as clockNow } from '../clock'
+import { currentChainId } from '../chain/config'
 import { X_COSTS } from '../x/costs'
 import { chargeX } from '../x/spend'
 import { getProvider, type XProvider } from '../x/provider'
@@ -59,7 +60,9 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
   const c: SweepCounts = { checked: 0, live: 0, rejected: 0, waiting: 0, settled: 0, moved: 0, impressions: 0, errors: 0, reminders: 0, alerts: 0, emailRetries: 0 }
 
   // 1. Waiting post links, before any clock.
-  const waiting = await sql`select id, code from bookings where state = 'accepted' and post_submitted_url is not null order by id`
+  // Only the running chain's bookings: another chain's rows never move here (C1).
+  const chainId = currentChainId()
+  const waiting = await sql`select id, code from bookings where chain_id = ${chainId} and state = 'accepted' and post_submitted_url is not null order by id`
   for (const r of waiting) {
     try {
       // One check per link at a time: a second sweep running now skips it (no second X charge).
@@ -79,13 +82,13 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
   // 2. Settle. The clock columns pick a superset; settle decides exactly.
   const due = await sql`
     select b.code from bookings b
-    where (b.state = 'pending' and b.created_at <= ${new Date(now.getTime() - 30 * 60_000)})
+    where b.chain_id = ${chainId} and ((b.state = 'pending' and b.created_at <= ${new Date(now.getTime() - 30 * 60_000)})
       or (b.state in ('funded', 'change_requested') and b.reply_by <= ${now})
       or (b.state = 'accepted' and b.due_at <= ${now})
       or (b.state = 'live' and b.flag_by <= ${now})
       or b.stale_payment_info is not null
       or b.pending_tx is not null
-      or exists (select 1 from operator_txs o where o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner'))
+      or exists (select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner')))
     order by b.id`
   for (const r of due) {
     try {
@@ -101,7 +104,7 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
   // 3. Impressions at day 7.
   const posts = await sql`
     select id, post_id from bookings
-    where state in ('live', 'flagged', 'released') and post_id is not null and impressions_d7 is null
+    where chain_id = ${chainId} and state in ('live', 'flagged', 'released') and post_id is not null and impressions_d7 is null
       and live_at <= ${new Date(now.getTime() - IMPRESSIONS_AFTER_MS)} and live_at > ${new Date(now.getTime() - IMPRESSIONS_UNTIL_MS)}
     order by id`
   const provider = deps.provider ?? getProvider()

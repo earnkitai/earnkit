@@ -1,5 +1,6 @@
 import { sql, operatorSql } from '../db'
 import { now as clockNow } from '../clock'
+import { currentChainId } from '../chain/config'
 import { dropEligible, markDropped } from '../chain/outbox'
 import { act, getBooking, ownerVoidStale, ownerXIds } from './store'
 import { apply, FINAL_STATES, type Booking, type BookingState } from './machine'
@@ -67,6 +68,8 @@ function ownerCan(b: Booking | null, blocked: boolean, now: Date): { canRelease:
 
 export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<OwnerItem[]> {
   const dayAgo = new Date(now.getTime() - D)
+  // Only the running chain: another chain's bookings and outbox rows are never listed or acted on here (C1).
+  const chainId = currentChainId()
   // A tx_reconciled attempt older than a day with no state move after it (one expression, selected and filtered).
   const stuckReconcile = sql`exists (
         select 1 from booking_events r where r.booking_id = b.id and r.kind = 'tx_reconciled' and r.at < ${dayAgo}
@@ -82,7 +85,7 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
         when 'pending' then greatest(b.created_at + interval '30 minutes',
           coalesce(to_timestamp((b.payment_info->>'preApprovalExpiry')::bigint) + interval '2 minutes', b.created_at))
       end`
-  const txs = await operatorSql`select nonce, booking_id, op, note from operator_txs where status = 'needs_owner' order by nonce`
+  const txs = await operatorSql`select nonce, booking_id, op, note from operator_txs where chain_id = ${chainId} and status = 'needs_owner' order by nonce`
   const txIds = txs.map((t) => Number(t.booking_id))
   const rows = await sql`
     select b.id, b.code, b.state, b.total_cents, b.flag_note, b.stale_payment_info is not null as stale, b.pending_tx,
@@ -92,11 +95,11 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
       ${clockDue} as clock_due,
       c.handle as creator, f.handle as founder
     from bookings b join creators c on c.id = b.creator_id join creators f on f.id = b.founder_id
-    where b.state = 'flagged' or b.id = any(${txIds}::bigint[])
+    where b.chain_id = ${chainId} and (b.state = 'flagged' or b.id = any(${txIds}::bigint[])
       or (b.stale_payment_info is not null and b.pending_tx is null)
       or (b.pending_tx is not null and coalesce((b.pending_tx->>'since')::timestamptz, b.updated_at) < ${dayAgo})
       or ${stuckReconcile}
-      or ${clockDue} < ${dayAgo}
+      or ${clockDue} < ${dayAgo})
     order by b.id`
   const out: OwnerItem[] = []
   for (const r of rows) {

@@ -210,8 +210,19 @@ export function paymentWindowOk(pi: PaymentInfo, createdAt: Date, now: Date): bo
 }
 
 /** fee = round(price x 10%, to the cent); 0 when waived (the founder's first booking). */
+/** The lowest price a booking or a change may have ($1). Below it the rounded fee could pass 10% of the total. */
+export const MIN_PRICE_CENTS = 100
+
+/**
+ * 10% of the price, rounded to the cent (0 when waived). The escrow caps the fee at maxFeeBps 1000 of the
+ * captured total, so this asserts fee * 10 <= price + fee and refuses a price under MIN_PRICE_CENTS (M7).
+ */
 export function feeCents(priceCents: number, waived = false): number {
-  return waived ? 0 : Math.round(priceCents / 10)
+  if (waived) return 0
+  if (!Number.isSafeInteger(priceCents) || priceCents < MIN_PRICE_CENTS) throw new Error(`feeCents: price ${priceCents} is under the minimum`)
+  const fee = Math.round(priceCents / 10)
+  if (fee * 10 > priceCents + fee) throw new Error(`feeCents: fee ${fee} is over 10% of the total`)
+  return fee
 }
 
 const plus = (d: Date, ms: number) => new Date(d.getTime() + ms)
@@ -336,7 +347,7 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
       if (b.dueAt && d.getTime() > b.dueAt.getTime() + MAX_CHANGE_MS) return { error: 'A new date can be at most 14 days after the due date.' }
       let price: Pick<BookingChange, 'priceCents' | 'feeCents' | 'totalCents'> = { priceCents: null, feeCents: null, totalCents: null }
       if (input.priceCents !== undefined && input.priceCents !== b.priceCents) {
-        if (!Number.isSafeInteger(input.priceCents) || input.priceCents <= 0) return { error: 'Pick a price above $0.' }
+        if (!Number.isSafeInteger(input.priceCents) || input.priceCents < MIN_PRICE_CENTS) return { error: 'Pick a price of $1 or more.' }
         const fee = feeCents(input.priceCents, b.feeWaived)
         price = { priceCents: input.priceCents, feeCents: fee, totalCents: input.priceCents + fee }
       }

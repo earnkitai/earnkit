@@ -3,6 +3,9 @@
 -- Money is in whole cents. payment_info holds the escrow PaymentInfo with bigints as decimal strings.
 create table if not exists kit.bookings (
   id bigserial primary key,
+  -- The chain the booking pays on (8453 Base, 84532 Base Sepolia). Every read filters by the running chain
+  -- (chainConfig().chainId), so Sepolia bookings never reach a mainnet sweep, list or free-first check.
+  chain_id int not null,
   code text unique not null,
   creator_id bigint not null references kit.creators(id),
   founder_id bigint not null references kit.creators(id),
@@ -69,11 +72,11 @@ create table if not exists kit.bookings (
   updated_at timestamptz not null default now(),
   check (creator_id <> founder_id)
 );
-create index if not exists bookings_state_idx on kit.bookings (state);
-create index if not exists bookings_creator_idx on kit.bookings (creator_id);
-create index if not exists bookings_founder_idx on kit.bookings (founder_id);
--- One post pays out one booking: two pastes of the same post can't both go live.
-create unique index if not exists bookings_post_id_uniq on kit.bookings (post_id) where post_id is not null;
+create index if not exists bookings_state_idx on kit.bookings (chain_id, state);
+create index if not exists bookings_creator_idx on kit.bookings (chain_id, creator_id);
+create index if not exists bookings_founder_idx on kit.bookings (chain_id, founder_id);
+-- One post pays out one booking per chain: two pastes of the same post can't both go live.
+create unique index if not exists bookings_post_id_uniq on kit.bookings (chain_id, post_id) where post_id is not null;
 
 -- Every transition, plus effect_failed and escrow_expired, for the record and for retries.
 create table if not exists kit.booking_events (

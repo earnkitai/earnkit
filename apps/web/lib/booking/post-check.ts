@@ -1,4 +1,5 @@
 import { sql } from '../db'
+import { currentChainId } from '../chain/config'
 import { now as clockNow } from '../clock'
 import { X_COSTS } from '../x/costs'
 import { chargeX } from '../x/spend'
@@ -84,7 +85,7 @@ export async function checkPost(b: Booking, url: string, deps: Deps & { count?: 
 
   const [c] = await sql`select x_user_id, handle from creators where id = ${b.creatorId}`
   if (!c) return { error: CANT }
-  const [used] = await sql`select 1 from bookings where post_id = ${parsed.postId} and id <> ${b.id} limit 1`
+  const [used] = await sql`select 1 from bookings where chain_id = ${currentChainId()} and post_id = ${parsed.postId} and id <> ${b.id} limit 1`
   if (used) return { error: POST_USED }
 
   const provider = deps.provider ?? getProvider()

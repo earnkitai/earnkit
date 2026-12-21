@@ -37,7 +37,7 @@ export type ChainConfig = {
   rpcUrl: string
   /** Lazy: reading it without KIT_OPERATOR_PRIVATE_KEY throws, unless the fake escrow is on. */
   readonly operator: Address
-  /** KIT_FEE_ADDRESS, else the operator (so it is lazy too). */
+  /** KIT_FEE_ADDRESS, else the operator (so it is lazy too). On base, KIT_FEE_ADDRESS is required. */
   readonly feeReceiver: Address
 }
 
@@ -75,6 +75,8 @@ export function chainConfig(): ChainConfig {
   const feeRaw = process.env.KIT_FEE_ADDRESS?.trim()
   if (feeRaw && !isAddress(feeRaw, { strict: false })) throw new Error('KIT_FEE_ADDRESS is not an address')
   const fee = feeRaw ? getAddress(feeRaw) : null
+  // Mainnet never falls back to the operator for fees: the fee address must be named (I1).
+  if (chain === 'base' && !fee) throw new Error('KIT_FEE_ADDRESS must be set to a valid address when KIT_CHAIN=base')
   return {
     chain,
     chainId: CHAIN_ID[chain],
@@ -90,4 +92,12 @@ export function chainConfig(): ChainConfig {
       return fee ?? operatorAddress()
     },
   }
+}
+
+/**
+ * The running chain's id. Every kit.bookings and kit.operator_txs query filters by it and every insert
+ * stores it, so rows of another chain (Sepolia rows on mainnet) never move a nonce, a sweep or a list.
+ */
+export function currentChainId(): 8453 | 84532 {
+  return chainConfig().chainId
 }
