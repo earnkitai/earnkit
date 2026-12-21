@@ -355,8 +355,11 @@ test('6a r1: a submission holds the due clock only until due + 72h; then submiss
   const b = await accepted(t)
   await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
   const due = b.dueAt!.getTime()
-  assert.equal((await settle(b.code, new Date(due + 72 * H - 1000))).state, 'accepted')
-  const s = await settle(b.code, new Date(due + 72 * H))
+  assert.equal((await settle(b.code, new Date(due + 72 * H - 1000), { expireSubmissions: true })).state, 'accepted')
+  // Task 6: a page view never expires a waiting link (only the sweep does, after checking X first).
+  assert.equal((await settle(b.code, new Date(due + 72 * H))).state, 'accepted')
+  assert.equal(fakeEscrowControl.calls.filter((c) => c.op === 'void').length, 0)
+  const s = await settle(b.code, new Date(due + 72 * H), { expireSubmissions: true })
   assert.equal(s.state, 'missed')
   assert.ok(s.voidTx)
   const kinds = (await sql`select kind from booking_events where booking_id = ${b.id} order by id`).map((e) => e.kind)
@@ -384,12 +387,16 @@ test('6a r1: the 24h rejection grace is given once, never past the original due 
   assert.equal((await settle(b.code, new Date(due + 24 * H))).state, 'missed')
 })
 
-test('6a r1: a rejection long after the due date gets no more than the original due + 24h', db, async () => {
+test('6a r1 / Task 6: a rejection past the original due + 24h grants no grace, so none is recorded', db, async () => {
   const t = clockNow()
   const b = await accepted(t)
   const due = b.dueAt!.getTime()
   await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
   assert.equal(await verifySubmitted(b.code, { provider: provider('not_found'), now: new Date(due + 60 * H) }), 'rejected')
-  assert.equal((await getBooking(b.code))!.dueAt?.getTime(), due + 24 * H)
+  const s = (await getBooking(b.code))!
+  assert.equal(s.dueAt?.getTime(), due) // due + 24h is already past: nothing granted
+  assert.equal(s.dueBeforeGrace, null)
+  const [ev] = await sql`select data from booking_events where booking_id = ${b.id} and kind = 'post_rejected'`
+  assert.equal(ev.data.grace, false)
   assert.equal((await settle(b.code, new Date(due + 60 * H))).state, 'missed')
 })

@@ -67,6 +67,8 @@ export type PendingTx = {
   data: Record<string, unknown>
   /** Retries so far (hash-less transient errors, or a re-run after a revert); after 5, needs_owner. */
   attempts?: number
+  /** When this write first failed or went in flight, ISO (kept across retries; /admin lists it after a day). */
+  since?: string
 }
 
 /** One kit.bookings row, camelCase. paymentInfo is parsed (bigints), salt stays a decimal string. */
@@ -394,18 +396,8 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
       if (reason && reason.length > NOTE_MAX) return { error: `Keep the reason under ${NOTE_MAX} characters.` }
       return { state: 'declined', effect: 'void', patch: { ...transitionPatch('declined', now), declineReason: reason } }
     }
-    case 'live': {
-      const url = clean(input.liveUrl)
-      const postId = clean(input.postId)
-      if (!url || !postId) return { error: 'Paste a link to your post on X.' }
-      const impressions = Number.isSafeInteger(input.impressions) ? input.impressions! : null
-      const postText = typeof input.postText === 'string' ? input.postText.slice(0, 4000) : null
-      const postedAt = input.postedAt instanceof Date && !Number.isNaN(input.postedAt.getTime()) ? input.postedAt : null
-      return {
-        state: 'live',
-        patch: { liveAt: now, flagBy: plus(now, FLAG_MS), liveUrl: url, postId, impressions, postText, postedAt, postSubmittedUrl: null, postSubmittedAt: null, postRejectReason: null },
-      }
-    }
+    case 'live':
+      return liveApplied(now, input)
     case 'flag': {
       // The clock guard above lets escrow_expired through, so check the window here too.
       if (reached(now, b.flagBy)) return { error: 'The 48 hours to flag this have passed.' }
@@ -419,4 +411,28 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
     case 'refund':
       return { state: 'refunded', effect: 'void', patch: transitionPatch('refunded', now) }
   }
+}
+
+function liveApplied(now: Date, input: EventInput): Applied | { error: string } {
+  const url = clean(input.liveUrl)
+  const postId = clean(input.postId)
+  if (!url || !postId) return { error: 'Paste a link to your post on X.' }
+  const impressions = Number.isSafeInteger(input.impressions) ? input.impressions! : null
+  const postText = typeof input.postText === 'string' ? input.postText.slice(0, 4000) : null
+  const postedAt = input.postedAt instanceof Date && !Number.isNaN(input.postedAt.getTime()) ? input.postedAt : null
+  return {
+    state: 'live',
+    patch: { liveAt: now, flagBy: plus(now, FLAG_MS), liveUrl: url, postId, impressions, postText, postedAt, postSubmittedUrl: null, postSubmittedAt: null, postRejectReason: null },
+  }
+}
+
+/**
+ * The sweep confirmed a waiting post link with X (Task 6). It goes live even past the hold (due + 72h): the
+ * link was pasted before the due date and X says the post is good, so the hold's expiry never voids it.
+ * Only while still accepted with a link submitted before the due date.
+ */
+export function confirmSubmitted(b: Booking, now: Date, input: EventInput): Applied | { error: string } {
+  if (b.state !== 'accepted' || !b.postSubmittedUrl || !b.postSubmittedAt || !b.dueAt || b.postSubmittedAt.getTime() >= b.dueAt.getTime())
+    return { error: "This booking can't do that now." }
+  return liveApplied(now, input)
 }

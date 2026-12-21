@@ -3532,3 +3532,38 @@ holds the missed clock only until `due_at + 72h` (`submission_expired`, then mis
 is given once (`due_before_grace`) and never moves `due_at` past that date + 24h; every paste counts toward the 30;
 X 400 and 404 are definite refusals; post ids are positive int64 (at most 19 digits); a busy outbox lock during a
 clock or retry is not a failure (no retry counted, no `effect_failed`).
+
+**v7.1 release, daily sweep, notifications and earnings (Task 6).** `POST /api/sweep` (`app/api/sweep/route.ts`) runs
+`sweep(now)` (`lib/booking/sweep.ts`) once a day from the GitHub workflow `.github/workflows/kit-sweep.yml` (06:30 UTC
+and `workflow_dispatch`, `curl -fsS -X POST -H "Authorization: Bearer ${{ secrets.KIT_CRON_SECRET }}"`). The header
+must be exactly `Bearer KIT_CRON_SECRET`, compared in constant time (`sweepAuth`, both sides sha256'd); 503 while the
+secret is unset, 401 otherwise, POST only, the header is never logged. The sweep, in order: (1) every `accepted`
+booking with a waiting post link goes through `verifySubmitted` first, which no longer settles: on a pass
+`store.confirmSubmission` takes it live through `machine.confirmSubmitted`, even past the 72h hold; (2) it settles
+every booking with a clock that may be due (pending past 30 min, funded or change_requested past `reply_by`,
+accepted past `due_at`, live past `flag_by`; flagged never), plus, whatever the state, any booking with
+`stale_payment_info`, `pending_tx` or an open outbox row (a released booking owing its remainder void included), using
+`settleCounted(code, now, { expireSubmissions: true })`; (3) it reads impressions once at day 7 (to day 14) on the
+reserved `post` lane, under a per-booking advisory lock, into `impressions_d7` and `impressions`. It returns counts
+(`checked`, `live`, `rejected`, `waiting`, `settled`, `moved`, `impressions`, `errors`), and two runs at once are safe
+(settle skips locked rows; `moved` counts only the moves a call made). A page view's `settle` never expires a waiting
+link: only the sweep does, after checking X, so the hold can't void a post X would confirm.
+Notifications: every state move goes through `persist`, which records it on the transaction's log (`begin`, a
+wrapper of `sql.begin` used by settle, act, authorizeAndFund, startReauth, authorizeChange, ownerVoidStale and
+confirmSubmission); after commit each move calls `notify(kind, booking)` (`lib/notify/index.ts`). Kinds (`noticeKind`):
+authorized booked, accept accepted, change change, approve_change / cancel_change / reauthorized change_answered,
+decline declined, live live, flag flagged_owner, to released released, to refunded / expired / missed / cancelled
+refunded. In Task 6 `notify` is a no-op hook (tests observe it with `setNotifyHook`); it never throws. Task 9 replaces
+it with email, the bell and `kit.notifications`; no X DMs in v7.1. The copy is `lib/notify/templates.ts`
+`noticeLine(kind, ctx)`: one short line per kind with its audience, e.g. "Draftbase booked you for a video. $540,
+funded.". A kept write now carries `pending_tx.since` (first failure or send, kept across re-runs). `/admin` also
+lists `stuck` (a write pending for over a day, or a `tx_reconciled` attempt with no state move after it for over a
+day) and `stale_closed` (a final booking still holding a replaced payment; Void old payment), and shows Release and
+Refund only where `act` would take them (`canRelease`, `canRefund`). The rejection grace is recorded only when it
+gives time (the new due date is ahead). Creator home shows Earned (the sum of released prices) and Needs you
+(funded "Reply by <date>", accepted "Post by <date>", settled first). The creator's released booking is the paid
+page (`app/b/[code]/paid.tsx`): "$540 is yours", "In your Base Account, as USDC" when the payout was picked through
+Base Account (`creators.payout_via = 'base'`, set by the payout sheet) or "In your wallet, as USDC", Basescan for the
+capture, Done to /home. A missed booking whose waiting link expired says "We couldn't confirm your post in time.".
+The fake escrow keeps its state on `globalThis` so route handlers and server actions (separate Next bundles) share
+one fake chain. Env: `KIT_CRON_SECRET` on the web service and as a GitHub repo secret.

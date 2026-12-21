@@ -9,6 +9,7 @@ import { chainConfig } from '../../../lib/chain/config';
 import { CreatorBooking } from '../../ui/booking/CreatorBooking';
 import { FounderView } from '../../ui/booking/FounderView';
 import { Booked } from './booked';
+import { Paid } from './paid';
 import '../../ui/activate.css';
 import '../../ui/creator.css';
 import '../../ui/booking/booking.css';
@@ -24,7 +25,7 @@ function basescan(tx: string | null): string | null {
 
 /**
  * /b/<code>. viewFor settles the booking first (the read path), then says who is looking: the creator
- * (mocks 7 and 8), the founder (Booked right after paying, mock 6c; then mock 11, and mock 8b for a
+ * (mocks 7 and 8; once released, the paid page), the founder (Booked right after paying, mock 6c; then mock 11, and mock 8b for a
  * change to answer), or an owner (the creator's view, read-only). Anyone else gets a 404, whether or not the booking exists.
  */
 export default async function BookingPage({ params }: { params: Promise<{ code: string }> }) {
@@ -42,7 +43,9 @@ export default async function BookingPage({ params }: { params: Promise<{ code: 
     <div className="sky page cp">
       <Nav signedIn={signedIn} active={v.role === 'founder' ? 'bookings' : undefined} />
       <main className="bkpage">
-        {v.role !== 'founder' ? (
+        {v.role === 'creator' && b.state === 'released' && !v.finishing ? (
+          <Paid priceCents={b.priceCents} via={v.payoutVia} basescan={basescan(b.captureTx)} />
+        ) : v.role !== 'founder' ? (
           <CreatorBooking v={v} now={now} readOnly={v.role === 'owner'} />
         ) : b.state === 'funded' && !b.change && !v.confirming && b.replyBy && b.dueAt ? (
           <Booked

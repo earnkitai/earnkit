@@ -17,6 +17,10 @@ export type BookingView = {
   finishing: boolean
   /** When the oldest open write started (null when nothing is open). */
   confirmingSince: Date | null
+  /** A waiting post link ran out its hold before X could confirm it (a submission_expired event). */
+  submissionExpired: boolean
+  /** How the creator's payout address was picked: 'base' (Base Account) or 'wallet' (their own); null when unknown. */
+  payoutVia: 'base' | 'wallet' | null
 }
 
 const CODE = /^[a-z2-7]{10}$/
@@ -56,7 +60,7 @@ export async function viewFor(code: string, session: { xUserId: string } | null,
   const role: Role | null = id === b.creatorId ? 'creator' : id === b.founderId ? 'founder' : ownerXIds().includes(session.xUserId) ? 'owner' : null
   if (!role) return null
 
-  const people = await sql`select id, handle, coalesce(nullif(name, ''), handle) as name, avatar_url from creators where id in (${b.creatorId}, ${b.founderId})`
+  const people = await sql`select id, handle, coalesce(nullif(name, ''), handle) as name, avatar_url, payout_via from creators where id in (${b.creatorId}, ${b.founderId})`
   const c = people.find((p) => Number(p.id) === b!.creatorId)
   const f = people.find((p) => Number(p.id) === b!.founderId)
   const rows = await txsToResolve(b.id, b.pendingNonce)
@@ -67,6 +71,8 @@ export async function viewFor(code: string, session: { xUserId: string } | null,
   // A hash-less retry has no outbox row: the row's last update is when it was queued.
   if (b.pendingTx !== null && b.pendingNonce === null) starts.push(b.updatedAt.getTime())
   const confirmingSince = confirming && starts.length ? new Date(Math.min(...starts)) : confirming ? b.updatedAt : null
+  const [expired] = b.state === 'missed' ? await sql`select 1 from booking_events where booking_id = ${b.id} and kind = 'submission_expired' limit 1` : []
+  const via = c?.payout_via
   return {
     role,
     booking: b,
@@ -75,5 +81,7 @@ export async function viewFor(code: string, session: { xUserId: string } | null,
     confirming,
     finishing,
     confirmingSince,
+    submissionExpired: !!expired,
+    payoutVia: via === 'base' || via === 'wallet' ? via : null,
   }
 }

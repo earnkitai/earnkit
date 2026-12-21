@@ -5,7 +5,7 @@ import { CheckCircle, ClipboardText } from '@phosphor-icons/react';
 import { BasePayButton } from './BasePayButton';
 import { checkPayout } from './payout-actions';
 
-type Picked = { input: string; address: string; name: string | null; short: string };
+type Picked = { input: string; address: string; name: string | null; short: string; via: 'base' | 'wallet' };
 
 /** "Paid to maya.base.eth" (with the short address under it), or "Paid to 0xA2a2…9f00". */
 export function PaidTo({ name, short, children }: { name: string | null; short: string; children?: React.ReactNode }) {
@@ -40,7 +40,8 @@ export function PayoutSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  onConfirm: (input: string) => Promise<string | undefined>;
+  /** via: 'base' when picked through Base Account, 'wallet' when typed or pasted. */
+  onConfirm: (input: string, via: 'base' | 'wallet') => Promise<string | undefined>;
   confirmLabel: string;
   /** A short line under the title, e.g. "Applies to new bookings." */
   note?: string;
@@ -84,14 +85,14 @@ export function PayoutSheet({
 
   if (!open) return null;
 
-  const check = async (input: string) => {
+  const check = async (input: string, via: 'base' | 'wallet') => {
     setBusy(true);
     setError(null);
     try {
       const r = await checkPayout(input);
       if ('error' in r) setError(r.error);
       // An address stays an address; a typed name is resolved again on save.
-      else setPicked({ ...r, input: input.trim().toLowerCase().startsWith('0x') ? r.address : (r.name ?? r.address) });
+      else setPicked({ ...r, via, input: input.trim().toLowerCase().startsWith('0x') ? r.address : (r.name ?? r.address) });
     } catch {
       setError('Something went wrong. Try again.');
     } finally {
@@ -104,7 +105,7 @@ export function PayoutSheet({
     setBusy(true);
     setError(null);
     try {
-      const err = await onConfirm(picked.input);
+      const err = await onConfirm(picked.input, picked.via);
       if (err) setError(err);
     } catch {
       setError('Something went wrong. Try again.');
@@ -127,7 +128,7 @@ export function PayoutSheet({
       if (code !== 4001) setError("Couldn't reach Base. Try again, or use your own wallet.");
     }
     setBusy(false);
-    if (account) await check(account);
+    if (account) await check(account, 'base');
   };
 
   const paste = async () => {
@@ -176,7 +177,7 @@ export function PayoutSheet({
                 className="pshown"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!busy) check(addr);
+                  if (!busy) check(addr, 'wallet');
                 }}
               >
                 <div className="pshfield">

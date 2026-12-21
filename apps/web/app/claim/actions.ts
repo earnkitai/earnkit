@@ -3,6 +3,7 @@
 import { redirect } from 'next/navigation'
 import { getSession } from '../../lib/auth/session'
 import { goLiveChecked } from '../../lib/go-live'
+import { payoutVia } from '../../lib/creator'
 import { TOO_MANY, payoutAllowed, resolvePayout } from '../../lib/payout'
 import type { PriceSet } from '../../lib/prices'
 
@@ -14,7 +15,7 @@ const num = (v: unknown) => (typeof v === 'number' ? v : Number(v))
  * Refused unless X says the account can go live (never protected, unknown, busy or paused).
  * Problems come back as a message; nothing is thrown to the client.
  */
-export async function goLive(prices: PriceSet, payout: string): Promise<{ error: string }> {
+export async function goLive(prices: PriceSet, payout: string, via?: string): Promise<{ error: string }> {
   const session = await getSession()
   if (!session) return { error: 'Sign in again to go live.' }
   if (!payoutAllowed(session.xUserId)) return { error: TOO_MANY }
@@ -22,7 +23,7 @@ export async function goLive(prices: PriceSet, payout: string): Promise<{ error:
     const p = prices ?? ({} as PriceSet)
     const w = await resolvePayout(String(payout ?? ''))
     if ('error' in w) return w
-    const r = await goLiveChecked(session.xUserId, { post: num(p.post), video: num(p.video), podcast: num(p.podcast) }, w.address, w.name)
+    const r = await goLiveChecked(session.xUserId, { post: num(p.post), video: num(p.video), podcast: num(p.podcast) }, w.address, w.name, { via: payoutVia(via) })
     if ('error' in r) return r
   } catch (e) {
     console.error(`claim: go live failed ${e instanceof Error ? e.message : 'unknown'}`)

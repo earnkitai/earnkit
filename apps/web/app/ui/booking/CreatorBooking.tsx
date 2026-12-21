@@ -91,7 +91,12 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
     case 'cancelled':
       return <Closed title="Cancelled" line={`The change was not approved, so ${who} gets their ${total} back.`} />;
     case 'missed':
-      return <Closed title="Missed" line={`The due date passed, so ${who} gets their ${total} back.`} />;
+      return (
+        <Closed
+          title="Missed"
+          line={v.submissionExpired ? "We couldn't confirm your post in time." : `The due date passed, so ${who} gets their ${total} back.`}
+        />
+      );
     case 'refunded':
       return <Closed title="Refunded" line={`${who} got their ${total} back after a review.`} />;
     case 'released':

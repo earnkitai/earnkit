@@ -182,8 +182,8 @@ export function PayoutPanel({ current }: { current: { name: string | null; short
         onClose={close}
         confirmLabel="Save"
         note="USDC on Base. Applies to new bookings."
-        onConfirm={async (input) => {
-          const r = await savePayout(input);
+        onConfirm={async (input, via) => {
+          const r = await savePayout(input, via);
           if ('error' in r) return r.error;
           setOpen(false);
           router.refresh();

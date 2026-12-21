@@ -1,0 +1,146 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { sql } from '../db'
+import { now as clockNow } from '../clock'
+import { X_COSTS } from '../x/costs'
+import { chargeX } from '../x/spend'
+import { getProvider, type XProvider } from '../x/provider'
+import { verifySubmitted } from './post-check'
+import { settleCounted } from './store'
+
+/**
+ * The daily sweep (Task 6), the driver for money safety. POST /api/sweep runs it once a day (GitHub
+ * workflow kit-sweep.yml, 06:30 UTC). Order:
+ * 1. every waiting post link is checked with X first (verifySubmitted), so the hold's expiry can never void
+ *    a post X would confirm;
+ * 2. every booking that may need settling is settled, with expireSubmissions on: not final with a clock that
+ *    may be due (flagged never moves on its own), plus, whatever the state, any booking with a stale
+ *    payment, a write pending (pending_tx), or an open operator outbox row (a released booking that still
+ *    owes its remainder void included);
+ * 3. impressions are read once at day 7 after going live, on the reserved post lane.
+ *
+ * Idempotent, and safe to run twice at once: settle skips a row another settle holds, verifySubmitted and
+ * the impressions read each work under a row-level guard. Returns counts.
+ */
+
+export type SweepCounts = {
+  /** Waiting post links checked with X. */
+  checked: number
+  live: number
+  rejected: number
+  waiting: number
+  /** Bookings settled, and the state moves those settles made. */
+  settled: number
+  moved: number
+  /** Day-7 impression reads stored. */
+  impressions: number
+  /** Bookings whose step threw (logged by class name; the next run tries again). */
+  errors: number
+}
+
+type Deps = { provider?: Pick<XProvider, 'tweetById' | 'ready'> }
+
+const D = 24 * 3600_000
+/** Impressions are read once, from day 7 after live; a post X can't read for a week after that is left. */
+export const IMPRESSIONS_AFTER_MS = 7 * D
+const IMPRESSIONS_UNTIL_MS = 14 * D
+
+function logged(step: string, e: unknown) {
+  console.error(`sweep: ${step} failed ${e instanceof Error ? e.name : 'unknown'}`)
+}
+
+export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<SweepCounts> {
+  const c: SweepCounts = { checked: 0, live: 0, rejected: 0, waiting: 0, settled: 0, moved: 0, impressions: 0, errors: 0 }
+
+  // 1. Waiting post links, before any clock.
+  const waiting = await sql`select code from bookings where state = 'accepted' and post_submitted_url is not null order by id`
+  for (const r of waiting) {
+    try {
+      const v = await verifySubmitted(String(r.code), { provider: deps.provider, now })
+      if (v === 'none') continue
+      c.checked++
+      c[v]++
+    } catch (e) {
+      c.errors++
+      logged('post check', e)
+    }
+  }
+
+  // 2. Settle. The clock columns pick a superset; settle decides exactly.
+  const due = await sql`
+    select b.code from bookings b
+    where (b.state = 'pending' and b.created_at <= ${new Date(now.getTime() - 30 * 60_000)})
+      or (b.state in ('funded', 'change_requested') and b.reply_by <= ${now})
+      or (b.state = 'accepted' and b.due_at <= ${now})
+      or (b.state = 'live' and b.flag_by <= ${now})
+      or b.stale_payment_info is not null
+      or b.pending_tx is not null
+      or exists (select 1 from operator_txs o where o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner'))
+    order by b.id`
+  for (const r of due) {
+    try {
+      const s = await settleCounted(String(r.code), now, { expireSubmissions: true })
+      c.settled++
+      c.moved += s.moved
+    } catch (e) {
+      c.errors++
+      logged('settle', e)
+    }
+  }
+
+  // 3. Impressions at day 7.
+  const posts = await sql`
+    select id, post_id from bookings
+    where state in ('live', 'flagged', 'released') and post_id is not null and impressions_d7 is null
+      and live_at <= ${new Date(now.getTime() - IMPRESSIONS_AFTER_MS)} and live_at > ${new Date(now.getTime() - IMPRESSIONS_UNTIL_MS)}
+    order by id`
+  const provider = deps.provider ?? getProvider()
+  for (const r of posts) {
+    if (provider.ready && !provider.ready()) break
+    try {
+      if (await readImpressions(Number(r.id), String(r.post_id), provider, now)) c.impressions++
+    } catch (e) {
+      c.errors++
+      logged('impressions', e)
+    }
+  }
+  return c
+}
+
+/**
+ * One day-7 read, under a per-booking advisory lock (a second sweep at the same moment skips it) and only
+ * while impressions_d7 is still empty, so it is charged and stored once. Charged to the post lane, the
+ * reserved last 10% of the X cap. False when the lane is out, X can't be read, or the post is gone.
+ */
+async function readImpressions(id: number, postId: string, provider: Pick<XProvider, 'tweetById'>, now: Date): Promise<boolean> {
+  return sql.begin(async (tx) => {
+    const [{ ok }] = await tx`select pg_try_advisory_xact_lock(hashtext('kit.impressions'), ${id}::int) as ok`
+    if (!ok) return false
+    const [b] = await tx`select impressions_d7 from bookings where id = ${id}`
+    if (!b || b.impressions_d7 !== null) return false
+    if (!(await chargeX(X_COSTS.postRead, 'post', now))) return false
+    let post: Awaited<ReturnType<XProvider['tweetById']>>
+    try {
+      post = await provider.tweetById(postId)
+    } catch (e) {
+      logged('impressions read', e)
+      return false
+    }
+    if (post === 'not_found' || post.impressions === null) return false
+    await tx`update bookings set impressions_d7 = ${post.impressions}, impressions = ${post.impressions}, updated_at = now() where id = ${id}`
+    await tx`insert into booking_events (booking_id, kind, at, data) values (${id}, 'impressions_d7', ${now}, ${tx.json({ impressions: post.impressions })})`
+    return true
+  }) as Promise<boolean>
+}
+
+const digest = (s: string) => createHash('sha256').update(s, 'utf8').digest()
+
+/**
+ * The cron's Authorization header against KIT_CRON_SECRET: exactly `Bearer <secret>`, compared in constant
+ * time (both sides hashed to the same length first). unset: no secret configured (the route answers 503).
+ */
+export function sweepAuth(header: string | null, secret: string | undefined): 'ok' | 'bad' | 'unset' {
+  if (!secret) return 'unset'
+  const want = digest(`Bearer ${secret}`)
+  const got = digest(typeof header === 'string' ? header : '')
+  return timingSafeEqual(want, got) ? 'ok' : 'bad'
+}

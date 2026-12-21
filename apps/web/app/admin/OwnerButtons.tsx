@@ -4,7 +4,15 @@ import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { droppedAction, refundAction, releaseAction, voidOldAction } from './actions';
 
-type Item = { code: string; why: 'flagged' | 'tx' | 'old_payment'; nonce?: number; canDrop?: boolean };
+type Item = {
+  code: string;
+  why: 'flagged' | 'tx' | 'old_payment' | 'stuck' | 'stale_closed';
+  nonce?: number;
+  canDrop?: boolean;
+  /** act would take it now (lib/booking/admin.ts). */
+  canRelease: boolean;
+  canRefund: boolean;
+};
 
 /** One row's buttons. Each is one tap; the page refreshes after. */
 export function OwnerButtons({ item }: { item: Item }) {
@@ -32,22 +40,22 @@ export function OwnerButtons({ item }: { item: Item }) {
 
   return (
     <div className="adbtns">
-      {item.why === 'flagged' && (
-        <>
-          <button type="button" className="btn sm" disabled={busy} onClick={() => run(() => releaseAction(item.code))}>
-            Release
-          </button>
-          <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => refundAction(item.code))}>
-            Refund
-          </button>
-        </>
+      {(item.why === 'flagged' || item.why === 'stuck') && item.canRelease && (
+        <button type="button" className="btn sm" disabled={busy} onClick={() => run(() => releaseAction(item.code))}>
+          Release
+        </button>
+      )}
+      {(item.why === 'flagged' || item.why === 'stuck') && item.canRefund && (
+        <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => refundAction(item.code))}>
+          Refund
+        </button>
       )}
       {item.why === 'tx' && item.nonce !== undefined && item.canDrop && (
         <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => droppedAction(item.nonce!))}>
           Mark tx dropped
         </button>
       )}
-      {item.why === 'old_payment' && (
+      {(item.why === 'old_payment' || item.why === 'stale_closed') && (
         <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => voidOldAction(item.code))}>
           Void old payment
         </button>

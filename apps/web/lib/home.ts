@@ -1,5 +1,6 @@
 import { sql } from './db'
-import { BAD_ADDRESS, normalisePayout } from './creator'
+import { settle } from './booking/store'
+import { BAD_ADDRESS, normalisePayout, payoutVia, type PayoutVia } from './creator'
 import { lookupSelf } from './lookup'
 import { clampPrices, type PriceSet } from './prices'
 import { TOPICS } from './worth/topics'
@@ -85,11 +86,11 @@ export async function setEmailFor(xUserId: string, input: string): Promise<Resul
 }
 
 /** Applies to new bookings. The address is checked again here; the name is display only. */
-export async function setPayoutFor(xUserId: string, address: string, name: string | null): Promise<Result> {
+export async function setPayoutFor(xUserId: string, address: string, name: string | null, via: PayoutVia = 'wallet'): Promise<Result> {
   const addr = normalisePayout(typeof address === 'string' ? address : '')
   if (!addr) return { error: BAD_ADDRESS }
   const rows = await sql`
-    update creators set payout_address = ${addr}, payout_name = ${name || null}, updated_at = now()
+    update creators set payout_address = ${addr}, payout_name = ${name || null}, payout_via = ${payoutVia(via)}, updated_at = now()
     where x_user_id = ${xUserId} and live = true returning id`
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }
@@ -113,4 +114,52 @@ export async function refreshFor(xUserId: string, opts: { provider?: XProvider }
   const [after] = await sql`select fetched_at from x_profiles where x_user_id = ${xUserId}`
   const now = (after?.fetched_at as Date | undefined)?.getTime() ?? 0
   return now > was ? { ok: true } : { error: "Couldn't reach X. Try again later." }
+}
+
+// ---- money and Needs you (v7.1 Task 6) ----
+
+/** Everything paid to this creator: the price of each released booking, in cents. */
+export async function creatorEarnings(xUserId: string): Promise<number> {
+  const [r] = await sql`
+    select coalesce(sum(b.price_cents), 0)::bigint as cents
+    from bookings b join creators c on c.id = b.creator_id
+    where c.x_user_id = ${xUserId} and b.state = 'released'`
+  return Number(r.cents)
+}
+
+export type NeedsYouItem = {
+  code: string
+  /** reply: funded, accept or change by reply_by. post: accepted, post by due_at. */
+  what: 'reply' | 'post'
+  by: Date
+  format: 'post' | 'video' | 'podcast'
+  priceCents: number
+  /** The founder's name (or handle). */
+  founder: string
+}
+
+/**
+ * What waits on this creator, soonest first: funded bookings (reply by) and accepted ones (post by). Each is
+ * settled first (the read path; settle never waits), so a lapsed one is not listed. An accepted booking whose
+ * link is already submitted and waiting for its check needs nothing from them.
+ */
+export async function creatorNeedsYou(xUserId: string, now: Date = new Date()): Promise<NeedsYouItem[]> {
+  const list = () => sql`
+    select b.code, b.state, b.reply_by, b.due_at, b.format, b.price_cents, coalesce(nullif(f.name, ''), f.handle) as founder
+    from bookings b join creators c on c.id = b.creator_id join creators f on f.id = b.founder_id
+    where c.x_user_id = ${xUserId} and (b.state = 'funded' or (b.state = 'accepted' and b.post_submitted_url is null))
+    order by b.id limit 50`
+  const first = await list()
+  for (const r of first) await settle(String(r.code), now).catch(() => null)
+  const rows = first.length ? await list() : first
+  return rows
+    .map((r) => ({
+      code: String(r.code),
+      what: r.state === 'funded' ? ('reply' as const) : ('post' as const),
+      by: (r.state === 'funded' ? r.reply_by : r.due_at) as Date,
+      format: r.format as NeedsYouItem['format'],
+      priceCents: Number(r.price_cents),
+      founder: String(r.founder),
+    }))
+    .sort((a, b) => a.by.getTime() - b.by.getTime())
 }

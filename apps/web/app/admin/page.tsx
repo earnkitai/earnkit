@@ -13,12 +13,20 @@ import '../ui/booking/booking.css';
 export const metadata: Metadata = { title: 'Admin', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
 
-const WHY = { flagged: 'Flagged', tx: 'Transaction waits on you', old_payment: 'Old payment still held' } as const;
+const WHY = {
+  flagged: 'Flagged',
+  tx: 'Transaction waits on you',
+  old_payment: 'Old payment still held',
+  stuck: 'Stuck for over a day',
+  stale_closed: 'Closed, old payment still held',
+} as const;
 
 /**
  * /admin: bookings that need the owner. A 404 for everyone not in KIT_OWNER_X_IDS, signed in or not, so
- * nobody learns the page exists. Release and Refund go through act; Mark tx dropped is shown, and allowed,
- * only when the chain shows the tx's nonce slot used and none of its hashes landed (outbox.ts dropEligible).
+ * nobody learns the page exists. Release and Refund go through act and show only where act allows them now;
+ * Mark tx dropped is shown, and allowed, only when the chain shows the tx's nonce slot used and none of its
+ * hashes landed (outbox.ts dropEligible). Stuck writes and closed bookings holding an old payment are listed
+ * too (Task 6): this page is how the owner hears of them in v7.1.
  */
 export default async function AdminPage() {
   const session = await getSession();
@@ -48,7 +56,7 @@ export default async function AdminPage() {
                     {it.note ? ` · ${it.note}` : ''}
                   </div>
                 </div>
-                <OwnerButtons item={{ code: it.code, why: it.why, nonce: it.nonce, canDrop: it.canDrop }} />
+                <OwnerButtons item={{ code: it.code, why: it.why, nonce: it.nonce, canDrop: it.canDrop, canRelease: it.canRelease, canRefund: it.canRefund }} />
               </li>
             ))}
           </ul>

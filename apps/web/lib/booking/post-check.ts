@@ -5,7 +5,7 @@ import { chargeX } from '../x/spend'
 import { getProvider, type XProvider } from '../x/provider'
 import { XApiError } from '../x/real'
 import type { Booking } from './machine'
-import { act, getBooking, POST_USED, rejectSubmission, settle, submitPost } from './store'
+import { act, confirmSubmission, getBooking, POST_USED, rejectSubmission, submitPost } from './store'
 
 /**
  * The post check (spec 5.1 step 5): the creator pastes the link to their post, and it counts when it is
@@ -138,19 +138,15 @@ export async function pastePost(b: Booking, who: { xUserId: string }, url: strin
 const NOT_DEFINITE = new Set([CANT, TOO_MANY, NOT_X])
 
 /**
- * The daily sweep (Task 6) checks a waiting post link. live: it passed and the booking is live with the
- * post's data. rejected: X definitely refused it (rejectSubmission: the reason is kept, the due clock runs
- * again, and a passed due date becomes 24h from now). waiting: still can't check, or the booking is busy.
- * none: nothing waits.
+ * The daily sweep (Task 6) checks a waiting post link, before it settles the booking: no clock runs first,
+ * so the hold's expiry (due + 72h) never voids a post X would confirm. live: it passed and the booking is
+ * live with the post's data (store.confirmSubmission, even past the hold). rejected: X definitely refused
+ * it (rejectSubmission: the reason is kept, the due clock runs again, and a passed due date gets the one
+ * grace while it still gives time). waiting: still can't check, or the booking is busy. none: nothing waits.
  */
 export async function verifySubmitted(code: string, deps: Deps = {}): Promise<'live' | 'rejected' | 'waiting' | 'none'> {
   const now = deps.now ?? clockNow()
-  let b: Booking | null
-  try {
-    b = await settle(code, now)
-  } catch {
-    b = await getBooking(code)
-  }
+  const b = await getBooking(code)
   if (!b || b.state !== 'accepted' || !b.postSubmittedUrl) return 'none'
   const r = await checkPost(b, b.postSubmittedUrl, { ...deps, now, count: false })
   if ('unverified' in r) return 'waiting'
@@ -158,9 +154,7 @@ export async function verifySubmitted(code: string, deps: Deps = {}): Promise<'l
     if (NOT_DEFINITE.has(r.error)) return 'waiting'
     return (await rejectSubmission(code, r.error, now)) ? 'rejected' : 'waiting'
   }
-  const [c] = await sql`select x_user_id from creators where id = ${b.creatorId}`
-  if (!c) return 'waiting'
-  const a = await act(code, { xUserId: String(c.x_user_id) }, 'live', { liveUrl: r.url, postId: r.postId, impressions: r.impressions ?? undefined, postText: r.text, postedAt: r.createdAt }, now)
+  const a = await confirmSubmission(code, { liveUrl: r.url, postId: r.postId, impressions: r.impressions ?? undefined, postText: r.text, postedAt: r.createdAt }, now)
   if (!('error' in a)) return 'live'
   if (a.error === POST_USED) return (await rejectSubmission(code, POST_USED, now)) ? 'rejected' : 'waiting'
   return 'waiting'

@@ -2,7 +2,10 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { Nav } from '../ui/Nav';
 import { getSession } from '../../lib/auth/session';
-import { creatorHome } from '../../lib/home';
+import Link from 'next/link';
+import { creatorEarnings, creatorHome, creatorNeedsYou } from '../../lib/home';
+import { now as clockNow } from '../../lib/clock';
+import { FORMAT, day, money } from '../ui/booking/format';
 import { shortAddress } from '../../lib/payout';
 import { siteUrl } from '../../lib/site';
 import { TOPICS } from '../../lib/worth/topics';
@@ -19,6 +22,7 @@ export default async function CreatorHomePage() {
   const me = await creatorHome(session.xUserId);
   if (!me) redirect('/x/start?next=/home');
   if (!me.live) redirect('/claim');
+  const [earned, needs] = await Promise.all([creatorEarnings(session.xUserId), creatorNeedsYou(session.xUserId, clockNow())]);
 
   const site = siteUrl();
   const url = `${site}/@${me.handle}`;
@@ -31,12 +35,32 @@ export default async function CreatorHomePage() {
       <main className="hm">
         <div className="hlab mut">Earned</div>
         <div className="htop">
-          <div className="ext hearn">$0</div>
+          <div className="ext hearn">{money(earned)}</div>
           <PageLink url={url} label={shown} className="hlinkd" />
         </div>
 
         <h2 className="hh">Needs you</h2>
-        <div className="g hcard hempty mut">Nothing yet. Bookings show up here.</div>
+        {needs.length === 0 ? (
+          <div className="g hcard hempty mut">Nothing yet. Bookings show up here.</div>
+        ) : (
+          <ul className="g hcard hneeds" aria-label="Needs you">
+            {needs.map((n) => (
+              <li key={n.code}>
+                <Link className="hneed" href={`/b/${n.code}`}>
+                  <span className="hneedm">
+                    <span className="hneedt">
+                      {money(n.priceCents)} · {FORMAT[n.format].label}
+                    </span>
+                    <span className="mut hneeds2">{n.founder}</span>
+                  </span>
+                  <span className="hneedby">
+                    {n.what === 'reply' ? 'Reply' : 'Post'} by {day(n.by)}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
 
         <PricesPanel initial={me.prices} />
         <TopicsPanel all={[...TOPICS]} initial={me.topics} />

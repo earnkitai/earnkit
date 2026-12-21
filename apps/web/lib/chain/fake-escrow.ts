@@ -31,22 +31,43 @@ type Mined = { op: Op; salt: string; nonce: number; hash: Hex; status: 'success'
 type Pooled = { op: Op; salt: string; nonce: number; call: OperatorCall; fees: Fees; seq: number }
 type Raw = { nonce: number; gas: bigint; fees: Fees; call: OperatorCall }
 
-const store = new Map<string, EscrowState>()
-const calls: Call[] = []
-const sent: Sent[] = []
-const mined: Mined[] = []
-const failing = new Map<Failable, { error: Error; times: number }>()
-const slow = new Set<Op>()
-const held = new Set<number>()
-const receipts = new Map<Hex, TxReceiptStatus>()
-const pool = new Map<Hex, Pooled>()
-const balances = new Map<string, bigint>()
 const DEFAULT_FEES: Fees = { maxFeePerGas: 10_000_000n, maxPriorityFeePerGas: 1_000_000n } // 0.01 / 0.001 gwei
-let fees: Fees = { ...DEFAULT_FEES }
-let confirmed = 0
-let seq = 0
-let lostResponses = 0
-let clock: (() => Date) | null = null
+
+/**
+ * One fake chain per process. Next bundles route handlers and server actions separately (each gets its own
+ * copy of this module), so the state lives on globalThis: the daily sweep route sees the authorizations the
+ * pay action made, as one real chain would.
+ */
+type Shared = {
+  store: Map<string, EscrowState>
+  calls: Call[]
+  sent: Sent[]
+  mined: Mined[]
+  failing: Map<Failable, { error: Error; times: number }>
+  slow: Set<Op>
+  held: Set<number>
+  receipts: Map<Hex, TxReceiptStatus>
+  pool: Map<Hex, Pooled>
+  balances: Map<string, bigint>
+  v: { fees: Fees; confirmed: number; seq: number; lostResponses: number; clock: (() => Date) | null }
+}
+const SHARED = Symbol.for('earnkit.fakeEscrow')
+const g = globalThis as unknown as Record<symbol, Shared | undefined>
+const S: Shared = (g[SHARED] ??= {
+  store: new Map(),
+  calls: [],
+  sent: [],
+  mined: [],
+  failing: new Map(),
+  slow: new Set(),
+  held: new Set(),
+  receipts: new Map(),
+  pool: new Map(),
+  balances: new Map(),
+  v: { fees: { ...DEFAULT_FEES }, confirmed: 0, seq: 0, lostResponses: 0, clock: null },
+})
+const { store, calls, sent, mined, failing, slow, held, receipts, pool, balances } = S
+const V = S.v
 
 /** Throws the queued failure for `op`, if any. */
 function failIfQueued(op: Failable) {
@@ -56,7 +77,7 @@ function failIfQueued(op: Failable) {
   throw f.error
 }
 function nowS(): number {
-  return Math.floor((clock ?? clockNow)().getTime() / 1000)
+  return Math.floor((V.clock ?? clockNow)().getTime() / 1000)
 }
 function key(pi: PaymentInfo) {
   return pi.salt.toString()
@@ -121,7 +142,7 @@ function mineTx(hash: Hex, forceRevert = false) {
   const t = pool.get(hash)!
   for (const [h, o] of pool) if (o.nonce === t.nonce) pool.delete(h)
   held.delete(t.nonce)
-  confirmed = t.nonce + 1
+  V.confirmed = t.nonce + 1
   let status: 'success' | 'reverted' = 'reverted'
   if (!forceRevert) {
     try {
@@ -140,12 +161,12 @@ function mineTx(hash: Hex, forceRevert = false) {
 /** The newest tx waiting at the confirmed nonce (a replacement over its original), if any. */
 function next(): Hex | null {
   let best: [Hex, Pooled] | null = null
-  for (const e of pool) if (e[1].nonce === confirmed && (!best || e[1].seq > best[1].seq)) best = e
+  for (const e of pool) if (e[1].nonce === V.confirmed && (!best || e[1].seq > best[1].seq)) best = e
   return best ? best[0] : null
 }
 
 function automine() {
-  for (let h = next(); h && !held.has(confirmed); h = next()) mineTx(h)
+  for (let h = next(); h && !held.has(V.confirmed); h = next()) mineTx(h)
 }
 
 export const fakeEscrow: Escrow = {
@@ -164,18 +185,18 @@ export const fakeEscrow: Escrow = {
   },
   async confirmedNonce() {
     failIfQueued('nonce')
-    return confirmed
+    return V.confirmed
   },
   async estimateFees() {
     failIfQueued('fees')
-    return { ...fees }
+    return { ...V.fees }
   },
   async prepare(call) {
     const op = call.fn
     calls.push({ op, salt: key(call.args[0]), args: oldArgs(call) })
     failIfQueued(op)
     run(call, readKey(key(call.args[0]))) // the simulation: a refusal sends nothing
-    return { gas: 100_000n, fees: { ...fees } }
+    return { gas: 100_000n, fees: { ...V.fees } }
   },
   async sign(call, tx) {
     failIfQueued('sign')
@@ -186,7 +207,7 @@ export const fakeEscrow: Escrow = {
     failIfQueued('broadcast')
     const r = decodeRaw(raw)
     const hash = keccak256(raw)
-    if (receipts.has(hash) || pool.has(hash) || r.nonce < confirmed) return // already known / nonce too low
+    if (receipts.has(hash) || pool.has(hash) || r.nonce < V.confirmed) return // already known / nonce too low
     for (const o of pool.values()) {
       if (o.nonce !== r.nonce) continue
       if (r.fees.maxFeePerGas * 10n < o.fees.maxFeePerGas * 11n || r.fees.maxPriorityFeePerGas * 10n < o.fees.maxPriorityFeePerGas * 11n)
@@ -195,11 +216,11 @@ export const fakeEscrow: Escrow = {
     const op = r.call.fn
     if (slow.delete(op)) held.add(r.nonce)
     const salt = key(r.call.args[0])
-    pool.set(hash, { op, salt, nonce: r.nonce, call: r.call, fees: r.fees, seq: ++seq })
+    pool.set(hash, { op, salt, nonce: r.nonce, call: r.call, fees: r.fees, seq: ++V.seq })
     sent.push({ op, salt, nonce: r.nonce, hash, maxFeePerGas: r.fees.maxFeePerGas, args: oldArgs(r.call) })
     automine()
-    if (lostResponses > 0) {
-      lostResponses -= 1
+    if (V.lostResponses > 0) {
+      V.lostResponses -= 1
       throw new EscrowError('unknown', 'broadcast failed: socket hang up')
     }
   },
@@ -225,20 +246,20 @@ export const fakeEscrowControl = {
   },
   /** The next broadcast reaches the node (and may mine), then the call throws as if the response was lost. */
   lostResponseNext() {
-    lostResponses += 1
+    V.lostResponses += 1
   },
   /** Mines a waiting tx. Its nonce must be the confirmed one. The state change applies now. */
   mine(hash: Hex) {
     const t = pool.get(hash)
     if (!t) throw new Error(`fake escrow: no pending tx ${hash}`)
-    if (t.nonce !== confirmed) throw new Error(`fake escrow: nonce ${t.nonce} waits for ${confirmed}`)
+    if (t.nonce !== V.confirmed) throw new Error(`fake escrow: nonce ${t.nonce} waits for ${V.confirmed}`)
     mineTx(hash)
     automine()
   },
   /** Mines whatever waits at the confirmed nonce (the newest replacement). Returns its hash. */
   mineNext(): Hex {
     const h = next()
-    if (!h) throw new Error(`fake escrow: nothing waits at nonce ${confirmed}`)
+    if (!h) throw new Error(`fake escrow: nothing waits at nonce ${V.confirmed}`)
     fakeEscrowControl.mine(h)
     return h
   },
@@ -246,7 +267,7 @@ export const fakeEscrowControl = {
   revert(hash: Hex) {
     const t = pool.get(hash)
     if (!t) throw new Error(`fake escrow: no pending tx ${hash}`)
-    if (t.nonce !== confirmed) throw new Error(`fake escrow: nonce ${t.nonce} waits for ${confirmed}`)
+    if (t.nonce !== V.confirmed) throw new Error(`fake escrow: nonce ${t.nonce} waits for ${V.confirmed}`)
     mineTx(hash, true)
     automine()
   },
@@ -256,10 +277,10 @@ export const fakeEscrowControl = {
   },
   /** Something outside the outbox used the confirmed nonce (everything waiting with it is gone). */
   useNonce(nonce: number) {
-    if (nonce !== confirmed) throw new Error(`fake escrow: nonce ${nonce} is not the confirmed one (${confirmed})`)
+    if (nonce !== V.confirmed) throw new Error(`fake escrow: nonce ${nonce} is not the confirmed one (${V.confirmed})`)
     for (const [h, o] of pool) if (o.nonce === nonce) pool.delete(h)
     held.delete(nonce)
-    confirmed += 1
+    V.confirmed += 1
     automine()
   },
   /** Applies a write directly, as if it landed long ago (test setup only: no nonce, no mempool). */
@@ -271,7 +292,7 @@ export const fakeEscrowControl = {
   },
   /** The fee estimate the fake reports (default 0.01 gwei max, 0.001 gwei tip). */
   setFees(f: Fees) {
-    fees = { ...f }
+    V.fees = { ...f }
   },
   /** USDC moved to (or from, negative) an address by mined writes. */
   balance(a: Address): bigint {
@@ -279,7 +300,7 @@ export const fakeEscrowControl = {
   },
   /** Replace the fake's clock (null restores lib/clock now()). */
   setClock(fn: (() => Date) | null) {
-    clock = fn
+    V.clock = fn
   },
   /** Every write attempt (simulated), refused or not. */
   calls: calls as readonly Call[],
@@ -287,7 +308,7 @@ export const fakeEscrowControl = {
   sent: sent as readonly Sent[],
   /** Every tx mined, in nonce order. */
   mined: mined as readonly Mined[],
-  confirmedNonce: () => confirmed,
+  confirmedNonce: () => V.confirmed,
   reset() {
     store.clear()
     calls.length = 0
@@ -299,10 +320,10 @@ export const fakeEscrowControl = {
     receipts.clear()
     pool.clear()
     balances.clear()
-    fees = { ...DEFAULT_FEES }
-    confirmed = 0
-    seq = 0
-    lostResponses = 0
-    clock = null
+    V.fees = { ...DEFAULT_FEES }
+    V.confirmed = 0
+    V.seq = 0
+    V.lostResponses = 0
+    V.clock = null
   },
 }
