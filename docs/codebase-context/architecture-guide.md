@@ -3429,14 +3429,22 @@ Tests use `DATABASE_URL=postgresql://localhost:5432/earnkit_test` and skip DB ca
 **X provider and spend guard.** `lib/x/provider.ts` is the interface; `real.ts` talks to the X API with
 `X_BEARER_TOKEN`; `fixture.ts` serves canned accounts when `KIT_FIXTURE_X=1` (tests and local only). `costs.ts`
 holds the per-call cost (user read 0.010, post read 0.005 USD). `spend.ts` charges `kit.x_spend` against
-`KIT_X_MONTHLY_CAP_USD` (default 20); public lookups may use 70% (`PUBLIC_SHARE`), members the rest. When the cap is
-reached or X is down, non-members see "Try again tomorrow, or claim yours with X" and member pages render from cache.
+`KIT_X_MONTHLY_CAP_USD` (default 20); public lookups may use 70% (`PUBLIC_SHARE`), members the rest. Public spend is
+also capped per UTC day at `cap * 0.7 / days in the month` (`kit.x_spend_day`, charged in one transaction with the
+month row), and each IP gets 10 cold lookups a day on `/api/worth` and non-member `/@handle` pages
+(`allowColdLookup` in `lib/rate-limit.ts`, spent only on a cache miss; cached answers are free). So one IP can't use
+up the month, and "Lots of lookups today. Try again tomorrow, or claim yours with X" is true. Member pages render from
+cache. `clientIp` trusts only the right-most `x-forwarded-for` entry (Railway's edge appends it), `x-real-ip` only
+when there is no forwarded header, and keys IPv6 by its /64. With `X_BEARER_TOKEN` unset or blank the real provider
+is not ready: lookups return `paused` before anything is charged ("Lookups are paused right now. Try again soon.").
+Going live (`app/claim/actions.ts` through `lib/go-live.ts`) is refused on the server unless `lookupSelf` says
+`claimable`, `too_few_posts` or `member`.
 Worth maths is in `lib/worth/` (constants in `config.ts`).
 
 **Auth and session.** X OAuth 2.0 with PKCE: `/x/start` sets the short-lived `kit_x_oauth` state cookie and redirects
 to X; `/x/callback` checks it, reads the profile and sets `kit_session` (HMAC-signed with `KIT_AUTH_SECRET`, 30 days,
 httpOnly); `/x/signout` clears it. `lib/auth/session.ts` throws in production when `KIT_AUTH_SECRET` is unset.
-`KIT_OWNER_X_IDS` lists owner X ids.
+A failed sign-in lands on `/?signin=failed`, which shows "Sign-in didn't work. Try again."
 
 **Proxy routes.** `proxy.ts` (Next 16 proxy, not middleware): `/@handle` is rewritten to `/u/handle`, `/u/handle` is a
 308 to `/@handle`, and `/x/callback` is shared with the old app (see below).
@@ -3452,12 +3460,16 @@ creator card (`app/u/[handle]/opengraph-image.tsx`, 1200x630, avatars fetched on
 `http://diplomatic-appreciation.railway.internal:8080`), `next.config.ts` adds a `fallback` rewrite `/:path*` to that
 origin. Fallback runs only after every apps/web page, route and file is checked, so new routes always win; with the
 variable unset (dev, tests, preview) nothing changes. `/x/callback` is one URL registered with X and used by both
-sign-ins: `proxy.ts` sends it to the old app when `KIT_LEGACY_ORIGIN` is set and the request has no `kit_x_oauth`
-cookie, query intact; with the cookie, the new route handles it. Both decisions are pure functions in `lib/legacy.ts`.
+sign-ins: `proxy.ts` sends it to the new route only when the `kit_x_oauth` cookie's `state` equals the `?state`
+query param (the signature is checked by the route, not the proxy); otherwise, with `KIT_LEGACY_ORIGIN` set, it goes
+to the old app, query intact. Both decisions are pure functions in `lib/legacy.ts`. `KIT_LEGACY_ORIGIN` is baked in
+at build time (the `rewrites()` fallback) and read at runtime (the proxy), so changing it needs a rebuild; Railway
+rebuilds on a variable change. `experimental.proxyTimeout` is 120000 ms so long pass-through calls (`/mcp`, `/oauth`,
+`/api/cron`) aren't cut at Next's default 30 s.
 
 **Railway service `web`.** Built with nixpacks: build `pnpm install --frozen-lockfile && pnpm --filter web build`,
 predeploy `pnpm --filter web migrate`, start `pnpm --filter web start`. Env: `DATABASE_URL`, `KIT_AUTH_SECRET`,
-`KIT_SITE_URL`, `X_CLIENT_ID`, `X_CLIENT_SECRET`, `X_BEARER_TOKEN`, `KIT_X_MONTHLY_CAP_USD`, `KIT_OWNER_X_IDS`,
+`KIT_SITE_URL`, `X_CLIENT_ID`, `X_CLIENT_SECRET`, `X_BEARER_TOKEN`, `KIT_X_MONTHLY_CAP_USD`,
 `KIT_LEGACY_ORIGIN`, and optionally `KIT_ETH_RPC_URL` and `KIT_BASE_RPC_URL`. `KIT_FIXTURE_X` is never set in
 production. Node `>=20` (`engines`). Cutover order: deploy `web`, check it on its own domain with
 `KIT_LEGACY_ORIGIN` set, then move the earnkit.com domain from the old service to `web`.

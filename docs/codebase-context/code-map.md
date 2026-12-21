@@ -442,8 +442,17 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 
 ## v7 web app (apps/web), Legacy passthrough and deploy
 
-- `apps/web/lib/legacy.ts`: `legacyRewrites(env)` (with `KIT_LEGACY_ORIGIN` set, one `fallback` rewrite `/:path*` to the old service; unset gives none), `xCallbackTarget(env, hasNewOauthCookie, search)` (where `/x/callback` goes), `OAUTH_COOKIE_NAME` (must equal `OAUTH_COOKIE` in `lib/auth/x-oauth.ts`, pinned by a test). Tests in `lib/legacy.test.ts`
-- `apps/web/next.config.ts`: `rewrites()` returns `legacyRewrites(process.env)`. Fallback runs after every apps/web page, route and file, so the new app's own paths always win
-- `apps/web/proxy.ts`: matcher also covers `/x/callback`; without the `kit_x_oauth` cookie and with `KIT_LEGACY_ORIGIN` set it rewrites to `${KIT_LEGACY_ORIGIN}/x/callback` with the query intact
+- `apps/web/lib/legacy.ts`: `legacyRewrites(env)` (with `KIT_LEGACY_ORIGIN` set, one `fallback` rewrite `/:path*` to the old service; unset gives none), `xCallbackTarget(env, oauthCookieValue, search)` (where `/x/callback` goes: the new app only when the cookie's state equals `?state`), `oauthCookieState`, `OAUTH_COOKIE_NAME` (must equal `OAUTH_COOKIE` in `lib/auth/x-oauth.ts`, pinned by a test). Tests in `lib/legacy.test.ts`
+- `apps/web/next.config.ts`: `rewrites()` returns `legacyRewrites(process.env)`; `experimental.proxyTimeout` 120000. Fallback runs after every apps/web page, route and file, so the new app's own paths always win
+- `apps/web/proxy.ts`: matcher also covers `/x/callback`; unless the `kit_x_oauth` cookie's state equals `?state`, and with `KIT_LEGACY_ORIGIN` set, it rewrites to `${KIT_LEGACY_ORIGIN}/x/callback` with the query intact
 - `apps/web/package.json`: `engines.node >=20`
-- Foundation files (Tasks 2 to 5, listed here for one place to look): `db/migrations/001..005` (schema `kit`), `scripts/migrate.mts` (`pnpm --filter web migrate`), `lib/db.ts`, `lib/auth/session.ts` (signed `kit_session` cookie, 30 days), `lib/auth/x-oauth.ts` (PKCE start and callback, `kit_x_oauth` state cookie), `app/x/{start,callback,signout}/route.ts`, `lib/x/{provider,real,fixture,costs,spend,avatar}.ts`, `lib/worth/{config,worth,topics}.ts`, `lib/handle.ts`, `lib/rate-limit.ts`, `app/api/worth/route.ts`, `app/page.tsx` (home with the handle box)
+- Foundation files (Tasks 2 to 5, listed here for one place to look): `db/migrations/001..006` (006: `x_spend_day`, public spend per UTC day) (schema `kit`), `scripts/migrate.mts` (`pnpm --filter web migrate`), `lib/db.ts`, `lib/auth/session.ts` (signed `kit_session` cookie, 30 days), `lib/auth/x-oauth.ts` (PKCE start and callback, `kit_x_oauth` state cookie), `app/x/{start,callback,signout}/route.ts`, `lib/x/{provider,real,fixture,costs,spend,avatar}.ts`, `lib/worth/{config,worth,topics}.ts`, `lib/handle.ts`, `lib/rate-limit.ts`, `app/api/worth/route.ts`, `app/page.tsx` (home with the handle box)
+
+## v7.0 fix wave (before merge)
+
+- `apps/web/lib/x/spend.ts`: `currentDay`, `daysInMonth`, `publicDailyLimit` (cap * 0.7 / days in month); `hasHeadroom` and `chargeX` (optional `now`) check the daily slice for the public scope, atomically with the month row; member scope keeps the full monthly cap
+- `apps/web/lib/rate-limit.ts`: `ipKey` (IPv6 /64, IPv4-mapped forms as IPv4), `clientIp` (right-most `x-forwarded-for`, `x-real-ip` only without it), `allowColdLookup(ip)` (10 cold lookups per IP per 24h, shared by `/api/worth` and `/@handle`; `KIT_IP_DAILY_LOOKUPS` overrides for e2e)
+- `apps/web/lib/lookup.ts`: `lookup(..., { allowCold })` spends the IP allowance only on a cache miss; `paused` result when the provider is not `ready()` (real provider: `X_BEARER_TOKEN` unset or blank), before any charge
+- `apps/web/lib/go-live.ts`: `goLiveChecked` (used by `app/claim/actions.ts`): refuses unless `lookupSelf` is `claimable`, `too_few_posts` or `member`
+- `apps/web/app/page.tsx`: `?signin=failed` shows "Sign-in didn't work. Try again."
+- `apps/web/app/ui/CreatorSearch.tsx`: `data-ready="1"` on the search input once the "/" shortcut listens (e2e waits for it)
