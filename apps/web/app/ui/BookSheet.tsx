@@ -3,24 +3,31 @@ import { X } from '@phosphor-icons/react/dist/ssr';
 import { FORMATS, type FormatKey } from '../../lib/creator-page';
 import type { PriceSet } from '../../lib/prices';
 import { CreatorAvatar } from './CreatorAvatar';
+import { PayOnBase } from './PayOnBase';
+import { XGlyph } from './XGlyph';
 
 const money = (n: number) => `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 
 /**
- * v7.0 placeholder for booking: the format and its price, and a disabled button. v7.1 replaces it.
- * Server-rendered from ?book=<format>; closing is a link back to the page.
+ * Book a creator (mock 6a). Server-rendered from ?book=<format>: the format seg and closing are links.
+ * Signed out: Continue with X comes first, then the money rows. Signed in: the book form and Pay on Base.
+ * Centred card on desktop; on a phone it rises from the bottom.
  */
 export function BookSheet({
   creator,
   format,
+  viewer,
 }: {
   creator: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet };
   format: FormatKey;
+  /** null: signed out. */
+  viewer: { self: boolean; email: string | null } | null;
 }) {
   const page = `/@${creator.handle}`;
   const price = creator.prices[format];
   const fee = Math.round(price * 10) / 100;
   const label = FORMATS.find((f) => f.key === format)!.label;
+  const next = `${page}?book=${format}`;
   return (
     <div className="bkwrap">
       <Link href={page} scroll={false} className="bkdim" aria-hidden="true" tabIndex={-1} />
@@ -51,23 +58,33 @@ export function BookSheet({
             </Link>
           ))}
         </div>
-        <div className="sum">
-          <div>
-            <span className="mut">{label}</span>
-            <span>{money(price)}</span>
-          </div>
-          <div>
-            <span className="mut">Fee</span>
-            <span>{money(fee)}</span>
-          </div>
-          <div className="tot">
-            <span>Total</span>
-            <span>{money(price + fee)}</span>
-          </div>
-        </div>
-        <button type="button" className="paybtn bksoon" disabled>
-          Booking opens soon
-        </button>
+        {viewer && !viewer.self ? (
+          <PayOnBase handle={creator.handle} format={format} formatLabel={label} price={price} fee={fee} email={viewer.email} />
+        ) : (
+          <>
+            {viewer?.self ? (
+              <p className="mut bknote">This is your page. Share it so founders can book you.</p>
+            ) : (
+              <a href={`/x/start?next=${encodeURIComponent(next)}`} className="btn bkcx" aria-label="Continue with X">
+                Continue with <XGlyph />
+              </a>
+            )}
+            <div className="sum">
+              <div>
+                <span className="mut">{label}</span>
+                <span>{money(price)}</span>
+              </div>
+              <div>
+                <span className="mut">Fee</span>
+                <span>{money(fee)}</span>
+              </div>
+              <div className="tot">
+                <span>Total</span>
+                <span>{money(price + fee)}</span>
+              </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

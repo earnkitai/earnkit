@@ -3473,3 +3473,12 @@ predeploy `pnpm --filter web migrate`, start `pnpm --filter web start`. Env: `DA
 `KIT_LEGACY_ORIGIN`, and optionally `KIT_ETH_RPC_URL` and `KIT_BASE_RPC_URL`. `KIT_FIXTURE_X` is never set in
 production. Node `>=20` (`engines`). Cutover order: deploy `web`, check it on its own domain with
 `KIT_LEGACY_ORIGIN` set, then move the earnkit.com domain from the old service to `web`.
+
+**v7.1 book and pay (Task 3).** The book sheet on `/@handle?book=<format>` is server-rendered; signed in it holds
+the `PayOnBase` client form. Pay creates a `pending` booking on the server (`lib/booking/create.ts`): price from the
+DB, PaymentInfo built server-side with payer `0x0` (the wallet is unknown until the founder connects) and stored.
+The founder's Base Account signs USDC `ReceiveWithAuthorization` (nonce = `getHash` of the PaymentInfo with payer
+`0x0`, so it does not depend on the wallet; `from` = the wallet). On submit the connected wallet is written as the
+payer once, then `authorizeAndFund` rebuilds the PaymentInfo, authorizes through the operator outbox and checks the
+chain; it is the only path to `funded`. The founder lands on `/b/<code>` (Booked). The brief can be prefilled from
+the founder's link through `lib/link-preview.ts`, which pins each connection to a vetted public IP (SSRF).

@@ -11,7 +11,8 @@ import { OfferRow } from '../../ui/OfferRow';
 import { BookSheet } from '../../ui/BookSheet';
 import { CreatorAvatar } from '../../ui/CreatorAvatar';
 import { WorthResult } from '../../ui/WorthResult';
-import { getSignedInNav } from '../../../lib/auth/session';
+import { getSession, getSignedInNav } from '../../../lib/auth/session';
+import { sql } from '../../../lib/db';
 import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
 import { rangeLabel } from '../../../lib/worth/worth';
 import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement, inviteHref } from '../../../lib/creator-page';
@@ -117,12 +118,14 @@ export default async function CreatorPageView({ params, searchParams }: Props) {
   if (!r) notFound();
   const signedIn = await getSignedInNav();
   const site = siteUrl();
+  const book = r.kind === 'member' ? bookFormat(sp.book) : null;
+  const viewer = book && r.kind === 'member' ? await bookViewer(r.creator.handle) : null;
 
   return (
     <div className="sky page cp">
       <Nav signedIn={signedIn} />
       <main>
-        {r.kind === 'member' && <Member creator={r.creator} site={site} book={bookFormat(sp.book)} />}
+        {r.kind === 'member' && <Member creator={r.creator} site={site} book={book} viewer={viewer} />}
         {r.kind === 'other' && <Claim o={r.result} site={site} />}
         {r.kind === 'message' && (
           <>
@@ -140,7 +143,29 @@ export default async function CreatorPageView({ params, searchParams }: Props) {
   );
 }
 
-function Member({ creator: c, site, book }: { creator: CreatorPage; site: string; book: ReturnType<typeof bookFormat> }) {
+/** Who opens the book sheet: null when signed out; self when it is their own page; their saved email. */
+async function bookViewer(handle: string): Promise<{ self: boolean; email: string | null } | null> {
+  const s = await getSession();
+  if (!s) return null;
+  try {
+    const [me] = await sql`select handle_lc, email from kit.creators where x_user_id = ${s.xUserId}`;
+    return { self: me?.handle_lc === handle.toLowerCase(), email: (me?.email as string | null) ?? null };
+  } catch {
+    return { self: s.handle.toLowerCase() === handle.toLowerCase(), email: null };
+  }
+}
+
+function Member({
+  creator: c,
+  site,
+  book,
+  viewer,
+}: {
+  creator: CreatorPage;
+  site: string;
+  book: ReturnType<typeof bookFormat>;
+  viewer: { self: boolean; email: string | null } | null;
+}) {
   const bio = bioLine(c.bio);
   const eng = formatEngagement(c.engagement);
   return (
@@ -180,7 +205,7 @@ function Member({ creator: c, site, book }: { creator: CreatorPage; site: string
           <OfferRow key={f.key} format={f.key} price={c.prices[f.key]} href={`/@${c.handle}?book=${f.key}`} />
         ))}
       </div>
-      {book && <BookSheet creator={c} format={book} />}
+      {book && <BookSheet creator={c} format={book} viewer={viewer} />}
     </>
   );
 }

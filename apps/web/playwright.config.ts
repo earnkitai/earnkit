@@ -21,6 +21,6 @@ export default defineConfig({
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,
         // The suite makes more cold lookups from one IP in a day than production allows.
-        env: { KIT_FIXTURE_X: '1', DATABASE_URL: TEST_DB, KIT_X_MONTHLY_CAP_USD: '1000', KIT_IP_DAILY_LOOKUPS: '1000' },
+        env: { KIT_FIXTURE_X: '1', KIT_FAKE_ESCROW: '1', DATABASE_URL: TEST_DB, KIT_X_MONTHLY_CAP_USD: '1000', KIT_IP_DAILY_LOOKUPS: '1000' },
       },
 });

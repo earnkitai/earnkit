@@ -25,7 +25,7 @@ const DEFAULT_RPC: Record<ChainName, string> = {
 }
 
 /** Stand-in operator for the fake escrow when no key is set. Holds nothing, signs nothing. */
-export const FAKE_OPERATOR: Address = '0x000000000000000000000000000000000000fA4e'
+export const FAKE_OPERATOR: Address = '0x000000000000000000000000000000000000fa4e' // EIP-55: all lower case is its checksum form
 
 export type ChainConfig = {
   chain: ChainName

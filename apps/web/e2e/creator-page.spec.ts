@@ -66,13 +66,13 @@ test.describe('a live member', () => {
     expect(new URL(canonical!).pathname).toBe('/@maya_builds');
   });
 
-  test('Book opens a sheet that says booking opens soon', async ({ page }) => {
+  test('Book opens a sheet; signed out, Continue with X comes first', async ({ page }) => {
     await page.goto('/@maya_builds');
     await page.getByRole('link', { name: 'Book', exact: true }).first().click();
     await expect(page).toHaveURL('/@maya_builds?book=post');
     const sheet = page.getByRole('dialog');
     await expect(sheet).toBeVisible();
-    await expect(sheet.getByRole('button', { name: 'Booking opens soon' })).toBeDisabled();
+    await expect(sheet.getByRole('link', { name: 'Continue with X' })).toBeVisible();
     await expect(sheet.getByText('$180')).toBeVisible();
     await sheet.getByRole('link', { name: 'Close' }).click();
     await expect(page).toHaveURL('/@maya_builds');

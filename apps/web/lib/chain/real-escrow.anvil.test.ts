@@ -21,6 +21,7 @@ import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { act, authorizeAndFund, insertBooking, settle } from '../booking/store'
 import { newCode } from '../booking/code'
+import { createBooking, submitSignature } from '../booking/create'
 
 const ON = process.env.KIT_ANVIL === '1' && isTestDb()
 
@@ -374,3 +375,26 @@ for (const which of ['original', 'replacement'] as const) {
     console.log(`[anvil] ${which} mined: refundable ${st.refundable} capturable ${st.capturable}; creator +${(await usdc(receiver)) - recv0}, fee +${(await usdc(feeReceiver)) - fee0}, payer ${(await usdc(payer.address)) - payer0}`)
   })
 }
+
+test('Task 3 flow: createBooking typed data, signed as Base Account would (from = wallet), funds through submitSignature', opts, async () => {
+  await setUsdc(payer.address, usdcUnits(100_000))
+  await sql`insert into creators (x_user_id, handle, handle_lc, name, live, payout_address, price_video) values ('fx-maya', 'maya_builds', 'maya_builds', 'Maya Chen', true, ${receiver}, 540)`
+  await sql`insert into creators (x_user_id, handle, handle_lc, name) values ('fx-tom', 'devtom', 'devtom', 'Tom')`
+  const r = await createBooking('fx-tom', 'maya_builds', 'video', 'Show the app', undefined, undefined, await chainNow())
+  assert.ok(!('error' in r), 'error' in r ? r.error : '')
+  // What PayOnBase sends to eth_signTypedData_v4: the server's typed data with from set to the connected wallet.
+  const td = r.typedData
+  const m = td.message
+  const signature = await payer.signTypedData({
+    domain: { ...td.domain, chainId: Number(td.domain.chainId) },
+    types: td.types,
+    primaryType: td.primaryType,
+    message: { from: payer.address, to: m.to, value: BigInt(m.value), validAfter: BigInt(m.validAfter), validBefore: BigInt(m.validBefore), nonce: m.nonce },
+  })
+  const payer0 = await usdc(payer.address)
+  assert.deepEqual(await submitSignature(r.code, 'fx-tom', payer.address, signature), { ok: true })
+  assert.equal(await usdc(payer.address), payer0 - 594_000000n)
+  const [b] = await sql`select state, payer from bookings where code = ${r.code}`
+  assert.equal(b.state, 'funded')
+  assert.equal(b.payer, payer.address)
+})
