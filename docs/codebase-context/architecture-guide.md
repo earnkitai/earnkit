@@ -3527,4 +3527,8 @@ reserved `post` lane; if the charge is refused anyway or X is unreachable or not
 link submitted before `due_at` waits, and `verifySubmitted` (for the daily sweep) takes it live or, on a definite
 refusal, clears it, keeps `post_reject_reason`, and gives 24h from the refusal when the due date has passed. A
 waived booking with `pending_tx` or an open outbox row counts as the used free booking. `/admin` shows Mark tx
-dropped only when `dropEligible` would allow it. `KIT_BOOK_PER_MINUTE` is ignored in production.
+dropped only when `dropEligible` would allow it. `KIT_BOOK_PER_MINUTE` is ignored in production. Fix round 1: a waiting link
+holds the missed clock only until `due_at + 72h` (`submission_expired`, then missed and voided); the rejection grace
+is given once (`due_before_grace`) and never moves `due_at` past that date + 24h; every paste counts toward the 30;
+X 400 and 404 are definite refusals; post ids are positive int64 (at most 19 digits); a busy outbox lock during a
+clock or retry is not a failure (no retry counted, no `effect_failed`).

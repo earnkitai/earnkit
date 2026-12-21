@@ -3,6 +3,7 @@ import { now as clockNow } from '../clock'
 import { X_COSTS } from '../x/costs'
 import { chargeX } from '../x/spend'
 import { getProvider, type XProvider } from '../x/provider'
+import { XApiError } from '../x/real'
 import type { Booking } from './machine'
 import { act, getBooking, POST_USED, rejectSubmission, settle, submitPost } from './store'
 
@@ -20,6 +21,17 @@ import { act, getBooking, POST_USED, rejectSubmission, settle, submitPost } from
 
 const NOT_X = 'Paste a link to your post on X.'
 const HOSTS = new Set(['x.com', 'www.x.com', 'mobile.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com'])
+
+const MAX_POST_ID = 9223372036854775807n
+const CANT_SEE = "We can't see that post."
+
+/**
+ * An X read error that says something about the post: 400 (a bad id) and 404 are a definite "can't see".
+ * Anything else (401, 403, 429, 5xx, a timeout, the network) means X can't be checked now.
+ */
+function definiteXError(e: unknown): boolean {
+  return e instanceof XApiError && (e.status === 400 || e.status === 404)
+}
 
 /** Post checks one booking may run in all (each may read X once). */
 export const MAX_POST_CHECKS = 30
@@ -39,8 +51,9 @@ export function parsePostUrl(raw: string): { postId: string; url: string } | nul
   }
   if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password || u.port) return null
   if (!HOSTS.has(u.hostname.toLowerCase())) return null
-  const m = /^\/(i\/web|[A-Za-z0-9_]{1,15})\/status(?:es)?\/(\d{1,20})(?:\/.*)?$/.exec(u.pathname)
-  if (!m) return null
+  // A post id is a positive int64: at most 19 digits, no leading zero, at most 2^63 - 1.
+  const m = /^\/(i\/web|[A-Za-z0-9_]{1,15})\/status(?:es)?\/([1-9]\d{0,18})(?:\/.*)?$/.exec(u.pathname)
+  if (!m || BigInt(m[2]) > MAX_POST_ID) return null
   return { postId: m[2], url: `https://x.com/${m[1]}/status/${m[2]}` }
 }
 
@@ -61,8 +74,8 @@ export type Checked = { postId: string; impressions: number | null; url: string;
 export type Unverified = { unverified: 'off' | 'cap' | 'unreachable'; postId: string; url: string }
 
 /**
- * The check. `count: false` (the sweep) leaves post_checks alone; the creator's pastes count, at most 30 per
- * booking, and a paste whose charge the cap refuses is not counted.
+ * The check. `count: false` (the sweep) leaves post_checks alone; every paste of the creator that passes the
+ * free checks counts, at most 30 per booking, whether X is read or not.
  */
 export async function checkPost(b: Booking, url: string, deps: Deps & { count?: boolean } = {}): Promise<Checked | Unverified | { error: string }> {
   const parsed = parsePostUrl(url)
@@ -77,27 +90,24 @@ export async function checkPost(b: Booking, url: string, deps: Deps & { count?: 
   const provider = deps.provider ?? getProvider()
   const now = deps.now ?? clockNow()
   const later = (why: Unverified['unverified']): Unverified => ({ unverified: why, postId: parsed.postId, url: parsed.url })
-  if (provider.ready && !provider.ready()) return later('off')
-  const count = deps.count !== false
-  // Counted before the charge, per booking and in the DB (the per-user hourly limit is in memory).
-  if (count) {
+  // Every paste that gets this far counts, read or not (each one may become a submission): at most 30 per
+  // booking, in the DB (the per-user hourly limit is in memory). The sweep's own checks don't count.
+  if (deps.count !== false) {
     const counted = await sql`update bookings set post_checks = post_checks + 1 where id = ${b.id} and post_checks < ${MAX_POST_CHECKS} returning post_checks`
     if (counted.length === 0) return { error: TOO_MANY }
   }
+  if (provider.ready && !provider.ready()) return later('off')
   // The post lane: the whole cap, and the last 10% of it is kept for post checks alone.
-  if (!(await chargeX(X_COSTS.postRead, 'post', now))) {
-    if (count) await sql`update bookings set post_checks = post_checks - 1 where id = ${b.id} and post_checks > 0`
-    return later('cap')
-  }
+  if (!(await chargeX(X_COSTS.postRead, 'post', now))) return later('cap')
 
   let post: Awaited<ReturnType<XProvider['tweetById']>>
   try {
     post = await provider.tweetById(parsed.postId)
   } catch (e) {
-    console.error(`post check: x read failed ${e instanceof Error ? e.name : 'unknown'}`)
-    return later('unreachable')
+    console.error(`post check: x read failed ${e instanceof XApiError ? e.status : e instanceof Error ? e.name : 'unknown'}`)
+    return definiteXError(e) ? { error: CANT_SEE } : later('unreachable')
   }
-  if (post === 'not_found') return { error: "We can't see that post." }
+  if (post === 'not_found') return { error: CANT_SEE }
   if (post.authorId !== String(c.x_user_id)) return { error: `That post isn't from @${c.handle}.` }
   if (post.kind === 'repost') return { error: "Post it yourself. Reposts don't count." }
   if (post.kind === 'reply') return { error: 'Post it on your timeline, not as a reply.' }

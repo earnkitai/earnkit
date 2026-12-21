@@ -39,6 +39,9 @@ create table if not exists kit.bookings (
   post_submitted_url text,
   post_submitted_at timestamptz,
   post_reject_reason text,
+  -- The due date before the one rejection grace moved it (null: unused). The grace is given once and never
+  -- moves due_at past this + 24h.
+  due_before_grace timestamptz,
   payer text,
   payment_info jsonb,
   salt text not null,

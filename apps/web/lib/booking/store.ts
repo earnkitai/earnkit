@@ -115,6 +115,7 @@ function toBooking(r: Row): Booking {
     postSubmittedUrl: r.post_submitted_url ?? null,
     postSubmittedAt: r.post_submitted_at ?? null,
     postRejectReason: r.post_reject_reason ?? null,
+    dueBeforeGrace: r.due_before_grace ?? null,
     payer: r.payer as Address | null,
     paymentInfo: loadPaymentInfo(r.payment_info),
     salt: r.salt,
@@ -162,6 +163,7 @@ const COLUMN: Record<keyof Patch, string> = {
   postSubmittedUrl: 'post_submitted_url',
   postSubmittedAt: 'post_submitted_at',
   postRejectReason: 'post_reject_reason',
+  dueBeforeGrace: 'due_before_grace',
   payer: 'payer',
   paymentInfo: 'payment_info',
   salt: 'salt',
@@ -220,7 +222,7 @@ export const POST_USED = 'That post is already used for another booking.'
 
 // ---- patches kept in pending_tx (JSON) ----
 
-const DATE_KEYS = ['fundedAt', 'replyBy', 'dueAt', 'acceptedAt', 'liveAt', 'flagBy', 'releasedAt', 'closedAt', 'postedAt', 'postSubmittedAt'] as const
+const DATE_KEYS = ['fundedAt', 'replyBy', 'dueAt', 'acceptedAt', 'liveAt', 'flagBy', 'releasedAt', 'closedAt', 'postedAt', 'postSubmittedAt', 'dueBeforeGrace'] as const
 
 /** Patches kept in pending_tx never carry a PaymentInfo (bigints): only transitions without one wait on a tx. */
 function storePatch(p: Patch): Record<string, unknown> {
@@ -372,6 +374,12 @@ async function keepAfterFailure(
   }
   // stale_payment_info itself marks the work left; settle retries it (sweepStale counts the tries).
   if (base.effect === 'void_stale') return
+  // The outbox lock was busy (55P03): nothing was signed and nothing failed. A queued intent stays as it was
+  // (same count) for the next read; a clock simply runs again on the next read.
+  if (isLockTimeout(error)) {
+    if (retryable) await setPending(tx, b.id, { ...base, op, attempts }, null)
+    return
+  }
   // A void_rest never blocks anything (the booking is released), so it is retried on any error but
   // nothing_capturable (done). Other intents are retried only for transient errors.
   const retry = base.effect === 'void_rest' ? !(error instanceof EscrowError && error.code === 'nothing_capturable') : isTransient(error)
@@ -562,6 +570,7 @@ async function reconcileLanded(tx: Tx, code: string, now: Date): Promise<Resolve
  */
 async function recordFailure(f: Failure, now: Date) {
   const e = f.error
+  if (isLockTimeout(e)) return // busy, not a failure: the next read tries again
   const code = e instanceof EscrowError ? e.code : 'unknown'
   const errorClass = e instanceof Error ? e.constructor.name : typeof e
   console.error('[booking] effect failed', f.bookingId, f.effect, errorClass, code)
@@ -743,6 +752,11 @@ async function settleLocked(code: string, now: Date, failures: Failure[]): Promi
         const [seen] = await tx`select 1 from booking_events where booking_id = ${b.id} and kind = ${step.error}`
         if (!seen) await writeEvent(tx, b.id, step.error, now, { state: b.state })
         return
+      }
+      if (step.state === 'missed' && b.postSubmittedUrl) {
+        // The waiting link held the clock as long as it may (due + 72h): recorded, then missed as usual.
+        const [seen] = await tx`select 1 from booking_events where booking_id = ${b.id} and kind = 'submission_expired'`
+        if (!seen) await writeEvent(tx, b.id, 'submission_expired', now, { url: b.postSubmittedUrl, submittedAt: b.postSubmittedAt?.toISOString() ?? null })
       }
       const m = await transition(tx, b, step.state, step.effect, transitionPatch(step.state, now), 'clock', now, {})
       if (m.failure) failures.push(m.failure)
@@ -1197,13 +1211,17 @@ export async function submitPost(code: string, who: { xUserId: string }, url: st
   return (await getBooking(code))!
 }
 
-/** A waiting post link that X definitely refused gets this long from the refusal when the due date has passed. */
+/**
+ * A waiting post link that X definitely refused after the due date gets this long from the refusal, once per
+ * booking, and never past the due date before the grace + this.
+ */
 export const REJECTED_GRACE_MS = 24 * 3600_000
 
 /**
  * The sweep checked a waiting post link and X definitely refused it: the submission is cleared, the reason
- * kept for the creator, and the due clock runs again. If the due date has passed, the creator gets 24h from
- * now. False when nothing was waiting (or the row is busy).
+ * kept for the creator, and the due clock runs again. If the due date has passed and the grace is unused, the
+ * creator gets 24h from now, capped at the due date + 24h (due_before_grace keeps the date it moved from).
+ * A second rejection gets no grace. False when nothing was waiting (or the row is busy).
  */
 export async function rejectSubmission(code: string, reason: string, now: Date = clockNow()): Promise<boolean> {
   try {
@@ -1211,9 +1229,14 @@ export async function rejectSubmission(code: string, reason: string, now: Date =
       await tx`set local lock_timeout = '5s'`
       const b = await lockRow(tx, code)
       if (!b || b.state !== 'accepted' || !b.postSubmittedUrl || !b.dueAt) return false
-      const due = now.getTime() >= b.dueAt.getTime() ? new Date(now.getTime() + REJECTED_GRACE_MS) : b.dueAt
-      await tx`update bookings set ${tx(toColumns(tx, { postSubmittedUrl: null, postSubmittedAt: null, postRejectReason: reason, dueAt: due }))}, updated_at = now() where id = ${b.id}`
-      await writeEvent(tx, b.id, 'post_rejected', now, { url: b.postSubmittedUrl, reason, dueAt: due.toISOString() })
+      const grace = now.getTime() >= b.dueAt.getTime() && b.dueBeforeGrace === null
+      const patch: Patch = { postSubmittedUrl: null, postSubmittedAt: null, postRejectReason: reason }
+      if (grace) {
+        patch.dueAt = new Date(Math.min(now.getTime(), b.dueAt.getTime()) + REJECTED_GRACE_MS)
+        patch.dueBeforeGrace = b.dueAt
+      }
+      await tx`update bookings set ${tx(toColumns(tx, patch))}, updated_at = now() where id = ${b.id}`
+      await writeEvent(tx, b.id, 'post_rejected', now, { url: b.postSubmittedUrl, reason, dueAt: (patch.dueAt ?? b.dueAt).toISOString(), grace })
       return true
     })
   } catch (e) {

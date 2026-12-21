@@ -107,6 +107,8 @@ export type Booking = {
   postSubmittedAt: Date | null
   /** Why X refused the last waiting link (shown to the creator); cleared by the next submission. */
   postRejectReason: string | null
+  /** The due date before the one rejection grace moved it (null: the grace is unused). */
+  dueBeforeGrace: Date | null
   payer: Address | null
   paymentInfo: PaymentInfo | null
   salt: string
@@ -179,6 +181,8 @@ export const AUTH_MIN_AHEAD_MS = (21 + 14) * D + 48 * H + 48 * H
 /** An approved change must leave the creator at least this long before the new due date. */
 export const MIN_CHANGE_LEAD_MS = 24 * 3600_000
 export const REPLY_MS = 48 * H
+/** A waiting post link holds the missed clock at most this long past the due date. */
+export const SUBMISSION_HOLD_MS = 72 * H
 export const FLAG_MS = 48 * H
 export const MAX_CHANGE_MS = 14 * D
 export const DUE_DAYS: Record<Format, number> = { post: 7, video: 10, podcast: 21 }
@@ -220,6 +224,12 @@ export function transitionPatch(to: BookingState, now: Date): Patch {
   return {}
 }
 
+/** A post link submitted before due_at still holds the missed clock at `now` (until due_at + 72h). */
+export function submissionHolds(b: Booking, now: Date): boolean {
+  if (!b.postSubmittedAt || !b.dueAt || b.postSubmittedAt.getTime() >= b.dueAt.getTime()) return false
+  return now.getTime() < b.dueAt.getTime() + SUBMISSION_HOLD_MS
+}
+
 /** The clock step due at `now`, or null. Flagged and final bookings never move on their own. */
 export function nextOnClock(b: Booking, now: Date): ClockStep | null {
   switch (b.state) {
@@ -234,8 +244,9 @@ export function nextOnClock(b: Booking, now: Date): ClockStep | null {
     case 'change_requested':
       return reached(now, b.replyBy) ? { state: 'cancelled', effect: 'void' } : null
     case 'accepted':
-      // A link pasted in time waits for its check: never missed meanwhile (a rejection restarts the clock).
-      if (b.postSubmittedAt && b.dueAt && b.postSubmittedAt.getTime() < b.dueAt.getTime()) return null
+      // A link pasted in time waits for its check, at most 72h past due (then missed as usual; a rejection
+      // restarts the clock).
+      if (submissionHolds(b, now)) return null
       return reached(now, b.dueAt) ? { state: 'missed', effect: 'void' } : null
     case 'live':
       if (!reached(now, b.flagBy)) return null

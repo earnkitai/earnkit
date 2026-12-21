@@ -966,3 +966,47 @@ test('6a(d): a void that landed for a decline whose intent was lost completes th
   assert.equal(end.voidTx, row.hashes[0])
   assert.equal(end.acceptedAt, null)
 })
+
+// ---- Task 6a fix round 1 ----
+
+test('6a r1: a busy outbox lock during a clock or a retry re-run is not a failure: no attempt counted, no effect_failed', db, async () => {
+  const t = clockNow()
+  const hold = await sql.reserve()
+  const busy = async (f: () => Promise<unknown>) => {
+    await hold`select pg_advisory_lock(hashtext('kit.operator_txs'))`
+    try {
+      await f()
+    } finally {
+      await hold`select pg_advisory_unlock_all()`
+    }
+  }
+  try {
+    // A clock: the expiry void can't get the outbox lock.
+    const b = await fundedBooking(t)
+    const lapsed = new Date(t.getTime() + 48 * H + 1000)
+    await busy(() => settle(b.code, lapsed))
+    let s = (await getBooking(b.code))!
+    assert.equal(s.state, 'funded')
+    assert.equal(s.pendingTx, null)
+    assert.ok(!(await events(b.id)).some((e) => e.kind === 'effect_failed'))
+    assert.equal((await settle(b.code, lapsed)).state, 'expired') // the next read goes through
+
+    // A retry re-run: a queued remainder void keeps its count.
+    const b2 = await secondBooking(t)
+    await act(b2.code, CREATOR2, 'change', { dueAt: new Date(t.getTime() + 12 * D), priceCents: 45000 }, new Date(t.getTime() + H))
+    await act(b2.code, FOUNDER2, 'approve_change', {}, new Date(t.getTime() + 2 * H))
+    await act(b2.code, CREATOR2, 'accept', {}, new Date(t.getTime() + 3 * H))
+    await act(b2.code, CREATOR2, 'live', { liveUrl: 'https://x.com/ana/status/77', postId: '77' }, new Date(t.getTime() + 2 * D))
+    const due = new Date(t.getTime() + 4 * D + H)
+    fakeEscrowControl.failNext('void', new TypeError('rpc down'), 1)
+    assert.equal((await settle(b2.code, due)).pendingTx?.attempts, 1)
+    const failed = (await events(b2.id)).filter((e) => e.kind === 'effect_failed').length
+    await busy(() => settle(b2.code, due))
+    s = (await getBooking(b2.code))!
+    assert.equal(s.pendingTx?.attempts, 1)
+    assert.equal((await events(b2.id)).filter((e) => e.kind === 'effect_failed').length, failed)
+    assert.equal((await settle(b2.code, due)).pendingTx, null) // the next read voids the rest
+  } finally {
+    hold.release()
+  }
+})

@@ -103,7 +103,7 @@ export const realProvider: XProvider = {
     return parsePosts(json).slice(0, max)
   },
   async tweetById(id) {
-    if (!/^\d{1,20}$/.test(id)) return 'not_found'
+    if (!/^[1-9]\d{0,18}$/.test(id) || BigInt(id) > 9223372036854775807n) return 'not_found'
     const json = await get(`/tweets/${id}?tweet.fields=author_id,created_at,public_metrics,entities,note_tweet,referenced_tweets`, true)
     return parseTweet(json)
   },

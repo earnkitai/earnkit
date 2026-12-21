@@ -11,6 +11,7 @@ import type { Booking } from './machine'
 import type { XTweet } from '../x/provider'
 import { checkPost, parsePostUrl, pastePost, verifySubmitted, MAX_POST_CHECKS } from './post-check'
 import { chargeX, currentMonth } from '../x/spend'
+import { XApiError } from '../x/real'
 
 const run = isTestDb() && process.env.KIT_FAKE_ESCROW === '1'
 const db = { skip: run ? false : 'needs DATABASE_URL=earnkit_test and KIT_FAKE_ESCROW=1' }
@@ -240,18 +241,18 @@ test('6a: post checks have a reserved lane: with members and public at their lim
   assert.equal(p.reads, 1)
 })
 
-test('6a: the cap refuses, X is down, or X is not set up: the link is kept as submitted, no refusal, no count on a refused charge', db, async () => {
+test('6a: the cap refuses, X is down, or X is not set up: the link is kept as submitted, no refusal, each submission counted', db, async () => {
   const t = clockNow()
   const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 0, kind: 'post' as const }
   const at = new Date(t.getTime() + 3 * H)
   const b = await accepted(t)
-  // Cap refused: nothing read, nothing counted.
+  // Cap refused: nothing read, but every submission counts toward the 30 (round 1).
   await withCap('0', async () => {
     const p = provider(post)
     assert.deepEqual(await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: p, now: at }), GOT_IT)
     assert.equal(p.reads, 0)
   })
-  assert.equal(await checks(b.id), 0)
+  assert.equal(await checks(b.id), 1)
   let s = (await getBooking(b.code))!
   assert.equal(s.state, 'accepted')
   assert.equal(s.postSubmittedUrl, URL_OF())
@@ -260,13 +261,14 @@ test('6a: the cap refuses, X is down, or X is not set up: the link is kept as su
   // X unreachable: the read was paid for, so it counts.
   const at2 = new Date(at.getTime() + H)
   assert.deepEqual(await pastePost(s, { xUserId: MAYA }, URL_OF('1870000000000000002'), { provider: provider(null), now: at2 }), GOT_IT)
-  assert.equal(await checks(b.id), 1)
+  assert.equal(await checks(b.id), 2)
   s = (await getBooking(b.code))!
   assert.equal(s.postSubmittedUrl, URL_OF('1870000000000000002'))
   // Not configured: no read.
   const off = provider(post, false)
   assert.deepEqual(await pastePost(s, { xUserId: MAYA }, URL_OF(), { provider: off, now: at2 }), GOT_IT)
   assert.equal(off.reads, 0)
+  assert.equal(await checks(b.id), 3)
   // A link that is not X is still refused at once.
   assert.deepEqual(await pastePost(s, { xUserId: MAYA }, 'nope', { provider: off, now: at2 }), { error: 'Paste a link to your post on X.' })
 })
@@ -310,14 +312,84 @@ test('6a: verifySubmitted on a definite rejection clears the submission, keeps t
   assert.equal(s.postSubmittedUrl, null)
   assert.equal(s.postRejectReason, "We can't see that post.")
   assert.equal(s.dueAt?.getTime(), b.dueAt!.getTime())
-  // Past the due date: 24h from the rejection, then the clock runs again.
+  // Past the due date: 24h from the rejection, never past the original due + 24h (round 1); then the clock runs again.
   await pastePost(s, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: early })
-  const late = new Date(b.dueAt!.getTime() + 3 * D)
+  const late = new Date(b.dueAt!.getTime() - 2 * H + 3 * H) // 1h past due
   const other = { authorId: 'fx-other', createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 1, kind: 'post' as const }
   assert.equal(await verifySubmitted(b.code, { provider: provider(other), now: late }), 'rejected')
   s = (await getBooking(b.code))!
   assert.equal(s.postRejectReason, "That post isn't from @maya_builds.")
-  assert.equal(s.dueAt?.getTime(), late.getTime() + D)
-  assert.equal((await settle(b.code, new Date(late.getTime() + D - 1000))).state, 'accepted')
-  assert.equal((await settle(b.code, new Date(late.getTime() + D))).state, 'missed')
+  assert.equal(s.dueAt?.getTime(), b.dueAt!.getTime() + D) // min(rejection + 24h, original due + 24h)
+  assert.equal((await settle(b.code, new Date(b.dueAt!.getTime() + D - 1000))).state, 'accepted')
+  assert.equal((await settle(b.code, new Date(b.dueAt!.getTime() + D))).state, 'missed')
+})
+
+// ---- Task 6a fix round 1 ----
+
+test('6a r1: post ids: at most 19 digits, within int64, no leading zero', () => {
+  assert.equal(parsePostUrl('https://x.com/a/status/12345678901234567890'), null) // 20 digits
+  assert.equal(parsePostUrl('https://x.com/a/status/9223372036854775808'), null) // int64 max + 1
+  assert.equal(parsePostUrl('https://x.com/a/status/0123'), null)
+  assert.equal(parsePostUrl('https://x.com/a/status/0'), null)
+  assert.equal(parsePostUrl('https://x.com/a/status/9223372036854775807')?.postId, '9223372036854775807')
+  assert.equal(parsePostUrl('https://x.com/a/status/1')?.postId, '1')
+})
+
+/** A provider whose read throws `e`. */
+function failing(e: unknown) {
+  return { ready: () => true, async tweetById(_id: string): Promise<XTweet> { throw e } }
+}
+
+test('6a r1: an X 400 or 404 is a definite "can\'t see"; 401, 403, 429, 5xx, timeouts and network errors are unreachable', db, async () => {
+  const t = clockNow()
+  const b = await accepted(t)
+  const at = new Date(t.getTime() + 3 * H)
+  for (const status of [400, 404]) assert.deepEqual(await checkPost(b, URL_OF(), { provider: failing(new XApiError(status)), now: at }), { error: "We can't see that post." }, String(status))
+  const timeout = Object.assign(new Error('aborted'), { name: 'TimeoutError' })
+  for (const e of [new XApiError(401), new XApiError(403), new XApiError(429), new XApiError(500), new XApiError(503), timeout, new TypeError('fetch failed')])
+    assert.equal((await checkPost(b, URL_OF(), { provider: failing(e), now: at }) as { unverified?: string }).unverified, 'unreachable', String(e))
+})
+
+test('6a r1: a submission holds the due clock only until due + 72h; then submission_expired, missed, void', db, async () => {
+  const t = clockNow()
+  const b = await accepted(t)
+  await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
+  const due = b.dueAt!.getTime()
+  assert.equal((await settle(b.code, new Date(due + 72 * H - 1000))).state, 'accepted')
+  const s = await settle(b.code, new Date(due + 72 * H))
+  assert.equal(s.state, 'missed')
+  assert.ok(s.voidTx)
+  const kinds = (await sql`select kind from booking_events where booking_id = ${b.id} order by id`).map((e) => e.kind)
+  assert.ok(kinds.indexOf('submission_expired') >= 0 && kinds.indexOf('submission_expired') < kinds.lastIndexOf('clock'))
+  assert.equal(fakeEscrowControl.calls.filter((c) => c.op === 'void').length, 1)
+})
+
+test('6a r1: the 24h rejection grace is given once, never past the original due + 24h', db, async () => {
+  const t = clockNow()
+  const b = await accepted(t)
+  const due = b.dueAt!.getTime()
+  const other = { authorId: 'fx-other', createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 1, kind: 'post' as const }
+  await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
+  // Rejected 2h past due: min(rejection + 24h, original due + 24h) = original due + 24h.
+  const r1 = new Date(due + 2 * H)
+  assert.equal(await verifySubmitted(b.code, { provider: provider(other), now: r1 }), 'rejected')
+  let s = (await getBooking(b.code))!
+  assert.equal(s.dueAt?.getTime(), due + 24 * H)
+  assert.equal(s.dueBeforeGrace?.getTime(), due)
+  // A new submission within the grace, rejected again: no new grace.
+  await pastePost(s, { xUserId: MAYA }, URL_OF('1870000000000000002'), { provider: provider(null), now: new Date(due + 3 * H) })
+  assert.equal(await verifySubmitted(b.code, { provider: provider(other), now: new Date(due + 20 * H) }), 'rejected')
+  s = (await getBooking(b.code))!
+  assert.equal(s.dueAt?.getTime(), due + 24 * H)
+  assert.equal((await settle(b.code, new Date(due + 24 * H))).state, 'missed')
+})
+
+test('6a r1: a rejection long after the due date gets no more than the original due + 24h', db, async () => {
+  const t = clockNow()
+  const b = await accepted(t)
+  const due = b.dueAt!.getTime()
+  await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
+  assert.equal(await verifySubmitted(b.code, { provider: provider('not_found'), now: new Date(due + 60 * H) }), 'rejected')
+  assert.equal((await getBooking(b.code))!.dueAt?.getTime(), due + 24 * H)
+  assert.equal((await settle(b.code, new Date(due + 60 * H))).state, 'missed')
 })

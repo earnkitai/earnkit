@@ -54,6 +54,7 @@ function funded(over: Partial<Booking> = {}): Booking {
     postSubmittedUrl: null,
     postSubmittedAt: null,
     postRejectReason: null,
+    dueBeforeGrace: null,
     payer: PI.payer,
     paymentInfo: PI,
     salt: '1',
