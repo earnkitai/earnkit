@@ -53,6 +53,7 @@ export const DOCS_SECTIONS: DocSection[] = [
       {
         p: [
           'Creators pay nothing. Founders pay 10% on top of the creator\'s price. A $180 post costs the founder $198, and the creator gets $180.',
+          'Your first booking has no fee.',
           'The fee is only taken when the money is released to the creator. So every refund is 100%, fee included.',
         ],
       },

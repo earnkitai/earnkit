@@ -13,7 +13,7 @@
 import { createPublicClient, createWalletClient, http, isAddressEqual, parseAbi, type Address, type Hex } from 'viem'
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
 import { baseSepolia } from 'viem/chains'
-import { chainConfig, operatorAccount } from '../lib/chain/config'
+import { chainConfig, fakeEscrowOn, operatorAccount } from '../lib/chain/config'
 import { getEscrow, operatorCall, type EscrowCall } from '../lib/chain/escrow'
 import { buildPaymentInfo, receiveAuthTypedData } from '../lib/chain/payment-info'
 
@@ -24,6 +24,10 @@ const LEG2_TOTAL = 400_000n // $0.40
 const erc20 = parseAbi(['function balanceOf(address) view returns (uint256)', 'function transfer(address,uint256) returns (bool)'])
 
 const dry = process.argv.includes('--dry-run') || !process.env.KIT_OPERATOR_PRIVATE_KEY?.trim()
+if (fakeEscrowOn() || process.env.KIT_FAKE_ESCROW === '1') {
+  console.error('refusing to run: the fake escrow is on (KIT_FAKE_ESCROW=1), this script needs the real chain')
+  process.exit(2)
+}
 const cfg = chainConfig()
 if (cfg.chain !== 'base-sepolia') {
   console.error(`refusing to run: KIT_CHAIN is ${cfg.chain}, this script only runs on base-sepolia`)
@@ -51,6 +55,10 @@ const check = (label: string, got: bigint, want: bigint) => {
 const operator = operatorAccount()
 const pub = createPublicClient({ chain: baseSepolia, transport: http(cfg.rpcUrl) })
 const wallet = createWalletClient({ account: operator, chain: baseSepolia, transport: http(cfg.rpcUrl) })
+if ((await pub.getChainId()) !== 84532) {
+  console.error('refusing to run: the RPC is not Base Sepolia (chain id 84532)')
+  process.exit(2)
+}
 const escrow = getEscrow()
 const bal = (a: Address) => pub.readContract({ address: cfg.usdc, abi: erc20, functionName: 'balanceOf', args: [a] })
 

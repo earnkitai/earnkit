@@ -31,7 +31,7 @@ export async function seed(withCreators = true): Promise<void> {
   const sql = postgres(url(), { max: 1, onnotice: () => {} });
   try {
     // notifications key on the X id (no foreign key), so they are emptied too.
-    await sql`truncate kit.creators, kit.x_profiles, kit.notifications restart identity cascade`;
+    await sql`truncate kit.creators, kit.x_profiles, kit.notifications, kit.operator_txs restart identity cascade`;
     if (!withCreators) return;
     for (const c of SEED) {
       await sql`insert into kit.creators (x_user_id, handle, handle_lc, name, avatar_url, topics, price_post, live)

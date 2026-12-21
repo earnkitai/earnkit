@@ -5,7 +5,7 @@ import { ESCROW_ADDRESS, ESCROW_BASESCAN, X_URL } from './site';
 export function llmsTxt(site: string): string {
   return `# EarnKit
 
-> Know your worth. EarnKit shows creators on X what a sponsored post from them is worth, based on how many people see their posts, and lets founders book them for it. Payment is USDC on Base, locked in an audited escrow contract until the post is live. Creators pay no fees; founders pay 10% on top.
+> Know your worth. EarnKit shows creators on X what a sponsored post from them is worth, based on how many people see their posts, and lets founders book them for it. Payment is USDC on Base, locked in an audited escrow contract until the post is live. Creators pay no fees; founders pay 10% on top, and a founder's first booking has no fee.
 
 ## How worth is worked out
 
@@ -19,7 +19,7 @@ export function llmsTxt(site: string): string {
 - Post: a post or quote post on X. Due within 7 days of payment.
 - Video: the creator records and posts a video. ${WORTH.videoMultiplier} x the post price. Due within 10 days.
 - Podcast or Space: a mention on their show. ${WORTH.podcastMultiplier} x the post price. Due within 21 days.
-- Creators pay 0%. Founders pay 10% on top, taken only when the money is released, so every refund is 100%.
+- Creators pay 0%. Founders pay 10% on top, taken only when the money is released, so every refund is 100%. Your first booking has no fee.
 - Posts carry X's Paid partnership label. X does not allow crypto paid partnerships in the EU, the UK or Australia.
 
 ## Booking and escrow on Base

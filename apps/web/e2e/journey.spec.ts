@@ -114,6 +114,9 @@ for (const [label, size] of [['desktop', { width: 1280, height: 800 }], ['phone 
     // 7. The founder sees Paid.
     await page.goto(`/x/test-signin?handle=devtom&next=${encodeURIComponent(`/b/${code}`)}`);
     await expect(page.getByText('Maya was paid.')).toBeVisible();
+    await expect(page.locator('.fvtot')).toHaveText('$495');
+    const dad = await db((sql) => sql`select kind from kit.notifications where user_x_id = 'fx-devtom' and booking_code = ${code}`);
+    expect(dad.length).toBeGreaterThanOrEqual(1);
     await page.screenshot({ path: join(SHOTS, `v71-task7-founder-paid-${tag}.png`) });
 
     // 8. Notifications: Maya got booked, change_answered and released; nothing was mailed.
