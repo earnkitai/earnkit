@@ -176,6 +176,14 @@ test('authorize then capture: creator gets the price, fee receiver gets the fee'
   assert.deepEqual(await realEscrow.state(pi), { collected: true, capturable: 0n, refundable: 594_000000n })
 })
 
+test('receipt: success for a write we sent, pending for an unknown hash', opts, async () => {
+  const { pi, signature } = await signed(10000)
+  const tx = await realEscrow.authorize(pi, signature)
+  assert.equal(await realEscrow.receipt(tx), 'success')
+  assert.equal(await realEscrow.receipt(`0x${'ab'.repeat(32)}`), 'pending')
+  await realEscrow.void(pi)
+})
+
 test('authorize then void: payer gets the full amount back', opts, async () => {
   const { pi, signature } = await signed(59400)
   const payer0 = await usdc(payer.address)

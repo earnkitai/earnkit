@@ -6,7 +6,7 @@ import { now as clockNow } from '../clock'
 import { buildPaymentInfo } from '../chain/payment-info'
 import { fakeEscrowControl } from '../chain/fake-escrow'
 import { getEscrow } from '../chain/escrow'
-import { act, getBooking, insertBooking, settle } from './store'
+import { act, authorizeAndFund, getBooking, insertBooking, settle } from './store'
 import { newCode, newSalt } from './code'
 import type { Booking } from './machine'
 
@@ -21,20 +21,25 @@ const FOUNDER = { xUserId: 'fx-tom' }
 const OWNER = { xUserId: 'fx-owner' }
 const savedOwners = process.env.KIT_OWNER_X_IDS
 
-async function person(xId: string, handle: string): Promise<number> {
-  const [r] = await sql`insert into creators (x_user_id, handle, handle_lc, name) values (${xId}, ${handle}, ${handle}, ${handle}) returning id`
+async function person(xId: string, handle: string, payout: string | null = null): Promise<number> {
+  const [r] = await sql`insert into creators (x_user_id, handle, handle_lc, name, payout_address) values (${xId}, ${handle}, ${handle}, ${handle}, ${payout}) returning id`
   return Number(r.id)
 }
 
-/** A Video booking ($540 + $54) authorized in the fake escrow and funded at `t`. */
-async function fundedBooking(t: Date = clockNow(), priceCents = 54000): Promise<Booking> {
-  const [creatorId, founderId] = [await person('fx-maya', 'maya'), await person('fx-tom', 'tom')]
+/** A pending Video booking ($540 + $54) with the PaymentInfo the founder signs stored, as Task 3 creates it. */
+async function pendingBooking(t: Date = clockNow(), over: { receiver?: `0x${string}` } = {}): Promise<Booking> {
+  const [creatorId, founderId] = [await person('fx-maya', 'maya', CREATOR_WALLET), await person('fx-tom', 'tom')]
   const salt = newSalt()
-  const b = await insertBooking({ code: newCode(), creatorId, founderId, format: 'video', brief: 'Show the app', link: null, goCode: null, priceCents, salt: salt.toString(), now: t })
+  const pi = buildPaymentInfo({ payer: PAYER, receiver: over.receiver ?? CREATOR_WALLET, totalCents: 59400, salt, now: clockNow() })
+  const b = await insertBooking({ code: newCode(), creatorId, founderId, format: 'video', brief: 'Show the app', link: null, goCode: null, priceCents: 54000, salt: salt.toString(), paymentInfo: pi, payer: PAYER, now: t })
   assert.equal(b.state, 'pending')
-  const pi = buildPaymentInfo({ payer: PAYER, receiver: CREATOR_WALLET, totalCents: b.totalCents, salt, now: clockNow() })
-  const authTx = await getEscrow().authorize(pi, '0x1234')
-  const r = await act(b.code, FOUNDER, 'authorized', { paymentInfo: pi, payer: PAYER, authTx }, t)
+  return b
+}
+
+/** Funded through the only path: authorizeAndFund. */
+async function fundedBooking(t: Date = clockNow()): Promise<Booking> {
+  const b = await pendingBooking(t)
+  const r = await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t)
   assert.ok(!('error' in r), 'error' in r ? r.error : '')
   assert.equal(r.state, 'funded')
   return r
@@ -159,13 +164,13 @@ test('release captures total with the fee; a lower approved price voids the rest
   assert.deepEqual(await getEscrow().state(b.paymentInfo!), { collected: true, capturable: 0n, refundable: 495_000000n })
 })
 
-test('two concurrent settles run the void once', db, async () => {
+test('two concurrent settles run the void once (the second skips the locked row)', db, async () => {
   const t = clockNow()
   const b = await fundedBooking(t)
   const late = new Date(t.getTime() + 49 * H)
   const [a, c] = await Promise.all([settle(b.code, late), settle(b.code, late)])
-  assert.equal(a.state, 'expired')
-  assert.equal(c.state, 'expired')
+  assert.ok([a.state, c.state].includes('expired'))
+  assert.equal((await getBooking(b.code))?.state, 'expired')
   assert.equal(ops('void'), 1)
   assert.equal((await events(b.id)).filter((e) => e.kind === 'clock').length, 1)
 })
@@ -255,4 +260,213 @@ test('capture lands but the remainder void fails: stays live with the capture lo
   assert.equal(s.state, 'released')
   assert.equal(ops('capture'), 1)
   assert.deepEqual(await getEscrow().state(b.paymentInfo!), { collected: true, capturable: 0n, refundable: 495_000000n })
+})
+
+// ---- fix round 1 ----
+
+const OTHER = '0x90F79bf6EB2c4f870365E785982E1f101E93b906'
+
+test('authorizeAndFund: authorizes once, checks the chain, stores our own hash; a double submit returns the funded booking', db, async () => {
+  const t = clockNow()
+  const b = await pendingBooking(t)
+  const r = await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t)
+  assert.ok(!('error' in r))
+  assert.equal(r.state, 'funded')
+  assert.equal(ops('authorize'), 1)
+  assert.equal(await getEscrow().receipt(r.authTx!), 'success')
+  assert.deepEqual(await getEscrow().state(r.paymentInfo!), { collected: true, capturable: 594_000000n, refundable: 0n })
+  const again = await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t)
+  assert.ok(!('error' in again) && again.state === 'funded')
+  assert.equal(ops('authorize'), 1)
+  assert.deepEqual((await events(b.id)).map((e) => e.kind), ['created', 'authorized'])
+})
+
+test('authorizeAndFund refuses a payment that differs from the server rebuild, the wrong founder or payer; act cannot fund', db, async () => {
+  const t = clockNow()
+  const wrongReceiver = await pendingBooking(t, { receiver: OTHER })
+  assert.deepEqual(await authorizeAndFund(wrongReceiver.code, FOUNDER.xUserId, '0x1234', PAYER, t), { error: "The payment doesn't match this booking." })
+  await resetKitForTests()
+  const b = await pendingBooking(t)
+  assert.ok('error' in (await authorizeAndFund(b.code, CREATOR.xUserId, '0x1234', PAYER, t)))
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', OTHER, t), { error: "The payment doesn't match this booking." })
+  assert.ok('error' in (await act(b.code, FOUNDER, 'authorized', {}, t)))
+  // A stored payment tampered with (fee bps above 10%) is refused too.
+  await sql`update bookings set payment_info = jsonb_set(payment_info, '{maxFeeBps}', '2000') where id = ${b.id}`
+  assert.ok('error' in (await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t)))
+  assert.equal(ops('authorize'), 0)
+  assert.equal((await getBooking(b.code))?.state, 'pending')
+})
+
+test('authorizeAndFund retry: already collected on chain goes straight to verify and fund', db, async () => {
+  const t = clockNow()
+  const b = await pendingBooking(t)
+  await getEscrow().authorize(b.paymentInfo!, '0x1234') // an earlier attempt landed, our call never heard back
+  const r = await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t)
+  assert.ok(!('error' in r) && r.state === 'funded')
+  assert.equal(r.authTx, null) // never a hash we did not get from our own call
+  assert.equal(ops('authorize'), 1)
+})
+
+test('authorizeAndFund: a timed-out authorize waits for its receipt, then funds with that hash', db, async () => {
+  const t = clockNow()
+  const b = await pendingBooking(t)
+  fakeEscrowControl.timeoutNext('authorize')
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), { error: 'A payment is still confirming. Try again in a moment.' })
+  const hash = (await getBooking(b.code))!.pendingTx!.hash
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), { error: 'A payment is still confirming. Try again in a moment.' })
+  fakeEscrowControl.land(hash)
+  const r = await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t)
+  assert.ok(!('error' in r) && r.state === 'funded')
+  assert.equal(r.authTx, hash)
+  assert.equal(r.pendingTx, null)
+  assert.equal(ops('authorize'), 1)
+})
+
+test('abandoned voids an authorization that was collected but never funded (no stranded money)', db, async () => {
+  const t = clockNow()
+  const b = await pendingBooking(t)
+  await getEscrow().authorize(b.paymentInfo!, '0x1234')
+  const deadline = Math.max(t.getTime() + 30 * 60_000, b.paymentInfo!.preApprovalExpiry * 1000 + 2 * 60_000)
+  assert.equal((await settle(b.code, new Date(deadline - 1000))).state, 'pending')
+  const s = await settle(b.code, new Date(deadline))
+  assert.equal(s.state, 'abandoned')
+  assert.equal(ops('void'), 1)
+  assert.deepEqual(await getEscrow().state(b.paymentInfo!), { collected: true, capturable: 0n, refundable: 0n })
+})
+
+test('a void that finds the money already captured is already_captured: the booking does not move', db, async () => {
+  const t = clockNow()
+  const b = await fundedBooking(t)
+  await act(b.code, CREATOR, 'accept', {}, new Date(t.getTime() + H))
+  await getEscrow().capture(b.paymentInfo!, 594_000000n, 54_000000n)
+  const s = await settle(b.code, new Date(t.getTime() + 11 * D)) // past due: missed + void
+  assert.equal(s.state, 'accepted')
+  const f = (await events(b.id)).filter((e) => e.kind === 'effect_failed')
+  assert.equal(f.length, 1)
+  assert.equal(f[0].data.code, 'already_captured')
+  assert.equal(ops('void'), 0)
+})
+
+test('release times out, the capture lands, then a refund never persists refunded: the release completes', db, async () => {
+  const t = clockNow()
+  const b = await fundedBooking(t)
+  await act(b.code, CREATOR, 'accept', {}, new Date(t.getTime() + H))
+  await act(b.code, CREATOR, 'live', { liveUrl: 'https://x.com/maya/status/6', postId: '6' }, new Date(t.getTime() + 2 * D))
+  await act(b.code, FOUNDER, 'flag', { note: 'No label' }, new Date(t.getTime() + 3 * D))
+  fakeEscrowControl.timeoutNext('capture')
+  const at4 = new Date(t.getTime() + 4 * D)
+  assert.deepEqual(await act(b.code, OWNER, 'release', {}, at4), { error: 'A payment is still confirming. Try again in a moment.' })
+  const mid = (await getBooking(b.code))!
+  assert.equal(mid.state, 'flagged')
+  assert.equal(mid.pendingTx?.op, 'capture')
+  assert.ok('error' in (await act(b.code, OWNER, 'refund', {}, at4))) // still confirming: nothing moves
+  assert.equal(ops('void'), 0)
+  fakeEscrowControl.land(mid.pendingTx!.hash)
+  const r = await act(b.code, OWNER, 'refund', {}, at4)
+  assert.ok('error' in r)
+  const end = (await getBooking(b.code))!
+  assert.equal(end.state, 'released')
+  assert.equal(end.captureTx, mid.pendingTx!.hash)
+  assert.equal(end.pendingTx, null)
+  assert.equal(ops('capture'), 1)
+  assert.equal(ops('void'), 0)
+  assert.deepEqual(await getEscrow().state(b.paymentInfo!), { collected: true, capturable: 0n, refundable: 594_000000n })
+})
+
+test('a decline void times out, the creator tries to accept, and the booking ends declined once the receipt lands', db, async () => {
+  const t = clockNow()
+  const b = await fundedBooking(t)
+  const soon = new Date(t.getTime() + H)
+  fakeEscrowControl.timeoutNext('void')
+  assert.deepEqual(await act(b.code, CREATOR, 'decline', { reason: 'Busy' }, soon), { error: 'A payment is still confirming. Try again in a moment.' })
+  assert.ok('error' in (await act(b.code, CREATOR, 'accept', {}, soon)))
+  const mid = (await getBooking(b.code))!
+  assert.equal(mid.state, 'funded')
+  fakeEscrowControl.land(mid.pendingTx!.hash)
+  assert.ok('error' in (await act(b.code, CREATOR, 'accept', {}, soon))) // resolves to declined first
+  const end = (await getBooking(b.code))!
+  assert.equal(end.state, 'declined')
+  assert.equal(end.declineReason, 'Busy')
+  assert.equal(end.voidTx, mid.pendingTx!.hash)
+  assert.equal(end.acceptedAt, null)
+  assert.equal(ops('void'), 1)
+})
+
+test('a timed-out write that reverts is cleared and the booking may move again', db, async () => {
+  const t = clockNow()
+  const b = await fundedBooking(t)
+  const soon = new Date(t.getTime() + H)
+  fakeEscrowControl.timeoutNext('void')
+  await act(b.code, CREATOR, 'decline', { reason: 'Busy' }, soon)
+  fakeEscrowControl.revert((await getBooking(b.code))!.pendingTx!.hash)
+  const r = await act(b.code, CREATOR, 'accept', {}, soon)
+  assert.ok(!('error' in r) && r.state === 'accepted')
+  assert.equal(r.pendingTx, null)
+  assert.ok((await events(b.id)).some((e) => e.kind === 'tx_reverted'))
+  assert.equal((await getEscrow().state(b.paymentInfo!)).capturable, 594_000000n)
+})
+
+test('settle never waits for a locked row; act gives up after 5s with Busy', db, async () => {
+  const t = clockNow()
+  const b = await fundedBooking(t)
+  let release!: () => void
+  const hold = new Promise<void>((r) => (release = r))
+  let locked!: () => void
+  const isLocked = new Promise<void>((r) => (locked = r))
+  const holder = sql.begin(async (tx) => {
+    await tx`select 1 from bookings where code = ${b.code} for update`
+    locked()
+    await hold
+  })
+  await isLocked
+  try {
+    const t0 = Date.now()
+    const s = await settle(b.code, new Date(t.getTime() + 49 * H))
+    assert.equal(s.state, 'funded') // unchanged, not blocked
+    assert.ok(Date.now() - t0 < 1000)
+    const a = await act(b.code, CREATOR, 'accept', {}, new Date(t.getTime() + H))
+    assert.deepEqual(a, { error: 'Busy. Try again in a moment.' })
+    assert.ok(Date.now() - t0 >= 4900)
+  } finally {
+    release()
+    await holder
+  }
+  assert.equal(ops('void'), 0)
+})
+
+test('effect_failed is deduped: same effect and code within an hour writes once', db, async () => {
+  const t = clockNow()
+  const b = await fundedBooking(t)
+  const late = new Date(t.getTime() + 49 * H)
+  fakeEscrowControl.failNext('void')
+  await settle(b.code, late)
+  fakeEscrowControl.failNext('void')
+  await settle(b.code, new Date(late.getTime() + 30 * 60_000))
+  assert.equal((await events(b.id)).filter((e) => e.kind === 'effect_failed').length, 1)
+  fakeEscrowControl.failNext('void')
+  await settle(b.code, new Date(late.getTime() + 2 * H))
+  assert.equal((await events(b.id)).filter((e) => e.kind === 'effect_failed').length, 2)
+  fakeEscrowControl.failNext('void', new TypeError('x'))
+  await settle(b.code, new Date(late.getTime() + 2 * H))
+  assert.equal((await events(b.id)).filter((e) => e.kind === 'effect_failed').length, 3) // a different code
+})
+
+test('a non-escrow error stores only its class name and code, never its message', db, async () => {
+  const t = clockNow()
+  const b = await fundedBooking(t)
+  fakeEscrowControl.failNext('void', new TypeError('fetch failed https://base-sepolia.example/v2/SECRETKEY'))
+  assert.equal((await settle(b.code, new Date(t.getTime() + 49 * H))).state, 'funded')
+  const f = (await events(b.id)).find((e) => e.kind === 'effect_failed')!
+  assert.equal(f.data.code, 'unknown')
+  assert.equal(f.data.errorClass, 'TypeError')
+  assert.equal('message' in f.data, false)
+  assert.ok(!JSON.stringify(f.data).includes('SECRETKEY'))
+})
+
+test('a creator cannot book themselves (db check)', db, async () => {
+  const id = await person('fx-solo', 'solo')
+  await assert.rejects(
+    insertBooking({ code: newCode(), creatorId: id, founderId: id, format: 'post', brief: 'x', link: null, goCode: null, priceCents: 2000, salt: '1' }),
+    /check/,
+  )
 })

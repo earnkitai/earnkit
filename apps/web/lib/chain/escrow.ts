@@ -3,9 +3,9 @@ import { fakeEscrowOn } from './config'
 import type { PaymentInfo } from './payment-info'
 import { fakeEscrow } from './fake-escrow'
 import { realEscrow } from './real-escrow'
-import type { EscrowState } from './errors'
+import type { EscrowState, TxReceiptStatus } from './errors'
 
-export { EscrowError, type EscrowErrorCode, type EscrowState } from './errors'
+export { EscrowError, type EscrowErrorCode, type EscrowState, type TxReceiptStatus } from './errors'
 
 /** Operator-side calls to Commerce Payments AuthCaptureEscrow. Every write returns the tx hash after a successful receipt. */
 export interface Escrow {
@@ -19,6 +19,8 @@ export interface Escrow {
   capture(pi: PaymentInfo, amount: bigint, fee: bigint): Promise<Hex>
   /** Returns everything still capturable to the payer. */
   void(pi: PaymentInfo): Promise<Hex>
+  /** The outcome of a tx we sent: 'pending' while there is no receipt. Used to resolve a timed-out write. */
+  receipt(hash: Hex): Promise<TxReceiptStatus>
 }
 
 export function getEscrow(): Escrow {

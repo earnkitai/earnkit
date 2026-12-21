@@ -31,6 +31,8 @@ create table if not exists kit.bookings (
   auth_tx text,
   capture_tx text,
   void_tx text,
+  -- A write that timed out: {hash, op, effect, to, kind, patch, data}. Resolved by receipt before anything else moves.
+  pending_tx jsonb,
   change jsonb,
   change_used boolean not null default false,
   decline_reason text,
@@ -39,7 +41,8 @@ create table if not exists kit.bookings (
   impressions_d7 int,
   clicks int,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  check (creator_id <> founder_id)
 );
 create index if not exists bookings_state_idx on kit.bookings (state);
 create index if not exists bookings_creator_idx on kit.bookings (creator_id);

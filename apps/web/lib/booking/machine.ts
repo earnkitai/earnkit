@@ -39,6 +39,18 @@ export type BookingChange = {
   answer: 'approved' | 'cancelled' | null
 }
 
+export type PendingTx = {
+  hash: Hex
+  op: 'authorize' | 'capture' | 'void'
+  /** The effect being run, and the transition it completes when the tx lands (null for authorize). */
+  effect: Effect | 'authorize'
+  to: BookingState | null
+  kind: string
+  /** The transition's patch, JSON (dates as ISO strings). */
+  patch: Record<string, unknown>
+  data: Record<string, unknown>
+}
+
 /** One kit.bookings row, camelCase. paymentInfo is parsed (bigints), salt stays a decimal string. */
 export type Booking = {
   id: number
@@ -69,6 +81,8 @@ export type Booking = {
   authTx: Hex | null
   captureTx: Hex | null
   voidTx: Hex | null
+  /** A write that timed out; nothing else moves until its receipt resolves it (store.ts). */
+  pendingTx: PendingTx | null
   change: BookingChange | null
   changeUsed: boolean
   declineReason: string | null
@@ -84,9 +98,7 @@ export type Event = 'authorized' | 'accept' | 'change' | 'approve_change' | 'can
 
 /** What each event reads. Unused fields are ignored. */
 export type EventInput = {
-  /** authorized (paymentInfo and payer fall back to the stored ones) */
-  paymentInfo?: PaymentInfo
-  payer?: Address
+  /** authorized: set only by store.authorizeAndFund, from its own authorize call. */
   authTx?: Hex
   /** change */
   dueAt?: Date
@@ -109,6 +121,10 @@ export type Applied = { state: BookingState; patch: Patch; effect?: Effect }
 const H = 3600_000
 const D = 24 * H
 export const PENDING_MS = 30 * 60_000
+/** A signed payment can still be authorized until preApprovalExpiry; abandon only after it plus this grace. */
+export const PENDING_GRACE_MS = 2 * 60_000
+/** An approved change must leave the creator at least this long before the new due date. */
+export const MIN_CHANGE_LEAD_MS = 24 * 3600_000
 export const REPLY_MS = 48 * H
 export const FLAG_MS = 48 * H
 export const MAX_CHANGE_MS = 14 * D
@@ -137,8 +153,12 @@ export function transitionPatch(to: BookingState, now: Date): Patch {
 /** The clock step due at `now`, or null. Flagged and final bookings never move on their own. */
 export function nextOnClock(b: Booking, now: Date): ClockStep | null {
   switch (b.state) {
-    case 'pending':
-      return reached(now, plus(b.createdAt, PENDING_MS)) ? { state: 'abandoned' } : null
+    case 'pending': {
+      // Abandon only once the signature can no longer be authorized; void anything that was (store skips when nothing is held).
+      let deadline = b.createdAt.getTime() + PENDING_MS
+      if (b.paymentInfo) deadline = Math.max(deadline, b.paymentInfo.preApprovalExpiry * 1000 + PENDING_GRACE_MS)
+      return now.getTime() >= deadline ? { state: 'abandoned', effect: 'void' } : null
+    }
     case 'funded':
       return reached(now, b.replyBy) ? { state: 'expired', effect: 'void' } : null
     case 'change_requested':
@@ -181,10 +201,10 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
 
   switch (event) {
     case 'authorized': {
-      // The payment info may be stored at creation; the input wins when given.
-      const pi = input.paymentInfo ?? b.paymentInfo
-      const payer = input.payer ?? b.payer
-      if (!pi || !payer || !input.authTx) return { error: 'The payment is missing.' }
+      // Only the stored payment info counts; store.authorizeAndFund has checked it field by field and on chain.
+      const pi = b.paymentInfo
+      const payer = b.payer
+      if (!pi || !payer) return { error: 'The payment is missing.' }
       if (pi.salt.toString() !== b.salt || pi.maxAmount !== usdcUnits(b.totalCents) || pi.payer.toLowerCase() !== payer.toLowerCase())
         return { error: "The payment doesn't match this booking." }
       return {
@@ -194,8 +214,7 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
           replyBy: plus(now, REPLY_MS),
           dueAt: plus(now, DUE_DAYS[b.format] * D),
           payer,
-          paymentInfo: pi,
-          authTx: input.authTx,
+          authTx: input.authTx ?? b.authTx,
         },
       }
     }
@@ -229,6 +248,7 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
       if (!c) return { error: 'There is no change to answer.' }
       // A higher total needs a fresh authorization of the new amount (Task 5), not a patch.
       if (c.totalCents !== null && c.totalCents > b.totalCents) return { error: 'A higher price needs a new payment.' }
+      if (new Date(c.dueAt).getTime() < now.getTime() + MIN_CHANGE_LEAD_MS) return { error: 'That date has passed. Cancel or ask for a new one.' }
       const price = c.priceCents !== null && c.feeCents !== null && c.totalCents !== null ? { priceCents: c.priceCents, feeCents: c.feeCents, totalCents: c.totalCents } : {}
       return {
         state: 'funded',

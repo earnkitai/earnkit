@@ -4,6 +4,7 @@ import { privateKeyToAccount } from 'viem/accounts'
 import { chainConfig, COLLECTOR_ADDRESS, ESCROW_ADDRESS, USDC_ADDRESS } from './config'
 import { buildPaymentInfo, cents, paymentInfoHash, receiveAuthTypedData, usdcUnits } from './payment-info'
 import { getEscrow, EscrowError } from './escrow'
+import { asEscrowError, redactedMessage } from './errors'
 import { fakeEscrowControl } from './fake-escrow'
 
 // Anvil's well-known dev key 0. Never a real key.
@@ -280,4 +281,48 @@ test('fake escrow: a fee above 0 needs a non-zero fee receiver', async () => {
   await assert.rejects(e.capture(p, 594_000000n, 54_000000n), (x: unknown) => x instanceof EscrowError && /fee receiver/i.test(x.message))
   await e.capture(p, 594_000000n, 0n) // no fee: no receiver needed
   assert.equal((await e.state(p)).capturable, 0n)
+})
+
+test('fake escrow: receipts; a timed-out write carries its hash and waits for land or revert', async () => {
+  setEnv({ KIT_FAKE_ESCROW: '1', KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
+  const e = getEscrow()
+  const p = pi(59400, 20n)
+  const auth = await e.authorize(p, '0x1234')
+  assert.equal(await e.receipt(auth), 'success')
+  assert.equal(await e.receipt('0x' + 'ab'.repeat(32) as `0x${string}`), 'pending')
+
+  fakeEscrowControl.timeoutNext('void')
+  const err = await e.void(p).catch((x: unknown) => x)
+  assert.ok(err instanceof EscrowError && err.code === 'timeout' && err.txHash)
+  const h = (err as EscrowError).txHash!
+  assert.equal(await e.receipt(h), 'pending')
+  assert.equal((await e.state(p)).capturable, 594_000000n) // not landed yet
+  fakeEscrowControl.land(h)
+  assert.equal(await e.receipt(h), 'success')
+  assert.equal((await e.state(p)).capturable, 0n)
+
+  const q = pi(59400, 21n)
+  await e.authorize(q, '0x1234')
+  fakeEscrowControl.timeoutNext('capture')
+  const err2 = (await e.capture(q, 594_000000n, 54_000000n).catch((x: unknown) => x)) as EscrowError
+  fakeEscrowControl.revert(err2.txHash!)
+  assert.equal(await e.receipt(err2.txHash!), 'reverted')
+  assert.equal((await e.state(q)).capturable, 594_000000n)
+})
+
+test('fake escrow: failNext can throw a custom (non-escrow) error', async () => {
+  setEnv({ KIT_FAKE_ESCROW: '1', KIT_OPERATOR_PRIVATE_KEY: OP_KEY })
+  fakeEscrowControl.failNext('void', new TypeError('fetch failed https://rpc.example/key123'))
+  await assert.rejects(getEscrow().void(pi(59400, 22n)), TypeError)
+})
+
+test('redactedMessage keeps the first line and hides URLs (an RPC URL may hold a key)', () => {
+  const e = new Error('HTTP request failed.\nURL: https://base-sepolia.g.alchemy.com/v2/SECRETKEY\nDetails: x')
+  assert.equal(redactedMessage(e), 'HTTP request failed.')
+  assert.equal(redactedMessage(new Error('failed at https://rpc.example/v2/SECRET now')), 'failed at <url> now')
+  const w = asEscrowError(new Error('boom http://a.b/c?key=1'), 'paymentState failed')
+  assert.equal(w.code, 'unknown')
+  assert.equal(w.message, 'paymentState failed: boom <url>')
+  const keep = new EscrowError('timeout', 'x', '0x01')
+  assert.equal(asEscrowError(keep, 'y'), keep)
 })

@@ -5,6 +5,7 @@ export type EscrowState = { collected: boolean; capturable: bigint; refundable: 
 export type EscrowErrorCode =
   | 'already_collected' // authorize on a payment that was already collected
   | 'nothing_capturable' // capture/void with nothing left to move
+  | 'already_captured' // a void found nothing capturable but money already captured: never treat it as a refund
   | 'bad_amount' // amount <= 0, or amount or fee outside what the payment allows
   | 'wrong_operator' // pi.operator is not our operator key
   | 'reverted' // the tx (or its simulation) reverted
@@ -20,4 +21,22 @@ export class EscrowError extends Error {
     super(message)
     this.name = 'EscrowError'
   }
+}
+
+/** Tx outcome by hash: 'pending' until a receipt exists. */
+export type TxReceiptStatus = 'success' | 'reverted' | 'pending'
+
+/**
+ * A raw error's first line with every URL replaced by <url>, since KIT_RPC_URL may carry an API key.
+ * Use it for any non-EscrowError text that would be logged or stored.
+ */
+export function redactedMessage(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e)
+  return (raw.split('\n')[0] ?? '').replace(/https?:\/\/\S+/g, '<url>').slice(0, 300)
+}
+
+/** An EscrowError as is; anything else becomes code `unknown` with a redacted message (and the tx hash when sent). */
+export function asEscrowError(e: unknown, prefix: string, txHash?: Hex): EscrowError {
+  if (e instanceof EscrowError) return e
+  return new EscrowError('unknown', `${prefix}: ${redactedMessage(e)}`, txHash)
 }

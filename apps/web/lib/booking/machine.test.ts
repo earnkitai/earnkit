@@ -54,6 +54,7 @@ function funded(over: Partial<Booking> = {}): Booking {
     authTx: '0xaa',
     captureTx: null,
     voidTx: null,
+    pendingTx: null,
     change: null,
     changeUsed: false,
     declineReason: null,
@@ -106,18 +107,22 @@ test('clock: a release due past the authorization expiry is an error state, neve
   assert.deepEqual(nextOnClock(b, at(45 * D)), { state: 'live', error: 'escrow_expired' })
 })
 
-test('clock: pending for 30 minutes is abandoned with no effect; terminal states never move', () => {
+test('clock: pending is abandoned (with a void) at max(created + 30 min, preApprovalExpiry + 2 min); final states never move', () => {
   const p = funded({ state: 'pending', fundedAt: null, replyBy: null, dueAt: null, paymentInfo: null, createdAt: T0 })
   assert.equal(nextOnClock(p, at(29 * 60_000)), null)
-  assert.deepEqual(nextOnClock(p, at(30 * 60_000)), { state: 'abandoned' })
+  assert.deepEqual(nextOnClock(p, at(30 * 60_000)), { state: 'abandoned', effect: 'void' })
+  // Signed 10 minutes after creation: the signature is good until +40 min, so abandon at +42 min.
+  const signed = funded({ ...p, paymentInfo: { ...PI, preApprovalExpiry: T0.getTime() / 1000 + 40 * 60 } })
+  assert.equal(nextOnClock(signed, at(41 * 60_000)), null)
+  assert.deepEqual(nextOnClock(signed, at(42 * 60_000)), { state: 'abandoned', effect: 'void' })
   for (const s of ['declined', 'expired', 'cancelled', 'missed', 'refunded', 'released', 'abandoned'] as const) {
     assert.equal(nextOnClock(funded({ state: s }), at(365 * D)), null, s)
   }
 })
 
-test('authorized: pending becomes funded with reply and due clocks from funding', () => {
-  const p = funded({ state: 'pending', fundedAt: null, replyBy: null, dueAt: null, paymentInfo: null, payer: null, authTx: null })
-  const r = apply(p, 'authorized', at(60_000), { paymentInfo: PI, payer: PI.payer, authTx: '0xbb' })
+test('authorized: only the stored payment counts; pending becomes funded with reply and due clocks from funding', () => {
+  const p = funded({ state: 'pending', fundedAt: null, replyBy: null, dueAt: null, authTx: null })
+  const r = apply(p, 'authorized', at(60_000), { authTx: '0xbb' })
   assert.ok(!('error' in r))
   assert.equal(r.state, 'funded')
   assert.equal(r.effect, undefined)
@@ -125,18 +130,26 @@ test('authorized: pending becomes funded with reply and due clocks from funding'
   assert.deepEqual(r.patch.replyBy, at(60_000 + 48 * H))
   assert.deepEqual(r.patch.dueAt, at(60_000 + 10 * D))
   assert.equal(r.patch.authTx, '0xbb')
-  const post = apply({ ...p, format: 'post' }, 'authorized', T0, { paymentInfo: PI, payer: PI.payer, authTx: '0xbb' })
+  assert.equal('paymentInfo' in r.patch, false) // never taken from input
+  const post = apply({ ...p, format: 'post' }, 'authorized', T0, { authTx: '0xbb' })
   assert.ok(!('error' in post) && post.patch.dueAt?.getTime() === at(7 * D).getTime())
-  const pod = apply({ ...p, format: 'podcast' }, 'authorized', T0, { paymentInfo: PI, payer: PI.payer, authTx: '0xbb' })
+  const pod = apply({ ...p, format: 'podcast' }, 'authorized', T0, { authTx: '0xbb' })
   assert.ok(!('error' in pod) && pod.patch.dueAt?.getTime() === at(21 * D).getTime())
-  assert.ok('error' in apply(p, 'authorized', T0, {}))
-  const mismatch = (pi: PaymentInfo) => apply(p, 'authorized', T0, { paymentInfo: pi, payer: PI.payer, authTx: '0xbb' })
+  const retry = apply(p, 'authorized', T0, {}) // authorized by an earlier attempt: no new hash
+  assert.ok(!('error' in retry) && retry.patch.authTx === null)
+  assert.ok('error' in apply({ ...p, paymentInfo: null }, 'authorized', T0, { authTx: '0xbb' }))
+  const mismatch = (pi: PaymentInfo) => apply({ ...p, paymentInfo: pi }, 'authorized', T0, { authTx: '0xbb' })
   assert.deepEqual(mismatch({ ...PI, salt: 2n }), { error: "The payment doesn't match this booking." })
   assert.ok('error' in mismatch({ ...PI, maxAmount: 1n }))
-  assert.ok('error' in apply(p, 'authorized', T0, { paymentInfo: PI, payer: PI.receiver, authTx: '0xbb' }))
-  const stored = apply({ ...p, paymentInfo: PI, payer: PI.payer }, 'authorized', T0, { authTx: '0xbb' })
-  assert.ok(!('error' in stored) && stored.state === 'funded')
-  assert.ok('error' in apply(funded(), 'authorized', T0, { paymentInfo: PI, payer: PI.payer, authTx: '0xbb' }))
+  assert.ok('error' in apply({ ...p, payer: PI.receiver }, 'authorized', T0, { authTx: '0xbb' }))
+  assert.ok('error' in apply(funded(), 'authorized', T0, { authTx: '0xbb' }))
+})
+
+test('approve_change refuses a new date less than 24h away', () => {
+  const change = { dueAt: at(3 * D).toISOString(), note: null, priceCents: null, feeCents: null, totalCents: null, at: at(H).toISOString(), answer: null }
+  const b = funded({ state: 'change_requested', change, changeUsed: true, replyBy: at(3 * D + H) })
+  assert.deepEqual(apply(b, 'approve_change', at(2 * D + 1000)), { error: 'That date has passed. Cancel or ask for a new one.' })
+  assert.ok(!('error' in apply(b, 'approve_change', at(2 * D))))
 })
 
 test('change: one per booking, at most 14 days past the due date', () => {
