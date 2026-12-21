@@ -2,6 +2,8 @@ import { getAddress, isAddress, zeroAddress } from 'viem'
 import { sql } from './db'
 import { clampPrices, type PriceSet } from './prices'
 import { prices as defaultPrices } from './worth/worth'
+import { ruleFromRow, type RequestRule } from './request-rules'
+import type { Format } from './booking/machine'
 import type { XUserProfile } from './x/provider'
 
 export const BAD_ADDRESS = "That isn't a Base address."
@@ -48,17 +50,22 @@ export const payoutVia = (v: unknown): PayoutVia => (v === 'base' ? 'base' : 'wa
 export async function goLiveFor(
   xUserId: string,
   prices: PriceSet,
-  payoutAddress: string,
+  payoutAddress?: string,
   payoutName: string | null = null,
   via: PayoutVia | null = null,
 ): Promise<{ ok: true } | { error: string }> {
-  const addr = normalisePayout(typeof payoutAddress === 'string' ? payoutAddress : '')
-  if (!addr) return { error: BAD_ADDRESS }
+  // Signup is X plus prices. A payout given here is saved; one not given leaves the saved one (Accept asks for it).
+  const given = typeof payoutAddress === 'string' && payoutAddress.trim() !== ''
+  const addr = given ? normalisePayout(payoutAddress as string) : null
+  if (given && !addr) return { error: BAD_ADDRESS }
   const p = clampPrices(prices)
   const rows = await sql`
     update creators c set
       price_post = ${p.post}, price_video = ${p.video}, price_podcast = ${p.podcast},
-      payout_address = ${addr}, payout_name = ${payoutName || null}, payout_via = ${payoutVia(via)}, live = true, updated_at = now(),
+      payout_address = coalesce(${addr}, c.payout_address),
+      payout_name = case when ${addr}::text is null then c.payout_name else ${payoutName || null} end,
+      payout_via = case when ${addr}::text is null then c.payout_via else ${payoutVia(via)} end,
+      live = true, updated_at = now(),
       topics = case when cardinality(c.topics) = 0
         then coalesce((select x.topics from x_profiles x where x.x_user_id = c.x_user_id), c.topics)
         else c.topics end
@@ -81,6 +88,11 @@ export type CreatorPage = {
   reachP90: number | null
   topics: string[]
   prices: PriceSet
+  /** The formats the creator offers, in page order. */
+  formats: Format[]
+  /** What they won't do, in their words. */
+  wontDo: string | null
+  rule: RequestRule
 }
 
 /**
@@ -93,7 +105,8 @@ export async function liveCreatorByHandle(handle: string): Promise<CreatorPage |
   const [c] = await sql`
     select c.handle, c.handle_lc, coalesce(c.name, x.name) as name,
       coalesce(c.avatar_url, x.avatar_url) as avatar_url, coalesce(c.bio, x.bio) as bio,
-      x.typical_reach, x.engagement, x.followers, x.reach_p90, c.topics, c.price_post, c.price_video, c.price_podcast
+      x.typical_reach, x.engagement, x.followers, x.reach_p90, c.topics, c.price_post, c.price_video, c.price_podcast,
+      c.formats_on, c.wont_do, c.request_rule, c.request_min_followers
     from creators c left join x_profiles x on x.x_user_id = c.x_user_id
     where c.handle_lc = ${h} and c.live = true`
   if (!c) return null
@@ -114,7 +127,17 @@ export async function liveCreatorByHandle(handle: string): Promise<CreatorPage |
       video: (c.price_video as number | null) ?? d.video,
       podcast: (c.price_podcast as number | null) ?? d.podcast,
     },
+    formats: orderedFormats(c.formats_on),
+    wontDo: (c.wont_do as string | null) ?? null,
+    rule: ruleFromRow(c.request_rule, c.request_min_followers),
   }
+}
+
+const FORMAT_ORDER: Format[] = ['post', 'video', 'podcast']
+/** Stored formats in page order; unknown values are dropped. */
+export function orderedFormats(stored: unknown): Format[] {
+  const have = Array.isArray(stored) ? stored : []
+  return FORMAT_ORDER.filter((f) => have.includes(f))
 }
 
 /**

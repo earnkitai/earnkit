@@ -7,7 +7,7 @@ import { GET as testSignin } from '../../app/x/test-signin/route'
 import { largerAvatar } from './x-oauth'
 
 const runDb = isTestDb()
-const prof = (id: string, handle: string) => ({ id, handle, name: handle, avatarUrl: null, bio: 'b', followers: 1, protected: false })
+const prof = (id: string, handle: string) => ({ id, handle, name: handle, avatarUrl: null, bio: 'b', followers: 1, verified: false, protected: false })
 
 test('session round-trip', () => {
   const v = signSession({ xUserId: '1', handle: 'maya' })
@@ -95,4 +95,17 @@ after(async () => {
     await resetKitForTests()
     await sql.end()
   }
+})
+
+test('upsertCreatorFromX stores followers and verified and updates them next sign-in', { skip: !runDb }, async () => {
+  await migrate()
+  await resetKitForTests()
+  await upsertCreatorFromX({ ...prof('9', 'zed'), followers: 1200, verified: true })
+  const [a] = await sql`select x_followers, x_verified, x_seen_at from kit.creators where x_user_id = '9'`
+  assert.equal(a.x_followers, 1200)
+  assert.equal(a.x_verified, true)
+  assert.ok(a.x_seen_at instanceof Date)
+  await upsertCreatorFromX({ ...prof('9', 'zed'), followers: 800, verified: false })
+  const [b] = await sql`select x_followers, x_verified from kit.creators where x_user_id = '9'`
+  assert.deepEqual({ ...b }, { x_followers: 800, x_verified: false })
 })

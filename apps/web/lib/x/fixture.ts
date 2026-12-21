@@ -1,7 +1,7 @@
 import type { XProvider, XUserProfile, XPost, XTweet } from './provider'
 import { now as clockNow } from '../clock'
 
-type Fx = { name: string; bio: string; reach: number; posts?: number; protected?: boolean }
+type Fx = { name: string; bio: string; reach: number; posts?: number; protected?: boolean; verified?: boolean }
 
 // Photos are local files (public/fixtures, scripts/fixture-avatars.mts), never an external host.
 // few_posts has none so the initial fallback stays covered.
@@ -78,6 +78,7 @@ export const fixtureProvider: XProvider = {
       avatarUrl: key === 'few_posts' ? null : `/fixtures/${key}.png`,
       bio: fx.bio,
       followers: Math.round(fx.reach / 4),
+      verified: fx.verified === true,
       protected: fx.protected === true,
     }
     return user

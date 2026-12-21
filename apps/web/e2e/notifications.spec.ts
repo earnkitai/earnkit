@@ -84,39 +84,27 @@ test("a stranger's call to the notifications API gets 401", async ({ request }) 
   expect((await request.post('/api/notifications')).status()).toBe(401);
 });
 
-test('the email ask: Skip goes live with no email', async ({ page }) => {
+test('signup has no email ask: go live leaves the email empty', async ({ page }) => {
   await seed(false);
   await page.goto('/x/test-signin?handle=maya_builds&next=/claim');
   await page.getByRole('button', { name: 'Go live' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Where should founders pay you?' });
-  await sheet.getByRole('button', { name: 'Use my own wallet' }).click();
-  await sheet.getByRole('textbox', { name: 'Wallet address or name' }).fill(DEAD);
-  await sheet.getByRole('button', { name: 'Next' }).click();
-  await expect(sheet.getByText('Where should we tell you about bookings?')).toBeVisible();
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: join(SHOTS, 'v71-task9-email-ask.png') });
-  await sheet.getByRole('button', { name: 'Skip' }).click();
   await expect(page).toHaveURL(/\/live$/);
   const email = await db(async (sql) => (await sql`select email from kit.creators where handle_lc = 'maya_builds'`)[0].email);
   expect(email).toBeNull();
 });
 
-test('the email ask: a saved email shows in creator home with Edit', async ({ page }) => {
+test('a saved email shows in creator home with Edit', async ({ page }) => {
   await seed(false);
   await page.goto('/x/test-signin?handle=maya_builds&next=/claim');
   await page.getByRole('button', { name: 'Go live' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Where should founders pay you?' });
-  await sheet.getByRole('button', { name: 'Use my own wallet' }).click();
-  await sheet.getByRole('textbox', { name: 'Wallet address or name' }).fill(DEAD);
-  await sheet.getByRole('button', { name: 'Next' }).click();
-  const field = sheet.getByRole('textbox', { name: 'Where should we tell you about bookings?' });
-  await field.fill('maya@');
-  await sheet.getByRole('button', { name: 'Go live' }).click();
-  await expect(sheet.getByText("That isn't an email address.")).toBeVisible();
-  await field.fill('maya@example.com');
-  await sheet.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
   await page.goto('/home');
+  const field = page.getByRole('textbox', { name: 'Email for bookings (optional)' });
+  await field.fill('maya@');
+  await page.getByRole('button', { name: 'Save email' }).click();
+  await expect(page.getByText("That isn't an email address.")).toBeVisible();
+  await field.fill('maya@example.com');
+  await page.getByRole('button', { name: 'Save email' }).click();
   await expect(page.locator('.hemailv')).toHaveText('maya@example.com');
   await expect(page.getByRole('button', { name: 'Edit email' })).toBeVisible();
 });

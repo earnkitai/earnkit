@@ -9,6 +9,8 @@ export type XUserProfile = {
   avatarUrl: string | null
   bio: string
   followers: number
+  /** X's own verified flag at the time of the read. */
+  verified: boolean
   protected: boolean
 }
 

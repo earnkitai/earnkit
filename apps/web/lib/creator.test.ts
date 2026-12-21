@@ -45,7 +45,7 @@ test('goLiveFor keeps topics the creator already has', db, async () => {
 })
 
 test('goLiveFor rejects a bad address and changes nothing', db, async () => {
-  for (const bad of ['', 'maya.eth', '0x123', '0x000000000000000000000000000000000000DEAd', '0x0000000000000000000000000000000000000000']) {
+  for (const bad of ['maya.eth', '0x123', '0x000000000000000000000000000000000000DEAd', '0x0000000000000000000000000000000000000000']) {
     const r = await goLiveFor('u1', { post: 180, video: 540, podcast: 300 }, bad)
     assert.deepEqual(r, { error: "That isn't a Base address." }, bad)
   }
@@ -80,4 +80,12 @@ test('liveCreatorByHandle reads a live creator from the DB, any case, stored han
 test('creatorByXUserId shows the handle as X writes it, not the lowercase key', db, async () => {
   const s = await creatorByXUserId('u1')
   assert.equal(s?.handle, 'Maya_Builds')
+})
+
+test('goLiveFor without a payout goes live and leaves the payout empty; a bad one is still refused', db, async () => {
+  const r = await goLiveFor('u1', { post: 180, video: 540, podcast: 300 })
+  assert.deepEqual(r, { ok: true })
+  const [c] = await sql`select live, payout_address from creators where x_user_id = 'u1'`
+  assert.equal(c.live, true)
+  assert.equal(c.payout_address, null)
 })

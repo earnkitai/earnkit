@@ -59,3 +59,12 @@ test('go live: claimable and too_few_posts go live; a live member may update', d
   assert.deepEqual(await goLiveChecked('fx-few_posts', { post: 20, video: 60, podcast: 35 }, DEAD, null, { provider: fixtureProvider }), { ok: true })
   assert.equal(await live('fx-few_posts'), true)
 })
+
+test('go live: prices and no payout makes the creator live', db, async () => {
+  await creator('maya_builds')
+  assert.deepEqual(await goLiveChecked('fx-maya_builds', PRICES, undefined, null, { provider: fixtureProvider }), { ok: true })
+  assert.equal(await live('fx-maya_builds'), true)
+  const [c] = await sql`select payout_address, price_post from creators where x_user_id = 'fx-maya_builds'`
+  assert.equal(c.payout_address, null)
+  assert.equal(c.price_post, 180)
+})

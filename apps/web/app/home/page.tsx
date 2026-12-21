@@ -10,6 +10,7 @@ import { FORMAT, day, money } from '../ui/booking/format';
 import { shortAddress } from '../../lib/payout';
 import { siteUrl } from '../../lib/site';
 import { TOPICS } from '../../lib/worth/topics';
+import { FormatsPanel, RulePanel, WontDoPanel } from './RequestPanels';
 import { EmailPanel, PageLink, PayoutPanel, PricesPanel, RefreshButton, TopicsPanel } from './HomePanels';
 import '../ui/activate.css';
 import './home.css';
@@ -65,6 +66,9 @@ export default async function CreatorHomePage() {
 
         <PricesPanel initial={me.prices} />
         <TopicsPanel all={[...TOPICS]} initial={me.topics} />
+        <FormatsPanel initial={me.formats} />
+        <RulePanel initial={me.rule} />
+        <WontDoPanel initial={me.wontDo ?? ''} />
         <PayoutPanel current={payout} askEmail={!me.email} />
         <EmailPanel initial={me.email ?? ''} emailBookings={me.emailBookings} />
 

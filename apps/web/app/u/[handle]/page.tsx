@@ -18,6 +18,7 @@ import { currentChainId } from '../../../lib/chain/config';
 import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
 import { rangeLabel } from '../../../lib/worth/worth';
 import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement, inviteHref } from '../../../lib/creator-page';
+import { ruleLine } from '../../../lib/request-rules';
 import { normaliseHandle } from '../../../lib/handle';
 import { firstBookingFree } from '../../../lib/booking/create';
 import { lookup, type LookupResult } from '../../../lib/lookup';
@@ -121,7 +122,9 @@ export default async function CreatorPageView({ params, searchParams }: Props) {
   if (!r) notFound();
   const signedIn = await getSignedInNav();
   const site = siteUrl();
-  const book = r.kind === 'member' ? bookFormat(sp.book) : null;
+  const asked = r.kind === 'member' ? bookFormat(sp.book) : null;
+  // Only formats the creator has on are offered.
+  const book = asked && r.kind === 'member' && r.creator.formats.includes(asked) ? asked : null;
   const briefCode = typeof sp.brief === 'string' ? sp.brief : null;
   const viewer = book && r.kind === 'member' ? await bookViewer(r.creator.handle, briefCode) : null;
 
@@ -226,10 +229,17 @@ function Member({
       )}
       <AudienceLine input={{ followers: c.followers, typicalReach: c.reach, engagement: c.engagement, reachP90: c.reachP90 }} topics={c.topics} />
       <div className="offers g">
-        {FORMATS.map((f) => (
+        {FORMATS.filter((f) => c.formats.includes(f.key)).map((f) => (
           <OfferRow key={f.key} format={f.key} price={c.prices[f.key]} href={`/@${c.handle}?book=${f.key}`} />
         ))}
       </div>
+      {(c.wontDo || ruleLine(c.rule)) && (
+        <p className="mut cpnote">
+          {ruleLine(c.rule)}
+          {c.wontDo && ruleLine(c.rule) ? ' · ' : ''}
+          {c.wontDo && <>I don&apos;t do: {c.wontDo}</>}
+        </p>
+      )}
       {book && <BookSheet creator={c} format={book} viewer={viewer} briefCode={briefCode} />}
     </>
   );

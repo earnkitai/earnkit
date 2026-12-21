@@ -1,17 +1,16 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useState, useTransition } from 'react';
 import { ChatCenteredText, Microphone, VideoCamera } from '@phosphor-icons/react';
 import { PriceStepper } from '../ui/PriceStepper';
-import { PayoutSheet } from '../ui/PayoutSheet';
 import type { PriceSet } from '../../lib/prices';
 import { goLive } from './actions';
 
-/** The three price rows, Go live, and the payout sheet. */
+/** The three price rows and Go live. Signup is X plus prices: no wallet step (Accept asks for it). */
 export function ClaimForm({ initial }: { initial: PriceSet }) {
   const [prices, setPrices] = useState<PriceSet>(initial);
-  const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
   const set = (k: keyof PriceSet) => (n: number) => setPrices((p) => ({ ...p, [k]: n }));
 
   return (
@@ -22,16 +21,22 @@ export function ClaimForm({ initial }: { initial: PriceSet }) {
         <PriceStepper label="Podcast or Space" icon={<Microphone size={20} />} value={prices.podcast} onChange={set('podcast')} />
       </div>
       <div className="cgrow" />
-      <button type="button" className="btn cgo" onClick={() => setOpen(true)}>
+      <button
+        type="button"
+        className="btn cgo"
+        disabled={pending}
+        onClick={() =>
+          start(async () => {
+            setError(null);
+            // On success the action redirects to /live; only a message comes back.
+            const r = await goLive(prices);
+            if (r?.error) setError(r.error);
+          })
+        }
+      >
         Go live
       </button>
-      <PayoutSheet
-        open={open}
-        onClose={close}
-        confirmLabel="Go live"
-        askEmail
-        onConfirm={async (payout, via, email) => (await goLive(prices, payout, via, email))?.error}
-      />
+      <p className="psherr" role="alert">{error}</p>
     </>
   );
 }

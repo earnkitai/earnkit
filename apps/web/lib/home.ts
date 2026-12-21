@@ -3,6 +3,9 @@ import { currentChainId } from './chain/config'
 import { settle } from './booking/store'
 import { BAD_ADDRESS, normalisePayout, payoutVia, type PayoutVia } from './creator'
 import { lookupSelf } from './lookup'
+import { orderedFormats } from './creator'
+import { ruleFromRow, MAX_MIN_FOLLOWERS, MAX_WONT_DO, type RequestRule } from './request-rules'
+import type { Format } from './booking/machine'
 import { clampPrices, type PriceSet } from './prices'
 import { TOPICS } from './worth/topics'
 import { prices as defaultPrices } from './worth/worth'
@@ -26,6 +29,9 @@ export type CreatorHome = {
   /** Booking emails on (Task 9). Off after "Turn off booking emails"; saving an email turns them back on. */
   emailBookings: boolean
   payout: { address: string; name: string | null } | null
+  rule: RequestRule
+  wontDo: string | null
+  formats: Format[]
   fetchedAt: Date | null
 }
 
@@ -33,7 +39,7 @@ export type CreatorHome = {
 export async function creatorHome(xUserId: string): Promise<CreatorHome | null> {
   const [c] = await sql`
     select c.handle, c.name, c.avatar_url, c.live, c.price_post, c.price_video, c.price_podcast,
-      c.topics, c.email, c.email_bookings, c.payout_address, c.payout_name, x.typical_reach, x.fetched_at
+      c.topics, c.email, c.email_bookings, c.payout_address, c.payout_name, c.request_rule, c.request_min_followers, c.wont_do, c.formats_on, x.typical_reach, x.fetched_at
     from creators c left join x_profiles x on x.x_user_id = c.x_user_id
     where c.x_user_id = ${xUserId}`
   if (!c) return null
@@ -52,6 +58,9 @@ export async function creatorHome(xUserId: string): Promise<CreatorHome | null> 
     email: (c.email as string | null) ?? null,
     emailBookings: c.email_bookings !== false,
     payout: c.payout_address ? { address: c.payout_address as string, name: (c.payout_name as string | null) ?? null } : null,
+    rule: ruleFromRow(c.request_rule, c.request_min_followers),
+    wontDo: (c.wont_do as string | null) ?? null,
+    formats: orderedFormats(c.formats_on),
     fetchedAt: (c.fetched_at as Date | null) ?? null,
   }
 }
@@ -73,6 +82,38 @@ export async function setTopicsFor(xUserId: string, topics: string[]): Promise<R
   if (!list.every((t) => (TOPICS as readonly string[]).includes(t))) return { error: 'Pick from the list.' }
   const rows = await sql`
     update creators set topics = ${list}, updated_at = now() where x_user_id = ${xUserId} and live = true returning id`
+  return rows.length ? { ok: true } : { error: SIGN_IN }
+}
+
+/** Who may request. A follower floor is a whole number from 1 to 10,000,000. */
+export async function setRequestRuleFor(xUserId: string, rule: RequestRule): Promise<Result> {
+  let kind: string = 'anyone'
+  let min: number | null = null
+  if (rule?.kind === 'verified') kind = 'verified'
+  else if (rule?.kind === 'min_followers') {
+    if (!Number.isInteger(rule.min) || rule.min < 1 || rule.min > MAX_MIN_FOLLOWERS) return { error: 'Pick a number from 1 to 10,000,000.' }
+    kind = 'min_followers'
+    min = rule.min
+  } else if (rule?.kind !== 'anyone') return { error: 'Pick who can request.' }
+  const rows = await sql`
+    update creators set request_rule = ${kind}, request_min_followers = ${min}, updated_at = now()
+    where x_user_id = ${xUserId} returning id`
+  return rows.length ? { ok: true } : { error: SIGN_IN }
+}
+
+/** What they won't do: trimmed, at most 280, blank clears. */
+export async function setWontDoFor(xUserId: string, text: string): Promise<Result> {
+  const t = typeof text === 'string' ? text.trim() : ''
+  if (t.length > MAX_WONT_DO) return { error: `Keep it to ${MAX_WONT_DO} characters.` }
+  const rows = await sql`update creators set wont_do = ${t || null}, updated_at = now() where x_user_id = ${xUserId} returning id`
+  return rows.length ? { ok: true } : { error: SIGN_IN }
+}
+
+/** Which formats are offered. At least one; unknown values and repeats are dropped. */
+export async function setFormatsFor(xUserId: string, formats: Format[]): Promise<Result> {
+  const list = orderedFormats(Array.isArray(formats) ? formats : [])
+  if (list.length === 0) return { error: 'Keep at least one format on.' }
+  const rows = await sql`update creators set formats_on = ${list}, updated_at = now() where x_user_id = ${xUserId} returning id`
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }
 

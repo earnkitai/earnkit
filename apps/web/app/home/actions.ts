@@ -3,8 +3,10 @@
 import { revalidatePath } from 'next/cache'
 import { getSession } from '../../lib/auth/session'
 import { payoutVia } from '../../lib/creator'
-import { checkEmail, refreshFor, savePricesFor, setEmailBookingsFor, setEmailFor, setPayoutFor, setTopicsFor } from '../../lib/home'
+import { checkEmail, refreshFor, savePricesFor, setEmailBookingsFor, setEmailFor, setFormatsFor, setPayoutFor, setRequestRuleFor, setTopicsFor, setWontDoFor } from '../../lib/home'
 import { TOO_MANY, payoutAllowed, resolvePayout } from '../../lib/payout'
+import type { RequestRule } from '../../lib/request-rules'
+import type { Format } from '../../lib/booking/machine'
 import type { PriceSet } from '../../lib/prices'
 
 type Out = { ok: true } | { error: string }
@@ -32,6 +34,20 @@ export async function savePrices(p: PriceSet): Promise<Out> {
 
 export async function saveTopics(topics: string[]): Promise<Out> {
   return run('topics', (id) => setTopicsFor(id, Array.isArray(topics) ? topics.map(String) : []))
+}
+
+export async function saveRequestRule(rule: RequestRule): Promise<Out> {
+  const r = rule ?? ({} as RequestRule)
+  const clean: RequestRule = r.kind === 'min_followers' ? { kind: 'min_followers', min: num(r.min) } : (r as RequestRule)
+  return run('rule', (id) => setRequestRuleFor(id, clean))
+}
+
+export async function saveWontDo(text: string): Promise<Out> {
+  return run('wont do', (id) => setWontDoFor(id, String(text ?? '')))
+}
+
+export async function saveFormats(formats: Format[]): Promise<Out> {
+  return run('formats', (id) => setFormatsFor(id, Array.isArray(formats) ? (formats.map(String) as Format[]) : []))
 }
 
 export async function saveEmail(email: string): Promise<Out> {

@@ -51,7 +51,7 @@ export function inviteHref(handle: string, low: number, high: number, site: stri
 
 /** schema.org ProfilePage > Person with the three offers. */
 export function creatorJsonLd(
-  c: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet },
+  c: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet; formats?: FormatKey[] },
   site: string,
 ): object {
   const url = `${site}/@${c.handle}`
@@ -66,7 +66,7 @@ export function creatorJsonLd(
       sameAs: `https://x.com/${c.handle}`,
       url,
       ...(c.avatarUrl ? { image: c.avatarUrl } : {}),
-      makesOffer: FORMATS.map((f) => ({
+      makesOffer: FORMATS.filter((f) => !c.formats || c.formats.includes(f.key)).map((f) => ({
         '@type': 'Offer',
         name: f.label,
         description: f.description,

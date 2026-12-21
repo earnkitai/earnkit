@@ -121,3 +121,4 @@
 .cp .cpaud summary::-webkit-details-marker{display:none}
 .cp .cpaud.real summary{color:var(--green,#1a7f4b)}
 .cp .cpaud ul{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
+.cpnote{font-size:13.5px;margin-top:14px;max-width:560px}

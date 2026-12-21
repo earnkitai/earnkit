@@ -22,6 +22,7 @@ export function parseUser(json: any): XUserProfile | 'not_found' | 'suspended' {
     avatarUrl: largerAvatar(typeof d.profile_image_url === 'string' ? d.profile_image_url : null),
     bio: String(d.description ?? ''),
     followers: Number(d.public_metrics?.followers_count ?? 0),
+    verified: d.verified === true,
     protected: d.protected === true,
   }
 }
@@ -90,7 +91,7 @@ export const realProvider: XProvider = {
   ready: hasBearerToken,
   async userByHandle(h) {
     const json = await get(
-      `/users/by/username/${encodeURIComponent(h)}?user.fields=description,profile_image_url,public_metrics,protected`,
+      `/users/by/username/${encodeURIComponent(h)}?user.fields=description,profile_image_url,public_metrics,protected,verified,verified_type`,
       true,
     )
     return parseUser(json)
