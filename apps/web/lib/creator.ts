@@ -76,6 +76,10 @@ export type CreatorPage = {
   bio: string | null
   reach: number | null
   engagement: number | null
+  followers: number | null
+  /** 90th percentile of impressions; null on rows not refreshed since v7.1. */
+  reachP90: number | null
+  topics: string[]
   prices: PriceSet
 }
 
@@ -89,7 +93,7 @@ export async function liveCreatorByHandle(handle: string): Promise<CreatorPage |
   const [c] = await sql`
     select c.handle, c.handle_lc, coalesce(c.name, x.name) as name,
       coalesce(c.avatar_url, x.avatar_url) as avatar_url, coalesce(c.bio, x.bio) as bio,
-      x.typical_reach, x.engagement, c.price_post, c.price_video, c.price_podcast
+      x.typical_reach, x.engagement, x.followers, x.reach_p90, c.topics, c.price_post, c.price_video, c.price_podcast
     from creators c left join x_profiles x on x.x_user_id = c.x_user_id
     where c.handle_lc = ${h} and c.live = true`
   if (!c) return null
@@ -102,6 +106,9 @@ export async function liveCreatorByHandle(handle: string): Promise<CreatorPage |
     bio: (c.bio as string | null) ?? null,
     reach,
     engagement: c.engagement == null ? null : Number(c.engagement),
+    followers: c.followers == null ? null : Number(c.followers),
+    reachP90: c.reach_p90 == null ? null : Number(c.reach_p90),
+    topics: (c.topics as string[] | null) ?? [],
     prices: {
       post: (c.price_post as number | null) ?? d.post,
       video: (c.price_video as number | null) ?? d.video,

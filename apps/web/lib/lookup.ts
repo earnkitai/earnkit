@@ -2,7 +2,7 @@ import { sql } from './db'
 import { syncCreatorFromX } from './creator'
 import { normaliseHandle } from './handle'
 import { WORTH } from './worth/config'
-import { engagement, inferTopics, priceRange, prices, selectRecent, typicalReach } from './worth/worth'
+import { engagement, inferTopics, p90, priceRange, prices, selectRecent, typicalReach } from './worth/worth'
 import { X_COSTS } from './x/costs'
 import { getProvider, type XProvider } from './x/provider'
 import { chargeX, hasHeadroom, type SpendScope } from './x/spend'
@@ -105,6 +105,7 @@ async function fetchAndStore(
 
   let reach: number | null = null
   let eng: number | null = null
+  let spread: number | null = null
   let counted = 0
   let topics: string[] = []
   if (!user.protected) {
@@ -114,18 +115,19 @@ async function fetchAndStore(
     counted = used.length
     reach = typicalReach(used, new Date())
     eng = reach == null ? null : engagement(used)
+    spread = reach == null ? null : p90(used.map((p) => p.impressions))
     topics = inferTopics(user.bio, posts.map((p) => p.text))
   }
   const handleLc = user.handle.toLowerCase()
   const [row] = await sql<Profile[]>`
     insert into x_profiles (x_user_id, handle, handle_lc, name, avatar_url, bio, followers, protected,
-      typical_reach, engagement, posts_counted, topics, fetched_at)
+      typical_reach, engagement, reach_p90, posts_counted, topics, fetched_at)
     values (${user.id}, ${user.handle}, ${handleLc}, ${user.name}, ${user.avatarUrl}, ${user.bio}, ${user.followers},
-      ${user.protected}, ${reach}, ${eng == null ? null : eng.toFixed(4)}, ${counted}, ${topics}, now())
+      ${user.protected}, ${reach}, ${eng == null ? null : eng.toFixed(4)}, ${spread}, ${counted}, ${topics}, now())
     on conflict (x_user_id) do update set
       handle = excluded.handle, handle_lc = excluded.handle_lc, name = excluded.name, avatar_url = excluded.avatar_url,
       bio = excluded.bio, followers = excluded.followers, protected = excluded.protected,
-      typical_reach = excluded.typical_reach, engagement = excluded.engagement,
+      typical_reach = excluded.typical_reach, engagement = excluded.engagement, reach_p90 = excluded.reach_p90,
       posts_counted = excluded.posts_counted, topics = excluded.topics, fetched_at = excluded.fetched_at
     returning x_user_id, handle, handle_lc, name, avatar_url, protected, typical_reach, engagement, fetched_at`
   await sql`delete from x_misses where handle_lc = ${handleLc}`

@@ -19,10 +19,10 @@ test('guard accepts only the exact earnkit_test database', () => {
 
 test('migrate is idempotent', { skip: !runDb }, async () => {
   await dropKitForTests()
-  assert.deepEqual(await migrate(), ['001_kit.sql', '002_x_misses.sql', '003_x_profiles_handle.sql', '004_payout_name.sql', '005_refresh_attempted_at.sql', '006_x_spend_day.sql', '007_bookings.sql', '008_operator_txs.sql', '009_payout_via.sql'])
+  assert.deepEqual(await migrate(), ['001_kit.sql', '002_x_misses.sql', '003_x_profiles_handle.sql', '004_payout_name.sql', '005_refresh_attempted_at.sql', '006_x_spend_day.sql', '007_bookings.sql', '008_operator_txs.sql', '009_payout_via.sql', '010_audience.sql'])
   assert.deepEqual(await migrate(), [])
   // Each file is idempotent on its own too (re-running 007 or 008 changes nothing).
-  for (const f of ['007_bookings.sql', '008_operator_txs.sql', '009_payout_via.sql']) await sql.unsafe(readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'))
+  for (const f of ['007_bookings.sql', '008_operator_txs.sql', '009_payout_via.sql', '010_audience.sql']) await sql.unsafe(readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'))
   for (const t of ['creators', 'x_profiles', 'x_spend', 'x_spend_day', 'x_misses', 'events', 'migrations', 'bookings', 'booking_events', 'go_clicks', 'operator_txs']) {
     const [r] = await sql`select to_regclass(${'kit.' + t}) as t`
     assert.equal(r.t, t)
@@ -33,7 +33,7 @@ test('migrate is idempotent', { skip: !runDb }, async () => {
 test('concurrent migrate calls do not race', { skip: !runDb }, async () => {
   await dropKitForTests()
   const out = await Promise.all([migrate(), migrate(), migrate()])
-  assert.equal(out.flat().length, 9)
+  assert.equal(out.flat().length, 10)
 })
 
 after(async () => {

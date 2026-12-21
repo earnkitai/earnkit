@@ -116,3 +116,8 @@
   .cp main.bkpage{padding-top:110px}
   .bkgrab{display:block}
 }
+.cp .cpaud{margin:-16px 0 28px;font-size:14px}
+.cp .cpaud summary{cursor:pointer;list-style:none;display:inline-block}
+.cp .cpaud summary::-webkit-details-marker{display:none}
+.cp .cpaud.real summary{color:var(--green,#1a7f4b)}
+.cp .cpaud ul{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}

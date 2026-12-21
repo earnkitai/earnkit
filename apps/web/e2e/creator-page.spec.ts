@@ -17,7 +17,25 @@ test.describe('a live member', () => {
   test.beforeAll(async () => {
     await seed(true);
     await db((sql) => sql`update kit.creators set bio = 'Building AI tools in public' where handle_lc = 'maya_builds'`);
-    await db((sql) => sql`update kit.x_profiles set engagement = 0.0312 where handle_lc = 'maya_builds'`);
+    await db((sql) => sql`update kit.x_profiles set engagement = 0.0312, followers = 400000, reach_p90 = 39000 where handle_lc = 'maya_builds'`);
+    await db((sql) => sql`update kit.creators set topics = '{AI,Dev tools,Crypto}' where handle_lc = 'maya_builds'`);
+  });
+
+  test('shows the real audience line with up to two topics and the checks', async ({ page }) => {
+    await page.goto('/@maya_builds');
+    await expect(page.getByText('✓ Real audience · posts about AI and Dev tools')).toBeVisible();
+    await page.getByText('✓ Real audience').click();
+    await expect(page.getByText('✓ Steady, not one viral post')).toBeVisible();
+    await expect(page.getByText('✓ 3.1% engage')).toBeVisible();
+    await expect(page.getByText('✓ 9.6% of followers see a typical post')).toBeVisible();
+  });
+
+  test('shows nothing when the audience is unknown', async ({ page }) => {
+    await db((sql) => sql`update kit.x_profiles set reach_p90 = null where handle_lc = 'maya_builds'`);
+    await page.goto('/@maya_builds');
+    await expect(page.getByText('Real audience')).toHaveCount(0);
+    await expect(page.getByText('Audience looks inflated')).toHaveCount(0);
+    await db((sql) => sql`update kit.x_profiles set reach_p90 = 39000 where handle_lc = 'maya_builds'`);
   });
 
   test('shows prices, stats, three Book buttons, title, canonical and JSON-LD', async ({ page }) => {
@@ -27,8 +45,8 @@ test.describe('a live member', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Maya Chen' })).toBeVisible();
     await expect(page.getByText('@maya_builds · Building AI tools in public')).toBeVisible();
     await expect(page.getByText('38.2k')).toBeVisible();
-    await expect(page.getByText('See a typical post')).toBeVisible();
-    await expect(page.getByText('3.1%')).toBeVisible();
+    await expect(page.getByText('See a typical post', { exact: true })).toBeVisible();
+    await expect(page.getByText('3.1%', { exact: true })).toBeVisible();
     await expect(page.getByText('Engage with it')).toBeVisible();
     for (const p of ['$180', '$540', '$300']) await expect(page.getByText(p, { exact: true })).toBeVisible();
     for (const d of ['A post or quote post', 'Records and posts a video', 'A mention on their show']) {

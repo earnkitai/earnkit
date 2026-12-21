@@ -9,6 +9,7 @@ import { JsonLd } from '../../ui/JsonLd';
 import { XGlyph } from '../../ui/XGlyph';
 import { OfferRow } from '../../ui/OfferRow';
 import { BookSheet } from '../../ui/BookSheet';
+import { AudienceLine } from '../../ui/AudienceLine';
 import { CreatorAvatar } from '../../ui/CreatorAvatar';
 import { WorthResult } from '../../ui/WorthResult';
 import { getSession, getSignedInNav } from '../../../lib/auth/session';
@@ -222,6 +223,7 @@ function Member({
           )}
         </div>
       )}
+      <AudienceLine input={{ followers: c.followers, typicalReach: c.reach, engagement: c.engagement, reachP90: c.reachP90 }} topics={c.topics} />
       <div className="offers g">
         {FORMATS.map((f) => (
           <OfferRow key={f.key} format={f.key} price={c.prices[f.key]} href={`/@${c.handle}?book=${f.key}`} />
