@@ -3431,7 +3431,8 @@ Tests use `DATABASE_URL=postgresql://localhost:5432/earnkit_test` and skip DB ca
 **X provider and spend guard.** `lib/x/provider.ts` is the interface; `real.ts` talks to the X API with
 `X_BEARER_TOKEN`; `fixture.ts` serves canned accounts when `KIT_FIXTURE_X=1` (tests and local only). `costs.ts`
 holds the per-call cost (user read 0.010, post read 0.005 USD). `spend.ts` charges `kit.x_spend` against
-`KIT_X_MONTHLY_CAP_USD` (default 20); public lookups may use 70% (`PUBLIC_SHARE`), members the rest. Public spend is
+`KIT_X_MONTHLY_CAP_USD` (default 20); public lookups may use 70% (`PUBLIC_SHARE`), members 90%, and the booking post
+check the whole cap (scope `post`), so the last 10% is kept for post checks (v7.1 Task 6a). Public spend is
 also capped per UTC day at `cap * 0.7 / days in the month` (`kit.x_spend_day`, charged in one transaction with the
 month row), and each IP gets 10 cold lookups a day on `/api/worth` and non-member `/@handle` pages
 (`allowColdLookup` in `lib/rate-limit.ts`, spent only on a cache miss; cached answers are free). So one IP can't use
@@ -3472,6 +3473,185 @@ rebuilds on a variable change. `experimental.proxyTimeout` is 120000 ms so long 
 **Railway service `web`.** Built with nixpacks: build `pnpm install --frozen-lockfile && pnpm --filter web build`,
 predeploy `pnpm --filter web migrate`, start `pnpm --filter web start`. Env: `DATABASE_URL`, `KIT_AUTH_SECRET`,
 `KIT_SITE_URL`, `X_CLIENT_ID`, `X_CLIENT_SECRET`, `X_BEARER_TOKEN`, `KIT_X_MONTHLY_CAP_USD`,
-`KIT_LEGACY_ORIGIN`, and optionally `KIT_ETH_RPC_URL` and `KIT_BASE_RPC_URL`. `KIT_FIXTURE_X` is never set in
-production. Node `>=20` (`engines`). Cutover order: deploy `web`, check it on its own domain with
+`KIT_LEGACY_ORIGIN`, and optionally `KIT_ETH_RPC_URL` and `KIT_BASE_RPC_URL`. Bookings (v7.1) add `KIT_CHAIN`,
+`KIT_OPERATOR_PRIVATE_KEY` (a fresh key used only for bookings), `KIT_RPC_URL` (required: a dedicated Base RPC,
+never the public default), `KIT_CRON_SECRET`, `RESEND_API_KEY`, `KIT_OWNER_EMAIL`, `KIT_OWNER_X_IDS`, and on mainnet
+`KIT_FEE_ADDRESS` (required; `chainConfig()` throws without it). `KIT_FIXTURE_X` and `KIT_FAKE_ESCROW` are never set in
+production (both are ignored there anyway). Node `>=20` (`engines`). Cutover order: deploy `web`, check it on its own domain with
 `KIT_LEGACY_ORIGIN` set, then move the earnkit.com domain from the old service to `web`.
+
+**v7.1 book and pay (Task 3).** The book sheet on `/@handle?book=<format>` is server-rendered; signed in it holds
+the `PayOnBase` client form. Pay creates a `pending` booking on the server (`lib/booking/create.ts`): price from the
+DB, PaymentInfo built server-side with payer `0x0` (the wallet is unknown until the founder connects) and stored.
+The founder's Base Account signs USDC `ReceiveWithAuthorization` (nonce = `getHash` of the PaymentInfo with payer
+`0x0`, so it does not depend on the wallet; `from` = the wallet). On submit the connected wallet is written as the
+payer once, then `authorizeAndFund` rebuilds the PaymentInfo, authorizes through the operator outbox and checks the
+chain; it is the only path to `funded`. The founder lands on `/b/<code>` (Booked). The brief can be prefilled from
+the founder's link through `lib/link-preview.ts`, which pins each connection to a vetted public IP (SSRF).
+
+**v7.1 creator booking page (Task 4).** `/b/<code>` goes through `viewFor` (`lib/booking/view.ts`), which settles
+the booking first and returns the viewer's role or null (404 for strangers, never a hint that the booking exists).
+The creator sees mocks 7 and 8: Accept, Change (date at most 14 days later, price, angle note; one per booking) and
+Decline (reason optional, void at once), then after accepting the Paid partnership reminder, the go link when there
+is one, and the paste field. Server actions in `app/b/[code]/actions.ts` start with `act` or `viewFor`. The post
+check (`lib/booking/post-check.ts`) reads X once per paste through the spend guard (post scope since 6a, $0.005), only after
+every free check passes, and pastes are limited to 10 an hour per user. While a chain write is in flight the page
+shows "Confirming on Base" and no buttons, and refreshes itself.
+
+**v7.1 founder side (Task 5).** The founder's `/b/<code>` is mock 11 (`FounderView`): four steps (Funded, Accepted,
+Live, Paid in Nh), the post as the check read it (`post_text`, `posted_at`; server-rendered, no X embed), Saw it
+(impressions) and Clicked through (unique `/go` visits), and Flag a problem while `live` and before `flag_by`. A
+change to answer is mock 8b. Same or lower price: `act('approve_change')` patches it in place (release captures the
+new total, then voids the rest). Higher price: `startReauth` stores a new PaymentInfo in `bookings.reauth` (new salt,
+maxAmount = new total, same payer); the founder signs it; `submitSignature` routes to `authorizeChange`, which
+rebuilds and compares every field like `authorizeAndFund`, authorizes through the outbox, and only once the chain
+shows it held does `completeReauth` swap `payment_info` to it and move the old one to `stale_payment_info`. A stale
+payment is voided right away and then by `settle` (never blocking, 5 counted tries, then the owner's "Void old
+payment" on `/admin`). Capture only ever uses `payment_info`, so two authorizations are never both captured. Leaving
+`change_requested` any other way moves an unused reauth to stale (a not-held one is just cleared).
+Free first booking (owner amendment): `createBooking` sets `fee_waived` when no booking of the founder ever reached
+`funded`; fee 0 and maxFeeBps 0; `authorizeAndFund` rebuilds with the stored flag and refuses a second waived booking
+once one is funded (advisory lock per founder). `/bookings` lists paid bookings (settled first) with Book again on
+released ones (`/@handle?book=<format>&brief=<code>` prefills brief and link, founder-owned only). `/admin` is a 404
+unless the session is in `KIT_OWNER_X_IDS`: flagged bookings (Release, Refund via `act`), outbox rows in
+`needs_owner` (Mark tx dropped, only when the confirmed nonce is past the row and none of its hashes has a receipt),
+and stale payments out of tries. `/go/<code>` 302s only to the stored https link and counts `(go_code, UTC day,
+sha256(ip + KIT_AUTH_SECRET))` in `go_clicks`, raising `bookings.clicks`. Home shows "Launching something? Book
+creators on X." from 10 live creators, owners not counted.
+
+**v7.1 carried hardening (Task 6a).** Outbox: every row stores the booking transition it completes (`intent`), and
+`resolvePending` runs `reconcileLanded` first: a landed capture or void of the booking's own payment whose booking is
+not final completes that transition from chain state before any clock or action (the case: a capture landed, the
+booking's `pending_tx` was lost, the owner tries Refund; the refund is refused and the booking ends `released`). If
+the chain can't be read the booking answers "A payment is still confirming.". The chain nonce is read before the
+advisory lock; the operator pool has `lock_timeout` 5s, and a 55P03 from a write answers "Busy. Try again in a
+moment.". A replacement whose broadcast fails for a transient reason stays signed and is resent on the next 3 reads,
+then `needs_owner`; underpriced (code `underpriced`) and a failed signature are final. Post checks charge the
+reserved `post` lane; if the charge is refused anyway or X is unreachable or not set up, the link is stored as
+`post_submitted_url` / `_at` ("Got it. We'll confirm your post shortly."), the booking is never `missed` while a
+link submitted before `due_at` waits, and `verifySubmitted` (for the daily sweep) takes it live or, on a definite
+refusal, clears it, keeps `post_reject_reason`, and gives 24h from the refusal when the due date has passed. A
+waived booking with `pending_tx` or an open outbox row counts as the used free booking. `/admin` shows Mark tx
+dropped only when `dropEligible` would allow it. `KIT_BOOK_PER_MINUTE` is ignored in production. Fix round 1: a waiting link
+holds the missed clock only until `due_at + 72h` (`submission_expired`, then missed and voided); the rejection grace
+is given once (`due_before_grace`) and never moves `due_at` past that date + 24h; every paste counts toward the 30;
+X 400 and 404 are definite refusals; post ids are positive int64 (at most 19 digits); a busy outbox lock during a
+clock or retry is not a failure (no retry counted, no `effect_failed`).
+
+**v7.1 release, daily sweep, notifications and earnings (Task 6).** `POST /api/sweep` (`app/api/sweep/route.ts`) runs
+`sweep(now)` (`lib/booking/sweep.ts`) once a day from the GitHub workflow `.github/workflows/kit-sweep.yml` (06:30 UTC
+and `workflow_dispatch`, `curl -fsS -X POST -H "Authorization: Bearer ${{ secrets.KIT_CRON_SECRET }}"`). The header
+must be exactly `Bearer KIT_CRON_SECRET`, compared in constant time (`sweepAuth`, both sides sha256'd); 503 while the
+secret is unset, 401 otherwise, POST only, the header is never logged. The sweep, in order: (1) every `accepted`
+booking with a waiting post link goes through `verifySubmitted` first, which no longer settles: on a pass
+`store.confirmSubmission` takes it live through `machine.confirmSubmitted`, even past the 72h hold; (2) it settles
+every booking with a clock that may be due (pending past 30 min, funded or change_requested past `reply_by`,
+accepted past `due_at`, live past `flag_by`; flagged never), plus, whatever the state, any booking with
+`stale_payment_info`, `pending_tx` or an open outbox row (a released booking owing its remainder void included), using
+`settleCounted(code, now, { expireSubmissions: true })`; (3) it reads impressions once at day 7 (to day 14) on the
+reserved `post` lane, under a per-booking advisory lock, into `impressions_d7` and `impressions`. It returns counts
+(`checked`, `live`, `rejected`, `waiting`, `settled`, `moved`, `impressions`, `errors`), and two runs at once are safe
+(settle skips locked rows; `moved` counts only the moves a call made). A page view's `settle` never expires a waiting
+link: only the sweep does, after checking X, so the hold can't void a post X would confirm.
+Notifications: every state move goes through `persist`, which records it on the transaction's log (`begin`, a
+wrapper of `sql.begin` used by settle, act, authorizeAndFund, startReauth, authorizeChange, ownerVoidStale and
+confirmSubmission); after commit each move calls `notify(kind, booking)` (`lib/notify/index.ts`). Kinds (`noticeKind`):
+authorized booked, accept accepted, change change, approve_change / cancel_change / reauthorized change_answered,
+decline declined, live live, flag flagged_owner, to released released, to refunded / expired / missed / cancelled
+refunded. In Task 6 `notify` is a no-op hook (tests observe it with `setNotifyHook`); it never throws. Task 9 replaces
+it with email, the bell and `kit.notifications`; no X DMs in v7.1. Task 9 replaced `templates.ts` with `lib/notify/copy.ts` (see below), and clock
+expiries now send `expired`. A kept write now carries `pending_tx.since` (first failure or send, kept across re-runs). `/admin` also
+lists `stuck` (a write pending for over a day, or a `tx_reconciled` attempt with no state move after it for over a
+day) and `stale_closed` (a final booking still holding a replaced payment; Void old payment), and shows Release and
+Refund only where `act` would take them (`canRelease`, `canRefund`). The rejection grace is recorded only when it
+gives time (the new due date is ahead). Creator home shows Earned (the sum of released prices) and Needs you
+(funded "Reply by <date>", accepted "Post by <date>", settled first). The creator's released booking is the paid
+page (`app/b/[code]/paid.tsx`): "$540 is yours", "In your Base Account, as USDC" when the payout was picked through
+Base Account (`creators.payout_via = 'base'`, set by the payout sheet) or "In your wallet, as USDC", Basescan for the
+capture, Done to /home. A missed booking whose waiting link expired says "We couldn't confirm your post in time.".
+The fake escrow keeps its state on `globalThis` so route handlers and server actions (separate Next bundles) share
+one fake chain. Env: `KIT_CRON_SECRET` on the web service and as a GitHub repo secret.
+Fix round 1: a confirmed late post is refused when `now + FLAG_MS` reaches the authorization expiry minus 1h
+(`CONFIRM_MARGIN_MS`), so the hold runs out into missed and a void instead of a release that can't capture.
+`/admin` lists `overdue`: any non-final, non-flagged booking whose clock (live `flag_by`, funded or change_requested
+`reply_by`, accepted `due_at + 72h`, pending its abandon deadline) is more than a day past, with a plain reason, so a
+stopped cron or a failing clock effect shows. `confirmSubmission` and `rejectSubmission` act only while
+`post_submitted_url` still equals the checked link. The sweep checks each waiting link under
+`pg_try_advisory_xact_lock(hashtext('kit.post_verify'), id)`, and tries impressions at most once a day (an
+`impressions_attempt` event before the charge). `creators.payout_via` is migration `009_payout_via.sql`.
+
+**v7.1 notifications (Task 9).** Email plus the bell only; no X DMs. Only what needs the person or moves money:
+booked, change, change answered, accepted, live, paid (released), refunded (an owner refund), declined, expired
+(a clock expiry, M-6: "Booking <code> expired. Your money is back."), the owner's flagged and needs_owner
+alerts, and a reminder before a reply or post deadline. The words live once in `lib/notify/copy.ts`
+(`noticeCopy`): a money-first subject ("Booked: $540 video from Draftbase"), a money line, a one-line headline,
+a muted line and one link (`/b/<code>`, `/admin` for the owner). The bell row is the headline and amount
+("Draftbase booked you · $540"); the email is `renderEmail` (`email-html.ts`): 600px tables with inline CSS,
+Unbounded falling back to Helvetica, the wordmark PNG from `https://earnkit.com/brand/` as the only image, every
+link on `https://earnkit.com`, a plain-text part, and a footer with why it came and a signed "Turn off booking
+emails" link (`/email/off?u=&t=`, HMAC with `KIT_AUTH_SECRET`), plus `List-Unsubscribe` and
+`List-Unsubscribe-Post`. The link's GET only shows a confirm page whose button POSTs (a scanner's prefetch
+changes nothing); POST turns emails off, which is also the RFC 8058 one-click. Display names in subjects and
+headlines lose emoji and em or en dashes (`displayName`), falling back to `@handle`. From `EarnKit <bookings@earnkit.com>` through Resend (`send.ts`, the v5 mailer pattern).
+Flow: `notify(kind, booking)` runs after commit (store `begin`), writes one `kit.notifications` row per
+recipient (`dedupe_key` `<code>:<kind>`, so a re-run never doubles), then sends the email in the background so
+mail never blocks or undoes money. The row records why nothing was sent (`email_error`: `no email`, `off`,
+`no key` without `RESEND_API_KEY` or with the test fakes on, `bell only` for an owner's bell copy) or a failure
+(`failed: <status>`), which the daily sweep retries once (`email_tries` at most 2, rows from the last 7 days): a
+non-zero status any time in those 7 days (nothing went out), but a status 0 (timeout or network) or a crashed send
+(tried, no outcome, over 10 minutes old) only while under 24h old, so Resend's 24h idempotency key still dedupes
+it.
+The owner's emails go to `KIT_OWNER_EMAIL` (skipped when unset) on a `~owner` row; owners in `KIT_OWNER_X_IDS`
+get bell rows. A `needs_owner` event (outbox row seen by settle, retries out, stale voids out) alerts the owner
+after the transaction commits, and the sweep's `alertsDue` catches any booking with a `needs_owner` outbox row
+or event not yet alerted; once per booking. Reminders (`remindDue`): funded (creator, reply_by),
+change_requested (founder, reply_by) and accepted with no waiting link (creator, due_at), once per deadline,
+from the first sweep within 36h of it, so 12 to 36h ahead with a daily sweep. The bell (`app/ui/Bell.tsx`) is a
+client island in the nav left of the avatar: the server renders a blue dot when anything is unseen (no count);
+opening it loads `GET /api/notifications` (latest 20, each with its `href`: the booking, or `/admin` for the
+owner's kinds) and `POST` marks all seen. Items needing action also stay
+in Home's Needs you. The email ask: the payout sheet's confirm step asks "Where should we tell you about
+bookings?" (optional, Skip) on claim and on Home when no email is saved; Home shows a saved email with Edit and
+Turn off / Turn on. The first address saved turns booking emails on; editing it keeps the on/off state. A
+payout saved with an email that failed says "Payout saved. Email didn't save, try again."; going live with one
+says "You're live. Email didn't save, add it on Home." Env: `RESEND_API_KEY` and `KIT_OWNER_EMAIL` on the web
+service. Deploy step (owner ruling, fix round 1): unset `RESEND_API_KEY` on the legacy service, which stops
+the old app's owner mail (the weekly digest from the `EarnKit cron` workflow, which keeps its schedule, and
+the program-submission mail); `apps/frontend` is not changed.
+
+
+**v7.1 journey, docs and Sepolia smoke (Task 7).** `apps/web/e2e/journey.spec.ts` runs the whole money path at 1280px and
+390px on the fake escrow and fixture X: book the $540 Video ($594), the creator suggests $450, the founder approves in one
+tap ($495, same payment), the creator accepts and pastes the post, the booking's times are moved back past the flag window
+(the e2e server's env cannot change at runtime, so the clock passes by moving the row; `lib/clock.ts` honours
+`KIT_NOW_OFFSET_MS` only when `NODE_ENV !== 'production'`, tested in `lib/clock.test.ts`), `/api/sweep` releases it (capture
+amount $495, fee $45), the creator sees Earned $450 and the paid page, the founder sees Paid. It also checks the creator's bell
+(booked, then paid) and that the notification rows are booked, change_answered, released with `email_error = 'no key'` and
+`emailed_at` null, so nothing is mailed. Docs (`lib/docs-copy.ts`, `lib/llms.ts`, `/privacy`) now describe live booking:
+audited escrow, refunds by rule, Basescan. `apps/web/scripts/sepolia-smoke.mts` is the operator's real-chain check
+(`KIT_CHAIN=base-sepolia`, refuses any other chain): a throwaway payer gets 1 test USDC, leg 1 authorizes and captures $0.55
+with a $0.05 fee, leg 2 authorizes $0.40 and voids; it prints tx hashes and exits non-zero on any balance mismatch. Without
+`KIT_OPERATOR_PRIVATE_KEY` (or with `--dry-run`) it prints the plan and builds and signs nothing.
+
+**v7.1 final review fixes.** Bookings and the operator outbox are scoped to a chain. `kit.bookings.chain_id` and
+`kit.operator_txs.chain_id` are `not null`, the outbox key is `(chain_id, nonce)`, and every booking and outbox query
+filters by `currentChainId()` (`lib/chain/config.ts`, the running `KIT_CHAIN`) and every insert stores it: the nonce
+allocation, outbox resolution, settle, the sweep, `/bookings`, `/admin`, notifications' booking reads, Home's Earned and
+Needs you, the nav, Book again, post reuse, and the free first booking (`freeFirstUsed`). So Sepolia rows never move a
+mainnet nonce, a mainnet sweep or list, or the mainnet free booking; switching `KIT_CHAIN` hides the other chain's
+bookings (their `/b/<code>` 404s). `/go/<code>` and the bell's rows are not scoped. Mainnet needs a fee address:
+`chainConfig()` throws when `KIT_CHAIN=base` and `KIT_FEE_ADDRESS` is unset or not an address (the owner's Safe on
+Base, `0xc8A889577446153e28D42254B75238Ae31EC7D57`), so every booking path refuses rather than paying fees to the
+operator. A capture is never sent twice: `runEffect('capture')` treats the booking's `capture_tx`, or a landed capture
+row in this chain's outbox for the booking's salt, as done before it reads the chain, so a lagging RPC that still reads
+`refundable 0` can't lead to a second capture. An authorize that lands after the founder's wait funds the booking on
+the next settle, under the same lock, when the chain shows it collected with `capturable = maxAmount` and nothing
+captured (`fundLanded`, from the rerun of a landed authorize and from `reconcileLanded`); otherwise it stays pending and
+its abandon clock voids what is held. `viewFor` checks the role on the stored row before it settles, so a stranger never
+triggers chain reads or writes. The X fixture is honoured only when `NODE_ENV !== 'production'`. `feeCents` refuses a
+price under `MIN_PRICE_CENTS` ($1) and asserts the fee is at most 10% of the total (the escrow's `maxFeeBps` 1000);
+`createBooking` refuses such a price and a change under $1 says "Pick a price of $1 or more.". The sweep workflow's
+curl waits up to 300s. `scripts/sepolia-smoke.mts` bypasses the outbox, so it is run only while no Sepolia booking has
+a write in flight; it refuses itself when it can read the DB and finds an unresolved 84532 outbox row or pending write.
+Required production env for the web service now includes `KIT_RPC_URL` (a dedicated Base RPC, never the public
+default) and, on mainnet, `KIT_FEE_ADDRESS`.

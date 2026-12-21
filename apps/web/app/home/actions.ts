@@ -2,11 +2,13 @@
 
 import { revalidatePath } from 'next/cache'
 import { getSession } from '../../lib/auth/session'
-import { refreshFor, savePricesFor, setEmailFor, setPayoutFor, setTopicsFor } from '../../lib/home'
+import { payoutVia } from '../../lib/creator'
+import { checkEmail, refreshFor, savePricesFor, setEmailBookingsFor, setEmailFor, setPayoutFor, setTopicsFor } from '../../lib/home'
 import { TOO_MANY, payoutAllowed, resolvePayout } from '../../lib/payout'
 import type { PriceSet } from '../../lib/prices'
 
 type Out = { ok: true } | { error: string }
+const EMAIL_AFTER_PAYOUT = "Payout saved. Email didn't save, try again."
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v))
 
 /** Signed-in only; errors come back as a message, nothing is thrown to the client or logged with session data. */
@@ -36,16 +38,36 @@ export async function saveEmail(email: string): Promise<Out> {
   return run('email', (id) => setEmailFor(id, String(email ?? '')))
 }
 
+export async function saveEmailBookings(on: boolean): Promise<Out> {
+  return run('email on', (id) => setEmailBookingsFor(id, on === true))
+}
+
 export async function refreshNumbers(): Promise<Out> {
   return run('refresh', (id) => refreshFor(id))
 }
 
-/** A basename or ENS name is resolved again here; nothing from the client is trusted. */
-export async function savePayout(input: string): Promise<Out> {
+/**
+ * A basename or ENS name is resolved again here; nothing from the client is trusted. The optional email
+ * from the email ask (Task 9) is checked first and saved with the address.
+ */
+export async function savePayout(input: string, via?: string, email?: string): Promise<Out> {
   return run('payout', async (id) => {
+    const mail = typeof email === 'string' ? email.trim() : ''
+    const bad = checkEmail(mail)
+    if (bad) return { error: bad }
     if (!payoutAllowed(id)) return { error: TOO_MANY }
     const w = await resolvePayout(String(input ?? ''))
     if ('error' in w) return w
-    return setPayoutFor(id, w.address, w.name)
+    const r = await setPayoutFor(id, w.address, w.name, payoutVia(via))
+    if (!('ok' in r) || !mail) return r
+    // The payout is saved either way; say so if only the email failed.
+    try {
+      const e = await setEmailFor(id, mail)
+      if ('ok' in e) return e
+    } catch (e) {
+      console.error(`home: email with payout failed ${e instanceof Error ? e.name : 'unknown'}`)
+    }
+    revalidatePath('/home')
+    return { error: EMAIL_AFTER_PAYOUT }
   })
 }

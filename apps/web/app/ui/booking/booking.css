@@ -1,0 +1,118 @@
+/* v7.1 Task 4: the creator's booking page (mocks 7 and 8). Builds on .sheet.bkd and .steps in creator.css. */
+.sheet.cb{text-align:left;padding:26px 24px 24px}
+.sheet.cb.cbc{text-align:center}
+.cb .tick{margin:0 auto}
+.cbwho{display:flex;align-items:center;gap:10px}
+.cbmark{width:38px;height:38px;border-radius:11px;background:#111;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;flex:none}
+.cbname{font-weight:600;font-size:15px}
+.cbsite{font-size:12.5px}
+.cbprice{font-size:62px;margin-top:30px;letter-spacing:-.05em;line-height:1}
+.cbmeta{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:13.5px}
+.cbchipf{margin-left:0;font-size:12px}
+.cbbrief{margin-top:22px;font-size:14px;line-height:1.5;border:1px solid var(--hair);background:rgba(15,17,21,.03);border-radius:16px;padding:13px 15px;white-space:pre-wrap;overflow-wrap:anywhere}
+.cbgol{display:flex;align-items:center;gap:6px;font-size:12.5px;margin-top:10px;overflow-wrap:anywhere}
+.cbacts{display:flex;flex-direction:column;gap:10px;margin-top:26px}
+.cbgo{width:100%;padding:15px}
+.cbgo:disabled{opacity:.7;cursor:progress}
+.cbpair{display:flex;gap:10px}
+.cbpair .btn{flex:1;padding:13px}
+.cbby{font-size:12.5px;text-align:center;margin-top:12px}
+.cberr{text-align:left}
+.cbh{margin-top:20px}
+.cbrows{margin-top:16px;border-radius:20px;border:1px solid var(--hair);background:rgba(255,255,255,.6);padding:4px}
+.cbrowi{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;font-size:14px}
+.cbrowi+.cbrowi{border-top:1px solid var(--hair)}
+.cb .steps{display:flex;justify-content:center;align-items:flex-start;margin-top:26px;list-style:none;padding:0}
+.bkd .st.now .c{background:#fff;color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}
+.cbtip{display:flex;gap:10px;align-items:center;text-align:left;font-size:13.5px;line-height:1.45;margin-top:24px;border:1px solid var(--hair);background:rgba(15,17,21,.03);border-radius:16px;padding:12px 14px}
+.cbtip svg{flex:none}
+.cbgo2{margin-top:10px;flex-wrap:wrap}
+.cbgo2 span{flex:1;min-width:0;overflow-wrap:anywhere}
+.cbdet{text-align:left;margin-top:14px;font-size:13.5px}
+.cbdet summary{cursor:pointer;font-size:13px}
+.cbdet p{margin-top:8px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.cbpaste{display:flex;flex-direction:column;gap:10px;margin-top:22px}
+.cbin{width:100%;height:50px;border-radius:999px;border:1px solid var(--hair);background:rgba(255,255,255,.85);padding:0 18px;font:inherit;font-size:16px;color:var(--ink);outline:0}
+.cbin::placeholder{color:var(--ink3);opacity:1}
+.cbin:focus{border-color:rgba(15,17,21,.35)}
+.cbspin{display:flex;justify-content:center;color:var(--ink2)}
+.cbspin svg{animation:cbspin 1s linear infinite}
+@keyframes cbspin{to{transform:rotate(360deg)}}
+
+/* sheets (mock 8) */
+.cbsh{position:fixed;inset:0;z-index:30;background:rgba(14,18,34,.22);display:flex;align-items:center;justify-content:center;padding:20px;animation:bkdim .18s ease-out both}
+.cbshc{width:400px;max-width:100%;max-height:calc(100dvh - 40px);overflow-y:auto;border-radius:30px;padding:26px 24px 22px;background:rgba(255,255,255,.96);border:1px solid #fff;backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);box-shadow:0 30px 90px rgba(14,20,60,.2);text-align:left;animation:bkin .22s ease-out both}
+.cbgrab{display:none;width:36px;height:5px;border-radius:999px;background:rgba(15,17,21,.15);margin:0 auto 16px}
+.cbsht{font-weight:600;font-size:18px}
+.cbshs{font-size:13.5px;margin-top:6px}
+.cbchips{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.cbchip{border:1px solid var(--hair);background:rgba(255,255,255,.8);color:var(--ink);border-radius:999px;padding:8px 14px;font:inherit;font-size:13.5px;cursor:pointer}
+.cbchip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.cbrow{display:flex;justify-content:space-between;align-items:center;margin-top:12px;border:1px solid var(--hair);background:rgba(15,17,21,.03);border-radius:16px;padding:13px 15px;font-size:14px}
+.cbdate{position:relative;display:inline-flex}
+.cbdate input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
+.cbdate input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+.cbpr input{width:90px;border:0;background:transparent;font:inherit;font-weight:600;font-size:16px;text-align:right;outline:0;color:var(--ink)}
+.cbpr{font-weight:600}
+.cbnote{display:block;width:100%;margin-top:10px;min-height:92px;border:1px solid var(--hair);background:rgba(15,17,21,.03);border-radius:16px;padding:12px 15px;font:inherit;font-size:15px;line-height:1.45;color:var(--ink);outline:0;resize:vertical}
+.cbnote:focus{border-color:rgba(15,17,21,.35)}
+.cbshc .cberr{margin-top:12px}
+.cbshc .cbgo{margin-top:16px}
+.cbkeep{display:block;margin:12px auto 0;background:transparent;border:0;color:var(--ink2);font:inherit;font-size:14px;padding:6px 10px;cursor:pointer}
+.cbchip:focus-visible,.cbkeep:focus-visible,.cb .btn:focus-visible,.cbshc .btn:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+@media (prefers-reduced-motion:reduce){.cbsh,.cbshc,.cbspin svg{animation:none!important}}
+@media (max-width:760px){
+  .cbsh{align-items:flex-end;padding:0}
+  .cbshc{width:100%;max-height:92dvh;border-radius:28px 28px 0 0;padding:12px 20px calc(24px + env(safe-area-inset-bottom));background:rgba(255,255,255,.98);animation:bkup .28s cubic-bezier(.2,.8,.2,1) both}
+  .cbgrab{display:block}
+  .sheet.cb{width:100%}
+  .cbprice{font-size:56px}
+}
+
+/* v7.1 Task 5: the founder's booking (mock 11) and their answer to a change (mock 8b). */
+.sheet.cb.fv{width:640px;max-width:100%}
+.fvhead{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.fvwho{display:flex;align-items:center;gap:12px;min-width:0}
+.fvt{font-size:20px;font-weight:600;letter-spacing:-.01em;overflow-wrap:anywhere}
+.fvtot{font-size:22px;flex:none}
+.fv .steps{justify-content:space-between;margin-top:30px}
+.fvsug{font-size:13px}
+.fvsug+.fvwho{margin-top:14px}
+.fvamt{font-size:16px}
+.fvline{font-size:13px;margin-top:14px;line-height:1.45}
+.fvpost{margin-top:28px;border:1px solid var(--hair);background:rgba(255,255,255,.7);border-radius:20px;padding:16px 18px}
+.fvph{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:14px}
+.fvpa{min-width:0;overflow-wrap:anywhere}
+.fvppl{flex:none;font-size:11.5px;font-weight:600;border-radius:999px;padding:4px 9px;background:rgba(15,17,21,.06);color:var(--ink2)}
+.fvptx{font-size:14px;line-height:1.5;margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.fvpx{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;margin-top:10px}
+.fvnums{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;margin-top:26px;flex-wrap:wrap}
+.fvstats{display:flex;gap:44px}
+.fvn{font-size:28px}
+.fvl{font-size:13px;margin-top:5px}
+.fvflag{display:inline-flex;align-items:center;gap:6px}
+.fvlab{display:block;margin-top:16px;font-size:13px}
+.fvpaid{display:flex;align-items:center;justify-content:center;gap:6px}
+.fvshort{flex-direction:column;align-items:flex-start;margin-top:0}
+.fv .bkdn{text-align:center}
+@media (max-width:760px){
+  .fvt{font-size:15.5px}
+  .fvtot{font-size:16px}
+  .fv .steps .st{width:64px}
+  .fvstats{gap:30px}
+  .fvn{font-size:22px}
+}
+
+/* /bookings */
+.bklist{width:640px;max-width:100%;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+.bkrow{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:20px;border:1px solid var(--hair);background:rgba(255,255,255,.7);color:inherit;text-decoration:none}
+.bkrow:hover{background:rgba(255,255,255,.9)}
+.bkrm{flex:1;min-width:0}
+.bkrn{font-weight:600;font-size:14.5px;overflow-wrap:anywhere}
+.bkrs{font-size:12.5px;margin-top:2px}
+.bkrt{font-size:15px;flex:none}
+.bkhd{width:640px;max-width:100%;margin:0 auto 18px;font-size:28px;letter-spacing:-.02em}
+.bkagain{font-size:12.5px;padding:6px 12px}
+.adrow{flex-wrap:wrap}
+.adbtns{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.cp main.bkpage.bkcol{flex-direction:column;align-items:center;justify-content:flex-start}

@@ -1,0 +1,421 @@
+/**
+ * Real escrow against a Base Sepolia fork, every write through the outbox (so it needs the test DB).
+ * Skipped unless KIT_ANVIL=1 (needs `anvil` on PATH and network):
+ *   KIT_ANVIL=1 DATABASE_URL=postgresql://localhost:5432/earnkit_test npx tsx --test --test-concurrency=1 lib/chain/real-escrow.anvil.test.ts
+ * KIT_SEPOLIA_RPC overrides the fork source (default https://sepolia.base.org).
+ */
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { createServer } from 'node:net'
+import { createPublicClient, domainSeparator, encodeAbiParameters, parseAbi, http, keccak256, pad, toHex, type Address, type Hex } from 'viem'
+import { privateKeyToAccount } from 'viem/accounts'
+import { baseSepolia } from 'viem/chains'
+import { chainConfig } from './config'
+import { erc20Abi } from './abi'
+import { buildPaymentInfo, paymentInfoHash, receiveAuthTypedData, usdcUnits, withZeroPayer, type PaymentInfo } from './payment-info'
+import { EscrowError, type EscrowCall } from './escrow'
+import { realEscrow } from './real-escrow'
+import { getOperatorTx, resolveOperatorTx, sendOperatorTx } from './outbox'
+import { migrate, sql } from '../db'
+import { isTestDb, resetKitForTests } from '../test-db'
+import { act, authorizeAndFund, insertBooking, settle } from '../booking/store'
+import { newCode } from '../booking/code'
+import { createBooking, submitSignature } from '../booking/create'
+
+const ON = process.env.KIT_ANVIL === '1' && isTestDb()
+
+// Anvil's default dev accounts (public test keys, hold nothing real).
+const KEYS = {
+  operator: '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80',
+  payer: '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d',
+  receiver: '0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a',
+  fee: '0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6',
+} as const
+const operator = privateKeyToAccount(KEYS.operator)
+const payer = privateKeyToAccount(KEYS.payer)
+const receiver = privateKeyToAccount(KEYS.receiver).address
+const feeReceiver = privateKeyToAccount(KEYS.fee).address
+
+// FiatTokenV2_2 balanceAndBlacklistStates mapping sits at slot 9 (high bit = blacklisted).
+// Found with `cast storage <usdc> $(cast index address <usdc> 9)` returning the blacklist bit for the USDC contract itself.
+const USDC_BALANCE_SLOT = 9n
+
+let anvil: ChildProcess | undefined
+let rpc = ''
+const saved: Record<string, string | undefined> = {}
+
+function freePort(): Promise<number> {
+  return new Promise((res, rej) => {
+    const s = createServer()
+    s.unref()
+    s.on('error', rej)
+    s.listen(0, '127.0.0.1', () => {
+      const a = s.address()
+      s.close(() => (a && typeof a === 'object' ? res(a.port) : rej(new Error('no port'))))
+    })
+  })
+}
+
+async function startAnvil(): Promise<void> {
+  const port = await freePort()
+  const fork = process.env.KIT_SEPOLIA_RPC || 'https://sepolia.base.org'
+  const proc = spawn('anvil', ['--fork-url', fork, '--port', String(port), '--silent'], { stdio: ['ignore', 'ignore', 'pipe'] })
+  let stderr = ''
+  proc.stderr?.on('data', (d) => (stderr += String(d)))
+  anvil = proc
+  rpc = `http://127.0.0.1:${port}`
+  const pub = createPublicClient({ transport: http(rpc) })
+  for (let i = 0; i < 120; i++) {
+    if (proc.exitCode !== null) throw new Error(`anvil exited: ${stderr.slice(0, 500)}`)
+    try {
+      await pub.getChainId()
+      return
+    } catch {
+      await new Promise((r) => setTimeout(r, 250))
+    }
+  }
+  throw new Error(`anvil did not start: ${stderr.slice(0, 500)}`)
+}
+
+async function rpcCall(method: string, params: unknown[]) {
+  const r = await fetch(rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
+  const j = (await r.json()) as { result?: unknown; error?: { message: string } }
+  if (j.error) throw new Error(`${method}: ${j.error.message}`)
+  return j.result
+}
+
+function pub() {
+  return createPublicClient({ chain: baseSepolia, transport: http(rpc) })
+}
+async function usdc(addr: Address): Promise<bigint> {
+  return pub().readContract({ address: chainConfig().usdc, abi: erc20Abi, functionName: 'balanceOf', args: [addr] })
+}
+
+async function setUsdc(addr: Address, amount: bigint) {
+  const slot = keccak256(encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }], [addr, USDC_BALANCE_SLOT]))
+  await rpcCall('anvil_setStorageAt', [chainConfig().usdc, slot, pad(toHex(amount), { size: 32 })])
+}
+
+/** The fork's block time is the clock the contract checks, so build expiries from it. */
+async function chainNow(): Promise<Date> {
+  const b = await pub().getBlock()
+  return new Date(Number(b.timestamp) * 1000)
+}
+
+let salt = BigInt(Date.now()) * 1000n
+async function signed(totalCents: number) {
+  salt += 1n
+  await setUsdc(payer.address, usdcUnits(100_000)) // back to 1000 USDC for each payment
+  const pi = buildPaymentInfo({ payer: payer.address, receiver, totalCents, salt, now: await chainNow() })
+  const nonce = await realEscrow.nonce(pi)
+  const signature = await payer.signTypedData(receiveAuthTypedData(pi, nonce))
+  return { pi, nonce, signature }
+}
+
+before(async () => {
+  if (!ON) return
+  for (const k of ['KIT_CHAIN', 'KIT_RPC_URL', 'KIT_OPERATOR_PRIVATE_KEY', 'KIT_FEE_ADDRESS', 'KIT_FAKE_ESCROW', 'KIT_MAX_FEE_GWEI', 'KIT_OWNER_X_IDS'])
+    saved[k] = process.env[k]
+  try {
+    await startAnvil()
+  } catch (e) {
+    // The public RPC can rate-limit the fork. One retry, then fail loudly (never fake it).
+    anvil?.kill('SIGKILL')
+    await new Promise((r) => setTimeout(r, 3000))
+    await startAnvil().catch((e2) => {
+      throw new Error(`anvil fork failed twice: ${String(e)} / ${String(e2)}`)
+    })
+  }
+  process.env.KIT_CHAIN = 'base-sepolia'
+  process.env.KIT_RPC_URL = rpc
+  process.env.KIT_OPERATOR_PRIVATE_KEY = KEYS.operator
+  process.env.KIT_FEE_ADDRESS = feeReceiver
+  delete process.env.KIT_FAKE_ESCROW
+  // Anvil suggests a 1 gwei tip (Base fees are far lower); the cap must leave room for it and a replacement.
+  process.env.KIT_MAX_FEE_GWEI = '10'
+  await setUsdc(payer.address, usdcUnits(100_000)) // 1000 USDC
+  await migrate()
+  await resetKitForTests()
+})
+
+after(async () => {
+  anvil?.kill('SIGKILL')
+  if (ON) {
+    await resetKitForTests()
+    await sql.end()
+  }
+  for (const [k, v] of Object.entries(saved)) {
+    if (v === undefined) delete process.env[k]
+    else process.env[k] = v
+  }
+})
+
+const opts = { skip: ON ? false : 'set KIT_ANVIL=1 (and DATABASE_URL=earnkit_test) to run against an anvil fork', timeout: 180_000 }
+
+/** One write through the outbox (booking 0: no booking row), as the store sends it. */
+async function write(call: EscrowCall) {
+  const r = await sendOperatorTx(0, call, await chainNow())
+  if (r.status !== 'landed') throw new Error(`write ${call.op}: ${r.status}`)
+  return r
+}
+const authorize = (pi: PaymentInfo, signature: Hex) => write({ op: 'authorize', pi, signature })
+const capture = (pi: PaymentInfo, amount: bigint, fee: bigint) => write({ op: 'capture', pi, amount, fee })
+const voidIt = (pi: PaymentInfo) => write({ op: 'void', pi })
+
+test('fork setup: payer holds 1000 USDC, operator is anvil account 0', opts, async () => {
+  assert.equal(await usdc(payer.address), 1000_000000n)
+  assert.equal(chainConfig().operator, operator.address)
+  assert.equal(chainConfig().chainId, await pub().getChainId())
+})
+
+test('our USDC EIP-712 domain matches the token DOMAIN_SEPARATOR', opts, async () => {
+  const { pi, nonce } = await signed(59400)
+  const onChain = await pub().readContract({
+    address: chainConfig().usdc,
+    abi: parseAbi(['function DOMAIN_SEPARATOR() view returns (bytes32)']),
+    functionName: 'DOMAIN_SEPARATOR',
+  })
+  assert.equal(domainSeparator({ domain: receiveAuthTypedData(pi, nonce).domain }), onChain)
+})
+
+test('on-chain getHash matches the local mirror (and the nonce zeroes the payer)', opts, async () => {
+  const { pi, nonce } = await signed(59400)
+  assert.equal(await realEscrow.hash(pi), paymentInfoHash(pi, 84532))
+  assert.equal(nonce, paymentInfoHash(withZeroPayer(pi), 84532))
+})
+
+test('authorize then capture: creator gets the price, fee receiver gets the fee', opts, async () => {
+  const { pi, signature } = await signed(59400) // $540 price + $54 fee
+  const payer0 = await usdc(payer.address)
+  const recv0 = await usdc(receiver)
+  const fee0 = await usdc(feeReceiver)
+
+  const tx = await authorize(pi, signature)
+  assert.match(tx.hash, /^0x[0-9a-f]{64}$/)
+  assert.equal((await getOperatorTx(tx.nonce))!.status, 'landed')
+  assert.deepEqual(await realEscrow.state(pi), { collected: true, capturable: 594_000000n, refundable: 0n })
+  assert.equal(await usdc(payer.address), payer0 - 594_000000n)
+
+  await capture(pi, usdcUnits(59400), usdcUnits(5400))
+  assert.equal(await usdc(receiver), recv0 + 540_000000n)
+  assert.equal(await usdc(feeReceiver), fee0 + 54_000000n)
+  assert.deepEqual(await realEscrow.state(pi), { collected: true, capturable: 0n, refundable: 594_000000n })
+})
+
+test('receipt: success for a write we sent, pending for an unknown hash; the outbox nonce matches the chain', opts, async () => {
+  const { pi, signature } = await signed(10000)
+  const tx = await authorize(pi, signature)
+  assert.equal(await realEscrow.receipt(tx.hash), 'success')
+  assert.equal(await realEscrow.receipt(`0x${'ab'.repeat(32)}`), 'pending')
+  assert.equal((await pub().getTransaction({ hash: tx.hash })).nonce, tx.nonce)
+  assert.equal(await realEscrow.confirmedNonce(), tx.nonce + 1)
+  await voidIt(pi)
+})
+
+test('a broadcast of a tx the node already has is not an error ("already imported" / "nonce too low")', opts, async () => {
+  const { pi, signature } = await signed(10000)
+  const tx = await authorize(pi, signature)
+  const raw = (await getOperatorTx(tx.nonce))!.rawLast
+  await realEscrow.broadcast(raw) // mined: nonce too low
+  await rpcCall('evm_setAutomine', [false])
+  try {
+    const n = await realEscrow.confirmedNonce()
+    const { raw: r2, hash } = await realEscrow.sign({ fn: 'void', args: [pi] }, { nonce: n, gas: 200_000n, fees: await realEscrow.estimateFees() })
+    await realEscrow.broadcast(r2)
+    await realEscrow.broadcast(r2) // already imported
+    await rpcCall('anvil_dropTransaction', [hash])
+  } finally {
+    await rpcCall('evm_setAutomine', [true])
+  }
+  await voidIt(pi)
+})
+
+test('6a: a same-nonce replacement without enough fee bump is refused as underpriced (final, never retried)', opts, async () => {
+  const { pi, signature } = await signed(10000)
+  await authorize(pi, signature)
+  await rpcCall('evm_setAutomine', [false])
+  try {
+    const n = await realEscrow.confirmedNonce()
+    const fees = await realEscrow.estimateFees()
+    const first = await realEscrow.sign({ fn: 'void', args: [pi] }, { nonce: n, gas: 200_000n, fees })
+    await realEscrow.broadcast(first.raw)
+    // Same fees, another gas limit: a different tx for the same slot, with no fee bump at all.
+    const second = await realEscrow.sign({ fn: 'void', args: [pi] }, { nonce: n, gas: 199_999n, fees })
+    await assert.rejects(realEscrow.broadcast(second.raw), (e: unknown) => e instanceof EscrowError && e.code === 'underpriced')
+    await rpcCall('anvil_dropTransaction', [first.hash])
+  } finally {
+    await rpcCall('evm_setAutomine', [true])
+  }
+  await voidIt(pi)
+})
+
+test('a stalled write is replaced in the same nonce slot at a higher fee; only the replacement lands', opts, async () => {
+  const { pi, signature } = await signed(10000)
+  await authorize(pi, signature)
+  process.env.KIT_RECEIPT_TIMEOUT_MS = '1500'
+  await rpcCall('evm_setAutomine', [false])
+  try {
+    const t0 = await chainNow()
+    const latest = await realEscrow.confirmedNonce()
+    const r1 = await sendOperatorTx(0, { op: 'void', pi }, t0)
+    assert.equal(r1.status, 'pending')
+    assert.equal(r1.nonce, latest)
+    const row1 = (await getOperatorTx(r1.nonce))!
+    assert.equal(row1.status, 'sent')
+    const row2 = await resolveOperatorTx(r1.nonce, new Date(t0.getTime() + 31 * 60_000))
+    assert.equal(row2.replacements, 1)
+    assert.equal(row2.hashes.length, 2)
+    const [t1, t2] = await Promise.all(row2.hashes.map((hash) => pub().getTransaction({ hash }).catch(() => null)))
+    assert.equal(t1, null) // anvil dropped the original from its pool when the replacement came in
+    const tx2 = t2 as { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; nonce: number }
+    assert.equal(tx2.nonce, r1.nonce)
+    assert.ok(tx2.maxFeePerGas * 100n >= row1.maxFee * 125n)
+    assert.ok(tx2.maxPriorityFeePerGas * 100n >= row1.prioFee * 125n)
+    await rpcCall('evm_mine', [])
+    const done = await resolveOperatorTx(r1.nonce, new Date(t0.getTime() + 32 * 60_000))
+    assert.equal(done.status, 'landed')
+    assert.equal(done.landedHash, row2.hashes[1])
+    assert.equal(await realEscrow.receipt(row2.hashes[0]), 'pending') // replaced: no receipt ever
+    assert.equal(await realEscrow.confirmedNonce(), latest + 1)
+    assert.deepEqual(await realEscrow.state(pi), { collected: true, capturable: 0n, refundable: 0n })
+  } finally {
+    await rpcCall('evm_setAutomine', [true])
+    delete process.env.KIT_RECEIPT_TIMEOUT_MS
+  }
+})
+
+test('authorize then void: payer gets the full amount back', opts, async () => {
+  const { pi, signature } = await signed(59400)
+  const payer0 = await usdc(payer.address)
+  await authorize(pi, signature)
+  assert.equal(await usdc(payer.address), payer0 - 594_000000n)
+  await voidIt(pi)
+  assert.equal(await usdc(payer.address), payer0)
+  assert.deepEqual(await realEscrow.state(pi), { collected: true, capturable: 0n, refundable: 0n })
+  await assert.rejects(voidIt(pi), (e: unknown) => e instanceof EscrowError && e.code === 'nothing_capturable')
+})
+
+test('authorize twice with the same pi: second is refused before signing', opts, async () => {
+  const { pi, signature } = await signed(10000)
+  await authorize(pi, signature)
+  const nonceBefore = await pub().getTransactionCount({ address: operator.address })
+  const [rows] = await sql`select count(*)::int as n from operator_txs`
+  await assert.rejects(authorize(pi, signature), (e: unknown) => e instanceof EscrowError && e.code === 'already_collected')
+  assert.equal(await pub().getTransactionCount({ address: operator.address }), nonceBefore)
+  assert.deepEqual((await sql`select count(*)::int as n from operator_txs`)[0], rows) // nothing recorded
+  await voidIt(pi)
+})
+
+test('capture with a fee over 10% is refused by simulation, nothing sent', opts, async () => {
+  const { pi, signature } = await signed(10000)
+  await authorize(pi, signature)
+  const nonceBefore = await pub().getTransactionCount({ address: operator.address })
+  await assert.rejects(capture(pi, usdcUnits(10000), usdcUnits(1001)), (e: unknown) => e instanceof EscrowError && e.code === 'bad_amount')
+  await assert.rejects(capture(pi, 0n, 0n), (e: unknown) => e instanceof EscrowError && e.code === 'bad_amount')
+  assert.equal(await pub().getTransactionCount({ address: operator.address }), nonceBefore)
+  await voidIt(pi)
+})
+
+test('a pi whose operator is not our key is refused', opts, async () => {
+  const { pi, signature } = await signed(10000)
+  const other = { ...pi, operator: receiver }
+  await assert.rejects(authorize(other, signature as Hex), (e: unknown) => e instanceof EscrowError && e.code === 'wrong_operator')
+})
+
+// ---- the store on the real chain: $594 lowered to $220, a held capture and its replacement ----
+
+let people = 0
+for (const which of ['original', 'replacement'] as const) {
+  test(`store: $594 lowered to $220, held capture replaced; the ${which} is mined: exactly $220 moves`, opts, async () => {
+    people += 1
+    process.env.KIT_OWNER_X_IDS = 'anvil-owner'
+    const t = await chainNow()
+    const H = 3600_000
+    const D = 24 * H
+    const [c] = await sql`insert into creators (x_user_id, handle, handle_lc, name, payout_address)
+      values (${'anvil-c' + people}, ${'ac' + people}, ${'ac' + people}, 'c', ${receiver}) returning id`
+    const [f] = await sql`insert into creators (x_user_id, handle, handle_lc, name) values (${'anvil-f' + people}, ${'af' + people}, ${'af' + people}, 'f') returning id`
+    const { pi, signature } = await signed(59400)
+    const b = await insertBooking({
+      code: newCode(), creatorId: Number(c.id), founderId: Number(f.id), format: 'video', brief: 'Show the app', link: null, goCode: null,
+      priceCents: 54000, salt: pi.salt.toString(), paymentInfo: pi, payer: payer.address, now: t,
+    })
+    const payer0 = await usdc(payer.address)
+    const recv0 = await usdc(receiver)
+    const fee0 = await usdc(feeReceiver)
+    const funded = await authorizeAndFund(b.code, 'anvil-f' + people, signature, payer.address, t)
+    assert.ok(!('error' in funded) && funded.state === 'funded', 'error' in funded ? funded.error : '')
+    const creator = { xUserId: 'anvil-c' + people }
+    const founder = { xUserId: 'anvil-f' + people }
+    assert.ok(!('error' in (await act(b.code, creator, 'change', { dueAt: new Date(t.getTime() + 12 * D), priceCents: 20000 }, new Date(t.getTime() + H)))))
+    const ap = await act(b.code, founder, 'approve_change', {}, new Date(t.getTime() + 2 * H))
+    assert.ok(!('error' in ap) && ap.totalCents === 22000)
+    await act(b.code, creator, 'accept', {}, new Date(t.getTime() + 3 * H))
+    await act(b.code, creator, 'live', { liveUrl: `https://x.com/a/status/${people}`, postId: String(people) }, new Date(t.getTime() + 2 * D))
+    const due = new Date(t.getTime() + 4 * D + H)
+
+    process.env.KIT_RECEIPT_TIMEOUT_MS = '1500'
+    await rpcCall('evm_setAutomine', [false])
+    try {
+      assert.equal((await settle(b.code, due)).state, 'live') // the capture is held in the mempool
+      const held = (await sql`select pending_nonce from bookings where id = ${b.id}`)[0].pending_nonce
+      const row1 = (await getOperatorTx(Number(held)))!
+      assert.equal(row1.op, 'capture')
+      const originalRaw = row1.rawLast
+      assert.equal((await settle(b.code, new Date(due.getTime() + 29 * 60_000))).state, 'live') // waits
+      assert.equal((await settle(b.code, new Date(due.getTime() + 31 * 60_000))).state, 'live') // replaced
+      const row2 = (await getOperatorTx(row1.nonce))!
+      assert.equal(row2.replacements, 1)
+      assert.equal(row2.hashes[0], row1.hashes[0])
+      if (which === 'original') {
+        // Anvil keeps only the replacement; put the original back in its place.
+        await rpcCall('anvil_dropTransaction', [row2.hashes[1]])
+        await rpcCall('eth_sendRawTransaction', [originalRaw])
+      }
+      await rpcCall('evm_mine', [])
+      const mined = which === 'original' ? row2.hashes[0] : row2.hashes[1]
+      assert.equal(await realEscrow.receipt(mined), 'success')
+    } finally {
+      await rpcCall('evm_setAutomine', [true])
+      delete process.env.KIT_RECEIPT_TIMEOUT_MS
+    }
+    const s = await settle(b.code, new Date(due.getTime() + 32 * 60_000)) // the landed capture completes; the rest is voided
+    assert.equal(s.state, 'released')
+    const [st] = [await realEscrow.state(pi)]
+    assert.equal(st.refundable, 220000000n)
+    assert.equal(st.capturable, 0n)
+    assert.equal(await usdc(receiver), recv0 + 200_000000n)
+    assert.equal(await usdc(feeReceiver), fee0 + 20_000000n)
+    assert.equal(await usdc(payer.address), payer0 - 220_000000n)
+    const caps = await sql`select nonce, status, hashes from operator_txs where booking_id = ${b.id} and op = 'capture'`
+    assert.equal(caps.length, 1) // one nonce for the capture, ever
+    assert.equal(caps[0].status, 'landed')
+    console.log(`[anvil] ${which} mined: refundable ${st.refundable} capturable ${st.capturable}; creator +${(await usdc(receiver)) - recv0}, fee +${(await usdc(feeReceiver)) - fee0}, payer ${(await usdc(payer.address)) - payer0}`)
+  })
+}
+
+test('Task 3 flow: createBooking typed data, signed as Base Account would (from = wallet), funds through submitSignature', opts, async () => {
+  await setUsdc(payer.address, usdcUnits(100_000))
+  await sql`insert into creators (x_user_id, handle, handle_lc, name, live, payout_address, price_video) values ('fx-maya', 'maya_builds', 'maya_builds', 'Maya Chen', true, ${receiver}, 540)`
+  await sql`insert into creators (x_user_id, handle, handle_lc, name) values ('fx-tom', 'devtom', 'devtom', 'Tom')`
+  const r = await createBooking('fx-tom', 'maya_builds', 'video', 'Show the app', undefined, undefined, await chainNow())
+  assert.ok(!('error' in r), 'error' in r ? r.error : '')
+  // What PayOnBase sends to eth_signTypedData_v4: the server's typed data with from set to the connected wallet.
+  const td = r.typedData
+  const m = td.message
+  const signature = await payer.signTypedData({
+    domain: { ...td.domain, chainId: Number(td.domain.chainId) },
+    types: td.types,
+    primaryType: td.primaryType,
+    message: { from: payer.address, to: m.to, value: BigInt(m.value), validAfter: BigInt(m.validAfter), validBefore: BigInt(m.validBefore), nonce: m.nonce },
+  })
+  const payer0 = await usdc(payer.address)
+  assert.deepEqual(await submitSignature(r.code, 'fx-tom', payer.address, signature), { ok: true })
+  // tom's first booking: no fee, and the escrow accepted a PaymentInfo with maxFeeBps 0 (owner amendment 2026-12-21).
+  assert.equal(r.paymentInfo.maxFeeBps, 0)
+  assert.equal(await usdc(payer.address), payer0 - 540_000000n)
+  const [b] = await sql`select state, payer from bookings where code = ${r.code}`
+  assert.equal(b.state, 'funded')
+  assert.equal(b.payer, payer.address)
+})

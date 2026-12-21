@@ -98,6 +98,9 @@ test('email: bad format is refused, a good one saves, blank clears', async ({ pa
   await page.getByRole('button', { name: 'Save email' }).click();
   await expect(page.getByText('Saved')).toBeVisible();
   await page.reload();
+  // Task 9: a saved email shows as text with Edit.
+  await expect(page.locator('.hemailv')).toHaveText('maya@example.com');
+  await page.getByRole('button', { name: 'Edit email' }).click();
   await expect(page.getByRole('textbox', { name: 'Email for bookings (optional)' })).toHaveValue('maya@example.com');
   await page.getByRole('textbox', { name: 'Email for bookings (optional)' }).fill('');
   await page.getByRole('button', { name: 'Save email' }).click();

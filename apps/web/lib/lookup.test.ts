@@ -26,6 +26,7 @@ function spy(): XProvider & { users: number; posts: number } {
       s.posts++
       return fixtureProvider.recentPosts(id, n)
     },
+    tweetById: fixtureProvider.tweetById,
   }
   return s
 }
@@ -146,16 +147,17 @@ test('provider failure gives busy and never throws', db, async () => {
       throw new Error('boom')
     },
     recentPosts: async () => [],
+    tweetById: fixtureProvider.tweetById,
   }
   assert.equal((await lookup('maya_builds', { provider: bad })).kind, 'busy')
 })
 
 test('chargeX is atomic and capped', db, async () => {
   process.env.KIT_X_MONTHLY_CAP_USD = '0.10'
-  const results = await Promise.all(Array.from({ length: 15 }, () => chargeX(0.01, 'member')))
+  const results = await Promise.all(Array.from({ length: 15 }, () => chargeX(0.01, 'post')))
   assert.equal(results.filter(Boolean).length, 10)
-  assert.equal(await chargeX(0.01, 'member'), false)
-  assert.equal(await chargeX(5, 'member'), false)
+  assert.equal(await chargeX(0.01, 'post'), false)
+  assert.equal(await chargeX(5, 'post'), false)
   const [s] = await sql`select usd from x_spend`
   assert.equal(Number(s.usd), 0.1)
 })
@@ -172,7 +174,7 @@ test('cumulative cap: pre-filled spend gives busy with zero calls, stale member 
   assert.deepEqual([p.users, p.posts], [0, 0])
 })
 
-test('public scope stops at 70% of the cap, member scope uses all', db, async () => {
+test('public scope stops at 70% of the cap, member scope uses all but the post reserve', db, async () => {
   await sql`insert into x_spend (month, usd) values (${currentMonth()}, 14)`
   assert.equal(await chargeX(0.01), false)
   assert.equal(await chargeX(0.01, 'member'), true)
@@ -208,6 +210,7 @@ test('posts endpoint failure is busy and not cached', db, async () => {
     recentPosts: async () => {
       throw new Error('x api 404')
     },
+    tweetById: fixtureProvider.tweetById,
   }
   assert.equal((await lookup('maya_builds', { provider: bad })).kind, 'busy')
   const rows = await sql`select 1 from x_profiles`
@@ -312,6 +315,7 @@ test('lookupSelf: a provider error with a stale cache still answers', db, async 
       throw new Error('x down')
     },
     recentPosts: async () => [],
+    tweetById: fixtureProvider.tweetById,
   }
   const r = await lookupSelf('fx-maya_builds', { provider: broken })
   assert.equal(r.kind, 'claimable')
@@ -325,6 +329,7 @@ function asOnX(handle: string, name: string, avatar: string): XProvider {
       return typeof u === 'string' ? u : { ...u, handle, name, avatarUrl: avatar }
     },
     recentPosts: (id, n) => fixtureProvider.recentPosts(id, n),
+    tweetById: fixtureProvider.tweetById,
   }
 }
 

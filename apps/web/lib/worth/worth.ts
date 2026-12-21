@@ -45,6 +45,16 @@ export function engagement(posts: PostMetrics[]): number | null {
   return median(rates);
 }
 
+/** 90th percentile of impressions (linear interpolation), rounded; null when there are none. */
+export function p90(impressions: number[]): number | null {
+  const s = impressions.filter((n) => Number.isFinite(n)).sort((a, b) => a - b)
+  if (s.length === 0) return null
+  const pos = (s.length - 1) * 0.9
+  const lo = Math.floor(pos)
+  const hi = Math.ceil(pos)
+  return Math.round(s[lo] + (s[hi] - s[lo]) * (pos - lo))
+}
+
 export function niceRound(n: number): number {
   const step = n < 100 ? 5 : n < 1000 ? 10 : 50;
   return Math.round(n / step) * step;

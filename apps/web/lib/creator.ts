@@ -36,6 +36,11 @@ export function normalisePayout(input: string): `0x${string}` | null {
   return out === zeroAddress ? null : out
 }
 
+/** How a payout address was picked: through Base Account, or typed or pasted (their own wallet). */
+export type PayoutVia = 'base' | 'wallet'
+/** Anything from the client that is not 'base' counts as an own wallet. */
+export const payoutVia = (v: unknown): PayoutVia => (v === 'base' ? 'base' : 'wallet')
+
 /**
  * Sets prices (clamped), the payout address (and the name it was picked by) and live = true. Fills topics from the X profile
  * when the creator has none yet. Returns an error message instead of throwing.
@@ -45,6 +50,7 @@ export async function goLiveFor(
   prices: PriceSet,
   payoutAddress: string,
   payoutName: string | null = null,
+  via: PayoutVia | null = null,
 ): Promise<{ ok: true } | { error: string }> {
   const addr = normalisePayout(typeof payoutAddress === 'string' ? payoutAddress : '')
   if (!addr) return { error: BAD_ADDRESS }
@@ -52,7 +58,7 @@ export async function goLiveFor(
   const rows = await sql`
     update creators c set
       price_post = ${p.post}, price_video = ${p.video}, price_podcast = ${p.podcast},
-      payout_address = ${addr}, payout_name = ${payoutName || null}, live = true, updated_at = now(),
+      payout_address = ${addr}, payout_name = ${payoutName || null}, payout_via = ${payoutVia(via)}, live = true, updated_at = now(),
       topics = case when cardinality(c.topics) = 0
         then coalesce((select x.topics from x_profiles x where x.x_user_id = c.x_user_id), c.topics)
         else c.topics end
@@ -70,6 +76,10 @@ export type CreatorPage = {
   bio: string | null
   reach: number | null
   engagement: number | null
+  followers: number | null
+  /** 90th percentile of impressions; null on rows not refreshed since v7.1. */
+  reachP90: number | null
+  topics: string[]
   prices: PriceSet
 }
 
@@ -83,7 +93,7 @@ export async function liveCreatorByHandle(handle: string): Promise<CreatorPage |
   const [c] = await sql`
     select c.handle, c.handle_lc, coalesce(c.name, x.name) as name,
       coalesce(c.avatar_url, x.avatar_url) as avatar_url, coalesce(c.bio, x.bio) as bio,
-      x.typical_reach, x.engagement, c.price_post, c.price_video, c.price_podcast
+      x.typical_reach, x.engagement, x.followers, x.reach_p90, c.topics, c.price_post, c.price_video, c.price_podcast
     from creators c left join x_profiles x on x.x_user_id = c.x_user_id
     where c.handle_lc = ${h} and c.live = true`
   if (!c) return null
@@ -96,6 +106,9 @@ export async function liveCreatorByHandle(handle: string): Promise<CreatorPage |
     bio: (c.bio as string | null) ?? null,
     reach,
     engagement: c.engagement == null ? null : Number(c.engagement),
+    followers: c.followers == null ? null : Number(c.followers),
+    reachP90: c.reach_p90 == null ? null : Number(c.reach_p90),
+    topics: (c.topics as string[] | null) ?? [],
     prices: {
       post: (c.price_post as number | null) ?? d.post,
       video: (c.price_video as number | null) ?? d.video,

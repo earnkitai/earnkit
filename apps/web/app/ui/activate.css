@@ -97,3 +97,7 @@
 }
 @keyframes pshup{from{transform:translateY(100%)}to{transform:none}}
 .paidch:focus-visible,.pshpaste:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+/* Task 9: the email ask beside the payout address. */
+.pshemail{display:flex;flex-direction:column;gap:8px;margin-top:18px;text-align:left}
+.pshel{font-size:14px;font-weight:500;color:var(--ink)}
+.pshemail .pshin{width:100%;flex:none}

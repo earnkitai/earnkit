@@ -23,6 +23,6 @@ export default defineConfig({
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,
         // The suite makes more cold lookups from one IP in a day than production allows.
-        env: { KIT_FIXTURE_X: '1', DATABASE_URL: TEST_DB, KIT_X_MONTHLY_CAP_USD: '1000', KIT_IP_DAILY_LOOKUPS: '1000', ...(process.env.KIT_LEGACY_ORIGIN ? { KIT_LEGACY_ORIGIN: process.env.KIT_LEGACY_ORIGIN } : {}) },
+        env: { KIT_CHAIN: 'base-sepolia', KIT_FIXTURE_X: '1', KIT_FAKE_ESCROW: '1', DATABASE_URL: TEST_DB, KIT_X_MONTHLY_CAP_USD: '1000', KIT_IP_DAILY_LOOKUPS: '1000', KIT_OWNER_X_IDS: 'fx-samokoro', KIT_BOOK_PER_MINUTE: '100', KIT_CRON_SECRET: 'e2e-cron-secret', ...(process.env.KIT_LEGACY_ORIGIN ? { KIT_LEGACY_ORIGIN: process.env.KIT_LEGACY_ORIGIN } : {}) },
       },
 });

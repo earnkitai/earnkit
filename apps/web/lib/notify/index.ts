@@ -1,0 +1,315 @@
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { sql } from '../db'
+import { currentChainId } from '../chain/config'
+import { authSecret } from '../auth/session'
+import { displayName, noticeCopy, type NoticeBooking, type NoticeKind, type NotifyKind, type Person } from './copy'
+import { EMAIL_FROM, EMAIL_ORIGIN, renderEmail, type RenderedEmail } from './email-html'
+import { MailError, resendKey, resendSender, type EmailSender, type OutgoingEmail } from './send'
+
+export { NOTIFY_KINDS, NOTICE_KINDS, noticeCopy, bellLine, type NotifyKind, type NoticeKind, type Audience } from './copy'
+export type { OutgoingEmail, EmailSender } from './send'
+
+/**
+ * Notifications (Task 9): the bell (kit.notifications) and the branded email, from the same words (copy.ts).
+ *
+ * The store calls notify(kind, booking) once per committed transition (store.ts begin); the daily sweep adds
+ * deadline reminders (remindDue), the owner's alert for a needs_owner booking (alertOwner, also sent right
+ * after the transaction that wrote the needs_owner event), and one retry of a failed email (retryEmails).
+ *
+ * Each person gets one row per event (dedupe_key). The row is written first, so the bell never depends on
+ * mail; then the email goes in the background (never blocking or undoing a money move). Without an address,
+ * with booking emails turned off, or without RESEND_API_KEY the row says why (email_error) and nothing is sent.
+ * A failed send is retried once by the sweep. notify never throws: failures are logged by class name only.
+ */
+
+export const OWNER_ROW = '~owner'
+/** Within this long before a reply or post deadline, the first sweep sends the reminder (so 12 to 36h ahead). */
+export const REMIND_WITHIN_MS = 36 * 3600_000
+const RETRY_FOR_MS = 7 * 24 * 3600_000
+/** Resend keeps an idempotency key for 24h: a send that may have gone out is retried only inside it. */
+const IDEMPOTENT_MS = 24 * 3600_000
+/** A send tried this long ago with no outcome recorded crashed (the process died mid-send). */
+const CRASHED_AFTER_MS = 10 * 60_000
+/** Owner kinds link to /admin (where Release, Refund and Mark dropped are); the rest to the booking. */
+const OWNER_KINDS = new Set(['flagged_owner', 'owner_alert'])
+
+type Hook = (kind: NotifyKind, booking: NoticeSource) => Promise<void>
+let hook: Hook | null = null
+/** Tests only: observe (or break) notifications; the bell and email still run. null removes it. */
+export function setNotifyHook(h: Hook | null): void {
+  hook = h
+}
+
+let senderOverride: EmailSender | null = null
+/** Tests only: a fake sender. null restores the default (Resend when RESEND_API_KEY is usable, else none). */
+export function setEmailSender(s: EmailSender | null): void {
+  senderOverride = s
+}
+function sender(): EmailSender | null {
+  if (senderOverride) return senderOverride
+  const key = resendKey()
+  return key ? resendSender(key) : null
+}
+
+const inflight = new Set<Promise<void>>()
+function track(p: Promise<void>) {
+  inflight.add(p)
+  void p.finally(() => inflight.delete(p))
+}
+/** Resolves once every background email has finished (tests). */
+export async function notificationsIdle(): Promise<void> {
+  while (inflight.size) await Promise.allSettled([...inflight])
+}
+
+const logged = (what: string, e: unknown) => console.error(`notify: ${what} failed ${e instanceof Error ? e.name : 'unknown'}`)
+
+function ownerIds(): string[] {
+  return (process.env.KIT_OWNER_X_IDS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+/** What a notice needs from a booking (a Booking fits). */
+export type NoticeSource = NoticeBooking & { creatorId: number; founderId: number }
+
+type Row = Record<string, any>
+function sourceFromRow(r: Row): NoticeSource {
+  return {
+    code: r.code,
+    format: r.format,
+    state: r.state,
+    brief: r.brief,
+    priceCents: Number(r.price_cents),
+    totalCents: Number(r.total_cents),
+    replyBy: r.reply_by ?? null,
+    dueAt: r.due_at ?? null,
+    flagBy: r.flag_by ?? null,
+    change: r.change ?? null,
+    creatorId: Number(r.creator_id),
+    founderId: Number(r.founder_id),
+  }
+}
+
+// ---- the turn-off link ----
+
+/** The signed token in "Turn off booking emails" (HMAC of the X id with KIT_AUTH_SECRET). */
+export function emailOffToken(xUserId: string): string {
+  return createHmac('sha256', authSecret()).update(`kit-email-off:${xUserId}`).digest('base64url').slice(0, 32)
+}
+export const emailOffUrl = (xUserId: string) => `${EMAIL_ORIGIN}/email/off?u=${encodeURIComponent(xUserId)}&t=${emailOffToken(xUserId)}`
+
+/** Whether `token` is xUserId's turn-off token (constant time). */
+export function offTokenValid(xUserId: string, token: string): boolean {
+  if (typeof xUserId !== 'string' || !xUserId || typeof token !== 'string') return false
+  const want = Buffer.from(emailOffToken(xUserId))
+  const got = Buffer.from(token)
+  return want.length === got.length && timingSafeEqual(want, got)
+}
+
+/** Turns booking emails off for xUserId when the token is theirs. False for a bad token or no such person. */
+export async function turnOffEmails(xUserId: string, token: string): Promise<boolean> {
+  if (!offTokenValid(xUserId, token)) return false
+  const rows = await sql`update creators set email_bookings = false, updated_at = now() where x_user_id = ${xUserId} returning id`
+  return rows.length > 0
+}
+
+// ---- writing and sending ----
+
+type Target = { xUserId: string; handle: string | null; error: string | null; email: RenderedEmail | null }
+
+/** Writes the bell rows for one event, then sends their emails in the background. Returns the new row ids. */
+async function record(kind: NoticeKind, src: NoticeSource, key: string): Promise<number[]> {
+  const people = await sql`select id, x_user_id, handle, name, email, email_bookings from creators where id in (${src.creatorId}, ${src.founderId})`
+  const byId = new Map(people.map((p) => [Number(p.id), p]))
+  const c = byId.get(src.creatorId)
+  const f = byId.get(src.founderId)
+  if (!c || !f) return []
+  const person = (p: Row): Person => ({ name: displayName(p.name as string | null, p.handle as string), handle: p.handle as string })
+  const n = noticeCopy(kind, { booking: src, founder: person(f), creator: person(c) })
+  const canSend = sender() !== null
+
+  const targets: Target[] = []
+  if (n.to === 'owner') {
+    for (const id of ownerIds()) targets.push({ xUserId: id, handle: null, error: 'bell only', email: null })
+    if (process.env.KIT_OWNER_EMAIL?.trim())
+      targets.push({ xUserId: OWNER_ROW, handle: null, error: canSend ? null : 'no key', email: canSend ? renderEmail(n, { handle: null, offUrl: null }) : null })
+  } else {
+    const p = n.to === 'creator' ? c : f
+    const xUserId = p.x_user_id as string
+    const error = !p.email ? 'no email' : p.email_bookings === false ? 'off' : canSend ? null : 'no key'
+    targets.push({ xUserId, handle: p.handle as string, error, email: error ? null : renderEmail(n, { handle: p.handle as string, offUrl: emailOffUrl(xUserId) }) })
+  }
+
+  const fresh: number[] = []
+  for (const t of targets) {
+    const [r] = await sql`
+      insert into notifications (user_x_id, kind, booking_code, title, body, email_error, dedupe_key, email)
+      values (${t.xUserId}, ${kind}, ${src.code}, ${n.headline}, ${n.amount}, ${t.error}, ${key}, ${t.email ? sql.json(t.email as never) : null})
+      on conflict (user_x_id, dedupe_key) where dedupe_key is not null do nothing
+      returning id`
+    if (!r) continue
+    fresh.push(Number(r.id))
+    if (t.error === null) track(deliver(Number(r.id)).catch((e) => logged('deliver', e)))
+  }
+  return fresh
+}
+
+/** Sends one row's email (at most twice in all). Never throws for a failed send: the row records it. */
+async function deliver(id: number): Promise<void> {
+  const [row] = await sql`
+    update notifications set email_tries = email_tries + 1
+    where id = ${id} and emailed_at is null and email is not null and email_tries < 2
+    returning id, user_x_id, email`
+  if (!row) return
+  const fail = (why: string) => sql`update notifications set email_error = ${why} where id = ${id}`
+  let to: string | null
+  if (row.user_x_id === OWNER_ROW) to = process.env.KIT_OWNER_EMAIL?.trim() || null
+  else {
+    const [p] = await sql`select email, email_bookings from creators where x_user_id = ${row.user_x_id}`
+    if (p && p.email_bookings === false) return void (await fail('off'))
+    to = (p?.email as string | null) ?? null
+  }
+  if (!to) return void (await fail('no email'))
+  const send = sender()
+  if (!send) return void (await fail('no key'))
+  const m = row.email as RenderedEmail
+  const out: OutgoingEmail = { to, from: EMAIL_FROM, subject: m.subject, html: m.html, text: m.text, headers: m.headers, idempotencyKey: `notification-${id}` }
+  try {
+    await send(out)
+  } catch (e) {
+    const status = e instanceof MailError ? e.status : Number((e as { status?: unknown })?.status ?? 0) || 0
+    logged('email', e)
+    return void (await fail(`failed: ${status}`))
+  }
+  await sql`update notifications set emailed_at = now(), email_error = null where id = ${id}`
+}
+
+/** The hook the store calls after a transition commits. Never throws. */
+export async function notify(kind: NotifyKind, booking: NoticeSource): Promise<void> {
+  try {
+    if (hook) await hook(kind, booking)
+  } catch (e) {
+    logged(kind, e)
+  }
+  try {
+    await record(kind, booking, `${booking.code}:${kind}`)
+  } catch (e) {
+    logged(kind, e)
+  }
+}
+
+/** The owner's alert for a booking that reached needs_owner: once per booking (bell for owners, one email). */
+export async function alertOwner(bookingId: number): Promise<number> {
+  try {
+    const [r] = await sql`select * from bookings where chain_id = ${currentChainId()} and id = ${bookingId}`
+    if (!r) return 0
+    return (await record('owner_alert', sourceFromRow(r), `${r.code}:owner_alert`)).length
+  } catch (e) {
+    logged('owner_alert', e)
+    return 0
+  }
+}
+
+// ---- the daily sweep's part ----
+
+/**
+ * Reminders before a deadline: funded (the creator replies by reply_by), change_requested (the founder
+ * answers by reply_by), accepted with no waiting link (the creator posts by due_at). One per person per
+ * deadline; the first sweep within REMIND_WITHIN_MS of it sends it, so with a daily sweep it lands 12 to 36h
+ * ahead. Returns how many were written.
+ */
+export async function remindDue(now: Date): Promise<number> {
+  const until = new Date(now.getTime() + REMIND_WITHIN_MS)
+  const due = await sql`
+    select * from bookings
+    where chain_id = ${currentChainId()} and ((state in ('funded', 'change_requested') and reply_by > ${now} and reply_by <= ${until})
+       or (state = 'accepted' and post_submitted_url is null and due_at > ${now} and due_at <= ${until}))
+    order by id`
+  let n = 0
+  for (const r of due) {
+    const deadline = (r.state === 'accepted' ? r.due_at : r.reply_by) as Date
+    try {
+      n += (await record('reminder', sourceFromRow(r), `${r.code}:reminder:${deadline.toISOString()}`)).length
+    } catch (e) {
+      logged('reminder', e)
+    }
+  }
+  return n
+}
+
+/** Owner alerts the transaction hook missed: every booking with a needs_owner outbox row or event. */
+export async function alertsDue(): Promise<number> {
+  const chainId = currentChainId()
+  const rows = await sql`
+    select b.id from bookings b
+    where b.chain_id = ${chainId} and (exists (select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status = 'needs_owner')
+        or exists (select 1 from booking_events e where e.booking_id = b.id and e.kind = 'needs_owner'))
+      and not exists (select 1 from notifications n where n.booking_code = b.code and n.kind = 'owner_alert')
+    order by b.id`
+  let n = 0
+  for (const r of rows) n += await alertOwner(Number(r.id))
+  return n
+}
+
+/**
+ * The one retry (email_tries stays at most 2), for rows from the last 7 days:
+ * - a send Resend refused (a non-zero status: nothing went out);
+ * - a send that may have gone out (status 0: a timeout or network error), only under 24h old so the same
+ *   idempotency key still dedupes it at Resend;
+ * - a crashed send (tried, no outcome recorded, over 10 minutes old), also only under 24h old.
+ * Returns how many were tried.
+ */
+export async function retryEmails(now: Date): Promise<number> {
+  const week = new Date(now.getTime() - RETRY_FOR_MS)
+  const day = new Date(now.getTime() - IDEMPOTENT_MS)
+  const crashed = new Date(now.getTime() - CRASHED_AFTER_MS)
+  const rows = await sql`
+    select id from notifications
+    where emailed_at is null and email is not null and email_tries > 0 and email_tries < 2 and created_at > ${week}
+      and ((email_error like 'failed:%' and email_error <> 'failed: 0')
+        or (email_error = 'failed: 0' and created_at > ${day})
+        or (email_error is null and created_at <= ${crashed} and created_at > ${day}))
+    order by id`
+  for (const r of rows) {
+    try {
+      await deliver(Number(r.id))
+    } catch (e) {
+      logged('retry', e)
+    }
+  }
+  return rows.length
+}
+
+// ---- the bell ----
+
+/** href: where the item goes (the notice's path): /b/<code>, or /admin for the owner's kinds. */
+export type BellItem = { id: number; kind: string; code: string; href: string; title: string; body: string; at: string; seen: boolean }
+
+/** The latest 20 for this person, newest first. */
+export async function listNotifications(xUserId: string, limit = 20): Promise<BellItem[]> {
+  const rows = await sql`
+    select id, kind, booking_code, title, body, created_at, seen_at from notifications
+    where user_x_id = ${xUserId} order by id desc limit ${limit}`
+  return rows.map((r) => ({
+    id: Number(r.id),
+    kind: r.kind as string,
+    code: r.booking_code as string,
+    href: OWNER_KINDS.has(r.kind as string) ? '/admin' : `/b/${r.booking_code}`,
+    title: r.title as string,
+    body: r.body as string,
+    at: (r.created_at as Date).toISOString(),
+    seen: r.seen_at !== null,
+  }))
+}
+
+/** Opening the bell marks everything seen. */
+export async function markSeen(xUserId: string): Promise<void> {
+  await sql`update notifications set seen_at = now() where user_x_id = ${xUserId} and seen_at is null`
+}
+
+/** The blue dot: anything unseen. */
+export async function hasUnseen(xUserId: string): Promise<boolean> {
+  const [r] = await sql`select exists (select 1 from notifications where user_x_id = ${xUserId} and seen_at is null) as x`
+  return r?.x === true
+}

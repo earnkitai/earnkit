@@ -1,4 +1,5 @@
-import type { XProvider, XUserProfile, XPost } from './provider'
+import type { XProvider, XUserProfile, XPost, XTweet } from './provider'
+import { now as clockNow } from '../clock'
 
 type Fx = { name: string; bio: string; reach: number; posts?: number; protected?: boolean }
 
@@ -35,7 +36,36 @@ function makePosts(reach: number, count: number): XPost[] {
   })
 }
 
+/** Post ids the fixture serves by id (e2e pastes these). */
+export const FIXTURE_POSTS = {
+  /** By maya_builds, made at the moment it is read: always after an accept, before the due date. */
+  mayaLive: '1870000000000000001',
+  /** By devtom: the wrong author for a maya_builds booking. */
+  tomPost: '1870000000000000002',
+  /** By maya_builds, 60 days old: before any accept. */
+  mayaOld: '1870000000000000003',
+  /** By maya_builds, made at read time: a repost, a reply and a quote. */
+  mayaRepost: '1870000000000000004',
+  mayaReply: '1870000000000000005',
+  mayaQuote: '1870000000000000006',
+} as const
+
+function fixtureTweet(id: string): XTweet | 'not_found' {
+  const at = clockNow()
+  const maya = (text: string, impressions: number, kind: XTweet['kind'] = 'post', createdAt = at): XTweet => ({ authorId: 'fx-maya_builds', createdAt, text, impressions, kind })
+  if (id === FIXTURE_POSTS.mayaLive) return maya('Shipping with Draftbase this week.', 1200)
+  if (id === FIXTURE_POSTS.tomPost) return { authorId: 'fx-devtom', createdAt: at, text: 'Draftbase is live.', impressions: 900, kind: 'post' }
+  if (id === FIXTURE_POSTS.mayaOld) return maya('An old post.', 3000, 'post', new Date(at.getTime() - 60 * 86_400_000))
+  if (id === FIXTURE_POSTS.mayaRepost) return maya('RT @devtom: Draftbase is live.', 50, 'repost')
+  if (id === FIXTURE_POSTS.mayaReply) return maya('@devtom Draftbase looks great.', 80, 'reply')
+  if (id === FIXTURE_POSTS.mayaQuote) return maya('This is how I launch now.', 700, 'quote')
+  return 'not_found'
+}
+
 export const fixtureProvider: XProvider = {
+  async tweetById(id) {
+    return fixtureTweet(id)
+  },
   async userByHandle(h) {
     const key = h.toLowerCase()
     if (key === 'suspended_acct') return 'suspended'

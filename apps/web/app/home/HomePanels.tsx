@@ -14,7 +14,7 @@ import {
 import { PriceStepper } from '../ui/PriceStepper';
 import { PaidTo, PayoutSheet } from '../ui/PayoutSheet';
 import type { PriceSet } from '../../lib/prices';
-import { refreshNumbers, saveEmail, savePayout, savePrices, saveTopics } from './actions';
+import { refreshNumbers, saveEmail, saveEmailBookings, savePayout, savePrices, saveTopics } from './actions';
 
 const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
 
@@ -153,7 +153,7 @@ export function TopicsPanel({ all, initial }: { all: string[]; initial: string[]
 }
 
 /** "Paid to ..." with Change, which opens the payout sheet. */
-export function PayoutPanel({ current }: { current: { name: string | null; short: string } | null }) {
+export function PayoutPanel({ current, askEmail }: { current: { name: string | null; short: string } | null; askEmail?: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
@@ -182,9 +182,13 @@ export function PayoutPanel({ current }: { current: { name: string | null; short
         onClose={close}
         confirmLabel="Save"
         note="USDC on Base. Applies to new bookings."
-        onConfirm={async (input) => {
-          const r = await savePayout(input);
-          if ('error' in r) return r.error;
+        askEmail={askEmail}
+        onConfirm={async (input, via, email) => {
+          const r = await savePayout(input, via, email);
+          if ('error' in r) {
+            router.refresh();
+            return r.error;
+          }
           setOpen(false);
           router.refresh();
           return undefined;
@@ -194,8 +198,16 @@ export function PayoutPanel({ current }: { current: { name: string | null; short
   );
 }
 
-export function EmailPanel({ initial }: { initial: string }) {
+/**
+ * The email for booking notifications (Task 9). Saved: the address with Edit, and whether booking emails are
+ * on (Turn off / Turn on). Not saved or editing: the field with Save; blank clears it.
+ */
+export function EmailPanel({ initial, emailBookings }: { initial: string; emailBookings: boolean }) {
+  const router = useRouter();
+  const [saved, setSaved] = useState(initial);
   const [value, setValue] = useState(initial);
+  const [editing, setEditing] = useState(!initial);
+  const [on, setOn] = useState(emailBookings);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
   return (
@@ -203,36 +215,80 @@ export function EmailPanel({ initial }: { initial: string }) {
       <h2 id="h-email" className="hh">
         <label htmlFor="hemail">Email for bookings (optional)</label>
       </h2>
-      {/* Format is checked on the server, with one message for every case. */}
-      <form
-        className="hemail"
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          start(async () => {
-            const r = await saveEmail(value);
-            setMsg('error' in r ? { ok: false, text: r.error } : { ok: true, text: 'Saved' });
-          });
-        }}
-      >
-        <input
-          id="hemail"
-          className="pshin"
-          type="email"
-          inputMode="email"
-          autoComplete="email"
-          placeholder="you@example.com"
-          maxLength={254}
-          value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            setMsg(null);
+      {editing ? (
+        /* Format is checked on the server, with one message for every case. */
+        <form
+          className="hemail"
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            start(async () => {
+              const r = await saveEmail(value);
+              if ('error' in r) return setMsg({ ok: false, text: r.error });
+              const v = value.trim();
+              // Only the first address turns emails on; an edit keeps the state.
+              if (v && !saved) setOn(true);
+              setSaved(v);
+              setValue(v);
+              if (v) setEditing(false);
+              setMsg({ ok: true, text: 'Saved' });
+              router.refresh();
+            });
           }}
-        />
-        <button type="submit" className="btn" aria-label="Save email" disabled={pending}>
-          Save
-        </button>
-      </form>
+        >
+          <input
+            id="hemail"
+            className="pshin"
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            placeholder="you@example.com"
+            maxLength={254}
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+              setMsg(null);
+            }}
+          />
+          <button type="submit" className="btn" aria-label="Save email" disabled={pending}>
+            Save
+          </button>
+        </form>
+      ) : (
+        <div className="hchips">
+          <span className="hchip hemailv">{saved}</span>
+          <button
+            type="button"
+            className="hchip hedit"
+            aria-label="Edit email"
+            onClick={() => {
+              setEditing(true);
+              setMsg(null);
+            }}
+          >
+            <PencilSimple size={16} /> Edit
+          </button>
+        </div>
+      )}
+      {saved && !editing && (
+        <p className="hnote mut">
+          {on ? 'Booking emails are on.' : 'Booking emails are off. The bell still shows every booking.'}{' '}
+          <button
+            type="button"
+            className="hinl"
+            disabled={pending}
+            onClick={() =>
+              start(async () => {
+                const r = await saveEmailBookings(!on);
+                if ('error' in r) return setMsg({ ok: false, text: r.error });
+                setOn(!on);
+              })
+            }
+          >
+            {on ? 'Turn off' : 'Turn on'}
+          </button>
+        </p>
+      )}
       <p className="hnote mut">Only for bookings. Never shown on your page.</p>
       <p className={msg?.ok ? 'hok' : 'herr'} role={msg?.ok ? 'status' : 'alert'}>
         {msg?.text}

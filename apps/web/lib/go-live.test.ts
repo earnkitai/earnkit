@@ -40,7 +40,7 @@ test('go live: a protected account is refused on the server and stays off', db, 
 test('go live: unknown account, X errors and paused lookups are refused', db, async () => {
   assert.ok('error' in (await goLiveChecked('fx-nobody', PRICES, DEAD, null, { provider: fixtureProvider })))
   await creator('devtom')
-  const boom: XProvider = { userByHandle: async () => { throw new Error('x down') }, recentPosts: async () => [] }
+  const boom: XProvider = { userByHandle: async () => { throw new Error('x down') }, recentPosts: async () => [], tweetById: fixtureProvider.tweetById }
   assert.ok('error' in (await goLiveChecked('fx-devtom', PRICES, DEAD, null, { provider: boom })))
   const paused: XProvider = { ...fixtureProvider, ready: () => false }
   const p = await goLiveChecked('fx-devtom', PRICES, DEAD, null, { provider: paused })

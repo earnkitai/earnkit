@@ -29,7 +29,8 @@ export function ClaimForm({ initial }: { initial: PriceSet }) {
         open={open}
         onClose={close}
         confirmLabel="Go live"
-        onConfirm={async (payout) => (await goLive(prices, payout))?.error}
+        askEmail
+        onConfirm={async (payout, via, email) => (await goLive(prices, payout, via, email))?.error}
       />
     </>
   );

@@ -1,0 +1,20 @@
+# EarnKit v7.1 bookings: the daily sweep (apps/web lib/booking/sweep.ts). Checks waiting post links with X,
+# settles every booking with a clock due (releases, expiries, voids, stale payments, open writes) and reads
+# day-7 impressions. Idempotent, so a manual run or a late schedule is safe. Needs the repo secret
+# KIT_CRON_SECRET (same value as on the Railway web service).
+name: Kit sweep
+on:
+  schedule:
+    - cron: '30 6 * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: kit-sweep
+  cancel-in-progress: false
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: POST https://earnkit.com/api/sweep
+        run: curl -fsS --max-time 300 -X POST -H "Authorization: Bearer ${{ secrets.KIT_CRON_SECRET }}" https://earnkit.com/api/sweep
