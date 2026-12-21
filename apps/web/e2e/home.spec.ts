@@ -116,3 +116,10 @@ test('the two search forms have distinct names', async ({ page }) => {
   await expect(page.getByRole('search', { name: 'Look up your worth', exact: true })).toHaveCount(1);
   await expect(page.getByRole('search', { name: 'Look up your worth again' })).toHaveCount(1);
 });
+
+test('a failed sign-in says so on the home page', async ({ page }) => {
+  await page.goto('/?signin=failed');
+  await expect(page.locator('.hfail')).toHaveText("Sign-in didn't work. Try again.");
+  await page.goto('/');
+  await expect(page.getByText("Sign-in didn't work")).toHaveCount(0);
+});

@@ -14,8 +14,12 @@ async function siteUrl(): Promise<string> {
   return `${proto}://${host}`;
 }
 
-export default async function Home() {
-  const [signedIn, site] = await Promise.all([getSignedInNav(), siteUrl()]);
+type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+export default async function Home({ searchParams }: Props) {
+  const [signedIn, site, sp] = await Promise.all([getSignedInNav(), siteUrl(), searchParams]);
+  // /x/start and /x/callback send a failed sign-in here with ?signin=failed.
+  const signinFailed = sp.signin === 'failed';
   return (
     <div className="sky page home">
       <Nav active="home" signedIn={signedIn} />
@@ -23,6 +27,11 @@ export default async function Home() {
         <section className="hhero">
           <h1 className="ext">Know your worth.</h1>
           <p className="mut hsub">See what a post from you is worth, then get booked for it.</p>
+          {signinFailed && (
+            <p className="hfail" role="alert">
+              Sign-in didn&apos;t work. Try again.
+            </p>
+          )}
           <HandleBox id="hero" site={site} label="Look up your worth" />
         </section>
         <HowItWorks />
