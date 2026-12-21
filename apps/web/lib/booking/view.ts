@@ -21,6 +21,11 @@ export type BookingView = {
 
 const CODE = /^[a-z2-7]{10}$/
 
+/** The line shown while finishing: "Paid." only when the booking really is released. */
+export function finishingLine(state: Booking['state']): string {
+  return state === 'released' ? 'Paid. EarnKit is finishing up.' : 'EarnKit is finishing up. Nothing for you to do.'
+}
+
 function siteOf(link: string | null): string | null {
   if (!link) return null
   try {

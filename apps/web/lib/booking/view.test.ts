@@ -8,7 +8,7 @@ import { fakeEscrowControl } from '../chain/fake-escrow'
 import { authorizeAndFund, insertBooking } from './store'
 import { newCode, newSalt } from './code'
 import type { Booking } from './machine'
-import { viewFor } from './view'
+import { finishingLine, viewFor } from './view'
 
 const run = isTestDb() && process.env.KIT_FAKE_ESCROW === '1'
 const db = { skip: run ? false : 'needs DATABASE_URL=earnkit_test and KIT_FAKE_ESCROW=1' }
@@ -105,9 +105,17 @@ test('viewFor: finishing for released with a write open, and for a write waiting
   await sql`update bookings set state = 'released', pending_tx = ${sql.json({ op: 'void', effect: 'void_rest', to: null, kind: 'remainder', patch: {}, data: {} })} where id = ${b.id}`
   const r = (await hold(() => viewFor(b.code, as('fx-maya')))) as Awaited<ReturnType<typeof viewFor>>
   assert.equal(r?.finishing, true)
+  assert.equal(finishingLine(r!.booking.state), 'Paid. EarnKit is finishing up.')
   await sql`update bookings set state = 'funded', pending_tx = null where id = ${b.id}`
   await sql`update operator_txs set status = 'needs_owner' where booking_id = ${b.id}`
   const n = (await hold(() => viewFor(b.code, as('fx-maya')))) as Awaited<ReturnType<typeof viewFor>>
   assert.equal(n?.confirming, true)
   assert.equal(n?.finishing, true)
+  assert.equal(finishingLine(n!.booking.state), 'EarnKit is finishing up. Nothing for you to do.')
+})
+
+test('finishingLine: "Paid." only for released', () => {
+  assert.equal(finishingLine('released'), 'Paid. EarnKit is finishing up.')
+  for (const st of ['funded', 'declined', 'expired', 'cancelled', 'missed', 'refunded', 'live', 'flagged'] as const)
+    assert.equal(finishingLine(st), 'EarnKit is finishing up. Nothing for you to do.')
 })

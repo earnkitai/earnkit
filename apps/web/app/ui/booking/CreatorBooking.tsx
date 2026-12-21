@@ -1,5 +1,5 @@
 import { ArrowUpRight, Check, CircleNotch, Coins, HandTap, LinkSimple, LockSimple, Tag } from '@phosphor-icons/react/dist/ssr';
-import type { BookingView } from '../../../lib/booking/view';
+import { finishingLine, type BookingView } from '../../../lib/booking/view';
 import { MAX_CHANGE_MS } from '../../../lib/booking/machine';
 import { CopyButton } from '../CopyButton';
 import { AutoRefresh } from './AutoRefresh';
@@ -58,10 +58,12 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
   if (v.finishing)
     return (
       <div className="sheet bkd cb cbc" aria-live="polite">
-        <div className="tick" aria-hidden="true">
-          <Check size={26} weight="bold" />
-        </div>
-        <h1 className="bkdt">Paid. EarnKit is finishing up.</h1>
+        {b.state === 'released' && (
+          <div className="tick" aria-hidden="true">
+            <Check size={26} weight="bold" />
+          </div>
+        )}
+        <h1 className="bkdt">{finishingLine(b.state)}</h1>
         <AutoRefresh every={60_000} />
       </div>
     );
