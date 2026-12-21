@@ -9,6 +9,7 @@ export type EscrowErrorCode =
   | 'bad_amount' // amount <= 0, or amount or fee outside what the payment allows
   | 'wrong_operator' // pi.operator is not our operator key
   | 'reverted' // the tx (or its simulation) reverted
+  | 'underpriced' // a same-nonce replacement the node refused: its fees are not high enough over the one it replaces
   | 'timeout' // no receipt within 60s; the tx may still land, so re-read state before retrying
   | 'unknown' // something failed after the tx was sent; txHash is set, so re-read state before retrying
 

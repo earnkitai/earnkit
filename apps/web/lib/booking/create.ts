@@ -10,7 +10,7 @@ import { getEscrow } from '../chain/escrow'
 import { erc20Abi } from '../chain/abi'
 import { redactedMessage } from '../chain/errors'
 import { buildPaymentInfo, cents, MAX_FEE_BPS, receiveAuthTypedData, type PaymentInfo } from '../chain/payment-info'
-import { authorizeAndFund, authorizeChange, getBooking, insertBooking } from './store'
+import { authorizeAndFund, authorizeChange, freeFirstUsed, getBooking, insertBooking } from './store'
 import { feeCents, PENDING_MS, type Format } from './machine'
 import { newCode, newSalt } from './code'
 
@@ -44,10 +44,22 @@ export function wire<T>(v: T): Wire<T> {
 
 export type Created = { code: string; typedData: WireTypedData; paymentInfo: WirePaymentInfo; feeWaived: boolean }
 
-/** No booking of this founder ever reached funded: their next one has no fee (owner amendment 2026-12-21). */
+/**
+ * No booking of this founder reached funded (or is a free one whose authorize may still land): their next one
+ * has no fee (owner amendment 2026-12-21).
+ */
 async function firstIsFree(founderId: number): Promise<boolean> {
-  const [used] = await sql`select 1 from bookings where founder_id = ${founderId} and funded_at is not null limit 1`
-  return !used
+  return !(await freeFirstUsed(sql, founderId))
+}
+
+/**
+ * Bookings one person may start a minute: 10. KIT_BOOK_PER_MINUTE overrides it outside production only (e2e
+ * books as one person often); in production it is ignored.
+ */
+export function bookPerMinute(env: Record<string, string | undefined> = process.env): number {
+  if (env.NODE_ENV === 'production') return 10
+  const n = Number(env.KIT_BOOK_PER_MINUTE)
+  return Number.isInteger(n) && n > 0 ? n : 10
 }
 
 /** For the Book sheet: true when this signed-in person's next booking is free. */

@@ -17,8 +17,8 @@ const WHY = { flagged: 'Flagged', tx: 'Transaction waits on you', old_payment: '
 
 /**
  * /admin: bookings that need the owner. A 404 for everyone not in KIT_OWNER_X_IDS, signed in or not, so
- * nobody learns the page exists. Release and Refund go through act; Mark tx dropped only after the chain
- * shows the tx's nonce slot used and none of its hashes landed (lib/chain/outbox.ts markDropped).
+ * nobody learns the page exists. Release and Refund go through act; Mark tx dropped is shown, and allowed,
+ * only when the chain shows the tx's nonce slot used and none of its hashes landed (outbox.ts dropEligible).
  */
 export default async function AdminPage() {
   const session = await getSession();
@@ -48,7 +48,7 @@ export default async function AdminPage() {
                     {it.note ? ` · ${it.note}` : ''}
                   </div>
                 </div>
-                <OwnerButtons item={{ code: it.code, why: it.why, nonce: it.nonce }} />
+                <OwnerButtons item={{ code: it.code, why: it.why, nonce: it.nonce, canDrop: it.canDrop }} />
               </li>
             ))}
           </ul>

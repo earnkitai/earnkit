@@ -154,10 +154,10 @@ test('provider failure gives busy and never throws', db, async () => {
 
 test('chargeX is atomic and capped', db, async () => {
   process.env.KIT_X_MONTHLY_CAP_USD = '0.10'
-  const results = await Promise.all(Array.from({ length: 15 }, () => chargeX(0.01, 'member')))
+  const results = await Promise.all(Array.from({ length: 15 }, () => chargeX(0.01, 'post')))
   assert.equal(results.filter(Boolean).length, 10)
-  assert.equal(await chargeX(0.01, 'member'), false)
-  assert.equal(await chargeX(5, 'member'), false)
+  assert.equal(await chargeX(0.01, 'post'), false)
+  assert.equal(await chargeX(5, 'post'), false)
   const [s] = await sql`select usd from x_spend`
   assert.equal(Number(s.usd), 0.1)
 })
@@ -174,7 +174,7 @@ test('cumulative cap: pre-filled spend gives busy with zero calls, stale member 
   assert.deepEqual([p.users, p.posts], [0, 0])
 })
 
-test('public scope stops at 70% of the cap, member scope uses all', db, async () => {
+test('public scope stops at 70% of the cap, member scope uses all but the post reserve', db, async () => {
   await sql`insert into x_spend (month, usd) values (${currentMonth()}, 14)`
   assert.equal(await chargeX(0.01), false)
   assert.equal(await chargeX(0.01, 'member'), true)

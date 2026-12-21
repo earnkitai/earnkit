@@ -8,7 +8,7 @@ import { fakeEscrowControl } from '../chain/fake-escrow'
 import { getEscrow } from '../chain/escrow'
 import { getOperatorTx } from '../chain/outbox'
 import { act, authorizeAndFund, getBooking, insertBooking, settle } from './store'
-import { createBooking, submitSignature } from './create'
+import { createBooking, firstBookingFree, submitSignature } from './create'
 import { approveChange, cancelChange, flagBooking } from './change'
 import { bookingsNeedingOwner, isOwner, markTxDropped, ownerRefund, ownerRelease } from './admin'
 import { newCode, newSalt } from './code'
@@ -424,4 +424,39 @@ test('M1: an email is saved only once the booking is inserted', db, async () => 
   assert.ok(!('error' in (await createBooking(FOUNDER.xUserId, 'maya', 'video', 'Hi', undefined, 'tom@draftbase.app'))))
   const [b] = await sql`select email from creators where x_user_id = ${FOUNDER.xUserId}`
   assert.equal(b.email, 'tom@draftbase.app')
+})
+
+// ---- Task 6a ----
+
+test('6a M1: a free booking whose authorize is still confirming, or that holds an open outbox row, counts as used', db, async () => {
+  const first = await createBooking(FOUNDER.xUserId, 'maya', 'video', 'Show the app')
+  const second = await createBooking(FOUNDER.xUserId, 'maya', 'post', 'Show the app')
+  assert.ok(!('error' in first) && !('error' in second))
+  fakeEscrowControl.slowNext('authorize')
+  assert.deepEqual(await submitSignature(first.code, FOUNDER.xUserId, PAYER, SIG), { error: 'A payment is still confirming. Try again in a moment.' })
+  const b1 = (await getBooking(first.code))!
+  assert.equal(b1.fundedAt, null)
+  assert.notEqual(b1.pendingTx, null)
+  assert.equal(await firstBookingFree(FOUNDER.xUserId), false)
+  assert.deepEqual(await submitSignature(second.code, FOUNDER.xUserId, PAYER, SIG), { error: 'Your free first booking is already used. Book again.' })
+  // The booking lost its intent, but its outbox row is still open: still used.
+  await sql`update bookings set pending_tx = null, pending_nonce = null where id = ${b1.id}`
+  assert.equal(await firstBookingFree(FOUNDER.xUserId), false)
+  assert.deepEqual(await submitSignature(second.code, FOUNDER.xUserId, PAYER, SIG), { error: 'Your free first booking is already used. Book again.' })
+  assert.equal(fakeEscrowControl.sent.filter((s) => s.op === 'authorize').length, 1)
+})
+
+test('6a M4: the admin list offers Mark tx dropped only when the server would allow it', db, async () => {
+  const t = clockNow()
+  const b = await funded(t)
+  fakeEscrowControl.slowNext('void')
+  await act(b.code, CREATOR, 'decline', {}, new Date(t.getTime() + H))
+  const nonce = (await getBooking(b.code))!.pendingNonce!
+  await sql`update operator_txs set status = 'needs_owner', note = 'fee_cap' where nonce = ${nonce}`
+  const before = (await bookingsNeedingOwner()).find((x) => x.why === 'tx')!
+  assert.equal(before.canDrop, false)
+  fakeEscrowControl.useNonce(nonce)
+  const after = (await bookingsNeedingOwner()).find((x) => x.why === 'tx')!
+  assert.equal(after.canDrop, true)
+  assert.equal((await getOperatorTx(nonce))?.status, 'needs_owner') // looking changes nothing
 })

@@ -3429,7 +3429,8 @@ Tests use `DATABASE_URL=postgresql://localhost:5432/earnkit_test` and skip DB ca
 **X provider and spend guard.** `lib/x/provider.ts` is the interface; `real.ts` talks to the X API with
 `X_BEARER_TOKEN`; `fixture.ts` serves canned accounts when `KIT_FIXTURE_X=1` (tests and local only). `costs.ts`
 holds the per-call cost (user read 0.010, post read 0.005 USD). `spend.ts` charges `kit.x_spend` against
-`KIT_X_MONTHLY_CAP_USD` (default 20); public lookups may use 70% (`PUBLIC_SHARE`), members the rest. Public spend is
+`KIT_X_MONTHLY_CAP_USD` (default 20); public lookups may use 70% (`PUBLIC_SHARE`), members 90%, and the booking post
+check the whole cap (scope `post`), so the last 10% is kept for post checks (v7.1 Task 6a). Public spend is
 also capped per UTC day at `cap * 0.7 / days in the month` (`kit.x_spend_day`, charged in one transaction with the
 month row), and each IP gets 10 cold lookups a day on `/api/worth` and non-member `/@handle` pages
 (`allowColdLookup` in `lib/rate-limit.ts`, spent only on a cache miss; cached answers are free). So one IP can't use
@@ -3488,7 +3489,7 @@ the booking first and returns the viewer's role or null (404 for strangers, neve
 The creator sees mocks 7 and 8: Accept, Change (date at most 14 days later, price, angle note; one per booking) and
 Decline (reason optional, void at once), then after accepting the Paid partnership reminder, the go link when there
 is one, and the paste field. Server actions in `app/b/[code]/actions.ts` start with `act` or `viewFor`. The post
-check (`lib/booking/post-check.ts`) reads X once per paste through the spend guard (member scope, $0.005), only after
+check (`lib/booking/post-check.ts`) reads X once per paste through the spend guard (post scope since 6a, $0.005), only after
 every free check passes, and pastes are limited to 10 an hour per user. While a chain write is in flight the page
 shows "Confirming on Base" and no buttons, and refreshes itself.
 
@@ -3512,3 +3513,18 @@ unless the session is in `KIT_OWNER_X_IDS`: flagged bookings (Release, Refund vi
 and stale payments out of tries. `/go/<code>` 302s only to the stored https link and counts `(go_code, UTC day,
 sha256(ip + KIT_AUTH_SECRET))` in `go_clicks`, raising `bookings.clicks`. Home shows "Launching something? Book
 creators on X." from 10 live creators, owners not counted.
+
+**v7.1 carried hardening (Task 6a).** Outbox: every row stores the booking transition it completes (`intent`), and
+`resolvePending` runs `reconcileLanded` first: a landed capture or void of the booking's own payment whose booking is
+not final completes that transition from chain state before any clock or action (the case: a capture landed, the
+booking's `pending_tx` was lost, the owner tries Refund; the refund is refused and the booking ends `released`). If
+the chain can't be read the booking answers "A payment is still confirming.". The chain nonce is read before the
+advisory lock; the operator pool has `lock_timeout` 5s, and a 55P03 from a write answers "Busy. Try again in a
+moment.". A replacement whose broadcast fails for a transient reason stays signed and is resent on the next 3 reads,
+then `needs_owner`; underpriced (code `underpriced`) and a failed signature are final. Post checks charge the
+reserved `post` lane; if the charge is refused anyway or X is unreachable or not set up, the link is stored as
+`post_submitted_url` / `_at` ("Got it. We'll confirm your post shortly."), the booking is never `missed` while a
+link submitted before `due_at` waits, and `verifySubmitted` (for the daily sweep) takes it live or, on a definite
+refusal, clears it, keeps `post_reject_reason`, and gives 24h from the refusal when the due date has passed. A
+waived booking with `pending_tx` or an open outbox row counts as the used free booking. `/admin` shows Mark tx
+dropped only when `dropEligible` would allow it. `KIT_BOOK_PER_MINUTE` is ignored in production.

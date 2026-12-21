@@ -2,7 +2,7 @@
 
 import { isAddress, type Address, type Hex } from 'viem'
 import { getSession } from '../../lib/auth/session'
-import { createBooking, submitSignature, usdcBalance, type Created } from '../../lib/booking/create'
+import { bookPerMinute, createBooking, submitSignature, usdcBalance, type Created } from '../../lib/booking/create'
 import { chainConfig } from '../../lib/chain/config'
 import { linkPreview } from '../../lib/link-preview'
 import { makeLimiter } from '../../lib/rate-limit'
@@ -10,9 +10,8 @@ import { makeLimiter } from '../../lib/rate-limit'
 const SIGN_IN = 'Sign in again.'
 const TOO_MANY = 'Too many tries. Wait a minute.'
 const WRONG = 'Something went wrong. Try again.'
-/** Bookings one person may start a minute. KIT_BOOK_PER_MINUTE overrides 10 (e2e only: the suite books as devtom often). */
-const perMinute = Number(process.env.KIT_BOOK_PER_MINUTE)
-const bookLimit = makeLimiter(Number.isInteger(perMinute) && perMinute > 0 ? perMinute : 10, 60_000)
+/** Bookings one person may start a minute (bookPerMinute: KIT_BOOK_PER_MINUTE counts outside production only). */
+const bookLimit = makeLimiter(bookPerMinute(), 60_000)
 const payLimit = makeLimiter(20, 60_000)
 const previewLimit = makeLimiter(10, 60_000)
 const balanceLimit = makeLimiter(20, 60_000)

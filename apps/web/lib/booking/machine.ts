@@ -98,6 +98,15 @@ export type Booking = {
   /** The post as the check read it, for the founder's post card. */
   postText: string | null
   postedAt: Date | null
+  /**
+   * A post link the creator pasted that could not be checked then (X unreachable, the spend cap, or no X
+   * credentials). The daily sweep checks it (post-check.ts verifySubmitted). Submitted before due_at, it
+   * holds the missed clock.
+   */
+  postSubmittedUrl: string | null
+  postSubmittedAt: Date | null
+  /** Why X refused the last waiting link (shown to the creator); cleared by the next submission. */
+  postRejectReason: string | null
   payer: Address | null
   paymentInfo: PaymentInfo | null
   salt: string
@@ -225,6 +234,8 @@ export function nextOnClock(b: Booking, now: Date): ClockStep | null {
     case 'change_requested':
       return reached(now, b.replyBy) ? { state: 'cancelled', effect: 'void' } : null
     case 'accepted':
+      // A link pasted in time waits for its check: never missed meanwhile (a rejection restarts the clock).
+      if (b.postSubmittedAt && b.dueAt && b.postSubmittedAt.getTime() < b.dueAt.getTime()) return null
       return reached(now, b.dueAt) ? { state: 'missed', effect: 'void' } : null
     case 'live':
       if (!reached(now, b.flagBy)) return null
@@ -379,7 +390,10 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
       const impressions = Number.isSafeInteger(input.impressions) ? input.impressions! : null
       const postText = typeof input.postText === 'string' ? input.postText.slice(0, 4000) : null
       const postedAt = input.postedAt instanceof Date && !Number.isNaN(input.postedAt.getTime()) ? input.postedAt : null
-      return { state: 'live', patch: { liveAt: now, flagBy: plus(now, FLAG_MS), liveUrl: url, postId, impressions, postText, postedAt } }
+      return {
+        state: 'live',
+        patch: { liveAt: now, flagBy: plus(now, FLAG_MS), liveUrl: url, postId, impressions, postText, postedAt, postSubmittedUrl: null, postSubmittedAt: null, postRejectReason: null },
+      }
     }
     case 'flag': {
       // The clock guard above lets escrow_expired through, so check the window here too.

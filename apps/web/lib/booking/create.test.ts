@@ -7,7 +7,7 @@ import { fakeEscrowControl } from '../chain/fake-escrow'
 import { chainConfig } from '../chain/config'
 import { paymentInfoHash, withZeroPayer } from '../chain/payment-info'
 import { getBooking } from './store'
-import { createBooking, submitSignature } from './create'
+import { bookPerMinute, createBooking, submitSignature } from './create'
 
 const run = isTestDb() && process.env.KIT_FAKE_ESCROW === '1'
 const db = { skip: run ? false : 'needs DATABASE_URL=earnkit_test and KIT_FAKE_ESCROW=1' }
@@ -164,4 +164,11 @@ test('submitSignature refuses another founder, a bad payer or signature, and a s
   assert.deepEqual(await submitSignature(r.code, TOM, OTHER_PAYER, SIG), { error: "The payment doesn't match this booking." })
   assert.deepEqual(await submitSignature(r.code, TOM, PAYER, SIG), { ok: true })
   assert.equal((await getBooking(r.code))!.state, 'funded')
+})
+
+test('6a M6: KIT_BOOK_PER_MINUTE is honoured outside production only', () => {
+  assert.equal(bookPerMinute({ KIT_BOOK_PER_MINUTE: '100', NODE_ENV: 'test' }), 100)
+  assert.equal(bookPerMinute({ KIT_BOOK_PER_MINUTE: '100', NODE_ENV: 'production' }), 10)
+  assert.equal(bookPerMinute({ NODE_ENV: 'development' }), 10)
+  for (const bad of ['0', '-3', '2.5', 'abc', '']) assert.equal(bookPerMinute({ KIT_BOOK_PER_MINUTE: bad, NODE_ENV: 'test' }), 10, bad)
 })

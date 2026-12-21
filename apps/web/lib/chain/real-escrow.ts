@@ -80,6 +80,8 @@ function contractCall(call: OperatorCall) {
 
 /** Nodes answer these when the tx (or another for its nonce) is already known: its fate is read by receipt. */
 const KNOWN = /already known|already imported|known transaction|already exists|nonce too low/i
+/** A same-nonce replacement whose fees are not enough over the one it replaces (final: resending it can't help). */
+const UNDERPRICED = /underpriced|replacement fee too low/i
 
 async function fees(): Promise<Fees> {
   const { pub } = clients()
@@ -169,6 +171,7 @@ export const realEscrow: Escrow = {
     } catch (e) {
       const text = e instanceof BaseError ? `${e.shortMessage} ${e.details ?? ''}` : e instanceof Error ? e.message : String(e)
       if (KNOWN.test(text) || (e instanceof BaseError && e.walk((x) => x instanceof NonceTooLowError))) return
+      if (UNDERPRICED.test(text)) throw new EscrowError('underpriced', 'broadcast refused: replacement transaction underpriced')
       throw asEscrowError(e, 'broadcast failed')
     }
   },

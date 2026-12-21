@@ -5,11 +5,12 @@ import { isTestDb, resetKitForTests } from '../test-db'
 import { now as clockNow } from '../clock'
 import { buildPaymentInfo } from '../chain/payment-info'
 import { fakeEscrowControl } from '../chain/fake-escrow'
-import { act, authorizeAndFund, insertBooking } from './store'
+import { act, authorizeAndFund, getBooking, insertBooking, settle } from './store'
 import { newCode, newSalt } from './code'
 import type { Booking } from './machine'
 import type { XTweet } from '../x/provider'
-import { checkPost, parsePostUrl, MAX_POST_CHECKS } from './post-check'
+import { checkPost, parsePostUrl, pastePost, verifySubmitted, MAX_POST_CHECKS } from './post-check'
+import { chargeX, currentMonth } from '../x/spend'
 
 const run = isTestDb() && process.env.KIT_FAKE_ESCROW === '1'
 const db = { skip: run ? false : 'needs DATABASE_URL=earnkit_test and KIT_FAKE_ESCROW=1' }
@@ -82,7 +83,7 @@ test('checkPost accepts the creator’s post made after accepting, before the du
   const b = await accepted(t, 'abcdefgh23')
   const p = provider({ authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Try Draftbase https://earnkit.com/go/abcdefgh23', impressions: 1200, kind: 'post' as const })
   const r = await checkPost(b, URL_OF(), { provider: p, now: new Date(t.getTime() + 3 * H) })
-  assert.ok(!('error' in r))
+  assert.ok(!('error' in r) && !('unverified' in r))
   assert.deepEqual({ ...r, createdAt: undefined }, { postId: '1870000000000000001', impressions: 1200, url: URL_OF(), text: r.text, createdAt: undefined })
   assert.match(r.text, /earnkit\.com\/go\//)
   assert.ok(r.createdAt instanceof Date)
@@ -113,7 +114,8 @@ test('checkPost rejects each case with one line', db, async () => {
   assert.deepEqual(await check({ ...ok, text: 'no link here, earnkit.com/go/abcdefgh2' }), { error: 'Add your link: earnkit.com/go/abcdefgh23' })
   assert.deepEqual(await check({ ...ok, text: 'earnkit.com/go/abcdefgh234' }), { error: 'Add your link: earnkit.com/go/abcdefgh23' })
   assert.deepEqual(await check(ok, 'https://example.com/post/1'), { error: 'Paste a link to your post on X.' })
-  assert.deepEqual(await check(null), { error: "We can't reach X. Try again in a minute." })
+  // X unreachable is not a refusal: the link is kept for a later check (6a).
+  assert.deepEqual(await check(null), { unverified: 'unreachable', postId: '1870000000000000001', url: URL_OF() })
 })
 
 test('checkPost: a non-X link, a booking not accepted, or a post used elsewhere costs no X read', db, async () => {
@@ -127,25 +129,6 @@ test('checkPost: a non-X link, a booking not accepted, or a post used elsewhere 
   assert.ok(other)
   assert.deepEqual(await checkPost(b, URL_OF('999'), { provider: p, now: new Date(t.getTime() + 3 * H) }), { error: 'That post is already used for another booking.' })
   assert.equal(p.reads, 0)
-})
-
-test('checkPost: no X credentials or the spend cap reached: no read, one line', db, async () => {
-  const t = clockNow()
-  const b = await accepted(t)
-  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 0, kind: 'post' as const }
-  const off = provider(post, false)
-  assert.deepEqual(await checkPost(b, URL_OF(), { provider: off, now: new Date(t.getTime() + 3 * H) }), { error: "We can't check posts right now. Try again soon." })
-  assert.equal(off.reads, 0)
-  const saved = process.env.KIT_X_MONTHLY_CAP_USD
-  process.env.KIT_X_MONTHLY_CAP_USD = '0'
-  try {
-    const p = provider(post)
-    assert.deepEqual(await checkPost(b, URL_OF(), { provider: p, now: new Date(t.getTime() + 3 * H) }), { error: "We can't check posts right now. Try again soon." })
-    assert.equal(p.reads, 0)
-  } finally {
-    if (saved === undefined) delete process.env.KIT_X_MONTHLY_CAP_USD
-    else process.env.KIT_X_MONTHLY_CAP_USD = saved
-  }
 })
 
 test('checkPost: a post made in the same second as the accept counts', db, async () => {
@@ -173,7 +156,7 @@ test('checkPost: an /i/web/status link is checked by author_id alone', db, async
   const at = new Date(t.getTime() + 3 * H)
   const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 3, kind: 'post' as const }
   const r = await checkPost(b, 'https://x.com/i/web/status/1870000000000000001', { provider: provider(post), now: at })
-  assert.ok(!('error' in r))
+  assert.ok(!('error' in r) && !('unverified' in r))
   assert.deepEqual({ postId: r.postId, impressions: r.impressions, url: r.url }, { postId: '1870000000000000001', impressions: 3, url: 'https://x.com/i/web/status/1870000000000000001' })
   assert.deepEqual(await checkPost(b, 'https://x.com/i/web/status/1', { provider: provider({ ...post, authorId: 'fx-other' }), now: at }), { error: "That post isn't from @maya_builds." })
 })
@@ -225,4 +208,116 @@ test('two pastes of the same post on two bookings at once: exactly one goes live
   // And a later paste of it is refused before any X read.
   const loser = (results[0] as { error?: string }).error ? first : second
   assert.deepEqual(await paste(loser), { error: 'That post is already used for another booking.' })
+})
+
+// ---- Task 6a: post checks are never starved by the X cap ----
+
+const D = 24 * H
+const GOT_IT = { ok: true, note: "Got it. We'll confirm your post shortly." }
+const withCap = async (cap: string, f: () => Promise<void>) => {
+  const saved = process.env.KIT_X_MONTHLY_CAP_USD
+  process.env.KIT_X_MONTHLY_CAP_USD = cap
+  try {
+    await f()
+  } finally {
+    if (saved === undefined) delete process.env.KIT_X_MONTHLY_CAP_USD
+    else process.env.KIT_X_MONTHLY_CAP_USD = saved
+  }
+}
+const checks = async (id: number) => (await sql`select post_checks from bookings where id = ${id}`)[0].post_checks as number
+
+test('6a: post checks have a reserved lane: with members and public at their limits, a post check still reads X', db, async () => {
+  const t = clockNow()
+  const b = await accepted(t)
+  const at = new Date(t.getTime() + 3 * H)
+  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 5, kind: 'post' as const }
+  await sql`insert into x_spend (month, usd) values (${currentMonth(at)}, 18)` // $20 cap: $2 left, all of it reserved
+  assert.equal(await chargeX(0.01, 'public', at), false)
+  assert.equal(await chargeX(0.01, 'member', at), false)
+  const p = provider(post)
+  const r = await checkPost(b, URL_OF(), { provider: p, now: at })
+  assert.ok(!('error' in r) && 'postId' in r && !('unverified' in r))
+  assert.equal(p.reads, 1)
+})
+
+test('6a: the cap refuses, X is down, or X is not set up: the link is kept as submitted, no refusal, no count on a refused charge', db, async () => {
+  const t = clockNow()
+  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 0, kind: 'post' as const }
+  const at = new Date(t.getTime() + 3 * H)
+  const b = await accepted(t)
+  // Cap refused: nothing read, nothing counted.
+  await withCap('0', async () => {
+    const p = provider(post)
+    assert.deepEqual(await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: p, now: at }), GOT_IT)
+    assert.equal(p.reads, 0)
+  })
+  assert.equal(await checks(b.id), 0)
+  let s = (await getBooking(b.code))!
+  assert.equal(s.state, 'accepted')
+  assert.equal(s.postSubmittedUrl, URL_OF())
+  assert.equal(s.postSubmittedAt?.getTime(), at.getTime())
+  assert.equal(s.postId, null)
+  // X unreachable: the read was paid for, so it counts.
+  const at2 = new Date(at.getTime() + H)
+  assert.deepEqual(await pastePost(s, { xUserId: MAYA }, URL_OF('1870000000000000002'), { provider: provider(null), now: at2 }), GOT_IT)
+  assert.equal(await checks(b.id), 1)
+  s = (await getBooking(b.code))!
+  assert.equal(s.postSubmittedUrl, URL_OF('1870000000000000002'))
+  // Not configured: no read.
+  const off = provider(post, false)
+  assert.deepEqual(await pastePost(s, { xUserId: MAYA }, URL_OF(), { provider: off, now: at2 }), GOT_IT)
+  assert.equal(off.reads, 0)
+  // A link that is not X is still refused at once.
+  assert.deepEqual(await pastePost(s, { xUserId: MAYA }, 'nope', { provider: off, now: at2 }), { error: 'Paste a link to your post on X.' })
+})
+
+test('6a: a submission made before the due date holds the missed clock until it is verified', db, async () => {
+  const t = clockNow()
+  const b = await accepted(t)
+  const at = new Date(t.getTime() + 3 * H)
+  await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: at })
+  const late = new Date(b.dueAt!.getTime() + 2 * D)
+  assert.equal((await settle(b.code, late)).state, 'accepted')
+  assert.equal(fakeEscrowControl.calls.filter((c) => c.op === 'void').length, 0)
+})
+
+test('6a: verifySubmitted takes a waiting submission live with the post', db, async () => {
+  const t = clockNow()
+  const b = await accepted(t)
+  await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
+  const late = new Date(b.dueAt!.getTime() + D) // the sweep runs after the due date
+  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase in one minute', impressions: 900, kind: 'post' as const }
+  assert.equal(await verifySubmitted(b.code, { provider: provider(null), now: late }), 'waiting') // still down: left as is
+  assert.equal(await verifySubmitted(b.code, { provider: provider(post), now: late }), 'live')
+  const s = (await getBooking(b.code))!
+  assert.equal(s.state, 'live')
+  assert.equal(s.postId, '1870000000000000001')
+  assert.equal(s.liveUrl, URL_OF())
+  assert.equal(s.impressions, 900)
+  assert.equal(s.postText, 'Draftbase in one minute')
+  assert.equal(s.postSubmittedUrl, null)
+  assert.equal(await verifySubmitted(b.code, { provider: provider(post), now: late }), 'none')
+})
+
+test('6a: verifySubmitted on a definite rejection clears the submission, keeps the reason, and gives 24h when past due', db, async () => {
+  const t = clockNow()
+  const b = await accepted(t)
+  await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
+  // Before the due date: the due date stays.
+  const early = new Date(t.getTime() + 4 * H)
+  assert.equal(await verifySubmitted(b.code, { provider: provider('not_found'), now: early }), 'rejected')
+  let s = (await getBooking(b.code))!
+  assert.equal(s.postSubmittedUrl, null)
+  assert.equal(s.postRejectReason, "We can't see that post.")
+  assert.equal(s.dueAt?.getTime(), b.dueAt!.getTime())
+  // Past the due date: 24h from the rejection, then the clock runs again.
+  await pastePost(s, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: early })
+  const late = new Date(b.dueAt!.getTime() + 3 * D)
+  const other = { authorId: 'fx-other', createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 1, kind: 'post' as const }
+  assert.equal(await verifySubmitted(b.code, { provider: provider(other), now: late }), 'rejected')
+  s = (await getBooking(b.code))!
+  assert.equal(s.postRejectReason, "That post isn't from @maya_builds.")
+  assert.equal(s.dueAt?.getTime(), late.getTime() + D)
+  assert.equal((await settle(b.code, new Date(late.getTime() + D - 1000))).state, 'accepted')
+  assert.equal((await settle(b.code, new Date(late.getTime() + D))).state, 'missed')
 })

@@ -31,7 +31,8 @@ function getOperatorClient(): Sql {
   if (!operatorClient) {
     const url = process.env.DATABASE_URL
     if (!url) throw new Error('DATABASE_URL is not set')
-    operatorClient = postgres(url, { max: 2, onnotice: () => {}, connection: { search_path: 'kit' } })
+    // lock_timeout (ms): no outbox query waits more than 5s for a lock (55P03, "Busy" to the person).
+    operatorClient = postgres(url, { max: 2, onnotice: () => {}, connection: { search_path: 'kit', lock_timeout: 5000 } })
   }
   return operatorClient
 }

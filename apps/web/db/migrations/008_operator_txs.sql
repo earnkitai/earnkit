@@ -23,6 +23,13 @@ create table if not exists kit.operator_txs (
   status text not null default 'signed' check (status in ('signed', 'sent', 'landed', 'reverted', 'dropped', 'needs_owner')),
   -- Why a row needs the owner: dropped, fee_cap, max_replacements, replace_failed.
   note text,
+  -- The booking transition this write completes (Task 6a): {effect, to, kind, patch, data}, as pending_tx
+  -- holds it. Kept here so a landed write can still be completed from chain state if the booking lost its
+  -- own pending_tx (store.ts reconcileLanded). Null for rows written before it existed.
+  intent jsonb,
+  -- Failed broadcasts of the latest replacement (raw_last). A transient failure is retried on the next
+  -- reads, at most 3 times, then needs_owner; reset once the node takes it.
+  broadcast_fails int not null default 0,
   landed_hash text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),

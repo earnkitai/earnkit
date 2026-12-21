@@ -4,13 +4,18 @@ import { X_COSTS } from '../x/costs'
 import { chargeX } from '../x/spend'
 import { getProvider, type XProvider } from '../x/provider'
 import type { Booking } from './machine'
-import { POST_USED } from './store'
+import { act, getBooking, POST_USED, rejectSubmission, settle, submitPost } from './store'
 
 /**
  * The post check (spec 5.1 step 5): the creator pastes the link to their post, and it counts when it is
  * theirs, made after they accepted and by the due date, and carries the booking's go link when the founder
- * gave one. One X read at most (charged to the spend guard first); everything that can be refused without
- * X is refused before it. Called only from the creator's paste action, which is rate-limited per user.
+ * gave one. One X read at most (charged to the spend guard's post lane first); everything that can be
+ * refused without X is refused before it. Called from the creator's paste action (rate-limited per user)
+ * and the daily sweep (verifySubmitted).
+ *
+ * Post checks are never starved by the X cap: they have a reserved lane (spend.ts 'post'). If the charge is
+ * refused anyway, or X is unreachable or not set up, the link is kept as submitted (no refusal) and the
+ * sweep checks it later; a submission made before the due date holds the missed clock.
  */
 
 const NOT_X = 'Paste a link to your post on X.'
@@ -47,36 +52,50 @@ function hasGoLink(text: string, code: string): boolean {
 
 type Deps = { provider?: Pick<XProvider, 'tweetById' | 'ready'>; now?: Date }
 
-export async function checkPost(
-  b: Booking,
-  url: string,
-  deps: Deps = {},
-): Promise<{ postId: string; impressions: number | null; url: string; text: string; createdAt: Date } | { error: string }> {
+const CANT = "This booking can't do that now."
+const TOO_MANY = 'Too many tries. Contact EarnKit.'
+export const SUBMITTED = "Got it. We'll confirm your post shortly."
+
+export type Checked = { postId: string; impressions: number | null; url: string; text: string; createdAt: Date }
+/** The post could not be checked now: why, and the link to keep. */
+export type Unverified = { unverified: 'off' | 'cap' | 'unreachable'; postId: string; url: string }
+
+/**
+ * The check. `count: false` (the sweep) leaves post_checks alone; the creator's pastes count, at most 30 per
+ * booking, and a paste whose charge the cap refuses is not counted.
+ */
+export async function checkPost(b: Booking, url: string, deps: Deps & { count?: boolean } = {}): Promise<Checked | Unverified | { error: string }> {
   const parsed = parsePostUrl(url)
   if (!parsed) return { error: NOT_X }
-  if (b.state !== 'accepted' || !b.acceptedAt || !b.dueAt) return { error: "This booking can't do that now." }
+  if (b.state !== 'accepted' || !b.acceptedAt || !b.dueAt) return { error: CANT }
 
   const [c] = await sql`select x_user_id, handle from creators where id = ${b.creatorId}`
-  if (!c) return { error: "This booking can't do that now." }
+  if (!c) return { error: CANT }
   const [used] = await sql`select 1 from bookings where post_id = ${parsed.postId} and id <> ${b.id} limit 1`
   if (used) return { error: POST_USED }
 
   const provider = deps.provider ?? getProvider()
   const now = deps.now ?? clockNow()
-  const OFF = "We can't check posts right now. Try again soon."
-  if (provider.ready && !provider.ready()) return { error: OFF }
+  const later = (why: Unverified['unverified']): Unverified => ({ unverified: why, postId: parsed.postId, url: parsed.url })
+  if (provider.ready && !provider.ready()) return later('off')
+  const count = deps.count !== false
   // Counted before the charge, per booking and in the DB (the per-user hourly limit is in memory).
-  const counted = await sql`update bookings set post_checks = post_checks + 1 where id = ${b.id} and post_checks < ${MAX_POST_CHECKS} returning post_checks`
-  if (counted.length === 0) return { error: 'Too many tries. Contact EarnKit.' }
-  // Creators are members: the full monthly cap, not the public share.
-  if (!(await chargeX(X_COSTS.postRead, 'member', now))) return { error: OFF }
+  if (count) {
+    const counted = await sql`update bookings set post_checks = post_checks + 1 where id = ${b.id} and post_checks < ${MAX_POST_CHECKS} returning post_checks`
+    if (counted.length === 0) return { error: TOO_MANY }
+  }
+  // The post lane: the whole cap, and the last 10% of it is kept for post checks alone.
+  if (!(await chargeX(X_COSTS.postRead, 'post', now))) {
+    if (count) await sql`update bookings set post_checks = post_checks - 1 where id = ${b.id} and post_checks > 0`
+    return later('cap')
+  }
 
   let post: Awaited<ReturnType<XProvider['tweetById']>>
   try {
     post = await provider.tweetById(parsed.postId)
   } catch (e) {
     console.error(`post check: x read failed ${e instanceof Error ? e.name : 'unknown'}`)
-    return { error: "We can't reach X. Try again in a minute." }
+    return later('unreachable')
   }
   if (post === 'not_found') return { error: "We can't see that post." }
   if (post.authorId !== String(c.x_user_id)) return { error: `That post isn't from @${c.handle}.` }
@@ -88,4 +107,51 @@ export async function checkPost(
   if (post.createdAt.getTime() > b.dueAt.getTime()) return { error: 'That post is after the due date.' }
   if (b.goCode && !hasGoLink(post.text, b.goCode)) return { error: `Add your link: earnkit.com/go/${b.goCode}` }
   return { postId: parsed.postId, impressions: post.impressions, url: parsed.url, text: post.text, createdAt: post.createdAt }
+}
+
+/**
+ * The creator's paste: checked now and taken live, or, when X can't be checked now, kept as submitted
+ * ("Got it. We'll confirm your post shortly."). Refusals are one line.
+ */
+export async function pastePost(b: Booking, who: { xUserId: string }, url: string, deps: Deps = {}): Promise<{ ok: true; note?: string } | { error: string }> {
+  const r = await checkPost(b, url, deps)
+  if ('error' in r) return r
+  if ('unverified' in r) {
+    const s = await submitPost(b.code, who, r.url, deps.now)
+    return 'error' in s ? s : { ok: true, note: SUBMITTED }
+  }
+  const a = await act(b.code, who, 'live', { liveUrl: r.url, postId: r.postId, impressions: r.impressions ?? undefined, postText: r.text, postedAt: r.createdAt }, deps.now)
+  return 'error' in a ? a : { ok: true }
+}
+
+/** Errors that say nothing about the post itself: the submission keeps waiting. */
+const NOT_DEFINITE = new Set([CANT, TOO_MANY, NOT_X])
+
+/**
+ * The daily sweep (Task 6) checks a waiting post link. live: it passed and the booking is live with the
+ * post's data. rejected: X definitely refused it (rejectSubmission: the reason is kept, the due clock runs
+ * again, and a passed due date becomes 24h from now). waiting: still can't check, or the booking is busy.
+ * none: nothing waits.
+ */
+export async function verifySubmitted(code: string, deps: Deps = {}): Promise<'live' | 'rejected' | 'waiting' | 'none'> {
+  const now = deps.now ?? clockNow()
+  let b: Booking | null
+  try {
+    b = await settle(code, now)
+  } catch {
+    b = await getBooking(code)
+  }
+  if (!b || b.state !== 'accepted' || !b.postSubmittedUrl) return 'none'
+  const r = await checkPost(b, b.postSubmittedUrl, { ...deps, now, count: false })
+  if ('unverified' in r) return 'waiting'
+  if ('error' in r) {
+    if (NOT_DEFINITE.has(r.error)) return 'waiting'
+    return (await rejectSubmission(code, r.error, now)) ? 'rejected' : 'waiting'
+  }
+  const [c] = await sql`select x_user_id from creators where id = ${b.creatorId}`
+  if (!c) return 'waiting'
+  const a = await act(code, { xUserId: String(c.x_user_id) }, 'live', { liveUrl: r.url, postId: r.postId, impressions: r.impressions ?? undefined, postText: r.text, postedAt: r.createdAt }, now)
+  if (!('error' in a)) return 'live'
+  if (a.error === POST_USED) return (await rejectSubmission(code, POST_USED, now)) ? 'rejected' : 'waiting'
+  return 'waiting'
 }

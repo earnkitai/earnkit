@@ -216,7 +216,18 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
             <summary className="mut">The brief</summary>
             <p>{b.brief}</p>
           </details>
-          {!readOnly && <PasteLink code={b.code} />}
+          {b.postSubmittedUrl ? (
+            <p className="mut bkdn">Got it. We&apos;ll confirm your post shortly.</p>
+          ) : (
+            <>
+              {b.postRejectReason && (
+                <p className="bkerr cberr" role="alert">
+                  {b.postRejectReason}
+                </p>
+              )}
+              {!readOnly && <PasteLink code={b.code} />}
+            </>
+          )}
         </div>
       );
     }

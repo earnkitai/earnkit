@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { droppedAction, refundAction, releaseAction, voidOldAction } from './actions';
 
-type Item = { code: string; why: 'flagged' | 'tx' | 'old_payment'; nonce?: number };
+type Item = { code: string; why: 'flagged' | 'tx' | 'old_payment'; nonce?: number; canDrop?: boolean };
 
 /** One row's buttons. Each is one tap; the page refreshes after. */
 export function OwnerButtons({ item }: { item: Item }) {
@@ -42,7 +42,7 @@ export function OwnerButtons({ item }: { item: Item }) {
           </button>
         </>
       )}
-      {item.why === 'tx' && item.nonce !== undefined && (
+      {item.why === 'tx' && item.nonce !== undefined && item.canDrop && (
         <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => droppedAction(item.nonce!))}>
           Mark tx dropped
         </button>

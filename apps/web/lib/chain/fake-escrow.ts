@@ -190,7 +190,7 @@ export const fakeEscrow: Escrow = {
     for (const o of pool.values()) {
       if (o.nonce !== r.nonce) continue
       if (r.fees.maxFeePerGas * 10n < o.fees.maxFeePerGas * 11n || r.fees.maxPriorityFeePerGas * 10n < o.fees.maxPriorityFeePerGas * 11n)
-        throw new EscrowError('unknown', 'broadcast failed: replacement transaction underpriced')
+        throw new EscrowError('underpriced', 'broadcast refused: replacement transaction underpriced')
     }
     const op = r.call.fn
     if (slow.delete(op)) held.add(r.nonce)

@@ -1,6 +1,6 @@
 import { sql, operatorSql } from '../db'
 import { now as clockNow } from '../clock'
-import { markDropped } from '../chain/outbox'
+import { dropEligible, markDropped } from '../chain/outbox'
 import { act, ownerVoidStale, ownerXIds } from './store'
 import type { BookingState } from './machine'
 
@@ -30,6 +30,8 @@ export type OwnerItem = {
   /** tx only */
   nonce?: number
   op?: string
+  /** tx only: the chain shows Mark tx dropped would be allowed now (the same check the action runs). */
+  canDrop?: boolean
 }
 
 export async function bookingsNeedingOwner(): Promise<OwnerItem[]> {
@@ -47,8 +49,10 @@ export async function bookingsNeedingOwner(): Promise<OwnerItem[]> {
   for (const r of rows) {
     const base = { code: r.code as string, state: r.state as BookingState, totalCents: Number(r.total_cents), creator: String(r.creator), founder: String(r.founder) }
     if (r.state === 'flagged') out.push({ ...base, why: 'flagged', note: r.flag_note ?? null })
-    for (const t of txs.filter((x) => Number(x.booking_id) === Number(r.id)))
-      out.push({ ...base, why: 'tx', note: t.note ?? null, nonce: Number(t.nonce), op: String(t.op) })
+    for (const t of txs.filter((x) => Number(x.booking_id) === Number(r.id))) {
+      const canDrop = 'ok' in (await dropEligible(Number(t.nonce)))
+      out.push({ ...base, why: 'tx', note: t.note ?? null, nonce: Number(t.nonce), op: String(t.op), canDrop })
+    }
     if (r.stale && Number(r.stale_fails) >= 5) out.push({ ...base, why: 'old_payment', note: null })
   }
   return out

@@ -3,7 +3,7 @@
 import { getSession } from '../../../lib/auth/session'
 import { act } from '../../../lib/booking/store'
 import { viewFor } from '../../../lib/booking/view'
-import { checkPost } from '../../../lib/booking/post-check'
+import { pastePost } from '../../../lib/booking/post-check'
 import { approveChange, cancelChange, flagBooking, type Reauthorize } from '../../../lib/booking/change'
 import { chainConfig } from '../../../lib/chain/config'
 import { makeLimiter } from '../../../lib/rate-limit'
@@ -94,7 +94,10 @@ export async function changeAction(code: string, input: { date: string; price?: 
   }
 }
 
-/** The creator pastes the link to their post. At most one X read per paste; 10 pastes an hour. */
+/**
+ * The creator pastes the link to their post. At most one X read per paste; 10 pastes an hour. If X can't be
+ * checked now the link is kept and the page says "Got it. We'll confirm your post shortly."
+ */
 export async function liveAction(code: string, url: string): Promise<Result> {
   const s = await getSession()
   if (!s) return { error: SIGN_IN }
@@ -104,9 +107,7 @@ export async function liveAction(code: string, url: string): Promise<Result> {
     const v = await viewFor(String(code), s)
     if (!v || v.role !== 'creator') return { error: NOT_YOURS }
     if (v.confirming) return { error: 'A payment is still confirming. Try again in a moment.' }
-    const r = await checkPost(v.booking, String(url ?? ''))
-    if ('error' in r) return r
-    return done(await act(String(code), { xUserId: s.xUserId }, 'live', { liveUrl: r.url, postId: r.postId, impressions: r.impressions ?? undefined, postText: r.text, postedAt: r.createdAt }))
+    return done(await pastePost(v.booking, { xUserId: s.xUserId }, String(url ?? '')))
   } catch (e) {
     logged('live', e)
     return { error: WRONG }

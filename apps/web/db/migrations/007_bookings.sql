@@ -33,6 +33,12 @@ create table if not exists kit.bookings (
   posted_at timestamptz,
   -- Post checks run for this booking (each may read X once); the paste action refuses after 30.
   post_checks int not null default 0,
+  -- A pasted link that could not be checked then (X unreachable, the spend cap, or no X credentials). The
+  -- daily sweep checks it. Submitted before due_at, it holds the missed clock. post_reject_reason: why X
+  -- refused the last one (the creator sees it; a refusal after due_at gives 24h from then).
+  post_submitted_url text,
+  post_submitted_at timestamptz,
+  post_reject_reason text,
   payer text,
   payment_info jsonb,
   salt text not null,

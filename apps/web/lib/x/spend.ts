@@ -15,14 +15,22 @@ export function daysInMonth(now: Date = new Date()): number {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate()
 }
 
-export type SpendScope = 'public' | 'member'
+/**
+ * Lanes of the monthly cap. public: worth lookups, 70%. member: refreshes and sign-in, all but the post
+ * reserve. post: the booking post check (money waits on it), the whole cap: the last 10% ($2 of $20) is
+ * only ever spent on post checks.
+ */
+export type SpendScope = 'public' | 'member' | 'post'
 
-/** Public lookups may use 70% of the cap; member refreshes and sign-in use all of it. */
 export const PUBLIC_SHARE = 0.7
+/** The share of the cap only post checks may use. */
+export const POST_RESERVE_SHARE = 0.1
 
 function limitFor(scope: SpendScope): number {
   const cap = monthlyCapUsd()
-  return scope === 'public' ? cap * PUBLIC_SHARE : cap
+  if (scope === 'public') return cap * PUBLIC_SHARE
+  if (scope === 'member') return cap * (1 - POST_RESERVE_SHARE)
+  return cap
 }
 
 /**
@@ -39,7 +47,7 @@ const EPS = 1e-9
 export async function hasHeadroom(usd: number, scope: SpendScope = 'public', now: Date = new Date()): Promise<boolean> {
   const [row] = await sql`select usd from x_spend where month = ${currentMonth(now)}`
   if (Number(row?.usd ?? 0) + usd > limitFor(scope) + EPS) return false
-  if (scope === 'member') return true
+  if (scope !== 'public') return true
   const [day] = await sql`select usd from x_spend_day where day = ${currentDay(now)}::date`
   return Number(day?.usd ?? 0) + usd <= publicDailyLimit(now) + EPS
 }
@@ -55,7 +63,7 @@ export async function chargeX(usd: number, scope: SpendScope = 'public', now: Da
   if (!Number.isFinite(usd) || usd < 0 || usd > cap) return false
   const amount = usd.toFixed(4)
   const month = currentMonth(now)
-  if (scope === 'member') {
+  if (scope !== 'public') {
     const rows = await sql`
       insert into x_spend (month, usd) values (${month}, ${amount})
       on conflict (month) do update set usd = x_spend.usd + ${amount}::numeric

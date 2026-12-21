@@ -231,6 +231,25 @@ test('a broadcast of a tx the node already has is not an error ("already importe
   await voidIt(pi)
 })
 
+test('6a: a same-nonce replacement without enough fee bump is refused as underpriced (final, never retried)', opts, async () => {
+  const { pi, signature } = await signed(10000)
+  await authorize(pi, signature)
+  await rpcCall('evm_setAutomine', [false])
+  try {
+    const n = await realEscrow.confirmedNonce()
+    const fees = await realEscrow.estimateFees()
+    const first = await realEscrow.sign({ fn: 'void', args: [pi] }, { nonce: n, gas: 200_000n, fees })
+    await realEscrow.broadcast(first.raw)
+    // Same fees, another gas limit: a different tx for the same slot, with no fee bump at all.
+    const second = await realEscrow.sign({ fn: 'void', args: [pi] }, { nonce: n, gas: 199_999n, fees })
+    await assert.rejects(realEscrow.broadcast(second.raw), (e: unknown) => e instanceof EscrowError && e.code === 'underpriced')
+    await rpcCall('anvil_dropTransaction', [first.hash])
+  } finally {
+    await rpcCall('evm_setAutomine', [true])
+  }
+  await voidIt(pi)
+})
+
 test('a stalled write is replaced in the same nonce slot at a higher fee; only the replacement lands', opts, async () => {
   const { pi, signature } = await signed(10000)
   await authorize(pi, signature)

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { buildPaymentInfo, type PaymentInfo } from './payment-info'
-import { fakeEscrowControl } from './fake-escrow'
+import { fakeEscrow, fakeEscrowControl } from './fake-escrow'
+import { EscrowError } from './errors'
 import { getOperatorTx, maxFeeCap, resolveOperatorTx, sendOperatorTx } from './outbox'
 
 const run = isTestDb() && process.env.KIT_FAKE_ESCROW === '1'
@@ -93,4 +94,117 @@ test('a lower nonce of ours holds the queue: the later row waits and is never re
   fakeEscrowControl.mineNext() // the head's replacement, then the queued one mines by itself
   assert.equal((await resolveOperatorTx(a.nonce, later)).status, 'landed')
   assert.equal((await resolveOperatorTx(b.nonce, later)).status, 'landed')
+})
+
+// ---- Task 6a ----
+
+const at = (m: number) => new Date(NOW.getTime() + m * M)
+const voidSends = () => fakeEscrowControl.sent.filter((s) => s.op === 'void').length
+
+test('6a(a): a replacement broadcast that fails for a transient reason is retried on the next 3 reads, then needs_owner', db, async () => {
+  const pi = authorized(400n)
+  fakeEscrowControl.slowNext('void')
+  const a = await sendOperatorTx(1, { op: 'void', pi }, NOW)
+  fakeEscrowControl.failNext('broadcast', new Error('socket hang up'))
+  let r = await resolveOperatorTx(a.nonce, at(31))
+  assert.equal(r.status, 'signed') // recorded, not given up
+  assert.equal(r.replacements, 1)
+  const errors = [new EscrowError('timeout', 'no answer'), new EscrowError('unknown', 'broadcast failed: 502'), new Error('ECONNRESET')]
+  for (const [i, e] of errors.entries()) {
+    fakeEscrowControl.failNext('broadcast', e)
+    r = await resolveOperatorTx(a.nonce, at(32 + i))
+    assert.equal(r.status, i < 2 ? 'signed' : 'needs_owner', `retry ${i + 1}`)
+  }
+  assert.equal(r.note, 'replace_failed')
+  assert.equal(r.replacements, 1) // retries resend the same replacement, never a new one
+  assert.equal(voidSends(), 1)
+})
+
+test('6a(a): a retried replacement that reaches the node lands', db, async () => {
+  const pi = authorized(401n)
+  fakeEscrowControl.slowNext('void')
+  const a = await sendOperatorTx(1, { op: 'void', pi }, NOW)
+  fakeEscrowControl.failNext('broadcast', new Error('socket hang up'))
+  await resolveOperatorTx(a.nonce, at(31))
+  const r = await resolveOperatorTx(a.nonce, at(32))
+  assert.equal(r.status, 'sent')
+  assert.equal(voidSends(), 2)
+  fakeEscrowControl.mineNext()
+  const done = await resolveOperatorTx(a.nonce, at(33))
+  assert.equal(done.status, 'landed')
+  assert.equal(done.landedHash, done.hashes[1])
+})
+
+test('6a(a): an underpriced replacement, first try or retry, and a failed signature are final', db, async () => {
+  const [p, q, s] = [authorized(402n), authorized(403n), authorized(404n)]
+  fakeEscrowControl.slowNext('void')
+  const a = await sendOperatorTx(1, { op: 'void', pi: p }, NOW)
+  fakeEscrowControl.failNext('broadcast', new EscrowError('underpriced', 'broadcast refused: replacement transaction underpriced'))
+  let r = await resolveOperatorTx(a.nonce, at(31))
+  assert.deepEqual([r.status, r.note], ['needs_owner', 'replace_failed'])
+  await sql`delete from operator_txs`
+  fakeEscrowControl.reset()
+  fakeEscrowControl.setClock(() => NOW)
+  for (const x of [p, q, s]) fakeEscrowControl.force({ op: 'authorize', pi: x, signature: '0x1234' })
+
+  fakeEscrowControl.slowNext('void')
+  const b = await sendOperatorTx(2, { op: 'void', pi: q }, NOW)
+  fakeEscrowControl.failNext('broadcast', new Error('socket hang up'))
+  await resolveOperatorTx(b.nonce, at(31))
+  fakeEscrowControl.failNext('broadcast', new EscrowError('unknown', 'broadcast failed: replacement transaction underpriced'))
+  r = await resolveOperatorTx(b.nonce, at(32))
+  assert.deepEqual([r.status, r.note], ['needs_owner', 'replace_failed'])
+  await sql`delete from operator_txs`
+  fakeEscrowControl.reset()
+  fakeEscrowControl.setClock(() => NOW)
+  fakeEscrowControl.force({ op: 'authorize', pi: s, signature: '0x1234' })
+
+  fakeEscrowControl.slowNext('void')
+  const c = await sendOperatorTx(3, { op: 'void', pi: s }, NOW)
+  fakeEscrowControl.failNext('sign', new EscrowError('unknown', 'signing failed'))
+  r = await resolveOperatorTx(c.nonce, at(31))
+  assert.deepEqual([r.status, r.note], ['needs_owner', 'replace_failed'])
+})
+
+test('6a(b): the chain nonce is read before the advisory lock is taken', db, async () => {
+  const pi = authorized(500n)
+  const hold = await sql.reserve()
+  const orig = fakeEscrow.confirmedNonce
+  let reads = 0
+  fakeEscrow.confirmedNonce = async () => {
+    reads++
+    return orig.call(fakeEscrow)
+  }
+  let pending: Promise<unknown> | null = null
+  try {
+    await hold`select pg_advisory_lock(hashtext('kit.operator_txs'))`
+    pending = sendOperatorTx(1, { op: 'void', pi }, NOW)
+    pending.catch(() => {})
+    const until = Date.now() + 2000
+    while (reads === 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 25))
+    assert.equal(reads, 1, 'read while another holds the lock')
+  } finally {
+    await hold`select pg_advisory_unlock_all()`
+    hold.release()
+    fakeEscrow.confirmedNonce = orig
+  }
+  const r = (await pending) as { status: string; nonce: number }
+  assert.equal(r.status, 'landed')
+  assert.equal(r.nonce, 0)
+})
+
+test('6a(c): outbox queries wait at most 5s for a lock (55P03), and nothing is recorded', db, async () => {
+  const pi = authorized(600n)
+  const hold = await sql.reserve()
+  try {
+    await hold`select pg_advisory_lock(hashtext('kit.operator_txs'))`
+    const t0 = Date.now()
+    await assert.rejects(sendOperatorTx(1, { op: 'void', pi }, NOW), (e: { code?: string }) => e?.code === '55P03')
+    assert.ok(Date.now() - t0 < 8000)
+  } finally {
+    await hold`select pg_advisory_unlock_all()`
+    hold.release()
+  }
+  assert.equal((await sql`select count(*)::int as n from operator_txs`)[0].n, 0)
+  assert.equal(voidSends(), 0)
 })

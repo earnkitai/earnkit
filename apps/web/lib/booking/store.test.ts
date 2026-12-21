@@ -6,7 +6,7 @@ import { now as clockNow } from '../clock'
 import { buildPaymentInfo } from '../chain/payment-info'
 import { fakeEscrowControl } from '../chain/fake-escrow'
 import { getEscrow, EscrowError } from '../chain/escrow'
-import { getOperatorTx, type OperatorTx } from '../chain/outbox'
+import { getOperatorTx, resolveOperatorTx, type OperatorTx } from '../chain/outbox'
 import { act, authorizeAndFund, getBooking, insertBooking, settle } from './store'
 import { newCode, newSalt } from './code'
 import type { Booking } from './machine'
@@ -886,4 +886,83 @@ test('a recorded tx the booking lost track of still blocks it: no second write u
   assert.equal(s.state, 'released') // the clock re-runs, finds the capture landed, voids the rest
   assert.equal(s.captureTx, row.hashes[0])
   await assertExactly220(b)
+})
+
+// ---- Task 6a ----
+
+/** Funded, accepted, live and flagged: the owner decides. */
+async function flaggedBooking(t: Date): Promise<Booking> {
+  const b = await fundedBooking(t)
+  await act(b.code, CREATOR, 'accept', {}, new Date(t.getTime() + H))
+  await act(b.code, CREATOR, 'live', { liveUrl: 'https://x.com/maya/status/61', postId: '61' }, new Date(t.getTime() + 2 * D))
+  const f = await act(b.code, FOUNDER, 'flag', { note: 'No label' }, new Date(t.getTime() + 3 * D))
+  assert.ok(!('error' in f) && f.state === 'flagged')
+  return f
+}
+
+test('6a(c): an outbox lock held past 5s answers Busy; nothing is signed or kept, and the next try goes through', db, async () => {
+  const t = clockNow()
+  const b = await fundedBooking(t)
+  const soon = new Date(t.getTime() + H)
+  const hold = await sql.reserve()
+  try {
+    await hold`select pg_advisory_lock(hashtext('kit.operator_txs'))`
+    assert.deepEqual(await act(b.code, CREATOR, 'decline', { reason: 'Busy' }, soon), { error: 'Busy. Try again in a moment.' })
+  } finally {
+    await hold`select pg_advisory_unlock_all()`
+    hold.release()
+  }
+  const mid = (await getBooking(b.code))!
+  assert.equal(mid.state, 'funded')
+  assert.equal(mid.pendingTx, null)
+  assert.equal(fakeEscrowControl.sent.filter((s) => s.op === 'void').length, 0)
+  const r = await act(b.code, CREATOR, 'decline', { reason: 'Busy' }, soon)
+  assert.ok(!('error' in r) && r.state === 'declined')
+})
+
+test('6a(d): a capture lands and the booking loses its intent; the owner refund is refused and the booking ends released', db, async () => {
+  const t = clockNow()
+  const b = await flaggedBooking(t)
+  const at4 = new Date(t.getTime() + 4 * D)
+  fakeEscrowControl.slowNext('capture')
+  assert.deepEqual(await act(b.code, OWNER, 'release', {}, at4), CONFIRMING)
+  const row = await waiting(b.code)
+  assert.equal(row.intent?.to, 'released')
+  fakeEscrowControl.mine(row.hashes[0])
+  assert.equal((await resolveOperatorTx(row.nonce, at4)).status, 'landed') // the outbox alone saw it land
+  await sql`update bookings set pending_tx = null, pending_nonce = null where id = ${b.id}` // the booking's intent is lost
+
+  // The chain can't be read: nothing moves, the refund waits.
+  fakeEscrowControl.failNext('state', new EscrowError('unknown', 'state read failed'), 2)
+  assert.deepEqual(await act(b.code, OWNER, 'refund', {}, at4), CONFIRMING)
+  assert.equal((await getBooking(b.code))!.state, 'flagged')
+
+  const r = await act(b.code, OWNER, 'refund', {}, at4)
+  assert.deepEqual(r, { error: 'This booking was already paid out.' })
+  const end = (await getBooking(b.code))!
+  assert.equal(end.state, 'released')
+  assert.equal(end.captureTx, row.hashes[0])
+  assert.ok(end.releasedAt)
+  assert.equal(ops('void'), 0)
+  assert.equal(ops('capture'), 1)
+  assert.deepEqual(await getEscrow().state(b.paymentInfo!), { collected: true, capturable: 0n, refundable: 594_000000n })
+  assert.ok((await events(b.id)).some((e) => e.kind === 'release' && e.data.reconciledNonce === row.nonce))
+})
+
+test('6a(d): a void that landed for a decline whose intent was lost completes the decline before an accept', db, async () => {
+  const t = clockNow()
+  const b = await fundedBooking(t)
+  const soon = new Date(t.getTime() + H)
+  fakeEscrowControl.slowNext('void')
+  assert.deepEqual(await act(b.code, CREATOR, 'decline', { reason: 'Busy' }, soon), CONFIRMING)
+  const row = await waiting(b.code)
+  fakeEscrowControl.mine(row.hashes[0])
+  await resolveOperatorTx(row.nonce, soon)
+  await sql`update bookings set pending_tx = null, pending_nonce = null where id = ${b.id}`
+  assert.ok('error' in (await act(b.code, CREATOR, 'accept', {}, soon)))
+  const end = (await getBooking(b.code))!
+  assert.equal(end.state, 'declined')
+  assert.equal(end.declineReason, 'Busy')
+  assert.equal(end.voidTx, row.hashes[0])
+  assert.equal(end.acceptedAt, null)
 })
