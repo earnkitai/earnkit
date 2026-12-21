@@ -45,21 +45,27 @@ export function sendHit(req: Request, wait: Wait, env: Env = process.env, now: D
     const body: { site: string; path: string; ref?: string; ua: string; hash: string } = {
       site: SITE,
       path: u.pathname.slice(0, 200),
-      ua: ua.slice(0, 300),
+      ua: ua.slice(0, 200),
       hash: visitorHash(secret, now, ip, ua),
     }
     const ref = req.headers.get('referer')
     if (ref) {
       try {
-        const own = (req.headers.get('host') ?? u.host).toLowerCase()
-        if (new URL(ref).host.toLowerCase() !== own) body.ref = ref.split(/[?#]/)[0].slice(0, 200)
+        const own = (req.headers.get('host') ?? u.host).toLowerCase().replace(/^www\./, '')
+        const r = new URL(ref)
+        if (r.host.toLowerCase().replace(/^www\./, '') !== own) body.ref = r.origin
       } catch { /* bad referer: no ref */ }
     }
+    // receiver limit is 1 KB: drop ref first, then cut the UA further
+    const json = () => JSON.stringify(body)
+    const size = () => new TextEncoder().encode(json()).length
+    if (size() > 1000) delete body.ref
+    while (size() > 1000 && body.ua.length > 0) body.ua = body.ua.slice(0, Math.max(0, body.ua.length - 50))
     wait(
       fetchFn(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-        body: JSON.stringify(body),
+        body: json(),
         signal: AbortSignal.timeout(1500),
       }).catch(() => {}),
     )

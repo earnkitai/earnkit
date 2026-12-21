@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { sendHit, visitorHash, istDate } from './hit'
 
 const ENV = { HIT_URL: 'https://jenil.ai/api/hit', HIT_KEY: 'k', HIT_SALT_SECRET: 's' }
@@ -24,7 +25,7 @@ test('html GET sends exactly one hit, no ip, bearer key, 64-hex hash', async () 
   assert.deepEqual(Object.keys(body).sort(), ['hash', 'path', 'ref', 'site', 'ua'])
   assert.equal(body.site, 'earnkit')
   assert.equal(body.path, '/grants')
-  assert.equal(body.ref, 'https://x.com/a')
+  assert.equal(body.ref, 'https://x.com')
   assert.match(body.hash, /^[0-9a-f]{64}$/)
   assert.ok(!JSON.stringify(body).includes('1.2.3.4'))
 })
@@ -71,4 +72,23 @@ test('never throws when fetch fails or is slow to reject', async () => {
   await Promise.all(waits)
   const g = (() => { throw new Error('sync') }) as unknown as typeof fetch
   sendHit(new Request('https://earnkit.com/', { headers: html }), (p) => waits.push(p), ENV, NOW, g)
+})
+
+test('www is ignored when comparing own host; ref is origin only', () => {
+  const same = run('https://www.earnkit.com/', { ...html, host: 'www.earnkit.com', referer: 'https://earnkit.com/a' })
+  assert.equal(JSON.parse(same.calls[0].init.body as string).ref, undefined)
+  const other = run('https://earnkit.com/', { ...html, host: 'earnkit.com', referer: 'https://news.example.com/p/q?x=1#h' })
+  assert.equal(JSON.parse(other.calls[0].init.body as string).ref, 'https://news.example.com')
+})
+
+test('ua is capped at 200 and the body stays within 1000 bytes (ref dropped, then ua cut)', () => {
+  const c = run('https://earnkit.com/' + 'a'.repeat(400), { ...html, 'user-agent': 'é'.repeat(2000), referer: 'https://' + 'h'.repeat(60) + '.example.com' })
+  const raw = c.calls[0].init.body as string
+  assert.ok(new TextEncoder().encode(raw).length <= 1000)
+  assert.ok(JSON.parse(raw).ua.length <= 200)
+})
+
+test('proxy matcher skips server actions and prefetches', () => {
+  const src = readFileSync(new URL('../proxy.ts', import.meta.url), 'utf8')
+  for (const k of ['next-action', 'next-router-prefetch', 'purpose']) assert.match(src, new RegExp(`missing:[^\\]]*key: '${k}'`))
 })
