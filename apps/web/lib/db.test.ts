@@ -5,12 +5,18 @@ import { isTestDb, assertTestDb, dropKitForTests, resetKitForTests } from './tes
 
 const runDb = isTestDb()
 
-test('guard accepts only the exact earnkit_test database', () => {
+test('guard accepts only a local earnkit_test or earnkit_test_<suffix> database', () => {
   assert.equal(isTestDb('postgresql://localhost:5432/earnkit_test'), true)
   assert.equal(isTestDb('postgresql://localhost:5432/earnkit_test?x=1'), true)
   assert.equal(isTestDb('postgresql://earnkit_test:pw@prod.example.com/prod'), false)
   assert.equal(isTestDb('postgresql://h/prod?db=earnkit_test'), false)
   assert.equal(isTestDb('postgresql://h/earnkit_test_prod'), false)
+  assert.equal(isTestDb('postgresql://localhost:5432/earnkit_test_v703'), true)
+  assert.equal(isTestDb('postgresql://127.0.0.1:5432/earnkit_test_b2'), true)
+  // The name pattern alone is not enough: a remote host never passes.
+  assert.equal(isTestDb('postgresql://db.example.com:5432/earnkit_test'), false)
+  assert.equal(isTestDb('postgresql://db.example.com:5432/earnkit_test_prod'), false)
+  assert.equal(isTestDb('postgresql://localhost:5432/earnkit_test-x'), false)
   assert.equal(isTestDb(null), false)
   assert.equal(isTestDb('not a url'), false)
   assert.throws(() => assertTestDb('postgresql://h/prod'))

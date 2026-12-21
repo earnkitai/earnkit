@@ -106,7 +106,10 @@ importers:
     dependencies:
       '@base-org/account':
         specifier: ^2.6.0
-        version: 2.6.0(@types/react@19.0.10)(react@19.0.0)(typescript@5.8.3)
+        version: 2.6.0(@types/react@19.0.10)(react@19.0.0)(typescript@5.8.3)(zod@4.6.7)
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.0
+        version: 1.32.2(zod@4.6.7)
       '@phosphor-icons/react':
         specifier: ^2.1.10
         version: 2.1.10(react-dom@19.0.0)(react@19.0.0)
@@ -125,6 +128,9 @@ importers:
       viem:
         specifier: ^2.58.14
         version: 2.58.14(typescript@5.8.3)(zod@4.6.7)
+      zod:
+        specifier: ^4.6.6
+        version: 4.6.7
     devDependencies:
       '@playwright/test':
         specifier: 1.66.0
@@ -300,7 +306,7 @@ packages:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.7
 
-  /@base-org/account@2.6.0(@types/react@19.0.10)(react@19.0.0)(typescript@5.8.3):
+  /@base-org/account@2.6.0(@types/react@19.0.10)(react@19.0.0)(typescript@5.8.3)(zod@4.6.7):
     resolution: {integrity: sha512-bLI815ZcE+YNEbbAMA5mb+yT6gQjl4AvfrH8h3numQjdcbPkRmrqCRKJHhVinBdMwxGHAwbEm5QuMDW8bP3LCg==}
     engines: {node: '>=20'}
     dependencies:
@@ -309,7 +315,7 @@ packages:
       clsx: 1.2.1
       eventemitter3: 5.0.1
       idb-keyval: 6.2.1
-      ox: 0.6.9(typescript@5.8.3)
+      ox: 0.6.9(typescript@5.8.3)(zod@4.6.7)
       preact: 10.24.2
       viem: 2.58.14(typescript@5.8.3)(zod@4.6.7)
       zustand: 5.0.3(@types/react@19.0.10)(react@19.0.0)
@@ -5024,7 +5030,7 @@ packages:
       - zod
     dev: false
 
-  /ox@0.6.9(typescript@5.8.3):
+  /ox@0.6.9(typescript@5.8.3)(zod@4.6.7):
     resolution: {integrity: sha512-wi5ShvzE4eOcTwQVsIPdFr+8ycyX+5le/96iAJutaZAvCes1J0+RvpEPg5QDPDiaR0XQQAvZVl7AwqQcINuUug==}
     peerDependencies:
       typescript: '>=5.4.0'

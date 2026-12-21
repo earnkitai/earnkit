@@ -16,12 +16,14 @@
   },
   "dependencies": {
     "@base-org/account": "^2.6.0",
+    "@modelcontextprotocol/sdk": "^1.32.0",
     "@phosphor-icons/react": "^2.1.10",
     "next": "16.4.6",
     "postgres": "^3.4.9",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "viem": "^2.58.14"
+    "viem": "^2.58.14",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",

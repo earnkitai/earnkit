@@ -1,10 +1,12 @@
 import { defineConfig } from '@playwright/test';
+import { isTestDb } from './lib/test-db-url';
 
 const external = process.env.KIT_E2E_BASE_URL;
-const baseURL = external ?? 'http://localhost:3107';
-const TEST_DB = 'postgresql://localhost:5432/earnkit_test';
+const port = process.env.KIT_E2E_PORT ?? '3107';
+const baseURL = external ?? `http://localhost:${port}`;
+const TEST_DB = isTestDb(process.env.DATABASE_URL) ? (process.env.DATABASE_URL as string) : 'postgresql://localhost:5432/earnkit_test';
 // Test processes (seed helpers) share the server's test database.
-if (!external) process.env.DATABASE_URL ??= TEST_DB;
+if (!external) process.env.DATABASE_URL = TEST_DB;
 
 export default defineConfig({
   testDir: './e2e',
@@ -16,11 +18,11 @@ export default defineConfig({
   webServer: external
     ? undefined
     : {
-        command: 'next dev -p 3107',
+        command: `next dev -p ${port}`,
         url: baseURL,
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,
         // The suite makes more cold lookups from one IP in a day than production allows.
-        env: { KIT_FIXTURE_X: '1', DATABASE_URL: TEST_DB, KIT_X_MONTHLY_CAP_USD: '1000', KIT_IP_DAILY_LOOKUPS: '1000' },
+        env: { KIT_FIXTURE_X: '1', DATABASE_URL: TEST_DB, KIT_X_MONTHLY_CAP_USD: '1000', KIT_IP_DAILY_LOOKUPS: '1000', ...(process.env.KIT_LEGACY_ORIGIN ? { KIT_LEGACY_ORIGIN: process.env.KIT_LEGACY_ORIGIN } : {}) },
       },
 });

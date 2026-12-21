@@ -37,7 +37,7 @@ export function llmsTxt(site: string): string {
 
 ## For agents
 
-- MCP server (coming in v7.2): ${site}/mcp with find_creators, worth and book. Not live yet.
+- MCP server: ${site}/mcp (no sign-in, read-only). find_creators(query, topic, max_price) lists live creators with prices and a page URL. worth(handle) returns a member's prices or an "about $X" for anyone else. Booking through agents is coming in v7.2.
 
 ## Optional
 

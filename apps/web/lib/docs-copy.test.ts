@@ -45,7 +45,7 @@ test('each section says its facts', () => {
     'prices-and-reach': ['last 20 original posts', 'past 90 days', 'fewer than 5 posts', '$4.70', 'never go below $20', '3 times a post', '1.67 times a post', '7 days'],
     'posting-on-x': ['Paid partnership', 'EU, the UK or Australia', 'never posts for you'],
     'changes-and-refunds': ['one change per booking', 'up to 14 days later', '48 hours to flag', 'within 2 days'],
-    'for-agents': ['coming soon', '/llms.txt'],
+    'for-agents': ['https://earnkit.com/mcp', 'find_creators', 'worth', 'claude mcp add --transport http earnkit https://earnkit.com/mcp', 'Booking through agents is coming next', '/llms.txt'],
   };
   for (const [id, want] of Object.entries(facts)) {
     const t = sectionText(id);
