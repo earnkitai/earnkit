@@ -408,5 +408,14 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/app/claim/page.tsx` + `ClaimForm.tsx` + `actions.ts` (`goLive` server action, redirects to /live): the reveal; signed out to /x/start, live to /home; busy, too few posts (20/60/35) and private states
 - `apps/web/app/ui/PriceStepper.tsx` (minus, tap-to-type number, plus), `app/ui/PayoutSheet.tsx` (bottom sheet on phones, centred card on desktop; Base Account `eth_requestAccounts` via dynamic import of `@base-org/account`, or "Use my own wallet"); styles in `app/ui/activate.css`
 - `apps/web/app/live/page.tsx`: You're live, copyable page URL, the card preview, X intent share, Later to /home
-- `apps/web/app/u/[handle]/opengraph-image.tsx`: the black share card (1200x630, nodejs); avatar fetched only from pbs.twimg.com as a data URI; not a live creator gives the site card. `/@handle` rewrite to `/u/handle` arrives with the creator page
+- `apps/web/app/u/[handle]/opengraph-image.tsx`: the black share card (1200x630, nodejs); avatar fetched only from pbs.twimg.com as a data URI; not a live creator gives the site card. Also served at `/@handle/opengraph-image` through the proxy rewrite
 - `apps/web/e2e/claim.spec.ts`
+
+## v7 web app (apps/web), Creator page /@handle
+
+- `apps/web/proxy.ts` (Next 16 proxy, not middleware): `/@handle` and anything under it (also `%40`) is rewritten to `/u/handle`; a bare `/u/handle` is a 308 to `/@handle`; `/u/handle/opengraph-image` is left alone. Rule lives in `lib/creator-page.ts` `creatorRoute`
+- `apps/web/lib/creator-page.ts`: `FORMATS` (post, video, podcast labels and descriptions), `creatorRoute`, `formatEngagement` (1 decimal %), `bioLine`, `bookFormat` (the `?book=` param), `inviteHref` (X post intent tagging the handle, linking `/@handle`), `creatorJsonLd` (ProfilePage > Person, 3 USD Offers)
+- `apps/web/lib/creator.ts` `liveCreatorByHandle(handle)`: a live creator from the DB only (never X), any case, stored handle case kept; unset video/podcast prices from reach
+- `apps/web/app/u/[handle]/page.tsx`: member view (head, stats, 3 `OfferRow`s, `?book=<format>` opens `BookSheet`), claim view for non-members (range, Claim it with X, Invite them; noindex) via `lookup(..., {scope:'public'})` rate-limited 20/min per IP like /api/worth; busy, private and too-few-posts reuse `WorthResult`; invalid, reserved or unknown handles are `notFound()`. `generateMetadata` sets the absolute title, canonical `/@handle`, og/twitter image `/@handle/opengraph-image`. One `resolve` per request via React `cache`
+- `apps/web/app/ui/OfferRow.tsx`, `BookSheet.tsx` (v7.0 placeholder: price, 10% fee, total, disabled "Booking opens soon"; v7.1 replaces it), `CreatorAvatar.tsx`; styles in `app/ui/creator.css`, scoped under `.cp`
+- `apps/web/e2e/creator-page.spec.ts`

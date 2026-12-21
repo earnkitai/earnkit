@@ -2,7 +2,7 @@ import { test, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { migrate, sql } from './db'
 import { isTestDb, resetKitForTests } from './test-db'
-import { creatorByXUserId, goLiveFor } from './creator'
+import { creatorByXUserId, goLiveFor, liveCreatorByHandle } from './creator'
 
 const run = isTestDb()
 const db = { skip: !run }
@@ -58,4 +58,21 @@ test('goLiveFor for an unknown account asks to sign in again', db, async () => {
   const r = await goLiveFor('nobody', { post: 180, video: 540, podcast: 300 }, DEAD)
   assert.ok('error' in r)
   assert.equal(await creatorByXUserId('nobody'), null)
+})
+
+test('liveCreatorByHandle reads a live creator from the DB, any case, stored handle case kept', db, async () => {
+  assert.equal(await liveCreatorByHandle('maya_builds'), null, 'not live yet')
+  await sql`update creators set live = true, price_post = 180, bio = ${'Building AI tools in public\nmore'} where x_user_id = 'u1'`
+  await sql`update x_profiles set engagement = 0.0312, avatar_url = 'https://pbs.twimg.com/p.jpg' where x_user_id = 'u1'`
+  const c = await liveCreatorByHandle('MAYA_BUILDS')
+  assert.ok(c)
+  assert.equal(c.handle, 'Maya_Builds')
+  assert.equal(c.name, 'Maya Chen')
+  assert.equal(c.avatarUrl, 'https://pbs.twimg.com/p.jpg')
+  assert.equal(c.bio, 'Building AI tools in public\nmore')
+  assert.equal(c.reach, 38200)
+  assert.equal(c.engagement, 0.0312)
+  // Unset video and podcast prices come from reach.
+  assert.deepEqual(c.prices, { post: 180, video: 540, podcast: 300 })
+  assert.equal(await liveCreatorByHandle('nobody'), null)
 })

@@ -1,0 +1,211 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { headers } from 'next/headers';
+import { notFound } from 'next/navigation';
+import { cache } from 'react';
+import { Nav } from '../../ui/Nav';
+import { Footer } from '../../ui/Footer';
+import { JsonLd } from '../../ui/JsonLd';
+import { XGlyph } from '../../ui/XGlyph';
+import { OfferRow } from '../../ui/OfferRow';
+import { BookSheet } from '../../ui/BookSheet';
+import { CreatorAvatar } from '../../ui/CreatorAvatar';
+import { WorthResult } from '../../ui/WorthResult';
+import { getSignedInNav } from '../../../lib/auth/session';
+import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
+import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement, inviteHref } from '../../../lib/creator-page';
+import { normaliseHandle } from '../../../lib/handle';
+import { lookup, type LookupResult } from '../../../lib/lookup';
+import { clientIp, makeLimiter } from '../../../lib/rate-limit';
+import { siteUrl } from '../../../lib/site';
+import { formatReach } from '../../../lib/worth/worth';
+import '../../ui/creator.css';
+
+export const dynamic = 'force-dynamic';
+
+const CLAIM = '/x/start?next=/claim';
+const CARD = { width: 1200, height: 630 };
+// Same policy as /api/worth: a non-member page may cost an X read, so crawlers can't drain the budget.
+const allow = makeLimiter(20, 60_000);
+
+type Other = Extract<LookupResult, { kind: 'other' }>;
+type Resolved =
+  | { kind: 'member'; creator: CreatorPage }
+  | { kind: 'other'; result: Other }
+  | { kind: 'message'; handle: string; result: Exclude<LookupResult, { kind: 'member' | 'claimable' | 'other' }> };
+
+/** Once per request (metadata and page share it). Members come from the DB only; never X. */
+const resolve = cache(async (raw: string): Promise<Resolved | null> => {
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  const handle = normaliseHandle(decoded);
+  if (!handle || decoded.replace(/^@/, '').toLowerCase() !== handle) return null;
+
+  const member = await liveCreatorByHandle(handle).catch((e) => {
+    console.error(`creator page: ${e instanceof Error ? e.message : 'db failed'}`);
+    return undefined;
+  });
+  if (member) return { kind: 'member', creator: member };
+  if (member === undefined) return { kind: 'message', handle, result: { kind: 'busy' } };
+
+  if (!allow(clientIp(await headers()))) return { kind: 'message', handle, result: { kind: 'busy' } };
+  const r = await lookup(handle, { scope: 'public' });
+  switch (r.kind) {
+    case 'invalid':
+    case 'not_found':
+      return null;
+    case 'other':
+      return { kind: 'other', result: r };
+    case 'member':
+    case 'claimable': {
+      // Went live a moment ago: read it the member way.
+      const c = await liveCreatorByHandle(handle).catch(() => null);
+      return c ? { kind: 'member', creator: c } : { kind: 'message', handle, result: { kind: 'busy' } };
+    }
+    default:
+      return { kind: 'message', handle, result: r };
+  }
+});
+
+type Props = { params: Promise<{ handle: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { handle } = await params;
+  const r = await resolve(handle);
+  if (!r) return { title: "This page isn't here", robots: { index: false } };
+  if (r.kind === 'member') {
+    const c = r.creator;
+    const path = `/@${c.handle}`;
+    const title = `${c.name} (@${c.handle}) on EarnKit: ${usd(c.prices.post)} a post`;
+    const description =
+      c.reach != null
+        ? `${formatReach(c.reach)} people see a typical post. Book a post, video or podcast mention.`
+        : 'Book a post, video or podcast mention.';
+    const images = [{ url: `${path}/opengraph-image`, ...CARD, alt: `@${c.handle}: ${usd(c.prices.post)} a post` }];
+    return {
+      title: { absolute: title },
+      description,
+      alternates: { canonical: path },
+      openGraph: { type: 'profile', siteName: 'EarnKit', url: path, title, description, images },
+      twitter: { card: 'summary_large_image', site: '@EarnKitAI', title, description, images },
+    };
+  }
+  if (r.kind === 'other') {
+    const o = r.result;
+    return {
+      title: `${o.name} (@${o.handle}): about ${usd(o.range.low)}–${o.range.high.toLocaleString('en-US')} a post`,
+      description: `${formatReach(o.reach)} people see a typical post. Not on EarnKit yet.`,
+      alternates: { canonical: `/@${o.handle}` },
+      robots: { index: false },
+    };
+  }
+  return { title: `@${r.handle}`, alternates: { canonical: `/@${r.handle}` }, robots: { index: false } };
+}
+
+export default async function CreatorPageView({ params, searchParams }: Props) {
+  const [{ handle }, sp] = await Promise.all([params, searchParams]);
+  const r = await resolve(handle);
+  if (!r) notFound();
+  const signedIn = await getSignedInNav();
+  const site = siteUrl();
+
+  return (
+    <div className="sky page cp">
+      <Nav signedIn={signedIn} />
+      <main>
+        {r.kind === 'member' && <Member creator={r.creator} site={site} book={bookFormat(sp.book)} />}
+        {r.kind === 'other' && <Claim o={r.result} site={site} />}
+        {r.kind === 'message' && (
+          <>
+            <div className="cphead">
+              <h1>@{r.handle}</h1>
+            </div>
+            <div className="cpmsg">
+              <WorthResult result={r.result} site={site} />
+            </div>
+          </>
+        )}
+      </main>
+      <Footer />
+    </div>
+  );
+}
+
+function Member({ creator: c, site, book }: { creator: CreatorPage; site: string; book: ReturnType<typeof bookFormat> }) {
+  const bio = bioLine(c.bio);
+  const eng = formatEngagement(c.engagement);
+  return (
+    <>
+      <JsonLd data={creatorJsonLd(c, site)} />
+      <div className="cphead">
+        <CreatorAvatar name={c.name} handle={c.handle} url={c.avatarUrl} size={80} />
+        <div>
+          <h1>{c.name}</h1>
+          <div className="mut cpsub">
+            @{c.handle}
+            {bio && <span className="bio"> · {bio}</span>}
+          </div>
+        </div>
+      </div>
+      {(c.reach != null || eng) && (
+        <div className="cpstats">
+          {c.reach != null && (
+            <div>
+              <div className="ext cpn">{formatReach(c.reach)}</div>
+              <div className="mut cpl">See a typical post</div>
+            </div>
+          )}
+          {eng && (
+            <div>
+              <div className="ext cpn">{eng}</div>
+              <div className="mut cpl">
+                <span className="long">Engage with it</span>
+                <span className="short" aria-hidden="true">Engage</span>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      <div className="offers g">
+        {FORMATS.map((f) => (
+          <OfferRow key={f.key} format={f.key} price={c.prices[f.key]} href={`/@${c.handle}?book=${f.key}`} />
+        ))}
+      </div>
+      {book && <BookSheet creator={c} format={book} />}
+    </>
+  );
+}
+
+function Claim({ o, site }: { o: Other; site: string }) {
+  return (
+    <>
+      <div className="cphead">
+        <CreatorAvatar name={o.name} handle={o.handle} url={o.avatarUrl} size={80} />
+        <div>
+          <h1>{o.name}</h1>
+          <div className="mut cpsub">@{o.handle}</div>
+        </div>
+      </div>
+      <div className="claimcard g">
+        <div className="ext crange">
+          {usd(o.range.low)}–{o.range.high.toLocaleString('en-US')}
+        </div>
+        <div className="mut crsub">a post · not on EarnKit yet</div>
+        <div className="cracts">
+          <Link href={CLAIM} className="btn">
+            Claim it with <XGlyph />
+          </Link>
+          <a href={inviteHref(o.handle, o.range.low, o.range.high, site)} className="btn ghost" target="_blank" rel="noopener noreferrer">
+            Invite them
+          </a>
+        </div>
+      </div>
+    </>
+  );
+}

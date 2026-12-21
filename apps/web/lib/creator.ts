@@ -1,6 +1,7 @@
 import { getAddress, isAddress, zeroAddress } from 'viem'
 import { sql } from './db'
 import { clampPrices, type PriceSet } from './prices'
+import { prices as defaultPrices } from './worth/worth'
 
 export const BAD_ADDRESS = "That isn't a Base address."
 
@@ -56,4 +57,46 @@ export async function goLiveFor(
     returning c.id`
   if (rows.length === 0) return { error: 'Sign in again to go live.' }
   return { ok: true }
+}
+
+export type CreatorPage = {
+  /** The stored handle, in the case the creator signed up with. */
+  handle: string
+  name: string
+  avatarUrl: string | null
+  bio: string | null
+  reach: number | null
+  engagement: number | null
+  prices: PriceSet
+}
+
+/**
+ * A live creator's public page, from the DB only (never X). Matches the handle in any case.
+ * Unset prices come from reach, the same defaults the claim page offers.
+ */
+export async function liveCreatorByHandle(handle: string): Promise<CreatorPage | null> {
+  const h = handle.trim().replace(/^@/, '').toLowerCase()
+  if (!h) return null
+  const [c] = await sql`
+    select c.handle, c.handle_lc, coalesce(c.name, x.name) as name,
+      coalesce(c.avatar_url, x.avatar_url) as avatar_url, coalesce(c.bio, x.bio) as bio,
+      x.typical_reach, x.engagement, c.price_post, c.price_video, c.price_podcast
+    from creators c left join x_profiles x on x.x_user_id = c.x_user_id
+    where c.handle_lc = ${h} and c.live = true`
+  if (!c) return null
+  const reach = (c.typical_reach as number | null) ?? null
+  const d = defaultPrices(reach ?? 0)
+  return {
+    handle: (c.handle as string) || (c.handle_lc as string),
+    name: (c.name as string | null) || (c.handle as string),
+    avatarUrl: (c.avatar_url as string | null) ?? null,
+    bio: (c.bio as string | null) ?? null,
+    reach,
+    engagement: c.engagement == null ? null : Number(c.engagement),
+    prices: {
+      post: (c.price_post as number | null) ?? d.post,
+      video: (c.price_video as number | null) ?? d.video,
+      podcast: (c.price_podcast as number | null) ?? d.podcast,
+    },
+  }
 }
