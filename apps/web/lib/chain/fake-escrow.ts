@@ -49,6 +49,8 @@ type Shared = {
   receipts: Map<Hex, TxReceiptStatus>
   pool: Map<Hex, Pooled>
   balances: Map<string, bigint>
+  /** A payer's USDC wallet balance as usdcBalance reads it (setUsdcBalance); unset: plenty. */
+  wallets?: Map<string, bigint>
   v: { fees: Fees; confirmed: number; seq: number; lostResponses: number; clock: (() => Date) | null; staleView?: ((s: EscrowState) => EscrowState) | null }
 }
 const SHARED = Symbol.for('earnkit.fakeEscrow')
@@ -66,7 +68,14 @@ const S: Shared = (g[SHARED] ??= {
   balances: new Map(),
   v: { fees: { ...DEFAULT_FEES }, confirmed: 0, seq: 0, lostResponses: 0, clock: null, staleView: null },
 })
+S.wallets ??= new Map()
 const { store, calls, sent, mined, failing, slow, held, receipts, pool, balances } = S
+const wallets = S.wallets
+
+/** The fake's USDC wallet balance of `a` (pay.ts usdcBalance with the fake escrow): plenty unless a test set it. */
+export function fakeUsdcBalance(a: Address): bigint {
+  return wallets.get(a.toLowerCase()) ?? 1_000_000_000_000n
+}
 const V = S.v
 
 /** Throws the queued failure for `op`, if any. */
@@ -306,6 +315,11 @@ export const fakeEscrowControl = {
   balance(a: Address): bigint {
     return balances.get(a.toLowerCase()) ?? 0n
   },
+  /** The USDC wallet balance usdcBalance reports for `a` (null: back to plenty). */
+  setUsdcBalance(a: Address, units: bigint | null) {
+    if (units === null) wallets.delete(a.toLowerCase())
+    else wallets.set(a.toLowerCase(), units)
+  },
   /** Replace the fake's clock (null restores lib/clock now()). */
   setClock(fn: (() => Date) | null) {
     V.clock = fn
@@ -328,6 +342,7 @@ export const fakeEscrowControl = {
     receipts.clear()
     pool.clear()
     balances.clear()
+    wallets.clear()
     V.fees = { ...DEFAULT_FEES }
     V.confirmed = 0
     V.seq = 0

@@ -13,6 +13,7 @@ const MAYA_WALLET = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
 const PAYER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const SECRET = 'e2e-cron-secret';
 const MAYA_MUST_HAVES = 'https://x.com/maya_builds/status/1870000000000000007'; // https://draftbase.dev and @devtom (lib/x/fixture.ts)
+const NEW_VOICE_POST = 'https://x.com/new_voice/status/1870000000000000008'; // lib/x/fixture.ts newVoiceLive
 const BRIEF = 'Show how Draftbase turns a messy idea into a launch post in one minute.';
 const signIn = (page: Page, who: string, next: string) => page.goto(`/x/test-signin?handle=${who}&next=${encodeURIComponent(next)}`);
 const H = 3600_000;
@@ -158,4 +159,75 @@ test('a yes that is never paid closes after the 48h window: nothing charged, no 
   await signIn(page, 'devtom', '/b/nopay22222');
   await expect(page.getByRole('heading', { name: 'Closed' })).toBeVisible();
   await expect(page.getByText("It wasn't paid in time. Nothing was charged.")).toBeVisible();
+});
+
+test('offer to someone not on EarnKit: offer, sign in, accept with a wallet, pay, post, paid, public receipt', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const shot = (n: string) => page.screenshot({ path: join(SHOTS, `v73-task7-${n}-1280.png`), animations: 'disabled' });
+  await page.addInitScript((address) => {
+    (window as unknown as Record<string, unknown>).__kitTestSigner = { address, signTypedData: async () => `0x${'11'.repeat(65)}` };
+  }, PAYER);
+
+  // 1. devtom finds new_voice from /creators and offers $150 for a post. new_voice is not on EarnKit.
+  await signIn(page, 'devtom', '/creators');
+  const box = page.getByRole('search', { name: 'Who do you want posting about you?' });
+  await box.getByRole('textbox', { name: 'X handle' }).fill('@new_voice');
+  await box.getByRole('button', { name: 'Make an offer' }).click();
+  await expect(page).toHaveURL('/@new_voice');
+  await page.getByRole('spinbutton', { name: 'Your offer' }).fill('150');
+  await page.getByRole('textbox', { name: 'Brief' }).fill(BRIEF);
+  await page.getByRole('button', { name: 'Send request' }).click();
+  await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/, { timeout: 20_000 });
+  await expect(page.getByRole('heading', { name: 'Request sent' })).toBeVisible();
+  const code = new URL(page.url()).pathname.split('/').pop()!;
+  expect(await row(code)).toMatchObject({ state: 'requested', unclaimed: true, price_cents: 15000, payment_info: null });
+  await shot('offer-sent');
+
+  // 2. new_voice signs in and accepts with a wallet. Still not live.
+  await signIn(page, 'new_voice', `/b/${code}`);
+  await expect(page.getByText(BRIEF)).toBeVisible();
+  await page.getByRole('button', { name: 'Accept' }).click();
+  await page.getByRole('dialog', { name: 'Accept' }).getByRole('button', { name: 'Accept' }).click();
+  const wallet = page.getByRole('dialog', { name: 'Where should founders pay you?' });
+  await wallet.getByRole('button', { name: 'Use my own wallet' }).click();
+  await wallet.getByLabel('Wallet address or name').fill(MAYA_WALLET);
+  await wallet.getByRole('button', { name: 'Next' }).click();
+  await wallet.getByRole('button', { name: 'Accept', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /Waiting for/ })).toBeVisible();
+  expect(await row(code)).toMatchObject({ state: 'accepted', receiver: MAYA_WALLET });
+  expect(await db((sql) => sql`select live from kit.creators where handle_lc = 'new_voice'`)).toEqual([{ live: false }]);
+
+  // 3. devtom pays $165 ($150 plus the $15 fee; his free first booking is spent).
+  await signIn(page, 'devtom', `/b/${code}`);
+  await expect(page.locator('.fprows')).toContainText('Fee$15');
+  await page.getByRole('button', { name: 'Pay on Base' }).click();
+  await expect(page.getByRole('heading', { name: '$165 locked on Base' })).toBeVisible();
+  expect(await row(code)).toMatchObject({ state: 'funded', total_cents: 16500 });
+
+  // 4. new_voice posts and pastes the link.
+  await signIn(page, 'new_voice', `/b/${code}`);
+  await page.getByLabel('Post link').fill(NEW_VOICE_POST);
+  await page.getByRole('button', { name: "Done, it's live" }).click();
+  await expect(page.getByRole('heading', { name: "It's live" })).toBeVisible();
+
+  // 5. The 24h pass; the sweep pays new_voice $150.
+  const t = Date.now();
+  await db((sql) => sql`update kit.bookings set live_at = ${new Date(t - 25 * H)}, flag_by = ${new Date(t - H)} where code = ${code}`);
+  const r = await page.request.post('/api/sweep', { headers: { authorization: `Bearer ${SECRET}` } });
+  expect(r.status()).toBe(200);
+  expect(await r.json()).toMatchObject({ moved: 1 });
+  const paid = await row(code);
+  expect(paid.state).toBe('released');
+  await page.goto(`/b/${code}`);
+  await expect(page.getByRole('heading', { name: '$150 is yours' })).toBeVisible();
+  await shot('paid-new-voice');
+
+  // 6. Signed out: the public receipt, never the brief.
+  await page.context().clearCookies();
+  await page.goto(`/b/${code}`);
+  await expect(page.getByRole('heading', { name: '@new_voice got paid $150' })).toBeVisible();
+  await expect(page.getByText('for a post from @devtom')).toBeVisible();
+  await expect(page.getByRole('link', { name: /Basescan/ })).toHaveAttribute('href', new RegExp(paid.capture_tx));
+  expect(await page.content()).not.toContain(BRIEF);
+  await shot('receipt');
 });

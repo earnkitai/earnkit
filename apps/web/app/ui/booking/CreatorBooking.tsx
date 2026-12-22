@@ -1,6 +1,8 @@
+import type { ReactNode } from 'react';
+import Link from 'next/link';
 import { ArrowUpRight, Check, CircleNotch, Clock, Coins, LinkSimple, LockSimple, Tag } from '@phosphor-icons/react/dist/ssr';
 import { finishingLine, type BookingView } from '../../../lib/booking/view';
-import { statusOf } from '../../../lib/booking/status';
+import { noAnswerLine, statusOf } from '../../../lib/booking/status';
 import { COUNTER_DUE_LEAD_MS, dueDayBounds, MIN_DUE_LEAD_MS } from '../../../lib/booking/machine';
 import { AutoRefresh } from './AutoRefresh';
 import { CreatorActions } from './CreatorActions';
@@ -59,7 +61,16 @@ function MustHaves({ v, keep = false }: { v: BookingView; keep?: boolean }) {
   );
 }
 
-function Closed({ title, line, tick = false }: { title: string; line: string; tick?: boolean }) {
+/** Under the answer to an offer made before they were on EarnKit (v7.3): set prices to get more. */
+function SetPrices() {
+  return (
+    <p className="mut bkdn">
+      <Link href="/claim">Set your prices and get more offers.</Link>
+    </p>
+  );
+}
+
+function Closed({ title, line, tick = false, children }: { title: string; line: string; tick?: boolean; children?: ReactNode }) {
   return (
     <div className="sheet bkd cb cbc">
       {tick && (
@@ -69,6 +80,7 @@ function Closed({ title, line, tick = false }: { title: string; line: string; ti
       )}
       <h1 className="bkdt">{title}</h1>
       <p className="mut bkdn">{line}</p>
+      {children}
     </div>
   );
 }
@@ -84,6 +96,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
   const who = v.founder.name || `@${v.founder.handle}`;
   const price = money(b.priceCents);
   const total = money(b.totalCents);
+  const setPrices = b.unclaimed && !readOnly ? <SetPrices /> : null;
 
   // Past 10 minutes something is slow: check once a minute, not every few seconds.
   const every = v.confirmingSince && now.getTime() - v.confirmingSince.getTime() > 10 * 60_000 ? 60_000 : 4000;
@@ -116,6 +129,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
       <h1 className="bkdt">{title}</h1>
       <p className="mut bkdn">{line}</p>
       <BookingTrack state={b.state} b={b} />
+      {setPrices}
     </div>
   );
 
@@ -132,9 +146,13 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
     case 'lapsed':
       return <Closed title={statusOf('lapsed').label} line={v.counter && v.counter.answer === null ? `${who} didn't answer your counter. Nothing was charged.` : `${who} didn't pay in time. Nothing was charged.`} />;
     case 'declined':
-      return <Closed title={statusOf('declined').label} line="You said no. Nothing was charged." />;
+      return (
+        <Closed title={statusOf('declined').label} line="You said no. Nothing was charged.">
+          {setPrices}
+        </Closed>
+      );
     case 'expired':
-      return <Closed title={statusOf('expired').label} line="There was no answer in 72 hours. Nothing was charged." />;
+      return <Closed title={statusOf('expired').label} line={noAnswerLine(b.unclaimed, null)} />;
     case 'cancelled':
       return <Closed title={statusOf('lapsed').label} line={v.counter?.answer === 'refused' ? `${who} passed on your counter. Nothing was charged.` : `${who} took the request back. Nothing was charged.`} />;
     case 'missed':

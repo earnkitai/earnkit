@@ -27,6 +27,8 @@ export const SEED: SeedCreator[] = [
   { id: 'e2e7', handle: 'hidden_one', name: 'Not Live', topics: ['AI'], reach: 9000, price: 50, live: false },
 ];
 
+// new_voice (lib/x/fixture.ts) is never seeded: a public X account not on EarnKit, for offers to anyone (v7.3).
+
 /** The e2e server runs on the default chain, Base Sepolia (KIT_CHAIN unset): seeded bookings are on it. */
 export const E2E_CHAIN_ID = 84532;
 

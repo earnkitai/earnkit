@@ -38,6 +38,8 @@ export const DOCS_SECTIONS: DocSection[] = [
         p: [
           'Five steps. The founder sends a request. The creator accepts, counters once or declines. The founder pays on Base and the money is locked. The creator posts on X and pastes the link, and EarnKit reads the post. 24 hours later EarnKit reads it again and the creator is paid.',
           'No answer in 72h, or no payment in 48h after a yes: the request closes, nothing is charged.',
+          "Make an offer to anyone on X, even if they aren't on EarnKit yet. They have 7 days to answer.",
+          'Once a creator is paid, the booking page shows a public receipt: who, what and the Basescan link. Never the brief.',
           'You can follow every step on the booking page, and every payment links to Basescan.',
         ],
       },

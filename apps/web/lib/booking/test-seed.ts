@@ -24,6 +24,8 @@ export type RequestSeed = {
   preferredAt?: Date
   link?: string | null
   mustTag?: string | null
+  /** A request to a creator who isn't live (v7.3): 7 days to reply, no creator notice. */
+  unclaimed?: boolean
   now: Date
 }
 
@@ -39,6 +41,7 @@ export async function seedRequest(o: RequestSeed): Promise<Booking> {
     link: o.link ?? null,
     mustTag: o.mustTag ?? null,
     now: o.now,
+    unclaimed: o.unclaimed,
   })
 }
 

@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { fakeEscrowControl } from '../chain/fake-escrow'
-import { act, getBooking } from './store'
+import { act, getBooking, settle } from './store'
 import { acceptRequest, bookPerMinute, cleanTag, counterRequest, createRequest, declineRequest, MAX_BRIEF, refuseCounter, takeCounter, withdrawRequest } from './request'
 import { creatorNeedsYou } from '../home'
+import { allowColdLookup } from '../rate-limit'
 import { COUNTER_DUE_LEAD_MS, dueDayBounds, MIN_DUE_LEAD_MS } from './machine'
 
 const run = isTestDb() && process.env.KIT_FAKE_ESCROW === '1'
@@ -28,6 +29,8 @@ const req = (o: Record<string, unknown> = {}) => createRequest(TOM, { ...good, .
 const refused = async (o: Record<string, unknown>, line: string) => assert.deepEqual(await req(o), { error: line })
 
 beforeEach(async () => {
+  // Offers to people not on EarnKit read X (the fixture): room for more than a day's public share.
+  process.env.KIT_X_MONTHLY_CAP_USD = '1000'
   if (!run) return
   await migrate()
   await resetKitForTests()
@@ -80,8 +83,6 @@ test('refusals, one line each', db, async () => {
   await refused({ mustTag: 'no way' }, 'Use an X handle, like @draftbase.')
   assert.deepEqual(await createRequest('nobody', good, NOW), { error: 'Sign in again.' })
   assert.deepEqual(await createRequest(MAYA, good, NOW), { error: "You can't request yourself." })
-  await sql`update creators set live = false where handle_lc = 'maya_builds'`
-  await refused({}, "@maya_builds isn't taking requests.")
   assert.equal((await sql`select 1 from bookings`).length, 0)
 })
 
@@ -333,4 +334,156 @@ test('I-1: Accept takes the last day offered and refuses the day after', db, asy
   const r = await acceptRequest(c.code, MAYA, { dueAt: max, payout: WALLET }, at3)
   assert.ok(!('error' in r), err(r) ?? '')
   assert.equal((r as { dueAt: Date }).dueAt.toISOString(), '2027-01-20T23:59:59.999Z')
+})
+
+// ---- offers to people not on EarnKit (v7.3 Task 2) ----
+
+const SMALL = 'fx-small'
+const offer = (handle: string, o: Record<string, unknown> = {}, founder = TOM, at = NOW) =>
+  createRequest(founder, { ...good, handle, format: 'post', ...o } as never, at)
+const spend = async () => Number((await sql`select coalesce(sum(usd), 0) as usd from x_spend`)[0].usd)
+const CAP_LINE = 'You have 5 open offers to people not on EarnKit yet. Wait for an answer.'
+
+test('unclaimed request gets reply_by = now + 7d and keeps it after the creator goes live', db, async () => {
+  const r = await offer('new_voice')
+  assert.ok('code' in r, err(r) ?? '')
+  const b = (await getBooking(r.code))!
+  assert.equal(b.unclaimed, true)
+  assert.equal(b.replyBy?.getTime(), NOW.getTime() + 7 * D)
+  const [c] = await sql`select x_user_id, live from creators where id = ${b.creatorId}`
+  assert.deepEqual({ x: c.x_user_id, live: c.live }, { x: 'fx-new_voice', live: false })
+  await sql`update creators set live = true where x_user_id = 'fx-new_voice'`
+  const mid = await settle(r.code, new Date(NOW.getTime() + 4 * D))
+  assert.equal(mid.state, 'requested')
+  assert.equal(mid.replyBy?.getTime(), NOW.getTime() + 7 * D)
+  assert.equal((await settle(r.code, new Date(NOW.getTime() + 7 * D + 1000))).state, 'expired')
+})
+
+test("a live creator's request still gets 72h", db, async () => {
+  const r = await req()
+  assert.ok('code' in r)
+  const b = (await getBooking(r.code))!
+  assert.equal(b.unclaimed, false)
+  assert.equal(b.replyBy?.getTime(), NOW.getTime() + 72 * 3600_000)
+})
+
+test('video and post only', db, async () => {
+  assert.deepEqual(await offer('new_voice', { format: 'podcast' }), { error: 'Offers to @new_voice are for a post or a video.' })
+  assert.equal((await sql`select 1 from creators where x_user_id = 'fx-new_voice'`).length, 0)
+  assert.ok('code' in (await offer('new_voice', { format: 'video' })))
+})
+
+test('no rule or wont_do for unclaimed', db, async () => {
+  await person(SMALL, 'small_founder', { followers: 500, verified: false })
+  assert.ok('code' in (await offer('new_voice')))
+  await sql`update creators set request_rule = 'verified', wont_do = 'No crypto', formats_on = '{video}' where x_user_id = 'fx-new_voice'`
+  const r = await offer('new_voice', {}, SMALL)
+  assert.ok('code' in r, err(r) ?? '')
+})
+
+test("can't request yourself by handle when not live", db, async () => {
+  await person('fx-new_voice', 'new_voice')
+  assert.deepEqual(await offer('new_voice', {}, 'fx-new_voice'), { error: "You can't request yourself." })
+})
+
+test("the 5-cap counts unclaimed bookings, not the creator's current live flag", db, async () => {
+  const codes: string[] = []
+  for (const h of ['new_voice', 'ana_ships', 'samokoro', 'leapark', 'ravi_ai']) {
+    const r = await offer(h)
+    assert.ok('code' in r, `${h}: ${err(r)}`)
+    codes.push(r.code)
+  }
+  assert.deepEqual(await offer('few_posts'), { error: CAP_LINE })
+  await sql`update creators set live = true where x_user_id = 'fx-ana_ships'`
+  assert.deepEqual(await offer('few_posts'), { error: CAP_LINE })
+  assert.ok(!('error' in (await withdrawRequest(codes[0], TOM, NOW))))
+  const r = await offer('few_posts')
+  assert.ok('code' in r, err(r) ?? '')
+  // Requests to live creators never count toward it.
+  assert.ok('code' in (await req()))
+})
+
+test('3 per creator still applies to an unclaimed creator', db, async () => {
+  for (let i = 0; i < 3; i++) assert.ok('code' in (await offer('new_voice')))
+  assert.deepEqual(await offer('new_voice'), { error: 'You have 3 open requests to @new_voice. Wait for an answer.' })
+})
+
+test('createRequest to a cached unclaimed handle charges X nothing', db, async () => {
+  assert.ok('code' in (await offer('new_voice')))
+  const before = await spend()
+  assert.ok(before > 0)
+  assert.ok('code' in (await offer('new_voice')))
+  assert.equal(await spend(), before)
+})
+
+test('lookup busy or paused: no placeholder, no booking', db, async () => {
+  assert.deepEqual(await createRequest(TOM, { ...good, handle: 'new_voice', format: 'post' } as never, NOW, { allowCold: () => false }), {
+    error: "X isn't answering right now. Try again in a minute.",
+  })
+  assert.deepEqual(await offer('locked_acct'), { error: "@locked_acct's account is private. Offers go to public accounts." })
+  assert.deepEqual(await offer('nobody_here'), { error: "There's no X account called @nobody_here." })
+  assert.equal((await sql`select 1 from bookings`).length, 0)
+  process.env.KIT_X_MONTHLY_CAP_USD = '0'
+  assert.deepEqual(await offer('new_voice'), { error: "X isn't answering right now. Try again in a minute." })
+  assert.equal((await sql`select 1 from creators where x_user_id = 'fx-new_voice'`).length, 0)
+  assert.equal((await sql`select 1 from bookings`).length, 0)
+})
+
+test('accept by the placeholder does not set live', db, async () => {
+  const r = await offer('new_voice')
+  assert.ok('code' in r)
+  const yes = await acceptRequest(r.code, 'fx-new_voice', { dueAt: DAY(10), payout: WALLET }, NOW)
+  assert.ok(!('error' in yes), err(yes) ?? '')
+  assert.equal((await getBooking(r.code))!.state, 'accepted')
+  const [c] = await sql`select payout_address, live from creators where x_user_id = 'fx-new_voice'`
+  assert.deepEqual({ payout: c.payout_address, live: c.live }, { payout: WALLET, live: false })
+})
+
+test("requestAction's per-IP policy: a used-up allowance makes no placeholder and no booking", db, async () => {
+  // requestAction passes { allowCold: () => allowColdLookup(clientIp(headers())) }; it needs a session and
+  // request headers, so the same policy is driven here at the lib level.
+  const ip = 'test-ip-used-up'
+  for (let n = 0; n < 1000 && allowColdLookup(ip); n++);
+  assert.deepEqual(await createRequest(TOM, { ...good, handle: 'new_voice', format: 'post' } as never, NOW, { allowCold: () => allowColdLookup(ip) }), {
+    error: "X isn't answering right now. Try again in a minute.",
+  })
+  assert.equal((await sql`select 1 from creators where x_user_id = 'fx-new_voice'`).length, 0)
+  assert.equal((await sql`select 1 from bookings`).length, 0)
+  assert.equal((await sql`select 1 from x_spend`).length, 0)
+  // A cached handle is free: a fresh IP pays for the read once, then the used-up IP can still send to it.
+  assert.ok('code' in (await createRequest(TOM, { ...good, handle: 'new_voice', format: 'post' } as never, NOW, { allowCold: () => allowColdLookup('fresh-ip') })))
+  assert.ok('code' in (await createRequest(TOM, { ...good, handle: 'new_voice', format: 'post' } as never, NOW, { allowCold: () => allowColdLookup(ip) })))
+})
+
+// ---- final review fixes ----
+
+test('an offer to a signed-in person who is not live writes their bell row; a placeholder gets none', db, async () => {
+  await sql`
+    insert into creators (x_user_id, handle, handle_lc, name, email, live)
+    values ('fx-new_voice', 'new_voice', 'new_voice', 'New Voice', 'nv@example.com', false)`
+  const r = await offer('new_voice')
+  assert.ok('code' in r, err(r) ?? '')
+  assert.equal((await getBooking(r.code))!.unclaimed, true)
+  const bell = await sql`select kind, email_error from notifications where user_x_id = 'fx-new_voice' and booking_code = ${r.code}`
+  assert.equal(bell.length, 1)
+  assert.equal(bell[0].kind, 'requested')
+  assert.notEqual(bell[0].email_error, 'no email')
+  const p = await offer('ana_ships')
+  assert.ok('code' in p, err(p) ?? '')
+  const [c] = await sql`select placeholder from creators where x_user_id = 'fx-ana_ships'`
+  assert.equal(c.placeholder, true)
+  assert.equal((await sql`select 1 from notifications where booking_code = ${p.code}`).length, 0)
+})
+
+test('a founder at the 5-cap sending to a cold handle charges X nothing', db, async () => {
+  for (const h of ['new_voice', 'ana_ships', 'samokoro', 'leapark', 'ravi_ai']) assert.ok('code' in (await offer(h)))
+  const before = await spend()
+  assert.deepEqual(await offer('few_posts'), { error: CAP_LINE })
+  assert.equal(await spend(), before)
+})
+
+test('a podcast offer to a cold handle charges X nothing', db, async () => {
+  assert.deepEqual(await offer('new_voice', { format: 'podcast' }), { error: 'Offers to @new_voice are for a post or a video.' })
+  assert.equal(await spend(), 0)
+  assert.equal((await sql`select 1 from x_spend`).length, 0)
 })

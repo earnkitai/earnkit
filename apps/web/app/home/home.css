@@ -64,3 +64,6 @@
 .hseg button.on{background:#fff;color:var(--ink);font-weight:500;box-shadow:0 1px 5px rgba(0,0,0,.08)}
 .hseg button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .hminrow{margin-top:12px}
+/* v7.3 bio link: the page link as people read it, with Copy. */
+.hbio{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 12px 12px 20px}
+.hbiou{font-weight:600;font-size:15px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

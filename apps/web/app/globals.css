@@ -159,6 +159,11 @@ button{font:inherit;border:0;cursor:pointer}
 
 /* Find creators */
 .finder{flex:1;padding:150px 24px 80px}
+.fblock.fofr{margin-bottom:96px}
+.fofr .ftitle{font-size:44px}
+.fofr .hwrap{margin-top:30px}
+.fofrnote{font-size:13.5px;text-align:center;margin-top:12px}
+.fofrnote[role=alert]{color:#B42318}
 .fblock{width:640px;max-width:100%;margin:0 auto;display:flex;flex-direction:column;align-items:center}
 .ftitle{font-size:52px;letter-spacing:-.05em;line-height:1;text-align:center}
 .fsearch{width:100%;height:60px;display:flex;align-items:center;gap:12px;padding:0 24px;border-radius:999px;margin-top:34px;box-shadow:0 10px 40px rgba(30,40,90,.07);color:var(--ink3)}
@@ -188,6 +193,9 @@ button{font:inherit;border:0;cursor:pointer}
 .fempty a{color:var(--ink);font-weight:500;text-decoration:underline;margin-left:4px}
 @media (max-width:760px){
   .finder{padding:110px 20px 60px}
+  .fblock.fofr{margin-bottom:56px}
+  .fofr .ftitle{font-size:30px}
+  .fofr .hwrap{margin-top:20px}
   .ftitle{font-size:32px}
   .fsearch{height:52px;margin-top:20px;padding:0 18px}
   .fsearch kbd{display:none}

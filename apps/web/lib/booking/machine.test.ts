@@ -19,6 +19,8 @@ import {
   PAY_MIN_DUE_MS,
   PAY_MS,
   paymentWindowOk,
+  lockWindowOk,
+  SIGN_MARGIN_MS,
   REPLY_MS,
   UNPAID_STATES,
   type Booking,
@@ -71,6 +73,7 @@ function requested(over: Partial<Booking> = {}): Booking {
     postGoneAt: null,
     fundedAt: null,
     replyBy: at(72 * H),
+    unclaimed: false,
     dueAt: null,
     acceptedAt: null,
     liveAt: null,
@@ -389,6 +392,34 @@ test('paymentWindowOk: false when authorizationExpiry < due + 2 x 24h + 1h', () 
   assert.equal(paymentWindowOk(a(pre + 45 * 86400 - 3600), built, at(10 * D), T0), true)
   assert.equal(paymentWindowOk(a(pre + 45 * 86400 - 3601), built, at(10 * D), T0), false)
   assert.equal(paymentWindowOk(a(pre + 45 * 86400 + 1), built, at(10 * D), T0), false)
+})
+
+test('lockWindowOk: pre = the reply deadline, auth = signedAt + 45d, outside the 2-minute margin, auth past due + 49h', () => {
+  // Signed at T0 on a request due for an answer at T0 + 72h (a whole second).
+  const signedAt = T0
+  const replyBy = at(REPLY_MS)
+  const pre = replyBy.getTime() / 1000
+  const auth = T0.getTime() / 1000 + 45 * 86400
+  const LPI: PaymentInfo = { ...PI, preApprovalExpiry: pre, authorizationExpiry: auth, refundExpiry: auth }
+  const now = at(24 * H)
+  const due = at(14 * D)
+  assert.equal(lockWindowOk(LPI, signedAt, replyBy, due, now), true)
+  // pre must be the reply deadline to the second.
+  assert.equal(lockWindowOk({ ...LPI, preApprovalExpiry: pre + 1 }, signedAt, replyBy, due, now), false)
+  assert.equal(lockWindowOk({ ...LPI, preApprovalExpiry: pre - 1 }, signedAt, replyBy, due, now), false)
+  // Inside 2 minutes of pre: too late to authorize.
+  assert.equal(lockWindowOk(LPI, signedAt, replyBy, due, new Date(replyBy.getTime() - SIGN_MARGIN_MS)), false)
+  assert.equal(lockWindowOk(LPI, signedAt, replyBy, due, new Date(replyBy.getTime() - SIGN_MARGIN_MS - 1)), true)
+  // auth must outlive due + 2 x 24h + 1h.
+  const dueOk = new Date(auth * 1000 - 2 * HOLD_MS - H)
+  assert.equal(lockWindowOk(LPI, signedAt, replyBy, dueOk, now), true)
+  assert.equal(lockWindowOk(LPI, signedAt, replyBy, new Date(dueOk.getTime() + 1000), now), false)
+  // auth within [signedAt + 45d - 1h, signedAt + 45d]; refund = auth.
+  const a = (x: number) => ({ ...LPI, authorizationExpiry: x, refundExpiry: x })
+  assert.equal(lockWindowOk(a(auth - 3600), signedAt, replyBy, due, now), true)
+  assert.equal(lockWindowOk(a(auth - 3601), signedAt, replyBy, due, now), false)
+  assert.equal(lockWindowOk(a(auth + 1), signedAt, replyBy, due, now), false)
+  assert.equal(lockWindowOk({ ...LPI, refundExpiry: auth - 1 }, signedAt, replyBy, due, now), false)
 })
 
 test('every state is one of the listed ones', () => {

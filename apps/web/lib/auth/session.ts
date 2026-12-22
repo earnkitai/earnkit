@@ -61,7 +61,10 @@ export function safeNext(next: string | null | undefined, fallback = '/claim'): 
   return next
 }
 
-/** Insert or update on x_user_id. Never touches live, prices or payout. Stores the followers and verified flag X reported. */
+/**
+ * Insert or update on x_user_id. Never touches live, prices or payout. Stores the followers and verified flag X
+ * reported. A placeholder an offer made (v7.3) becomes a signed-in row (placeholder false).
+ */
 export async function upsertCreatorFromX(u: XUserProfile): Promise<{ id: number }> {
   const lc = u.handle.toLowerCase()
   return sql.begin(async (tx) => {
@@ -70,12 +73,12 @@ export async function upsertCreatorFromX(u: XUserProfile): Promise<{ id: number 
       update kit.creators set handle_lc = '~' || x_user_id
       where handle_lc = ${lc} and x_user_id <> ${u.id}`
     const [row] = await tx`
-      insert into kit.creators (x_user_id, handle, handle_lc, name, avatar_url, bio, x_followers, x_verified, x_seen_at)
-      values (${u.id}, ${u.handle}, ${lc}, ${u.name}, ${u.avatarUrl}, ${u.bio}, ${u.followers}, ${u.verified}, now())
+      insert into kit.creators (x_user_id, handle, handle_lc, name, avatar_url, bio, x_followers, x_verified, x_seen_at, placeholder)
+      values (${u.id}, ${u.handle}, ${lc}, ${u.name}, ${u.avatarUrl}, ${u.bio}, ${u.followers}, ${u.verified}, now(), false)
       on conflict (x_user_id) do update set
         handle = excluded.handle, handle_lc = excluded.handle_lc, name = excluded.name,
         avatar_url = excluded.avatar_url, bio = excluded.bio,
-        x_followers = excluded.x_followers, x_verified = excluded.x_verified, x_seen_at = now(), updated_at = now()
+        x_followers = excluded.x_followers, x_verified = excluded.x_verified, x_seen_at = now(), placeholder = false, updated_at = now()
       returning id`
     return { id: Number(row.id) }
   })

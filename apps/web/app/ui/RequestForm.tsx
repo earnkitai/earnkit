@@ -3,7 +3,8 @@
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { PencilSimple } from '@phosphor-icons/react';
-import { requestAction } from '../b/[code]/actions';
+import { lockAction, prepareLockAction, requestAction } from '../b/[code]/actions';
+import { getSigner, typedDataJson, type Provider } from './base-signer';
 
 const money = (n: number) => `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 const MAX_BRIEF = 1000;
@@ -12,12 +13,17 @@ const MAX_BRIEF = 1000;
  * The request form inside the sheet: brief, offer, date, must-haves, and the money line. Nothing is charged:
  * "You pay ... only if they say yes". Send request posts to requestAction (which checks it all again) and then
  * opens /b/<code>.
+ *
+ * Lock it on yes (v7.3, `lockable`: a live creator with a saved wallet): with the tick, the request is sent, then
+ * the lock is prepared and signed in Base Account (the same signer as Pay on Base) and kept by lockAction. Nothing
+ * moves until the yes. A cancelled or refused sign still opens the request, with "Not locked. You pay after the yes."
  */
 export function RequestForm({
   handle,
   format,
   price,
   firstFree,
+  lockable = false,
   email: savedEmail,
   founderHandle,
   defaultDate,
@@ -27,10 +33,12 @@ export function RequestForm({
 }: {
   handle: string;
   format: string;
-  /** The creator's price for this format, in dollars: the offer starts here. */
-  price: number;
+  /** The creator's price for this format, in dollars: the offer starts here. null: the founder writes their own offer (v7.3). */
+  price: number | null;
   /** Their first booking: no fee (the server decides again at pay time). */
   firstFree: boolean;
+  /** Lock it on yes: show the tick (the server decides again). */
+  lockable?: boolean;
   email: string | null;
   founderHandle: string;
   defaultDate: string;
@@ -41,20 +49,22 @@ export function RequestForm({
 }) {
   const router = useRouter();
   const [brief, setBrief] = useState(prefill?.brief ?? '');
-  const [offer, setOffer] = useState(String(price));
+  const [offer, setOffer] = useState(price === null ? '' : String(price));
   const [date, setDate] = useState(defaultDate);
   const [withLink, setWithLink] = useState(!!prefill?.link);
   const [link, setLink] = useState(prefill?.link ?? '');
   const [withTag, setWithTag] = useState(!!prefill?.tag);
   const [tag, setTag] = useState(prefill?.tag ?? founderHandle);
   const [email, setEmail] = useState(savedEmail ?? '');
+  const [lock, setLock] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const sending = useRef(false);
+  const provider = useRef<Provider | null>(null);
   const briefRef = useRef<HTMLTextAreaElement>(null);
 
   const dollars = Number(offer);
-  const okOffer = Number.isFinite(dollars) && dollars > 0;
+  const okOffer = offer.trim() !== '' && Number.isFinite(dollars) && dollars > 0;
   const fee = firstFree || !okOffer ? 0 : Math.round(dollars * 10) / 100;
   const total = okOffer ? Math.round((dollars + fee) * 100) / 100 : 0;
 
@@ -67,7 +77,7 @@ export function RequestForm({
       return;
     }
     sending.current = true;
-    setBusy(true);
+    setBusy('Sending');
     try {
       const r = await requestAction({
         handle,
@@ -83,12 +93,32 @@ export function RequestForm({
         setError(r.error);
         return;
       }
-      router.push(`/b/${r.code}`);
+      // The request is sent whatever the lock does: the page says when it is not locked.
+      const locked = lock && lockable ? await signLock(r.code) : true;
+      router.push(locked ? `/b/${r.code}` : `/b/${r.code}?lock=no`);
     } catch {
       setError('Something went wrong. Try again.');
     } finally {
       sending.current = false;
-      setBusy(false);
+      setBusy(null);
+    }
+  };
+
+  /** Prepare, sign in Base Account, keep. False on anything that leaves it unlocked (cancel, refusal, a new total). */
+  const signLock = async (code: string): Promise<boolean> => {
+    try {
+      setBusy('Confirm in Base');
+      const p = await prepareLockAction(code);
+      // Money first: never open the wallet for a total other than the one on the sheet.
+      if ('error' in p || p.totalCents !== Math.round(total * 100)) return false;
+      const signer = await getSigner(p.chainId, provider);
+      if (!signer) return false;
+      const signature = await signer.sign(typedDataJson(p.typedData, signer.address));
+      setBusy('Locking');
+      const k = await lockAction(code, signer.address, signature);
+      return !('error' in k);
+    } catch {
+      return false;
     }
   };
 
@@ -117,14 +147,15 @@ export function RequestForm({
       </label>
       <div className="bkrow">
         <label className="bkfield">
-          <span className="fnt bklab">Offer ($)</span>
+          <span className="fnt bklab">{price === null ? 'Your offer' : 'Offer ($)'}</span>
           <input
             type="number"
             inputMode="decimal"
             className="bkin"
             min={1}
             step="0.01"
-            aria-label="Offer"
+            aria-label={price === null ? 'Your offer' : 'Offer'}
+            placeholder={price === null ? '$' : undefined}
             value={offer}
             onChange={(e) => setOffer(e.target.value)}
           />
@@ -200,13 +231,19 @@ export function RequestForm({
           <span className="mut">You pay only if @{handle} says yes.</span>
         )}
       </p>
+      {lockable && (
+        <label className="bktick bklock">
+          <input type="checkbox" checked={lock} onChange={(e) => setLock(e.target.checked)} />
+          <span>Lock it the moment they say yes. No money moves until then.</span>
+        </label>
+      )}
       {error && (
         <p className="bkerr" role="alert">
           {error}
         </p>
       )}
-      <button type="submit" className="btn bkpay" disabled={busy} aria-busy={busy}>
-        {busy ? 'Sending' : 'Send request'}
+      <button type="submit" className="btn bkpay" disabled={!!busy} aria-busy={!!busy}>
+        {busy ?? 'Send request'}
       </button>
     </form>
   );

@@ -158,6 +158,20 @@ test('insertRequest writes requested, reply_by, a created event, no payment_info
   assert.deepEqual(await events(b.id), [{ kind: 'created', data: { to: 'requested' } }])
 })
 
+test('insertRequest unclaimed: reply_by +7d, unclaimed stored, no notice to a placeholder creator', db, async () => {
+  const [creatorId, founderId] = [await person('fx-maya', 'maya'), await person('fx-tom', 'tom')]
+  await sql`update creators set placeholder = true where id = ${creatorId}`
+  const t = clockNow()
+  const b = await insertRequest({ code: newCode(), creatorId, founderId, format: 'post', brief: 'Show it', priceCents: 15000, preferredAt: new Date(t.getTime() + 9 * D), link: null, mustTag: null, now: t, unclaimed: true })
+  assert.equal(b.unclaimed, true)
+  assert.equal(b.replyBy?.getTime(), t.getTime() + 7 * D)
+  const [raw] = await sql`select unclaimed from bookings where id = ${b.id}`
+  assert.equal(raw.unclaimed, true)
+  assert.equal((await sql`select 1 from notifications where booking_code = ${b.code}`).length, 0)
+  const plain = await seedRequest({ creatorId, founderId, now: t })
+  assert.equal(plain.unclaimed, false)
+})
+
 test('a request with no answer expires at 72h with no escrow call', db, async () => {
   const t = clockNow()
   const b = await requestBooking(t)

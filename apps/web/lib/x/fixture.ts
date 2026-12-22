@@ -16,6 +16,8 @@ const FIXTURES: Record<string, Fx> = {
   small_founder: { name: 'Small Founder', bio: 'Just starting.', reach: 2000 },
   few_posts: { name: 'Few Posts', bio: 'New here.', reach: 5000, posts: 3 },
   locked_acct: { name: 'Locked Account', bio: 'Private.', reach: 5000, protected: true },
+  // Public, 20 posts, never seeded (not on EarnKit): the founder's offer to someone who isn't live (v7.3).
+  new_voice: { name: 'New Voice', bio: 'Writing about tools I use.', reach: 8400 },
 }
 
 /** 20 deterministic posts whose median impressions equal `reach` (even count, symmetric around it). */
@@ -52,6 +54,8 @@ export const FIXTURE_POSTS = {
   mayaQuote: '1870000000000000006',
   /** By maya_builds, made at read time: carries the must-haves https://draftbase.dev (t.co expanded) and @devtom. */
   mayaMustHaves: '1870000000000000007',
+  /** By new_voice (a public account not on EarnKit), made at read time: plain text, no must-haves (the v7.3 offer journey). */
+  newVoiceLive: '1870000000000000008',
 } as const
 
 function fixtureTweet(id: string): XTweet | 'not_found' {
@@ -64,6 +68,7 @@ function fixtureTweet(id: string): XTweet | 'not_found' {
   if (id === FIXTURE_POSTS.mayaReply) return maya('@devtom Draftbase looks great.', 80, 'reply')
   if (id === FIXTURE_POSTS.mayaQuote) return maya('This is how I launch now.', 700, 'quote')
   if (id === FIXTURE_POSTS.mayaMustHaves) return { ...maya('Launch posts in one minute with Draftbase. Try it: https://draftbase.dev Built by @devtom', 1500), urls: ['https://draftbase.dev'] }
+  if (id === FIXTURE_POSTS.newVoiceLive) return { authorId: 'fx-new_voice', createdAt: at, text: 'Tried Draftbase this week. It turns a messy idea into a launch post.', impressions: 800, kind: 'post' }
   return 'not_found'
 }
 

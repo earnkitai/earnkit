@@ -6,7 +6,7 @@
  */
 
 /** The kinds a booking transition sends (store.ts noticeKind). */
-export const NOTIFY_KINDS = ['requested', 'countered', 'accepted', 'declined', 'expired', 'lapsed', 'cancelled', 'locked', 'live', 'paid', 'refunded', 'flagged_owner'] as const
+export const NOTIFY_KINDS = ['requested', 'countered', 'accepted', 'declined', 'expired', 'lapsed', 'cancelled', 'locked', 'live', 'paid', 'refunded', 'flagged_owner', 'locked_on_yes'] as const
 export type NotifyKind = (typeof NOTIFY_KINDS)[number]
 /** Plus the two the sweep sends: a deadline reminder, and the owner alert for a needs_owner booking. */
 export const NOTICE_KINDS = [...NOTIFY_KINDS, 'reminder', 'owner_alert'] as const
@@ -149,6 +149,9 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
       return { ...base, to: 'creator', subject: `Closed: ${P} ${f} from ${F}`, amount: P, money: `${P} for a ${f}`, headline: cn?.answer === 'refused' ? `${F} passed on your counter` : `${F} withdrew the request`, note: 'Nothing to do.', details: row('creator', null) }
     case 'locked':
       return { ...base, to: 'creator', subject: `${P} locked. Post by ${due}.`, amount: P, money: `${P} locked`, headline: `${F} locked ${P} for your ${f}`, note: due ? `Post by ${due} or it returns to ${F}.` : null, details: row('creator') }
+    case 'locked_on_yes':
+      // Lock it on yes (v7.3): the founder's pre-signed payment was authorized at the yes.
+      return { ...base, to: 'founder', subject: `${C} said yes. ${T} is locked.`, amount: T, money: `${T} locked`, headline: `${C} said yes. ${T} is locked.`, note: due ? `${C} posts by ${due}.` : null, details: row('founder') }
     case 'live':
       return { ...base, to: 'founder', subject: `Live: ${P} ${f} by ${C}`, amount: P, money: `${P} for a ${f}`, headline: `${C}'s ${f} is live`, note: b.flagBy ? `${P} goes to ${CN} on ${day(b.flagBy)}. Flag a problem before then.` : null, details: row('founder', null) }
     case 'paid':

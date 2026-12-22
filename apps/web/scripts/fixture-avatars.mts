@@ -20,6 +20,7 @@ const PEOPLE: Record<string, [string, string, string, string, string, boolean]> 
   ravi_ai: ['#D7F0FF', '#E0F7EC', '#B57A55', '#17110E', '#0F1115', false],
   locked_acct: ['#E6E8EE', '#D5D9E2', '#DDB696', '#5A4636', '#565B68', false],
   hidden_one: ['#F2E7FF', '#FFE8F0', '#EDC2A0', '#7A3E1F', '#2E6F95', true],
+  new_voice: ['#E0F2E9', '#FFF0D6', '#D9A27E', '#3B2618', '#C2552D', false],
 };
 
 function svg([b1, b2, skin, hair, shirt, long]: (typeof PEOPLE)[string]): string {

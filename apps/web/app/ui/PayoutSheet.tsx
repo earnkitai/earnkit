@@ -156,7 +156,7 @@ export function PayoutSheet({
       <div className="pshc" role="dialog" aria-modal="true" aria-labelledby="psh-title">
         <div className="pshgrab" aria-hidden="true" />
         <h2 id="psh-title" className="psht">Where should founders pay you?</h2>
-        <p className="pshs mut">{note ?? 'USDC on Base. Money is locked before you say yes.'}</p>
+        <p className="pshs mut">{note ?? 'USDC on Base. The founder locks it after you say yes.'}</p>
         {picked ? (
           <>
             <PaidTo name={picked.name} short={picked.short}>

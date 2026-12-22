@@ -16,10 +16,13 @@ import {
   nextOnClock,
   PAID_OUT,
   pastCaptureLimit,
+  lockWindowOk,
   paymentWindowOk,
   transitionPatch,
   REPLY_MS,
+  UNCLAIMED_REPLY_MS,
   type Booking,
+  type BookingLock,
   type BookingState,
   type Counter,
   type Effect,
@@ -81,6 +84,15 @@ function loadPaymentInfo(v: StoredPaymentInfo | null): PaymentInfo | null {
 }
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
 
+type StoredLock = Omit<BookingLock, 'paymentInfo'> & { paymentInfo: StoredPaymentInfo }
+/** The lock column (v7.3 Task 6) as stored: the PaymentInfo's bigints as decimal strings. */
+export function storeLock(l: BookingLock): StoredLock {
+  return { ...l, paymentInfo: storePaymentInfo(l.paymentInfo) }
+}
+function loadLock(v: StoredLock | null | undefined): BookingLock | null {
+  return v ? { ...v, paymentInfo: loadPaymentInfo(v.paymentInfo)! } : null
+}
+
 function toBooking(r: Row): Booking {
   return {
     id: Number(r.id),
@@ -105,6 +117,7 @@ function toBooking(r: Row): Booking {
     postGoneAt: r.post_gone_at ?? null,
     fundedAt: r.funded_at,
     replyBy: r.reply_by,
+    unclaimed: r.unclaimed === true,
     dueAt: r.due_at,
     acceptedAt: r.accepted_at,
     liveAt: r.live_at,
@@ -131,6 +144,7 @@ function toBooking(r: Row): Booking {
     flagNote: r.flag_note,
     impressions: num(r.impressions),
     impressionsD7: num(r.impressions_d7),
+    lock: loadLock(r.lock),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   }
@@ -215,14 +229,17 @@ async function persist(tx: Tx, b: Booking, to: BookingState, patch: Patch, kind:
   if (log && to !== b.state) {
     log.moved++
     const k = noticeKind(kind, b.state, to)
-    if (k) log.notices.push([k, { ...b, ...patch, state: to }])
+    if (k && kind !== log.mute) log.notices.push([k, { ...b, ...patch, state: to }])
   }
 }
 
 // ---- after commit: notifications and the moved count (Task 6) ----
 
-/** What one transaction moved, and the notifications to send once it commits. */
-type TxLog = { moved: number; notices: [NotifyKind, Booking][]; alerts: Set<number> }
+/**
+ * What one transaction moved, and the notifications to send once it commits. mute: the event whose own notice
+ * the caller sends itself (act's notify: false), never written to the log.
+ */
+type TxLog = { moved: number; notices: [NotifyKind, Booking][]; alerts: Set<number>; mute?: string }
 const txLogs = new WeakMap<object, TxLog>()
 
 /**
@@ -650,7 +667,11 @@ export async function fundLanded(tx: Tx, b: Booking, now: Date, by: string): Pro
   }
   const a = apply(b, 'authorized', at, { authTx: authTx ?? undefined })
   if ('error' in a) return 'no'
-  await persist(tx, b, a.state, { ...a.patch, fundedAt: now, pendingTx: null, pendingNonce: null }, 'authorized', now, { by, authTx, ...(at !== now ? { sentAt: at.toISOString() } : {}) })
+  const patch = { ...a.patch, fundedAt: now, pendingTx: null, pendingNonce: null }
+  await persist(tx, b, a.state, patch, 'authorized', now, { by, authTx, ...(at !== now ? { sentAt: at.toISOString() } : {}) })
+  // Lock it on yes (v7.3): the authorize from the founder's pre-signed lock landed late, so acceptRequest said
+  // nothing to the founder; they hear it now, once this transaction commits.
+  if (b.lock && b.lock.salt === b.salt) txLogs.get(tx)?.notices.push(['locked_on_yes', { ...b, ...patch, state: a.state }])
   return 'funded'
 }
 
@@ -728,22 +749,27 @@ export type NewRequest = {
   link: string | null
   /** The must-have tag (null when not ticked). */
   mustTag: string | null
+  /** To a creator who isn't live (v7.3): reply_by is UNCLAIMED_REPLY_MS out (a placeholder creator gets no notice). */
+  unclaimed?: boolean
   now?: Date
 }
 
 /**
  * Inserts a `requested` booking and its `created` event. No money and no PaymentInfo: the salt, the payer
- * and the payment are made at pay time, after the yes. The creator answers by reply_by (REPLY_MS).
+ * and the payment are made at pay time, after the yes. The creator answers by reply_by (REPLY_MS, or
+ * UNCLAIMED_REPLY_MS for a creator who isn't live, fixed now).
  */
 export async function insertRequest(n: NewRequest, inTx?: Db): Promise<Booking> {
   const now = n.now ?? clockNow()
   const fee = feeCents(n.priceCents)
+  const unclaimed = n.unclaimed === true
+  const replyBy = new Date(now.getTime() + (unclaimed ? UNCLAIMED_REPLY_MS : REPLY_MS))
   const body = async (tx: Db) => {
     const [r] = await tx`
       insert into bookings (chain_id, code, creator_id, founder_id, format, brief, link, must_tag, preferred_at, price_cents, fee_cents,
-        total_cents, state, reply_by, created_at, updated_at)
+        total_cents, state, reply_by, unclaimed, created_at, updated_at)
       values (${currentChainId()}, ${n.code}, ${n.creatorId}, ${n.founderId}, ${n.format}, ${n.brief}, ${n.link}, ${n.mustTag}, ${n.preferredAt},
-        ${n.priceCents}, ${fee}, ${n.priceCents + fee}, 'requested', ${new Date(now.getTime() + REPLY_MS)}, ${now}, ${now})
+        ${n.priceCents}, ${fee}, ${n.priceCents + fee}, 'requested', ${replyBy}, ${unclaimed}, ${now}, ${now})
       returning *`
     const b = toBooking(r)
     await writeEvent(tx, b.id, 'created', now, { to: 'requested' })
@@ -752,6 +778,7 @@ export async function insertRequest(n: NewRequest, inTx?: Db): Promise<Booking> 
   if (inTx) return body(inTx)
   const made = (await sql.begin((tx) => body(tx as unknown as Db))) as unknown as Booking
   // After commit: the creator's bell row and email. (With a caller's transaction, the caller notifies once it commits.)
+  // A placeholder creator has neither (notify skips it): the founder's own post is the delivery.
   await notify('requested', made)
   return made
 }
@@ -889,12 +916,15 @@ export async function act(
   event: Event,
   input: EventInput = {},
   now: Date = clockNow(),
+  opts: { notify?: boolean } = {},
 ): Promise<Booking | { error: string }> {
   if (event === 'authorized') return { error: "This booking can't do that now." }
   if (!(await getBooking(code))) return { error: NOT_FOUND }
   await settle(code, now)
   const failures: Failure[] = []
   let refused: { error: string } | null
+  // notify: false: this event's own notice is left to the caller (acceptRequest with a signed lock, v7.3 Task 6).
+  const log: TxLog = { moved: 0, notices: [], alerts: new Set(), mute: opts.notify === false ? event : undefined }
   try {
     refused = (await begin(async (tx) => {
       await tx`set local lock_timeout = '5s'`
@@ -920,7 +950,7 @@ export async function act(
         return { error: inFlight(e) ? CONFIRMING : EFFECT_ERROR }
       }
       return null
-    })) as { error: string } | null
+    }, log)) as { error: string } | null
   } catch (e) {
     if (isLockTimeout(e)) return { error: BUSY }
     // Another booking went live with this post first; the transaction rolled back, so nothing moved.
@@ -1003,6 +1033,10 @@ function expectedPaymentInfo(b: Booking, pi: PaymentInfo, payer: Address, totalC
  * 4. the chain shows collected with capturable = maxAmount and nothing captured;
  * 5. persist funded. auth_tx is only ever our own authorize hash.
  * A booking already funded for this founder is returned as is (double submit).
+ *
+ * window 'lock' (v7.3 Task 6, from fundFromLock): the PaymentInfo was pre-signed at request time, so its
+ * expiries are checked with lockWindowOk (preApprovalExpiry = the lock's reply deadline, 45 days from signing)
+ * in place of paymentWindowOk. Everything else is the same code.
  */
 export async function authorizeAndFund(
   code: string,
@@ -1010,6 +1044,7 @@ export async function authorizeAndFund(
   signature: Hex,
   payer: Address,
   now: Date = clockNow(),
+  opts: { window?: 'pay' | 'lock' } = {},
 ): Promise<Booking | { error: string }> {
   if (!(await getBooking(code))) return { error: NOT_FOUND }
   await settle(code, now)
@@ -1036,6 +1071,10 @@ export async function authorizeAndFund(
 
       const pi = b.paymentInfo
       const expected = pi && b.salt ? expectedPaymentInfo(b, pi, payer, b.totalCents, BigInt(b.salt)) : null
+      const windowOk = (p: PaymentInfo, builtAt: Date, dueAt: Date) =>
+        opts.window === 'lock'
+          ? !!b.lock && b.lock.salt === b.salt && lockWindowOk(p, builtAt, new Date(b.lock.replyBy), dueAt, now)
+          : paymentWindowOk(p, builtAt, dueAt, now)
       if (
         !pi ||
         !expected ||
@@ -1043,7 +1082,7 @@ export async function authorizeAndFund(
         !b.dueAt ||
         !feeOk(b) ||
         !samePaymentInfo(pi, expected) ||
-        !paymentWindowOk(pi, b.paymentBuiltAt, b.dueAt, now) ||
+        !windowOk(pi, b.paymentBuiltAt, b.dueAt) ||
         (b.payer && !isAddressEqual(b.payer, payer))
       )
         return { error: MISMATCH }

@@ -1,0 +1,99 @@
+import { test, expect, type Page } from '@playwright/test';
+import { join } from 'node:path';
+import { seed } from './helpers/seed';
+import { db, signIn } from './helpers/booking';
+
+const SHOTS = join(__dirname, '../../../shots');
+const SIZES = [['1280', { width: 1280, height: 900 }], ['390', { width: 390, height: 844 }]] as const;
+const LINE = "@new_voice isn't on EarnKit yet. Make an offer anyway.";
+
+test.describe.configure({ mode: 'serial' });
+
+test.beforeEach(async () => {
+  await seed(true);
+});
+
+async function find(page: Page, handle: string) {
+  const box = page.getByRole('search', { name: 'Who do you want posting about you?' });
+  await box.getByRole('textbox', { name: 'X handle' }).fill(handle);
+  await box.getByRole('button', { name: 'Make an offer' }).click();
+}
+
+for (const [name, size] of SIZES) {
+  test(`the /creators box takes a founder to /@handle (${name})`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await page.goto('/creators');
+    await expect(page.getByRole('heading', { name: 'Who do you want posting about you?' })).toBeVisible();
+    await page.screenshot({ path: join(SHOTS, `v73-task3-creators-${name}.png`) });
+    await find(page, 'maya_builds');
+    await expect(page).toHaveURL('/@maya_builds');
+
+    await page.goto('/creators');
+    await find(page, '@new_voice');
+    await expect(page).toHaveURL('/@new_voice');
+    await expect(page.getByText(LINE)).toBeVisible();
+    await page.screenshot({ path: join(SHOTS, `v73-task3-unclaimed-${name}.png`) });
+  });
+}
+
+test('the box words a private or unknown account and stays on /creators', async ({ page }) => {
+  await page.goto('/creators');
+  await find(page, 'locked_acct');
+  await expect(page.getByText("@locked_acct's account is private. Offers go to public accounts.")).toBeVisible();
+  await expect(page).toHaveURL('/creators');
+  await find(page, 'nobody_here');
+  await expect(page.getByText("There's no X account called @nobody_here.")).toBeVisible();
+  await expect(page).toHaveURL('/creators');
+});
+
+test('signed out on /@new_voice: Continue with X, no form, noindex and the offer title', async ({ page }) => {
+  const res = await page.goto('/@new_voice');
+  expect(res?.status()).toBe(200);
+  await expect(page).toHaveTitle(/^Make an offer to @new_voice on EarnKit/);
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
+  await expect(page.getByRole('heading', { level: 1, name: 'New Voice' })).toBeVisible();
+  await expect(page.getByText(LINE)).toBeVisible();
+  const cx = page.getByRole('link', { name: 'Continue with X' });
+  await expect(cx).toHaveAttribute('href', `/x/start?next=${encodeURIComponent('/@new_voice?book=post')}`);
+  await expect(page.getByRole('button', { name: 'Send request' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Claim it with' })).toBeVisible();
+  await expect(page.getByText('Invite them')).toHaveCount(0);
+  expect(await page.content()).not.toContain('\u2014');
+});
+
+for (const [name, size] of SIZES) {
+  test(`devtom makes a $150 offer to @new_voice (${name})`, async ({ page }) => {
+    await page.setViewportSize(size);
+    await signIn(page, 'devtom', '/@new_voice?book=post');
+    const offer = page.getByRole('spinbutton', { name: 'Your offer' });
+    await expect(offer).toHaveValue('');
+    const tabs = page.getByRole('tablist', { name: 'Format' });
+    await expect(tabs.getByRole('tab')).toHaveText(['Post', 'Video']);
+    await expect(page.getByText('Podcast')).toHaveCount(0);
+    await expect(page.getByText("I don't do")).toHaveCount(0);
+    await expect(page.getByText(/You pay \$/)).toHaveCount(0);
+    await offer.fill('150');
+    await expect(page.getByText('You pay $150 only if @new_voice says yes.')).toBeVisible();
+    await page.getByRole('textbox', { name: 'Brief' }).fill('Try Draftbase and post what you think');
+    await page.screenshot({ path: join(SHOTS, `v73-task3-offer-${name}.png`) });
+    await page.getByRole('button', { name: 'Send request' }).click();
+    // The first send compiles /b/[code] in a fresh dev server.
+    await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/, { timeout: 20_000 });
+    await expect(page.getByRole('heading', { name: 'Request sent' })).toBeVisible();
+    const code = new URL(page.url()).pathname.split('/').pop()!;
+    const [row] = await db((sql) => sql`select unclaimed, price_cents, format from kit.bookings where code = ${code}`);
+    expect(row.unclaimed).toBe(true);
+    expect(row.price_cents).toBe(15000);
+    expect(row.format).toBe('post');
+    const [c] = await db((sql) => sql`select live, placeholder from kit.creators where handle_lc = 'new_voice'`);
+    expect(c.live).toBe(false);
+    expect(c.placeholder).toBe(true);
+  });
+}
+
+test('/@new_voice as new_voice itself says This is you', async ({ page }) => {
+  await signIn(page, 'new_voice', '/@new_voice');
+  await expect(page.getByText('This is you.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send request' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Claim it with' }).first()).toBeVisible();
+});

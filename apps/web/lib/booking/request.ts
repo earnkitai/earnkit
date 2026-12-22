@@ -1,6 +1,8 @@
 import { sql } from '../db'
 import { now as clockNow } from '../clock'
-import { liveCreatorByHandle } from '../creator'
+import type { TransactionSql } from 'postgres'
+import { liveCreatorByHandle, type CreatorPage } from '../creator'
+import { ensurePlaceholder, offerTarget } from '../offer-target'
 import { normaliseHandle } from '../handle'
 import { BAD_EMAIL, checkEmail, setEmailFor, setPayoutFor } from '../home'
 import { resolvePayout } from '../payout'
@@ -8,7 +10,8 @@ import type { Address } from 'viem'
 import { currentChainId } from '../chain/config'
 import { canRequest } from '../request-rules'
 import { act, getBooking, insertRequest } from './store'
-import { apply, COUNTER_DUE_LEAD_MS, dueDateError, MAX_OPEN_REQUESTS, MAX_PRICE_CENTS, MIN_PRICE_CENTS, type Booking, type Event, type EventInput, type Format } from './machine'
+import { fundFromLock } from './lock'
+import { apply, COUNTER_DUE_LEAD_MS, dueDateError, MAX_OPEN_REQUESTS, MAX_OPEN_UNCLAIMED, MAX_PRICE_CENTS, MIN_PRICE_CENTS, type Booking, type Event, type EventInput, type Format } from './machine'
 import { newCode } from './code'
 import { notify } from '../notify'
 
@@ -77,7 +80,24 @@ export function parseDate(raw: unknown): Date {
   return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== raw ? new Date(NaN) : d
 }
 
-export async function createRequest(founderXId: string, input: RequestInput, now: Date = clockNow()): Promise<{ code: string } | { error: string }> {
+const UNCLAIMED_CAP = `You have ${MAX_OPEN_UNCLAIMED} open offers to people not on EarnKit yet. Wait for an answer.`
+const offersAreFor = (handle: string) => `Offers to @${handle} are for a post or a video.`
+
+/** Who the request goes to: a live creator's page, or an X account not on EarnKit (v7.3). */
+type Recipient = { kind: 'live'; page: CreatorPage } | { kind: 'unclaimed'; handle: string; xUserId: string }
+
+/**
+ * A request to a live creator (their rules, formats and price page), or, since v7.3, an offer to any public X
+ * account not on EarnKit: a placeholder creators row (live false), 7 days to reply, at most 5 such open offers
+ * per founder, no creator rule, no "I don't do", post or video only, and no notice to a placeholder creator. deps.allowCold
+ * is the caller's per-IP allowance for an X read (lookup).
+ */
+export async function createRequest(
+  founderXId: string,
+  input: RequestInput,
+  now: Date = clockNow(),
+  deps: { allowCold?: () => boolean } = {},
+): Promise<{ code: string } | { error: string }> {
   const i = (input ?? {}) as Partial<RequestInput>
   const h = normaliseHandle(typeof i.handle === 'string' ? i.handle : '')
   const page = h ? await liveCreatorByHandle(h) : null
@@ -104,28 +124,73 @@ export async function createRequest(founderXId: string, input: RequestInput, now
 
   const [founder] = await sql`select id, x_followers, x_verified from creators where x_user_id = ${founderXId}`
   if (!founder) return { error: 'Sign in again.' }
-  const [c] = h ? await sql`select id from creators where handle_lc = ${h} and live = true` : []
-  if (c && Number(c.id) === Number(founder.id)) return { error: "You can't request yourself." }
-  if (!c || !page) return { error: `${who} isn't taking requests.` }
 
-  const ok = canRequest(
-    { followers: founder.x_followers == null ? null : Number(founder.x_followers), verified: founder.x_verified == null ? null : founder.x_verified === true },
-    page.rule,
-    page.handle,
-  )
-  if ('error' in ok) return ok
+  let to: Recipient
+  if (page) to = { kind: 'live', page }
+  else {
+    // Not live: anyone public on X. The cheap refusals come first, so a refused offer never pays for an X read:
+    // the format, then the founder's open offers (unlocked here; the transaction below re-checks under its lock).
+    if (h && format !== 'post' && format !== 'video') return { error: offersAreFor(h) }
+    const [{ open }] = await sql`
+      select count(*)::int as open from bookings
+      where chain_id = ${currentChainId()} and founder_id = ${founder.id} and unclaimed and state in ('requested', 'countered', 'accepted')`
+    if (open >= MAX_OPEN_UNCLAIMED) return { error: UNCLAIMED_CAP }
+    // The handle check reads X (or its cache) before anything is written.
+    const t = await offerTarget(typeof i.handle === 'string' ? i.handle : '', { allowCold: deps.allowCold })
+    if (t.kind === 'refused') return { error: t.message }
+    if (t.kind === 'live') {
+      // Went live between the two reads: the live rules apply, so start again from their page (no X call).
+      const livePage = await liveCreatorByHandle(t.handle)
+      if (!livePage) return { error: `@${t.handle} isn't taking requests.` }
+      return createRequest(founderXId, { ...(i as RequestInput), handle: livePage.handle }, now, deps)
+    }
+    if (format !== 'post' && format !== 'video') return { error: offersAreFor(t.handle) }
+    if (t.xUserId === founderXId) return { error: "You can't request yourself." }
+    to = { kind: 'unclaimed', handle: t.handle, xUserId: t.xUserId }
+  }
 
-  // One transaction per founder: the count and the insert can't interleave with another send.
+  let liveId: number | null = null
+  if (to.kind === 'live') {
+    const [c] = await sql`select id from creators where handle_lc = ${h} and live = true`
+    if (c && Number(c.id) === Number(founder.id)) return { error: "You can't request yourself." }
+    if (!c) return { error: `${who} isn't taking requests.` }
+    liveId = Number(c.id)
+    const ok = canRequest(
+      { followers: founder.x_followers == null ? null : Number(founder.x_followers), verified: founder.x_verified == null ? null : founder.x_verified === true },
+      to.page.rule,
+      to.page.handle,
+    )
+    if ('error' in ok) return ok
+  }
+  const toWho = to.kind === 'live' ? who : `@${to.handle}`
+  const chain = currentChainId()
+
+  // One transaction per founder: the counts and the insert can't interleave with another send.
   const made = await sql.begin(async (tx) => {
     await tx`select pg_advisory_xact_lock(hashtext('kit.open_requests'), ${Number(founder.id)}::int)`
-    const [{ n }] = await tx`
-      select count(*)::int as n from bookings
-      where chain_id = ${currentChainId()} and founder_id = ${founder.id} and creator_id = ${c.id} and state in ('requested', 'countered', 'accepted')`
-    if (n >= MAX_OPEN_REQUESTS) return { error: `You have ${MAX_OPEN_REQUESTS} open requests to ${who}. Wait for an answer.` }
+    const [{ n }] =
+      to.kind === 'live'
+        ? await tx`
+          select count(*)::int as n from bookings
+          where chain_id = ${chain} and founder_id = ${founder.id} and creator_id = ${liveId} and state in ('requested', 'countered', 'accepted')`
+        : await tx`
+          select count(*)::int as n from bookings b join creators c on c.id = b.creator_id
+          where b.chain_id = ${chain} and b.founder_id = ${founder.id} and c.x_user_id = ${to.xUserId} and b.state in ('requested', 'countered', 'accepted')`
+    if (n >= MAX_OPEN_REQUESTS) return { error: `You have ${MAX_OPEN_REQUESTS} open requests to ${toWho}. Wait for an answer.` }
+    let creatorId = liveId
+    if (to.kind === 'unclaimed') {
+      const [{ open }] = await tx`
+        select count(*)::int as open from bookings
+        where chain_id = ${chain} and founder_id = ${founder.id} and unclaimed and state in ('requested', 'countered', 'accepted')`
+      if (open >= MAX_OPEN_UNCLAIMED) return { error: UNCLAIMED_CAP }
+      const p = await ensurePlaceholder(tx as unknown as TransactionSql, to.xUserId)
+      if ('error' in p) return p
+      creatorId = p.id
+    }
     return insertRequest(
       {
         code: newCode(),
-        creatorId: Number(c.id),
+        creatorId: creatorId as number,
         founderId: Number(founder.id),
         format,
         brief: text,
@@ -133,6 +198,7 @@ export async function createRequest(founderXId: string, input: RequestInput, now
         preferredAt: when,
         link,
         mustTag: tag,
+        unclaimed: to.kind === 'unclaimed',
         now,
       },
       tx as unknown as Parameters<typeof insertRequest>[1],
@@ -140,6 +206,7 @@ export async function createRequest(founderXId: string, input: RequestInput, now
   })
   if ('error' in made) return made
   const b = made
+  // A placeholder creator has no bell or email (notify skips it): the founder's own post is the delivery.
   await notify('requested', b)
   if (mail) {
     const r = await setEmailFor(founderXId, mail)
@@ -194,6 +261,7 @@ async function answer(
   input: { payout?: string; via?: string; email?: string },
   now: Date,
   eventInput: (b: Booking) => EventInput | { error: string },
+  actOpts: { notify?: boolean } = {},
 ): Promise<Booking | { error: string }> {
   const b = await mine(code, xId, 'creator')
   if (!b) return { error: NOT_YOURS }
@@ -207,17 +275,23 @@ async function answer(
   const dry = apply(b, event as Event, now, { ...ev, receiver: w.address })
   if ('error' in dry) return dry
   if (w.fresh) {
-    const saved = await setPayoutFor(xId, w.address, w.name, w.via)
+    // Any row: a creator who isn't live answering an offer saves the wallet without going live.
+    const saved = await setPayoutFor(xId, w.address, w.name, w.via, { anyRow: true })
     if ('error' in saved) return saved
   }
   if (mail) {
     const r = await setEmailFor(xId, mail)
     if ('error' in r) console.error('request: creator email not saved')
   }
-  return act(code, { xUserId: xId }, event, { ...ev, receiver: w.address }, now)
+  return act(code, { xUserId: xId }, event, { ...ev, receiver: w.address }, now, actOpts)
 }
 
-/** The creator's yes: the post date and where the money goes. The founder then has 48h to pay. */
+/**
+ * The creator's yes: the post date and where the money goes. The founder then has 48h to pay, unless they
+ * locked it at request time (v7.3 Task 6): then the yes funds the booking from the signed lock right away
+ * (fundFromLock) and the founder hears `locked_on_yes`; on any fallback they get the usual `accepted` (pay
+ * after yes, 48h).
+ */
 export async function acceptRequest(
   code: string,
   creatorXId: string,
@@ -225,7 +299,17 @@ export async function acceptRequest(
   now: Date = clockNow(),
 ): Promise<Booking | { error: string }> {
   const i = (input ?? {}) as Partial<typeof input>
-  return answer(code, creatorXId, 'accept', i, now, () => ({ dueAt: parseDate(i.dueAt) }))
+  const before = typeof code === 'string' ? await getBooking(code) : null
+  const locked = !!before?.lock?.signature && !before.unclaimed
+  const r = await answer(code, creatorXId, 'accept', i, now, () => ({ dueAt: parseDate(i.dueAt) }), locked ? { notify: false } : {})
+  if ('error' in r || !locked) return r
+  const out = await fundFromLock(code, now)
+  const b = (await getBooking(code)) ?? r
+  // The creator's `locked` notice comes from authorizeAndFund; the founder hears once, here. An authorize still in
+  // flight says nothing now: its landing sends `locked_on_yes` (store.ts fundLanded), or the lapse closes it.
+  if ('funded' in out) await notify('locked_on_yes', b)
+  else if (out.fallback !== 'in_flight') await notify('accepted', b)
+  return b
 }
 
 /**

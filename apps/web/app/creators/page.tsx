@@ -1,6 +1,7 @@
 import { Nav } from '../ui/Nav';
 import { Footer } from '../ui/Footer';
 import { CreatorSearch } from '../ui/CreatorSearch';
+import { OfferBox } from '../ui/OfferBox';
 import { getSignedInNav } from '../../lib/auth/session';
 import { searchCreators, type CreatorCard } from '../../lib/search';
 import { pageMeta } from '../../lib/meta';
@@ -20,6 +21,7 @@ export default async function CreatorsPage() {
     <div className="sky page">
       <Nav active="creators" signedIn={signedIn} />
       <main className="finder">
+        <OfferBox />
         <CreatorSearch initial={initial} />
       </main>
       <Footer />

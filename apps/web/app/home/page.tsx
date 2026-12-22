@@ -11,7 +11,7 @@ import { shortAddress } from '../../lib/payout';
 import { siteUrl } from '../../lib/site';
 import { TOPICS } from '../../lib/worth/topics';
 import { FormatsPanel, RulePanel, WontDoPanel } from './RequestPanels';
-import { EmailPanel, PageLink, PayoutPanel, PricesPanel, RefreshButton, TopicsPanel } from './HomePanels';
+import { BioPanel, EmailPanel, PageLink, PayoutPanel, PricesPanel, RefreshButton, TopicsPanel } from './HomePanels';
 import '../ui/activate.css';
 import './home.css';
 
@@ -64,6 +64,7 @@ export default async function CreatorHomePage() {
           </ul>
         )}
 
+        <BioPanel url={url} shown={shown} />
         <PricesPanel initial={me.prices} />
         <TopicsPanel all={[...TOPICS]} initial={me.topics} />
         <FormatsPanel initial={me.formats} />

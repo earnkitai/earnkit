@@ -1,13 +1,15 @@
 'use server'
 
+import { headers } from 'next/headers'
 import { isAddress, type Address, type Hex } from 'viem'
 import { getSession } from '../../../lib/auth/session'
 import { preparePayment, submitSignature, usdcBalance, type Prepared } from '../../../lib/booking/pay'
+import { prepareLock, submitLock } from '../../../lib/booking/lock'
 import { flagBooking } from '../../../lib/booking/flag'
 import type { FlagReason } from '../../../lib/booking/machine'
 import { viewFor } from '../../../lib/booking/view'
 import { pastePost } from '../../../lib/booking/post-check'
-import { makeLimiter } from '../../../lib/rate-limit'
+import { allowColdLookup, clientIp, makeLimiter } from '../../../lib/rate-limit'
 import { acceptRequest, bookPerMinute, counterRequest, createRequest, declineRequest, refuseCounter, takeCounter, withdrawRequest, type RequestInput } from '../../../lib/booking/request'
 import { TOO_MANY as PAYOUT_TOO_MANY, payoutAllowed } from '../../../lib/payout'
 
@@ -170,14 +172,16 @@ const requestLimit = makeLimiter(bookPerMinute(), 60_000)
 
 /**
  * The founder's request. createRequest checks the format, the creator's rule and the open-request cap again on
- * the server. Errors are logged by name only: never the session, the brief or the link.
+ * the server. An offer to a handle not on EarnKit may read X: a cold read spends one of the IP's daily lookups,
+ * the same policy as /api/worth. Errors are logged by name only: never the session, the brief or the link.
  */
 export async function requestAction(input: RequestInput): Promise<{ code: string } | { error: string }> {
   const s = await getSession()
   if (!s) return { error: SIGN_IN }
   if (!requestLimit(s.xUserId)) return { error: TOO_MANY }
   try {
-    return await createRequest(s.xUserId, input)
+    const ip = clientIp(await headers())
+    return await createRequest(s.xUserId, input, undefined, { allowCold: () => allowColdLookup(ip) })
   } catch (e) {
     logged('request', e)
     return { error: WRONG }
@@ -214,6 +218,35 @@ export async function payAction(code: string, payer: string, signature: string):
   } catch (e) {
     logged('pay', e)
     return { error: PAY_FAILED }
+  }
+}
+
+// ---- lock it on yes (v7.3 Task 6): the founder signs at request time, nothing moves until the yes ----
+
+/** The lock to sign on a request just sent (the same one again while it still matches). */
+export async function prepareLockAction(code: string): Promise<Prepared | { error: string }> {
+  try {
+    // The founder gate (role on the stored row, then viewFor) runs before anything is built or read on chain.
+    const f = await asFounder(code)
+    if ('error' in f) return f
+    if (!payLimit(f.xUserId)) return { error: TOO_MANY }
+    return await prepareLock(String(code), f.xUserId)
+  } catch (e) {
+    logged('lock prepare', e)
+    return { error: WRONG }
+  }
+}
+
+/** The founder's signature on the lock: checked and kept. Nothing goes on chain until the creator says yes. */
+export async function lockAction(code: string, payer: string, signature: string): Promise<Result> {
+  try {
+    const f = await asFounder(code)
+    if ('error' in f) return f
+    if (!payLimit(f.xUserId)) return { error: TOO_MANY }
+    return await submitLock(String(code), f.xUserId, String(payer) as Address, String(signature) as Hex)
+  } catch (e) {
+    logged('lock', e)
+    return { error: WRONG }
   }
 }
 

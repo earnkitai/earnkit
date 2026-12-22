@@ -32,3 +32,12 @@ export function statusOf(state: BookingState): Status {
       return { label: 'Closed', step: 0, money: 'none' }
   }
 }
+
+/**
+ * The line on an expired request: the reply window it had (7 days for an offer to someone not on EarnKit,
+ * else 72 hours). `who` names the creator for the founder; null is the creator's own view.
+ */
+export function noAnswerLine(unclaimed: boolean, who: string | null): string {
+  const window = unclaimed ? '7 days' : '72 hours'
+  return who ? `${who} didn't answer in ${window}. Nothing was charged.` : `There was no answer in ${window}. Nothing was charged.`
+}

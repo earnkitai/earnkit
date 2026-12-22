@@ -6,7 +6,7 @@ export const FORMAT = {
   podcast: { label: 'Podcast', Icon: Microphone },
 } as const;
 
-export const money = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+export { money } from '../../../lib/money';
 /** "Dec 29", in UTC like every booking clock. */
 export const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 /** YYYY-MM-DD in UTC, for date inputs. */

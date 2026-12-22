@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { statusOf } from './status'
+import { noAnswerLine, statusOf } from './status'
 import type { BookingState } from './machine'
 
 const ALL: BookingState[] = ['requested', 'countered', 'accepted', 'funded', 'live', 'flagged', 'released', 'declined', 'expired', 'lapsed', 'cancelled', 'missed', 'refunded']
@@ -30,4 +30,11 @@ test('the mapping follows the brief', () => {
 
 test('no label contains an em dash', () => {
   for (const s of ALL) assert.ok(!statusOf(s).label.includes('\u2014'), s)
+})
+
+test('an expired request names its own reply window: 7 days for an offer to someone not on EarnKit, else 72 hours', () => {
+  assert.equal(noAnswerLine(false, null), 'There was no answer in 72 hours. Nothing was charged.')
+  assert.equal(noAnswerLine(true, null), 'There was no answer in 7 days. Nothing was charged.')
+  assert.equal(noAnswerLine(false, 'Maya'), "Maya didn't answer in 72 hours. Nothing was charged.")
+  assert.equal(noAnswerLine(true, 'Maya'), "Maya didn't answer in 7 days. Nothing was charged.")
 })

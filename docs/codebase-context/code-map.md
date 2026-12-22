@@ -423,7 +423,7 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/lib/hit.ts` (+ `hit.test.ts`): v7.0.4 first-party visit hit. `sendHit(req, wait, env, now, fetch)` POSTs `{site:'earnkit', path, ref?, ua, hash}` to `HIT_URL` with `Bearer HIT_KEY`; `hash` = sha256(daySalt + ip + ua), daySalt = HMAC(`HIT_SALT_SECRET`, IST date); the IP never leaves; GET html page loads only (no /api, /_next, files, prefetch); 1.5s timeout, never throws; no-op unless all three env vars are set
 - `apps/web/lib/creator-page.ts`: `FORMATS` (post, video, podcast labels and descriptions), `creatorRoute`, `formatEngagement` (1 decimal %), `bioLine`, `bookFormat` (the `?book=` param), `inviteHref` (X post intent tagging the handle, linking `/@handle`), `creatorJsonLd` (ProfilePage > Person, 3 USD Offers)
 - `apps/web/lib/creator.ts` `liveCreatorByHandle(handle)`: a live creator from the DB only (never X), any case, stored handle case kept; unset video/podcast prices from reach
-- `apps/web/app/u/[handle]/page.tsx`: member view (head, stats, 3 `OfferRow`s, `?book=<format>` opens `BookSheet`), claim view for non-members (range, Claim it with X, Invite them; noindex) via `lookup(..., {scope:'public'})` rate-limited 20/min per IP like /api/worth; busy, private and too-few-posts reuse `WorthResult`; invalid, reserved or unknown handles are `notFound()`. `generateMetadata` sets the absolute title, canonical `/@handle`, og/twitter image `/@handle/opengraph-image`. One `resolve` per request via React `cache`
+- `apps/web/app/u/[handle]/page.tsx`: member view (head, stats, 3 `OfferRow`s, `?book=<format>` opens `BookSheet`), non-members are the v7.3 offer page via `offerTarget` (see v7.3 Task 3 below; the old range/Invite claim view is gone) rate-limited 20/min per IP like /api/worth; busy, private and paused show the `REFUSAL` line; invalid, reserved or unknown handles are `notFound()`. `generateMetadata` sets the absolute title, canonical `/@handle`, og/twitter image `/@handle/opengraph-image`. One `resolve` per request via React `cache`
 - `apps/web/app/ui/OfferRow.tsx`, `BookSheet.tsx` (v7.1: signed out shows Continue with X first with `next=/@handle?book=<format>`, then price, 10% fee, total; signed in renders `PayOnBase`; on your own page a note instead), `CreatorAvatar.tsx`; styles in `app/ui/creator.css`, scoped under `.cp`
 - `apps/web/e2e/creator-page.spec.ts`
 
@@ -597,3 +597,59 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `lib/notify/copy.ts`: the founder's lapsed notice shows the price actually due (an unanswered counter shows the counter total)
 - `e2e/journey.spec.ts`: request, counter, take it, pay $495, live, 24h, sweep, paid at 1280 and 390, plus the no-pay close
 
+
+## v7.3 offers
+
+New and changed files per task. Migrations `db/migrations/014_offers.sql` and `015_lock_on_yes.sql`.
+
+### Task 2: offers to anyone on X
+
+- `db/migrations/014_offers.sql`: `kit.creators.placeholder boolean not null default false` (a row an offer made; `upsertCreatorFromX` sets it false), `kit.bookings.unclaimed boolean not null default false`, partial index `bookings_unclaimed_open_idx (chain_id, founder_id)` on open unclaimed rows
+- `lib/offer-target.ts`: `offerTarget(handle, { allowCold, provider })` (live row: no X call; else `lookup` public lane; answers `live`, `unclaimed` from the newest `x_profiles` row, or `refused` with `REFUSAL[reason]`); `ensurePlaceholder(tx, xUserId)` makes the `live = false` creators row from `x_profiles` (placeholder true; serialized per handle by `pg_advisory_xact_lock(hashtext('kit.placeholder'), hashtext(handle_lc))`, so two founders' first offers to one new handle make one row; parks a handle holder only when it is a placeholder, any other holder is refused as busy; keeps an existing row); for a `member`/`claimable` lookup the creators row holding the handle wins over a stale `x_profiles` row; `app/b/[code]/actions.ts` `requestAction` passes `allowCold: () => allowColdLookup(clientIp(headers()))`
+- `lib/booking/machine.ts`: `UNCLAIMED_REPLY_MS` (7 days), `MAX_OPEN_UNCLAIMED` (5), `Booking.unclaimed`
+- `lib/booking/store.ts` `insertRequest({ unclaimed })`: reply_by +7d (the `requested` notice is skipped by notify only for a placeholder creator); `lib/booking/request.ts` `createRequest(..., deps: { allowCold })` takes any public handle (post or video only and the 5-cap, both checked before the paid X lookup and the cap re-checked under the founder lock; no rule or "I don't do", 3 per creator, 5 unclaimed per founder per chain); `answer()` saves the wallet with `setPayoutFor(..., { anyRow: true })` (never sets live)
+- `lib/notify/index.ts`: no `requested` notice and no reply reminder while the creator row is a placeholder (`creators.placeholder`, read at send and remind time); a signed-in person who isn't live is told like anyone, and a placeholder who signs in later gets the reminder
+- `lib/x/fixture.ts` `new_voice` (public, 20 posts, never seeded in e2e), `public/fixtures/new_voice.png`
+
+### Task 3: the founder's front door
+
+- `lib/offer-target.ts` `findOffer(handle, ip, { provider })`: 20/min per IP plus `allowColdLookup(ip)`; `live`/`unclaimed` answer `{ href: '/@' + handle }`, refused answers `{ error: REFUSAL line }`. `app/creators/actions.ts` `findOfferAction(handle)` wraps it with `clientIp(headers())`
+- `app/ui/OfferBox.tsx` (client): "Who do you want posting about you?", the HandleBox look (`.hwrap .handle .hfield .hbtn`), Make an offer; routes on `href`, shows the error line under the field (`.fofr`, `.fofrnote` in globals.css). Sits above `CreatorSearch` on `app/creators/page.tsx`
+- `app/u/[handle]/page.tsx`: `resolve` uses `offerTarget` after the member check; `unclaimed` renders `Unclaimed` (head, "@handle isn't on EarnKit yet. Make an offer anyway.", `BookSheet` in offer mode with `?book=post|video` default post, "Is this you? Claim it with X"); protected/busy/paused show the `REFUSAL` line; invalid/not_found 404. Metadata for unclaimed: absolute title "Make an offer to @handle on EarnKit", noindex. The range and Invite them are gone from this page
+- `app/ui/BookSheet.tsx` offer mode (`prices: null`): inline `section.sheet.bk.bkinl` (no dim, no Close, no head), no "I don't do" or rule line, own page says "This is you." with Claim it with X. `app/ui/RequestForm.tsx` `price: number | null`: null starts the offer empty, label "Your offer"
+- e2e `e2e/offer.spec.ts`; shots `shots/v73-task3-*`
+
+### Task 4: the offer page for strangers, /admin open offers
+
+- `lib/booking/public.ts` `publicViewFor(code, now?)`: the stored row only (`getBooking`, never `settle`, no chain or X read). Unclaimed and requested/countered before `reply_by` → `{ kind: 'teaser', code, founder: { handle, name, avatarUrl }, creatorHandle, format, priceCents, preferredAt }` (never brief, must-haves, counter or decline reason); unclaimed in any other non-released state → `{ kind: 'ended' }`; else null. Tests `lib/booking/public.test.ts`
+- `app/b/[code]/page.tsx`: parties and owners first (`viewFor`, signed in only); anyone else gets `PublicPage` (`OfferTeaser` / `OfferEnded` in `app/b/[code]/teaser.tsx`); no public view → signed out redirects to sign-in, signed in 404s. Metadata stays noindex
+- `app/ui/booking/CreatorBooking.tsx`: on an unclaimed booking, "Set your prices and get more offers." (link `/claim`) under the countered, accepted and declined results
+- `lib/booking/admin.ts` `openOffersToUnclaimed(now?)` (chain-scoped, unclaimed, requested, `reply_by > now`, newest first, 50); `/admin` "Open offers" with a Copy link (`${siteUrl()}/b/<code>`) per row
+- e2e `e2e/teaser.spec.ts`; shots `shots/v73-task4-*`
+
+### Task 5: share moments, public receipt, bio link
+
+- `lib/share.ts`: `siteHost(site)`, `basescanTx(tx, chain)` (moved from `app/b/[code]/page.tsx`), `offerIntent({ handle, priceCents, format, code, site })` and `payoutIntent({ priceCents, format, code, site, basescan })` (`https://x.com/intent/post?text=`; exact copy in the tests). Tests `lib/share.test.ts`
+- `lib/money.ts` `money(cents)`: the one dollar formatter ("$150", "$150.50", "$1,200") (`app/ui/booking/format.ts` re-exports it), used by pages, cards and share posts
+- `lib/booking/public.ts`: `PublicView` adds `{ kind: 'receipt', code, creator: { handle, name, avatarUrl }, founder: { handle, name }, format, paidCents, postUrl, basescan }` for any released booking (claimed or not; built field by field, never the brief); `receiptFor(code)` for the OG card
+- `app/b/[code]/receipt.tsx` `Receipt`; `app/b/[code]/page.tsx` `generateMetadata` (released: absolute title "@handle got paid $X on EarnKit", `summary_large_image`, the receipt card; else "Booking"; always noindex); `app/b/[code]/opengraph-image.tsx` ("Paid $X", avatar, @handle, "on EarnKit"; anything else `siteCard()`)
+- `lib/og/avatar.ts` `GLOW`, `avatarData(url)` (pbs.twimg.com only), shared by the `/u/[handle]` and `/b/[code]` cards
+- `FounderView` `requested`: "Post the offer on X" (`offerIntent`); `Paid`: "Share your payout" (`payoutIntent`, only with a Basescan link); `/home` `BioPanel` ("Add this to your X bio", `CopyButton`)
+- `lib/booking/status.ts` `noAnswerLine(unclaimed, who)`: an expired request says 7 days (unclaimed) or 72 hours, in both booking views
+- e2e `e2e/share.spec.ts`; shots `shots/v73-task5-*`
+
+### Task 6: lock it on yes
+
+- `db/migrations/015_lock_on_yes.sql`: `kit.bookings.lock jsonb` (`{ paymentInfo (bigints as strings, payer 0x0), salt, priceCents, feeWaived, feeCents, totalCents, receiver, replyBy, signedAt, signature, payer }`)
+- `lib/booking/lock.ts`: `prepareLock(code, founderXId, now?)` (returns pay.ts `Prepared`), `submitLock(code, founderXId, payer, signature, now?)` (chain-checked with `verifyTypedData` unless the fake escrow is on), `fundFromLock(code, now?)` -> `{ funded: true } | { fallback: LockFallback }`; events `lock_built`, `lock_signed`, `lock_applied`, `lock_fallback`, `lock_cleared`. Tests `lib/booking/lock.test.ts`, the two anvil "lock on yes" cases (both forks)
+- `lib/booking/machine.ts`: `BookingLock`, `Booking.lock` (not in `Patch`), `lockWindowOk`, `SIGN_MARGIN_MS` (moved from `quote.ts`, re-exported there)
+- `lib/booking/store.ts`: `toBooking` loads `lock`, `storeLock`; `authorizeAndFund(..., now, { window: 'pay' | 'lock' })`; `act(..., now, { notify: false })` leaves the event's own notice to the caller (`TxLog.mute`)
+- `lib/booking/request.ts` `acceptRequest`: with a signed lock, accept without its notice, `fundFromLock`, then `locked_on_yes` or `accepted` to the founder
+- `lib/chain/payment-info.ts` `buildPaymentInfo({ ..., preApprovalExpiry? })`; `lib/chain/fake-escrow.ts` `fakeUsdcBalance`, control `setUsdcBalance` (pay.ts `usdcBalance` reads it with the fake escrow)
+- `lib/notify/copy.ts` kind `locked_on_yes` (founder: "@maya said yes. $594 is locked.", "@maya posts by Dec 30.")
+- `app/b/[code]/actions.ts` `prepareLockAction`, `lockAction`; `app/ui/RequestForm.tsx` `lockable` tick and sign step (`getSigner`, so `window.__kitTestSigner` in e2e); `app/u/[handle]/page.tsx` `viewer.lockable`; `BookSheet` passes it; `FounderView` `requested` shows "Locks on yes: $594" or, with `?lock=no`, "Not locked. You pay after the yes."
+- `lib/chain/real-escrow.anvil.test.ts`: `KIT_ANVIL_CHAIN=base` forks Base mainnet (`KIT_BASE_RPC`), `KIT_CHAIN=base`, clears the payer's 7702 code with `anvil_setCode`
+- e2e `e2e/request.spec.ts` (lock, cancelled sign, no tick without a wallet); shots `shots/v73-task6-*`
+
+### Task 7: docs, llms, the journey
+- `lib/docs-copy.ts` (how-it-works: offers to anyone, public receipt), `lib/llms.ts` (the same two lines and the lock-on-yes line), `lib/docs-copy.test.ts`; `lib/x/fixture.ts` `FIXTURE_POSTS.newVoiceLive`; `e2e/journey.spec.ts` offer leg; shots `shots/v73-task7-*`

@@ -157,19 +157,15 @@ test.describe('not a member', () => {
     await seed(false);
   });
 
-  test('shows the range, claim and invite, and is noindex', async ({ page }) => {
+  test('shows the offer line and claim, no range or invite, and is noindex', async ({ page }) => {
     const res = await page.goto('/@maya_builds');
     expect(res?.status()).toBe(200);
-    await expect(page.getByText('$160–200')).toBeVisible();
-    await expect(page.getByText('not on EarnKit yet')).toBeVisible();
+    await expect(page.getByText("@maya_builds isn't on EarnKit yet. Make an offer anyway.")).toBeVisible();
     await expect(page.getByRole('link', { name: 'Claim it with' })).toBeVisible();
-    const invite = page.getByRole('link', { name: 'Invite them' });
-    const href = (await invite.getAttribute('href'))!;
-    expect(href.startsWith('https://x.com/intent/post?text=')).toBe(true);
-    const text = new URL(href).searchParams.get('text')!;
-    expect(text).toContain('@maya_builds');
-    expect(text).toMatch(/\/@maya_builds$/);
+    await expect(page.getByText('$160–200')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Invite them' })).toHaveCount(0);
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
+    await expect(page).toHaveTitle(/^Make an offer to @maya_builds on EarnKit/);
     await expect(page.getByRole('link', { name: 'Book', exact: true })).toHaveCount(0);
   });
 

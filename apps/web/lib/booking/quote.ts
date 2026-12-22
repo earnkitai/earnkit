@@ -1,6 +1,6 @@
 import type { Sql, TransactionSql } from 'postgres'
 import { currentChainId } from '../chain/config'
-import { feeCents } from './machine'
+import { feeCents, SIGN_MARGIN_MS } from './machine'
 
 /**
  * What the founder pays for an accepted booking, and the free first booking rule behind it. One place for the
@@ -10,8 +10,8 @@ import { feeCents } from './machine'
 
 type Db = TransactionSql | Sql
 
-/** A stored payment stays signable until this long before its pre-approval expires. */
-export const SIGN_MARGIN_MS = 2 * 60_000
+/** Moved to machine.ts (lockWindowOk uses it too); kept exported here for callers. */
+export { SIGN_MARGIN_MS }
 
 /**
  * True when another booking of this founder used the free first booking: it reached funded, or it is a waived

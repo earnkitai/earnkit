@@ -5,6 +5,7 @@ import { now as clockNow } from '../clock'
 import { chainConfig, fakeEscrowOn } from '../chain/config'
 import { getEscrow } from '../chain/escrow'
 import { erc20Abi } from '../chain/abi'
+import { fakeUsdcBalance } from '../chain/fake-escrow'
 import { redactedMessage } from '../chain/errors'
 import { IN_FLIGHT, txsToResolve } from '../chain/outbox'
 import { buildPaymentInfo, MAX_FEE_BPS, receiveAuthTypedData, withZeroPayer, type PaymentInfo } from '../chain/payment-info'
@@ -170,9 +171,9 @@ export async function submitSignature(code: string, founderXId: string, payer: A
   return 'error' in r ? r : { ok: true }
 }
 
-/** The payer's USDC on the booking chain, in base units (6 decimals). The fake escrow has plenty. */
+/** The payer's USDC on the booking chain, in base units (6 decimals). The fake escrow has plenty unless a test set it. */
 export async function usdcBalance(address: Address): Promise<bigint> {
-  if (fakeEscrowOn()) return 1_000_000_000_000n
+  if (fakeEscrowOn()) return fakeUsdcBalance(address)
   const cfg = chainConfig()
   const pub = createPublicClient({ chain: cfg.chainId === 8453 ? base : baseSepolia, transport: http(cfg.rpcUrl) })
   try {
