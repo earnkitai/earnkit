@@ -622,3 +622,14 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `app/ui/booking/CreatorBooking.tsx`: on an unclaimed booking, "Set your prices and get more offers." (link `/claim`) under the countered, accepted and declined results
 - `lib/booking/admin.ts` `openOffersToUnclaimed(now?)` (chain-scoped, unclaimed, requested, `reply_by > now`, newest first, 50); `/admin` "Open offers" with a Copy link (`${siteUrl()}/b/<code>`) per row
 - e2e `e2e/teaser.spec.ts`; shots `shots/v73-task4-*`
+
+## v7.3 offers (Task 5: share moments, public receipt, bio link)
+
+- `lib/share.ts`: `siteHost(site)`, `basescanTx(tx, chain)` (moved from `app/b/[code]/page.tsx`), `offerIntent({ handle, priceCents, format, code, site })` and `payoutIntent({ priceCents, format, code, site, basescan })` (`https://x.com/intent/post?text=`; exact copy in the tests). Tests `lib/share.test.ts`
+- `lib/money.ts` `money(cents)`: the one dollar formatter (`app/ui/booking/format.ts` re-exports it), used by pages, cards and share posts
+- `lib/booking/public.ts`: `PublicView` adds `{ kind: 'receipt', code, creator: { handle, name, avatarUrl }, founder: { handle, name }, format, paidCents, postUrl, basescan }` for any released booking (claimed or not; built field by field, never the brief); `receiptFor(code)` for the OG card
+- `app/b/[code]/receipt.tsx` `Receipt`; `app/b/[code]/page.tsx` `generateMetadata` (released: absolute title "@handle got paid $X on EarnKit", `summary_large_image`, the receipt card; else "Booking"; always noindex); `app/b/[code]/opengraph-image.tsx` ("Paid $X", avatar, @handle, "on EarnKit"; anything else `siteCard()`)
+- `lib/og/avatar.ts` `GLOW`, `avatarData(url)` (pbs.twimg.com only), shared by the `/u/[handle]` and `/b/[code]` cards
+- `FounderView` `requested`: "Post the offer on X" (`offerIntent`); `Paid`: "Share your payout" (`payoutIntent`, only with a Basescan link); `/home` `BioPanel` ("Add this to your X bio", `CopyButton`)
+- `lib/booking/status.ts` `noAnswerLine(unclaimed, who)`: an expired request says 7 days (unclaimed) or 72 hours, in both booking views
+- e2e `e2e/share.spec.ts`; shots `shots/v73-task5-*`

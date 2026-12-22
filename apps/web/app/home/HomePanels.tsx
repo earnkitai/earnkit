@@ -12,6 +12,7 @@ import {
   VideoCamera,
 } from '@phosphor-icons/react';
 import { PriceStepper } from '../ui/PriceStepper';
+import { CopyButton } from '../ui/CopyButton';
 import { PaidTo, PayoutSheet } from '../ui/PayoutSheet';
 import type { PriceSet } from '../../lib/prices';
 import { refreshNumbers, saveEmail, saveEmailBookings, savePayout, savePrices, saveTopics } from './actions';
@@ -38,6 +39,19 @@ export function PageLink({ url, label, className }: { url: string; label: string
       {done ? <Check size={15} weight="bold" /> : <LinkSimple size={15} />}
       <span aria-live="polite">{done ? 'Copied' : label}</span>
     </button>
+  );
+}
+
+/** v7.3: the creator's page link for their X bio, shown as people read it, with Copy. */
+export function BioPanel({ url, shown }: { url: string; shown: string }) {
+  return (
+    <section aria-labelledby="h-bio">
+      <h2 id="h-bio" className="hh">Add this to your X bio</h2>
+      <div className="g hcard hbio">
+        <span className="hbiou">{shown}</span>
+        <CopyButton text={url} />
+      </div>
+    </section>
   );
 }
 

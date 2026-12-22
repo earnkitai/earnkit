@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, Check, CircleNotch, Clock, Coins, LinkSimple, LockSimple, Tag } from '@phosphor-icons/react/dist/ssr';
 import { finishingLine, type BookingView } from '../../../lib/booking/view';
-import { statusOf } from '../../../lib/booking/status';
+import { noAnswerLine, statusOf } from '../../../lib/booking/status';
 import { COUNTER_DUE_LEAD_MS, dueDayBounds, MIN_DUE_LEAD_MS } from '../../../lib/booking/machine';
 import { AutoRefresh } from './AutoRefresh';
 import { CreatorActions } from './CreatorActions';
@@ -152,7 +152,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
         </Closed>
       );
     case 'expired':
-      return <Closed title={statusOf('expired').label} line="There was no answer in 72 hours. Nothing was charged." />;
+      return <Closed title={statusOf('expired').label} line={noAnswerLine(b.unclaimed, null)} />;
     case 'cancelled':
       return <Closed title={statusOf('lapsed').label} line={v.counter?.answer === 'refused' ? `${who} passed on your counter. Nothing was charged.` : `${who} took the request back. Nothing was charged.`} />;
     case 'missed':

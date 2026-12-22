@@ -11,20 +11,40 @@ import { payQuote } from '../../../lib/booking/quote';
 import { sql } from '../../../lib/db';
 import { Locked } from './locked';
 import { Paid } from './paid';
-import { publicViewFor } from '../../../lib/booking/public';
+import { publicViewFor, receiptFor } from '../../../lib/booking/public';
+import { basescanTx } from '../../../lib/share';
+import { money } from '../../../lib/money';
+import { siteUrl } from '../../../lib/site';
 import { OfferEnded, OfferTeaser } from './teaser';
+import { Receipt } from './receipt';
 import '../../ui/activate.css';
 import '../../ui/creator.css';
 import '../../ui/booking/booking.css';
 
-export const metadata: Metadata = { title: 'Booking', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
 
+const ROBOTS = { index: false, follow: false };
 
-function basescan(tx: string | null): string | null {
-  if (!tx || !/^0x[0-9a-fA-F]{64}$/.test(tx)) return null;
-  return `${chainConfig().chain === 'base' ? 'https://basescan.org' : 'https://sepolia.basescan.org'}/tx/${tx}`;
+/**
+ * Always noindex. A released booking's title is its receipt ("@maya_builds got paid $150 on EarnKit") with
+ * the large card (opengraph-image.tsx); anything else says only "Booking", so no offer details leak into a preview.
+ */
+export async function generateMetadata({ params }: { params: Promise<{ code: string }> }): Promise<Metadata> {
+  const { code } = await params;
+  const r = await receiptFor(code).catch(() => null);
+  if (!r) return { title: 'Booking', robots: ROBOTS };
+  const title = `@${r.creator.handle} got paid ${money(r.paidCents)} on EarnKit`;
+  const path = `/b/${r.code}`;
+  const images = [{ url: `${path}/opengraph-image`, width: 1200, height: 630, alt: `@${r.creator.handle}: paid ${money(r.paidCents)}` }];
+  return {
+    title: { absolute: title },
+    robots: ROBOTS,
+    openGraph: { type: 'website', siteName: 'EarnKit', url: path, title, images },
+    twitter: { card: 'summary_large_image', site: '@EarnKitAI', title, images },
+  };
 }
+
+const basescan = (tx: string | null) => basescanTx(tx, chainConfig().chain);
 
 /** The money the accepted card shows before Pay: the shared quote (lib/booking/quote.ts). Pay decides again on the server. */
 async function payProps(b: BookingView, now: Date): Promise<PayProps> {
@@ -35,8 +55,8 @@ async function payProps(b: BookingView, now: Date): Promise<PayProps> {
  * /b/<code>. viewFor settles the booking first (the read path), then says who is looking: the creator
  * (mocks 7 and 8; once released, the paid page), the founder (the pay card once accepted, Locked once paid,
  * then mock 11; mock 8b for a counter to answer), or an owner (the creator's view, read-only). Anyone else, signed
- * in or not, gets the public view of an offer to someone not on EarnKit (publicViewFor: the stored row only, no
- * settle, no brief); without one, signed out goes to sign-in and signed in gets a 404, whether or not the
+ * in or not, gets the public view (publicViewFor: the stored row only, no settle, no brief): the receipt of a
+ * released booking, or an offer to someone not on EarnKit; without one, signed out goes to sign-in and signed in gets a 404, whether or not the
  * booking exists.
  */
 export default async function BookingPage({ params }: { params: Promise<{ code: string }> }) {
@@ -55,7 +75,7 @@ export default async function BookingPage({ params }: { params: Promise<{ code: 
       <Nav signedIn={signedIn} active={v.role === 'founder' ? 'bookings' : undefined} />
       <main className="bkpage">
         {v.role === 'creator' && b.state === 'released' && !v.finishing ? (
-          <Paid priceCents={b.priceCents} via={v.payoutVia} basescan={basescan(b.captureTx)} />
+          <Paid priceCents={b.priceCents} via={v.payoutVia} basescan={basescan(b.captureTx)} format={b.format} code={b.code} site={siteUrl()} />
         ) : v.role !== 'founder' ? (
           <CreatorBooking v={v} now={now} readOnly={v.role === 'owner'} />
         ) : b.state === 'funded' && !v.confirming && b.dueAt ? (
@@ -68,7 +88,7 @@ export default async function BookingPage({ params }: { params: Promise<{ code: 
   );
 }
 
-/** A visitor who isn't a party: the teaser or "This offer has ended", or (no public view) sign-in or a 404. */
+/** A visitor who isn't a party: a released booking's receipt, the teaser or "This offer has ended", or (no public view) sign-in or a 404. */
 async function PublicPage({ code, signedInSession, now }: { code: string; signedInSession: boolean; now: Date }) {
   const p = await publicViewFor(code, now);
   if (!p) {
@@ -79,7 +99,7 @@ async function PublicPage({ code, signedInSession, now }: { code: string; signed
   return (
     <div className="sky page cp">
       <Nav signedIn={signedIn} />
-      <main className="bkpage">{p.kind === 'teaser' ? <OfferTeaser t={p} /> : <OfferEnded />}</main>
+      <main className="bkpage">{p.kind === 'receipt' ? <Receipt r={p} /> : p.kind === 'teaser' ? <OfferTeaser t={p} /> : <OfferEnded />}</main>
     </div>
   );
 }

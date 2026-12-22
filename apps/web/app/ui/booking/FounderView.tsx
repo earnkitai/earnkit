@@ -1,7 +1,7 @@
 import Link from 'next/link';
-import { ArrowUpRight, Check, CircleNotch } from '@phosphor-icons/react/dist/ssr';
+import { ArrowUpRight, Check, CircleNotch, XLogo } from '@phosphor-icons/react/dist/ssr';
 import { finishingLine, type BookingView } from '../../../lib/booking/view';
-import { statusOf } from '../../../lib/booking/status';
+import { noAnswerLine, statusOf } from '../../../lib/booking/status';
 import { formatReach } from '../../../lib/worth/worth';
 import { CreatorAvatar } from '../CreatorAvatar';
 import { AutoRefresh } from './AutoRefresh';
@@ -12,6 +12,8 @@ import { FounderCounter, WithdrawButton } from './FounderCounter';
 import { FORMAT, day, firstName, money } from './format';
 import { PayOnBase } from '../PayOnBase';
 import { goneAtPayout } from '../../../lib/notify/copy';
+import { offerIntent } from '../../../lib/share';
+import { siteUrl } from '../../../lib/site';
 
 const H = 3600_000;
 
@@ -91,6 +93,17 @@ export function FounderView({ v, now, pay }: { v: BookingView; now: Date; pay?: 
           <p className="mut bkdn">
             {handle} answers by {b.replyBy ? day(b.replyBy) : 'soon'}.
           </p>
+          {/* v7.3: the founder's own post is how an unclaimed creator finds out; EarnKit never posts. */}
+          <div className="bkda">
+            <a
+              className="btn ghost sm"
+              href={offerIntent({ handle: v.creator.handle, priceCents: b.priceCents, format: b.format, code: b.code, site: siteUrl() })}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <XLogo size={14} /> Post the offer on X
+            </a>
+          </div>
           <BookingTrack state={b.state} b={b} />
           <WithdrawButton code={b.code} />
         </div>
@@ -134,7 +147,7 @@ export function FounderView({ v, now, pay }: { v: BookingView; now: Date; pay?: 
     case 'declined':
       return <Closed title={statusOf('declined').label} line={`${first} said no${b.declineReason ? `: ${b.declineReason}` : ''}. Nothing was charged.`} />;
     case 'expired':
-      return <Closed title={statusOf('expired').label} line={`${first} didn't answer in 72 hours. Nothing was charged.`} />;
+      return <Closed title={statusOf('expired').label} line={noAnswerLine(b.unclaimed, first)} />;
     case 'cancelled':
       return <Closed title={statusOf('cancelled').label} line={v.counter?.answer === 'refused' ? 'You passed on the counter. Nothing was charged.' : 'You took the request back. Nothing was charged.'} />;
     case 'missed':

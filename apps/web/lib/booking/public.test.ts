@@ -6,8 +6,10 @@ import { fakeEscrowControl } from '../chain/fake-escrow'
 import { currentChainId } from '../chain/config'
 import { act } from './store'
 import { seedRequest } from './test-seed'
-import { publicViewFor } from './public'
+import { publicViewFor, receiptFor } from './public'
 import { openOffersToUnclaimed } from './admin'
+import { chainConfig } from '../chain/config'
+import { basescanTx } from '../share'
 
 const run = isTestDb() && process.env.KIT_FAKE_ESCROW === '1'
 const db = { skip: run ? false : 'needs DATABASE_URL=earnkit_test and KIT_FAKE_ESCROW=1' }
@@ -127,4 +129,50 @@ test('openOffersToUnclaimed lists only unclaimed open rows on the running chain,
     [newer.code, older.code],
   )
   assert.deepEqual(list[0], { code: newer.code, founder: 'devtom', creator: 'new_voice', priceCents: 15000, format: 'post', replyBy: new Date(NOW.getTime() + 7 * D) })
+})
+
+const TX = `0x${'cd'.repeat(32)}`
+const POST = 'https://x.com/maya_builds/status/1870000000000000001'
+const RECEIPT_KEYS = ['kind', 'code', 'creator', 'founder', 'format', 'paidCents', 'postUrl', 'basescan']
+
+async function moveTo(id: number, state: string) {
+  await sql`update bookings set state = ${state}, live_url = ${POST}, capture_tx = ${state === 'released' ? TX : null}, released_at = ${state === 'released' ? NOW : null} where id = ${id}`
+}
+
+test('receipt has no brief and appears only for released', db, async () => {
+  await sql`update creators set avatar_url = 'https://pbs.twimg.com/maya.jpg', name = 'Maya Chen' where id = ${mayaId}`
+  const b = await offer({ creatorId: mayaId, unclaimed: false })
+  for (const s of ['funded', 'live', 'refunded']) {
+    await moveTo(b.id, s)
+    assert.equal(await publicViewFor(b.code, NOW), null, s)
+  }
+  await moveTo(b.id, 'released')
+  const v = await publicViewFor(b.code, NOW)
+  assert.ok(v && v.kind === 'receipt')
+  assert.deepEqual(Object.keys(v), RECEIPT_KEYS)
+  assert.deepEqual(v, {
+    kind: 'receipt',
+    code: b.code,
+    creator: { handle: 'maya_builds', name: 'Maya Chen', avatarUrl: 'https://pbs.twimg.com/maya.jpg' },
+    founder: { handle: 'devtom', name: 'Tom Reyes' },
+    format: 'post',
+    paidCents: 15000,
+    postUrl: POST,
+    basescan: basescanTx(TX, chainConfig().chain),
+  })
+  assert.ok(v.basescan?.startsWith('https://'))
+  const json = JSON.stringify(v)
+  assert.ok(!json.includes(BRIEF))
+  assert.ok(!json.includes(LINK))
+  assert.ok(!json.includes('draftbase'))
+  assert.deepEqual(await receiptFor(b.code), v)
+
+  // An unclaimed offer that was paid out gets the same receipt.
+  const u = await offer()
+  await moveTo(u.id, 'released')
+  assert.equal((await publicViewFor(u.code, NOW))?.kind, 'receipt')
+  // receiptFor is null for anything not released, and for bad codes.
+  const open = await offer()
+  assert.equal(await receiptFor(open.code), null)
+  assert.equal(await receiptFor('nope'), null)
 })
