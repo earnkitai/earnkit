@@ -2,6 +2,7 @@ import type { TransactionSql } from 'postgres'
 import { sql } from './db'
 import { normaliseHandle } from './handle'
 import { lookup } from './lookup'
+import { allowColdLookup, makeLimiter } from './rate-limit'
 import type { XProvider } from './x/provider'
 
 /**
@@ -95,4 +96,18 @@ export async function ensurePlaceholder(tx: TransactionSql, xUserId: string): Pr
     on conflict (x_user_id) do update set updated_at = creators.updated_at
     returning id, handle`
   return { id: Number(row.id), handle: row.handle as string }
+}
+
+// Same policy as /api/worth: 20 a minute per IP, and a cold X read spends one of the IP's daily lookups.
+const findLimit = makeLimiter(20, 60_000)
+
+/**
+ * The /creators box (findOfferAction): where an offer to this handle is made, or the plain-words refusal. A live
+ * creator and a public X account not on EarnKit both go to /@handle; the X read it may cost is cached, so the
+ * page view after it charges nothing.
+ */
+export async function findOffer(handle: string, ip: string, opts: { provider?: XProvider } = {}): Promise<{ href: string } | { error: string }> {
+  if (!findLimit(ip)) return { error: 'Too many tries. Wait a minute.' }
+  const t = await offerTarget(handle, { allowCold: () => allowColdLookup(ip), provider: opts.provider })
+  return t.kind === 'refused' ? { error: t.message } : { href: `/@${t.handle}` }
 }

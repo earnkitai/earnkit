@@ -27,8 +27,8 @@ export function RequestForm({
 }: {
   handle: string;
   format: string;
-  /** The creator's price for this format, in dollars: the offer starts here. */
-  price: number;
+  /** The creator's price for this format, in dollars: the offer starts here. null: the founder writes their own offer (v7.3). */
+  price: number | null;
   /** Their first booking: no fee (the server decides again at pay time). */
   firstFree: boolean;
   email: string | null;
@@ -41,7 +41,7 @@ export function RequestForm({
 }) {
   const router = useRouter();
   const [brief, setBrief] = useState(prefill?.brief ?? '');
-  const [offer, setOffer] = useState(String(price));
+  const [offer, setOffer] = useState(price === null ? '' : String(price));
   const [date, setDate] = useState(defaultDate);
   const [withLink, setWithLink] = useState(!!prefill?.link);
   const [link, setLink] = useState(prefill?.link ?? '');
@@ -54,7 +54,7 @@ export function RequestForm({
   const briefRef = useRef<HTMLTextAreaElement>(null);
 
   const dollars = Number(offer);
-  const okOffer = Number.isFinite(dollars) && dollars > 0;
+  const okOffer = offer.trim() !== '' && Number.isFinite(dollars) && dollars > 0;
   const fee = firstFree || !okOffer ? 0 : Math.round(dollars * 10) / 100;
   const total = okOffer ? Math.round((dollars + fee) * 100) / 100 : 0;
 
@@ -117,14 +117,15 @@ export function RequestForm({
       </label>
       <div className="bkrow">
         <label className="bkfield">
-          <span className="fnt bklab">Offer ($)</span>
+          <span className="fnt bklab">{price === null ? 'Your offer' : 'Offer ($)'}</span>
           <input
             type="number"
             inputMode="decimal"
             className="bkin"
             min={1}
             step="0.01"
-            aria-label="Offer"
+            aria-label={price === null ? 'Your offer' : 'Offer'}
+            placeholder={price === null ? '$' : undefined}
             value={offer}
             onChange={(e) => setOffer(e.target.value)}
           />

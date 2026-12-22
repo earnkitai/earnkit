@@ -6,24 +6,21 @@ import { cache } from 'react';
 import { Nav } from '../../ui/Nav';
 import { Footer } from '../../ui/Footer';
 import { JsonLd } from '../../ui/JsonLd';
-import { XGlyph } from '../../ui/XGlyph';
 import { OfferRow } from '../../ui/OfferRow';
 import { BookSheet } from '../../ui/BookSheet';
 import { AudienceLine } from '../../ui/AudienceLine';
 import { CreatorAvatar } from '../../ui/CreatorAvatar';
-import { WorthResult } from '../../ui/WorthResult';
 import { getSession, getSignedInNav } from '../../../lib/auth/session';
 import { sql } from '../../../lib/db';
 import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
-import { rangeLabel } from '../../../lib/worth/worth';
-import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement, inviteHref } from '../../../lib/creator-page';
+import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement } from '../../../lib/creator-page';
 import { canRequest, ruleLine } from '../../../lib/request-rules';
 import { DUE_DAYS, dueDayBounds, type Format } from '../../../lib/booking/machine';
 import { currentChainId } from '../../../lib/chain/config';
 import { now as clockNow } from '../../../lib/clock';
 import { normaliseHandle } from '../../../lib/handle';
 import { firstBookingFree } from '../../../lib/booking/pay';
-import { lookup, type LookupResult } from '../../../lib/lookup';
+import { offerTarget, REFUSAL, type OfferTarget } from '../../../lib/offer-target';
 import { allowColdLookup, clientIp, makeLimiter } from '../../../lib/rate-limit';
 import { siteUrl } from '../../../lib/site';
 import { formatReach } from '../../../lib/worth/worth';
@@ -36,13 +33,17 @@ const CARD = { width: 1200, height: 630 };
 // Same policy as /api/worth: a non-member page may cost an X read, so crawlers can't drain the budget.
 const allow = makeLimiter(20, 60_000);
 
-type Other = Extract<LookupResult, { kind: 'other' }>;
+type Unclaimed = Extract<OfferTarget, { kind: 'unclaimed' }>;
 type Resolved =
   | { kind: 'member'; creator: CreatorPage }
-  | { kind: 'other'; result: Other }
-  | { kind: 'message'; handle: string; result: Exclude<LookupResult, { kind: 'member' | 'claimable' | 'other' }> };
+  | { kind: 'unclaimed'; target: Unclaimed }
+  | { kind: 'message'; handle: string; text: string };
 
-/** Once per request (metadata and page share it). Members come from the DB only; never X. */
+/**
+ * Once per request (metadata and page share it). Members come from the DB only; never X. Anyone else is the
+ * offer target (v7.3): a public X account not on EarnKit is unclaimed; private, busy and paused are a message;
+ * invalid and unknown are a 404 (the /creators box words them).
+ */
 const resolve = cache(async (raw: string): Promise<Resolved | null> => {
   let decoded = raw;
   try {
@@ -58,27 +59,25 @@ const resolve = cache(async (raw: string): Promise<Resolved | null> => {
     return undefined;
   });
   if (member) return { kind: 'member', creator: member };
-  if (member === undefined) return { kind: 'message', handle, result: { kind: 'busy' } };
+  const busy: Resolved = { kind: 'message', handle, text: REFUSAL.busy(handle) };
+  if (member === undefined) return busy;
 
   const ip = clientIp(await headers());
-  if (!allow(ip)) return { kind: 'message', handle, result: { kind: 'busy' } };
-  // Cached answers are free; a cold miss spends one of the IP's daily lookups (shared with /api/worth).
-  const r = await lookup(handle, { scope: 'public', allowCold: () => allowColdLookup(ip) });
-  switch (r.kind) {
-    case 'invalid':
-    case 'not_found':
-      return null;
-    case 'other':
-      return { kind: 'other', result: r };
-    case 'member':
-    case 'claimable': {
-      // Went live a moment ago: read it the member way.
-      const c = await liveCreatorByHandle(handle).catch(() => null);
-      return c ? { kind: 'member', creator: c } : { kind: 'message', handle, result: { kind: 'busy' } };
-    }
-    default:
-      return { kind: 'message', handle, result: r };
+  if (!allow(ip)) return busy;
+  // Cached answers are free; a cold miss spends one of the IP's daily lookups (shared with /api/worth and the /creators box).
+  const t = await offerTarget(handle, { allowCold: () => allowColdLookup(ip) }).catch((e) => {
+    console.error(`creator page: ${e instanceof Error ? e.message : 'offer target failed'}`);
+    return null;
+  });
+  if (!t) return busy;
+  if (t.kind === 'unclaimed') return { kind: 'unclaimed', target: t };
+  if (t.kind === 'live') {
+    // Went live a moment ago: read it the member way.
+    const c = await liveCreatorByHandle(handle).catch(() => null);
+    return c ? { kind: 'member', creator: c } : busy;
   }
+  if (t.reason === 'invalid' || t.reason === 'not_found') return null;
+  return { kind: 'message', handle, text: t.message };
 });
 
 type Props = { params: Promise<{ handle: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
@@ -106,12 +105,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       twitter: { card: 'summary_large_image', site: '@EarnKitAI', title, description, images },
     };
   }
-  if (r.kind === 'other') {
-    const o = r.result;
+  if (r.kind === 'unclaimed') {
+    const h = r.target.handle;
     return {
-      title: `${o.name} (@${o.handle}): about ${usd(o.range.low)}–${o.range.high.toLocaleString('en-US')} a post`,
-      description: `${formatReach(o.reach)} people see a typical post. Not on EarnKit yet.`,
-      alternates: { canonical: `/@${o.handle}` },
+      title: { absolute: `Make an offer to @${h} on EarnKit` },
+      description: `@${h} isn't on EarnKit yet. Make an offer anyway. You pay only if they say yes.`,
+      alternates: { canonical: `/@${h}` },
       robots: { index: false },
     };
   }
@@ -124,25 +123,31 @@ export default async function CreatorPageView({ params, searchParams }: Props) {
   if (!r) notFound();
   const signedIn = await getSignedInNav();
   const site = siteUrl();
-  const asked = r.kind === 'member' ? bookFormat(sp.book) : null;
-  // Only formats the creator has on are offered.
-  const book = asked && r.kind === 'member' && r.creator.formats.includes(asked) ? asked : null;
+  const asked = r.kind === 'message' ? null : bookFormat(sp.book);
+  // Only formats the creator has on are offered; an offer to someone not on EarnKit is a post (default) or a video.
+  const book =
+    r.kind === 'member' ? (asked && r.creator.formats.includes(asked) ? asked : null) : r.kind === 'unclaimed' ? (asked === 'video' ? 'video' : 'post') : null;
   const briefCode = typeof sp.brief === 'string' ? sp.brief : null;
-  const viewer = book && r.kind === 'member' ? await bookViewer(r.creator, book, briefCode) : null;
+  const viewer =
+    book && r.kind === 'member'
+      ? await bookViewer({ handle: r.creator.handle, rule: r.creator.rule }, book, briefCode)
+      : book && r.kind === 'unclaimed'
+        ? await bookViewer({ handle: r.target.handle, rule: null, xUserId: r.target.xUserId }, book, briefCode)
+        : null;
 
   return (
     <div className="sky page cp">
       <Nav signedIn={signedIn} />
       <main>
         {r.kind === 'member' && <Member creator={r.creator} site={site} book={book} viewer={viewer} briefCode={briefCode} />}
-        {r.kind === 'other' && <Claim o={r.result} site={site} />}
+        {r.kind === 'unclaimed' && book && <Unclaimed target={r.target} book={book} viewer={viewer} briefCode={briefCode} />}
         {r.kind === 'message' && (
           <>
             <div className="cphead">
               <h1>@{r.handle}</h1>
             </div>
-            <div className="cpmsg">
-              <WorthResult result={r.result} site={site} />
+            <div className="cpmsg result g msg">
+              <p>{r.text}</p>
             </div>
           </>
         )}
@@ -168,9 +173,14 @@ const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
 /**
  * The signed-in person requesting. firstFree: no booking of theirs ever reached funded (decided again at pay time).
- * The rule check here only decides what to show; createRequest checks it again on the server.
+ * The rule check here only decides what to show; createRequest checks it again on the server. rule null: someone
+ * not on EarnKit (no rule); self is then also their X id.
  */
-async function bookViewer(creator: CreatorPage, format: Format, briefCode: string | null): Promise<Viewer | null> {
+async function bookViewer(
+  creator: { handle: string; rule: CreatorPage['rule'] | null; xUserId?: string },
+  format: Format,
+  briefCode: string | null,
+): Promise<Viewer | null> {
   const s = await getSession();
   if (!s) return null;
   const now = clockNow();
@@ -179,15 +189,18 @@ async function bookViewer(creator: CreatorPage, format: Format, briefCode: strin
   const dates = { start: ymd(new Date(now.getTime() + DUE_DAYS[format] * day)), ...dueDayBounds(now) };
   try {
     const [me] = await sql`select handle_lc, email, x_followers, x_verified from kit.creators where x_user_id = ${s.xUserId}`;
-    const self = me?.handle_lc === creator.handle.toLowerCase();
-    const check = canRequest(
-      {
-        followers: me?.x_followers == null ? null : Number(me.x_followers),
-        verified: me?.x_verified == null ? null : me.x_verified === true,
-      },
-      creator.rule,
-      creator.handle,
-    );
+    const self = me?.handle_lc === creator.handle.toLowerCase() || s.xUserId === creator.xUserId;
+    const check =
+      creator.rule === null
+        ? null
+        : canRequest(
+            {
+              followers: me?.x_followers == null ? null : Number(me.x_followers),
+              verified: me?.x_verified == null ? null : me.x_verified === true,
+            },
+            creator.rule,
+            creator.handle,
+          );
     // Only the founder's own released booking with this creator and format prefills; anything else is an empty sheet.
     let prefill: Viewer['prefill'] = null;
     if (!self && briefCode && /^[a-z2-7]{10}$/.test(briefCode)) {
@@ -203,13 +216,13 @@ async function bookViewer(creator: CreatorPage, format: Format, briefCode: strin
       self,
       email: (me?.email as string | null) ?? null,
       firstFree: await firstBookingFree(s.xUserId),
-      ruleError: 'error' in check ? check.error : null,
+      ruleError: check && 'error' in check ? check.error : null,
       mustTag: s.handle,
       dates,
     };
   } catch {
     return {
-      self: s.handle.toLowerCase() === creator.handle.toLowerCase(),
+      self: s.handle.toLowerCase() === creator.handle.toLowerCase() || s.xUserId === creator.xUserId,
       email: null,
       firstFree: false,
       ruleError: null,
@@ -285,30 +298,27 @@ function Member({
   );
 }
 
-function Claim({ o, site }: { o: Other; site: string }) {
+/** Someone not on EarnKit (v7.3): the founder makes their own offer, a post or a video. */
+function Unclaimed({ target: t, book, viewer, briefCode }: { target: Unclaimed; book: Format; viewer: Viewer | null; briefCode: string | null }) {
   return (
     <>
       <div className="cphead">
-        <CreatorAvatar name={o.name} handle={o.handle} url={o.avatarUrl} size={80} />
+        <CreatorAvatar name={t.name} handle={t.handle} url={t.avatarUrl} size={80} />
         <div>
-          <h1>{o.name}</h1>
-          <div className="mut cpsub">@{o.handle}</div>
+          <h1>{t.name}</h1>
+          <div className="mut cpsub">@{t.handle}</div>
         </div>
       </div>
-      <div className="claimcard g">
-        <div className="ext crange">
-          {rangeLabel(o.range)}
-        </div>
-        <div className="mut crsub">a post · not on EarnKit yet</div>
-        <div className="cracts">
-          <Link href={CLAIM} className="btn">
-            Claim it with <XGlyph />
-          </Link>
-          <a href={inviteHref(o.handle, o.range.low, o.range.high, site)} className="btn ghost" target="_blank" rel="noopener noreferrer">
-            Invite them
-          </a>
-        </div>
-      </div>
+      <p className="cpofr">@{t.handle} isn&apos;t on EarnKit yet. Make an offer anyway.</p>
+      <BookSheet
+        creator={{ handle: t.handle, name: t.name, avatarUrl: t.avatarUrl, prices: null, formats: ['post', 'video'], wontDo: null }}
+        format={book}
+        viewer={viewer}
+        briefCode={briefCode}
+      />
+      <p className="mut cpclaim">
+        Is this you? <Link href={CLAIM}>Claim it with X</Link>
+      </p>
     </>
   );
 }

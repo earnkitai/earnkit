@@ -57,12 +57,20 @@ test.describe('with creators', () => {
     expect((await request.get('/api/creators?q=' + 'a'.repeat(61))).status()).toBe(400);
   });
 
+  test('the offer box sits above the search, both centred', async ({ page }) => {
+    await page.goto('/creators');
+    const offer = (await page.getByRole('search', { name: 'Who do you want posting about you?' }).boundingBox())!;
+    const search = (await page.locator('.fsearch').boundingBox())!;
+    expect(offer.y + offer.height).toBeLessThan(search.y);
+    expect(Math.abs(offer.x + offer.width / 2 - (search.x + search.width / 2))).toBeLessThan(1.5);
+  });
+
   test('title, search and chips share one centred column', async ({ page }) => {
     await page.goto('/creators');
     const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
     const search = await box('.fsearch');
     const chips = await box('.fchips');
-    const title = await box('.ftitle');
+    const title = await box('.fblock:not(.fofr) .ftitle');
     const centre = (b: { x: number; width: number }) => b.x + b.width / 2;
     expect(search.width).toBe(640);
     expect(Math.abs(centre(search) - centre(chips))).toBeLessThan(1.5);

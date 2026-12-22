@@ -2,7 +2,8 @@ import { test, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { migrate, sql } from './db'
 import { isTestDb, resetKitForTests } from './test-db'
-import { ensurePlaceholder, offerTarget, REFUSAL } from './offer-target'
+import { ensurePlaceholder, findOffer, offerTarget, REFUSAL } from './offer-target'
+import { allowColdLookup } from './rate-limit'
 import { upsertCreatorFromX } from './auth/session'
 import { fixtureProvider } from './x/fixture'
 import { insertRequest } from './booking/store'
@@ -167,4 +168,46 @@ test('protected profile makes no placeholder', db, async () => {
   await offerTarget('locked_acct')
   assert.deepEqual(await placeholder('fx-locked_acct'), { error: "@locked_acct's account is private. Offers go to public accounts." })
   assert.equal((await sql`select 1 from creators`).length, 0)
+})
+
+// ---- the /creators box (findOfferAction) ----
+
+function spy(): XProvider & { users: number; posts: number } {
+  const s = {
+    ...fixtureProvider,
+    users: 0,
+    posts: 0,
+    userByHandle(h: string) {
+      s.users++
+      return fixtureProvider.userByHandle(h)
+    },
+    recentPosts(id: string, n: number) {
+      s.posts++
+      return fixtureProvider.recentPosts(id, n)
+    },
+  }
+  return s
+}
+
+test('findOfferAction cold lookup charges once; the /@handle page view after it charges nothing', db, async () => {
+  const p = spy()
+  const ip = 'find-offer-ip'
+  assert.deepEqual(await findOffer('@New_Voice', ip, { provider: p }), { href: '/@new_voice' })
+  const charged = await spend()
+  assert.ok(charged > 0)
+  const calls = p.users + p.posts
+  // The page resolves the same handle with the same per-IP policy: the cache answers.
+  const page = await offerTarget('new_voice', { allowCold: () => allowColdLookup(ip), provider: p })
+  assert.equal(page.kind, 'unclaimed')
+  assert.equal(await spend(), charged)
+  assert.equal(p.users + p.posts, calls)
+})
+
+test('findOffer: a live creator goes to their page with no X call; refusals come back in plain words', db, async () => {
+  await sql`insert into creators (x_user_id, handle, handle_lc, name, live) values ('fx-maya_builds', 'maya_builds', 'maya_builds', 'Maya', true)`
+  assert.deepEqual(await findOffer('maya_builds', 'find-ip-2'), { href: '/@maya_builds' })
+  assert.equal(await spend(), 0)
+  assert.deepEqual(await findOffer('locked_acct', 'find-ip-2'), { error: "@locked_acct's account is private. Offers go to public accounts." })
+  assert.deepEqual(await findOffer('nobody_here', 'find-ip-2'), { error: "There's no X account called @nobody_here." })
+  assert.deepEqual(await findOffer('not a handle', 'find-ip-2'), { error: "That isn't an X handle." })
 })

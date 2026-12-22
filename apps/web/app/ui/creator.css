@@ -129,3 +129,12 @@
 .bkmoney{font-size:14px;margin:2px 0}
 .bkdont{font-size:13.5px;border:1px solid var(--hair);background:rgba(15,17,21,.03);border-radius:14px;padding:10px 14px;margin-top:14px}
 .bk .bkpay{width:100%}
+/* v7.3 offer mode: the sheet sits in the page under the "isn't on EarnKit yet" line */
+.cp .cpofr{font-size:16px;margin-top:28px;max-width:560px}
+.sheet.bk.bkinl{margin-top:18px;width:420px;max-height:none;overflow:visible;animation:none}
+.bkinl .seg{margin-top:0}
+.cp .cpclaim{font-size:13.5px;margin-top:22px}
+.cp .cpclaim a{color:var(--ink);text-decoration:underline}
+@media (max-width:760px){
+  .sheet.bk.bkinl{width:100%;border-radius:26px;padding:18px 16px 20px;animation:none}
+}

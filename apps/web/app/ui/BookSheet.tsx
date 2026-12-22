@@ -6,11 +6,17 @@ import { CreatorAvatar } from './CreatorAvatar';
 import { XGlyph } from './XGlyph';
 import { RequestForm } from './RequestForm';
 
+const CLAIM = '/x/start?next=/claim';
+
 /**
  * Request a creator (mock 6a). Server-rendered from ?book=<format>: the format seg and closing are links.
  * Signed out: Continue with X first. Signed in: their "I don't do" line, the request form and the money line
  * (nothing is charged until they say yes). A founder the creator's rule turns away sees the rule line and no form.
  * Centred card on desktop; on a phone it rises from the bottom.
+ *
+ * Offer mode (prices null, v7.3): someone not on EarnKit. The founder writes their own offer; no rule line and no
+ * "I don't do". It sits in the page under the "isn't on EarnKit yet" line instead of over it, so there is no Close.
+ * Their own page says "This is you." with Claim it with X.
  */
 export function BookSheet({
   creator,
@@ -18,7 +24,7 @@ export function BookSheet({
   viewer,
   briefCode,
 }: {
-  creator: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet; formats: FormatKey[]; wontDo: string | null };
+  creator: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet | null; formats: FormatKey[]; wontDo: string | null };
   format: FormatKey;
   /** Kept on the format links. */
   briefCode?: string | null;
@@ -37,23 +43,11 @@ export function BookSheet({
   } | null;
 }) {
   const page = `/@${creator.handle}`;
-  const price = creator.prices[format];
+  const offer = creator.prices === null;
+  const price = creator.prices === null ? null : creator.prices[format];
   const next = `${page}?book=${format}`;
-  return (
-    <div className="bkwrap">
-      <Link href={page} scroll={false} className="bkdim" aria-hidden="true" tabIndex={-1} />
-      <div className="sheet bk" role="dialog" aria-modal="true" aria-labelledby="bk-title">
-        <div className="bkgrab" aria-hidden="true" />
-        <div className="bkhead">
-          <CreatorAvatar name={creator.name} handle={creator.handle} url={creator.avatarUrl} size={40} />
-          <div>
-            <div id="bk-title" className="bkname">{creator.name}</div>
-            <div className="mut bkh">@{creator.handle}</div>
-          </div>
-          <Link href={page} scroll={false} className="bkx" aria-label="Close">
-            <X size={18} />
-          </Link>
-        </div>
+  const body = (
+    <>
         <div className="seg" role="tablist" aria-label="Format">
           {FORMATS.filter((f) => creator.formats.includes(f.key)).map((f) => (
             <Link
@@ -69,12 +63,19 @@ export function BookSheet({
             </Link>
           ))}
         </div>
-        {creator.wontDo && (
+        {!offer && creator.wontDo && (
           <p className="bkdont">
             <b>I don&apos;t do:</b> {creator.wontDo}
           </p>
         )}
-        {viewer?.self ? (
+        {viewer?.self && offer ? (
+          <>
+            <p className="mut bknote">This is you.</p>
+            <a href={CLAIM} className="btn bkcx" aria-label="Claim it with X">
+              Claim it with <XGlyph />
+            </a>
+          </>
+        ) : viewer?.self ? (
           <p className="mut bknote">This is your page. Share it so founders can request you.</p>
         ) : !viewer ? (
           <>
@@ -83,7 +84,7 @@ export function BookSheet({
             </a>
             <p className="mut bknote">You pay only if @{creator.handle} says yes.</p>
           </>
-        ) : viewer.ruleError ? (
+        ) : !offer && viewer.ruleError ? (
           <p className="bkerr" role="alert">
             {viewer.ruleError}
           </p>
@@ -104,6 +105,31 @@ export function BookSheet({
             />
           )
         )}
+    </>
+  );
+  if (offer) {
+    return (
+      <section className="sheet bk bkinl" aria-label="Your offer">
+        {body}
+      </section>
+    );
+  }
+  return (
+    <div className="bkwrap">
+      <Link href={page} scroll={false} className="bkdim" aria-hidden="true" tabIndex={-1} />
+      <div className="sheet bk" role="dialog" aria-modal="true" aria-labelledby="bk-title">
+        <div className="bkgrab" aria-hidden="true" />
+        <div className="bkhead">
+          <CreatorAvatar name={creator.name} handle={creator.handle} url={creator.avatarUrl} size={40} />
+          <div>
+            <div id="bk-title" className="bkname">{creator.name}</div>
+            <div className="mut bkh">@{creator.handle}</div>
+          </div>
+          <Link href={page} scroll={false} className="bkx" aria-label="Close">
+            <X size={18} />
+          </Link>
+        </div>
+        {body}
       </div>
     </div>
   );
