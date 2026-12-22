@@ -482,6 +482,51 @@ test('hasMustLink: the expanded URL, any scheme, www, one trailing slash and any
   assert.equal(hasMustLink('Try https://draftbase.dev', 'not a url'), false)
 })
 
+test('hasMustLink (fix round 1): text touching the link never hides it; lookalikes still refuse', () => {
+  const root = 'https://draftbase.dev'
+  const yes = [
+    'Try https://draftbase.dev🚀',
+    '试试https://draftbase.dev。',
+    'Try https://draftbase.dev—now',
+    'Try https://draftbase.dev.',
+    '(see https://draftbase.dev)',
+    'جرب https://draftbase.dev، الآن',
+    'Try https://draftbase.dev!',
+    'Try https://draftbase.dev?',
+    'Try https://draftbase.dev, now',
+    '"https://draftbase.dev"',
+    'Try https://draftbase.dev/🔥 now',
+    'Try https://draftbase.dev…',
+  ]
+  const no = [
+    'Try https://draftbase.dev.evil.com🚀',
+    'Try https://draftbase.dev@evil.com',
+    'Try https://evil.com/https://draftbase.dev',
+    'Try https://evil.com#https://draftbase.dev',
+    'Try https://app.draftbase.dev🚀',
+    'Try https://draftbase.devx',
+    'Try https://draftbase.dev/blog🚀',
+  ]
+  for (const t of yes) assert.equal(hasMustLink(t, root), true, t)
+  for (const t of no) assert.equal(hasMustLink(t, root), false, t)
+  // Paths: an emoji after the path ends it; a longer path or a prefix still refuses.
+  assert.equal(hasMustLink('See https://draftbase.dev/pricing🚀', 'https://draftbase.dev/pricing'), true)
+  assert.equal(hasMustLink('See https://draftbase.dev/pricing。', 'https://draftbase.dev/pricing'), true)
+  assert.equal(hasMustLink('See https://draftbase.dev/pricing-old🚀', 'https://draftbase.dev/pricing'), false)
+  assert.equal(hasMustLink('See https://draftbase.dev/pricing/annual—', 'https://draftbase.dev/pricing'), false)
+})
+
+test('hasMustLink (fix round 1): X expanded URL entities are matched first; the text is the fallback', () => {
+  const root = 'https://draftbase.dev'
+  // The text holds a t.co link X did not expand, but the entity has the real URL.
+  assert.equal(hasMustLink('Try https://t.co/abc🚀', root, ['https://draftbase.dev']), true)
+  assert.equal(hasMustLink('Try it', 'https://draftbase.dev/pricing', ['http://www.draftbase.dev/pricing/?utm=x']), true)
+  // Entities with other links fall back to the text.
+  assert.equal(hasMustLink('Try https://draftbase.dev', root, ['https://example.com']), true)
+  assert.equal(hasMustLink('Try https://t.co/abc', root, ['https://draftbase.dev.evil.com', 'https://evil.com/draftbase.dev']), false)
+  assert.equal(hasMustLink('Try https://t.co/abc', root, []), false)
+})
+
 test('hasMustTag: case-insensitive, whole handle only, never inside another handle or an email', () => {
   const yes = ['Thanks @devtom', '@devtom!', 'with @DevTom.', '(@devtom)', 'hi @devtom, and you', '@devtom\nnext line', 'go @devtom-ish']
   const no = ['Thanks @devtomx', 'mail a@devtom.com', 'Thanks devtom', 'Thanks @dev_tom', 'x@devtom', '@@devtom', '.@devtom', '_@devtom', '@devtom_', '']
@@ -640,4 +685,15 @@ test('rereadPost: present only for the creator’s tweet; never reads a booking 
   const p = provider(PRESENT_POST(t))
   assert.equal(await rereadPost(f, { provider: p, now: new Date(t.getTime() + 30 * H) }), 'unknown')
   assert.equal(p.reads, 0)
+})
+
+test('r1 M-2: a present read clears post_gone_at itself, even when the settle after it finds the row busy', db, async () => {
+  const t = clockNow()
+  const b = await liveBooking(t)
+  await settle(b.code, b.flagBy!, { provider: provider('not_found') })
+  assert.ok((await getBooking(b.code))!.postGoneAt)
+  assert.equal(await rereadPost((await getBooking(b.code))!, { provider: provider(PRESENT_POST(t)), now: new Date(b.flagBy!.getTime() + 10 * M) }), 'present')
+  const s = (await getBooking(b.code))!
+  assert.equal(s.postGoneAt, null)
+  assert.equal(s.state, 'live')
 })

@@ -83,7 +83,7 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
   // When a booking holding money is overdue: live, 6h past its payout time (flag_by); funded, a day past the
   // longest the post hold can keep it (due + 24h, as machine.ts nextOnClock). Unpaid states hold nothing.
   const overdueAt = sql`case b.state
-        when 'live' then b.flag_by + interval '6 hours'
+        when 'live' then b.flag_by + interval '6 hours' -- machine.ts LIVE_OVERDUE_MS
         when 'funded' then b.due_at + interval '48 hours'
       end`
   const txs = await operatorSql`select nonce, booking_id, op, note from operator_txs where chain_id = ${chainId} and status = 'needs_owner' order by nonce`
@@ -123,10 +123,13 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
 }
 
 export async function ownerRelease(code: string, xUserId: string, now: Date = clockNow()): Promise<Done> {
+  // Owner first: nobody else reaches act's settle (no re-read, no chain call); act checks the role again.
+  if (!isOwner(xUserId)) return { error: NOT_YOU }
   return done(await act(code, { xUserId }, 'release', {}, now))
 }
 
 export async function ownerRefund(code: string, xUserId: string, now: Date = clockNow()): Promise<Done> {
+  if (!isOwner(xUserId)) return { error: NOT_YOU }
   return done(await act(code, { xUserId }, 'refund', {}, now))
 }
 

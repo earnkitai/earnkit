@@ -12,7 +12,7 @@ import { pastePost } from './post-check'
 import { seedAccept, seedPayment, seedRequest } from './test-seed'
 import type { Booking } from './machine'
 import { sweep, sweepAuth } from './sweep'
-import { bookingsNeedingOwner } from './admin'
+import { bookingsNeedingOwner, ownerRefund, ownerRelease } from './admin'
 import { viewFor } from './view'
 import { setNotifyHook, type NotifyKind } from '../notify'
 import { creatorEarnings, creatorNeedsYou } from '../home'
@@ -550,4 +550,55 @@ test('r1 M-5: impressions are tried at most once a day, and each try is recorded
   await sweep(new Date(day7.getTime() + D), { provider: up })
   assert.equal(up.reads, 1)
   assert.equal((await getBooking(b.code))!.impressionsD7, 900)
+})
+
+// ---- Task 6 fix round 1: owner override on a payout waiting on X ----
+
+test('r1 owner override: the owner can release an overdue live row; a non-owner cannot; a row not yet overdue shows no buttons', db, async () => {
+  const t = clockNow()
+  const b = await live(t) // payout at t + 3d
+  const pay = new Date(t.getTime() + 3 * D)
+  // X unreadable: the re-read waits.
+  await sweep(pay, { provider: provider(null) })
+  // Not yet overdue (exactly 6h past payout): not listed, and the owner can't move it.
+  const early = new Date(pay.getTime() + 6 * H)
+  assert.deepEqual((await bookingsNeedingOwner(early)).filter((i) => i.code === b.code), [])
+  assert.deepEqual(await ownerRelease(b.code, OWNER.xUserId, early), { error: "This booking can't do that now." })
+  assert.deepEqual(await ownerRefund(b.code, OWNER.xUserId, early), { error: "This booking can't do that now." })
+  // Overdue: listed with Release and Refund.
+  const late = new Date(pay.getTime() + 6 * H + 60_000)
+  const [item] = (await bookingsNeedingOwner(late)).filter((i) => i.code === b.code)
+  assert.deepEqual([item.why, item.note, item.canRelease, item.canRefund], ['overdue', 'Payout waiting on X', true, true])
+  // The founder, the creator and a stranger can't (refused before any settle or X read).
+  const read = (await getBooking(b.code))!.postRecheckedAt
+  for (const who of [TOM, MAYA, { xUserId: 'fx-nobody' }]) {
+    assert.deepEqual(await ownerRelease(b.code, who.xUserId, late), { error: "You can't do that." })
+    assert.deepEqual(await ownerRefund(b.code, who.xUserId, late), { error: "You can't do that." })
+  }
+  assert.equal((await getBooking(b.code))!.postRecheckedAt?.getTime(), read?.getTime())
+  assert.equal((await getBooking(b.code))!.state, 'live')
+  assert.equal(ops('capture'), 0)
+  // The owner releases it: captured with the fee (X still down, so the owner's settle first changes nothing).
+  assert.deepEqual(await ownerRelease(b.code, OWNER.xUserId, late), { ok: true })
+  const s = (await getBooking(b.code))!
+  assert.equal(s.state, 'released')
+  assert.deepEqual(fakeEscrowControl.calls.find((x) => x.op === 'capture')!.args, [594_000000n, 54_000000n])
+  assert.deepEqual((await bookingsNeedingOwner(late)).filter((i) => i.code === b.code), [])
+})
+
+test('r1 owner override: the owner can refund an overdue live row (void); a funded overdue row gets no buttons', db, async () => {
+  const t = clockNow()
+  const b = await live(t)
+  const late = new Date(t.getTime() + 3 * D + 7 * H)
+  await sql`update bookings set post_rechecked_at = ${late} where id = ${b.id}` // a read just now: the owner's settle reads nothing
+  assert.deepEqual(await ownerRefund(b.code, OWNER.xUserId, late), { ok: true })
+  const s = (await getBooking(b.code))!
+  assert.equal(s.state, 'refunded')
+  assert.ok(s.voidTx)
+  assert.equal(ops('capture'), 0)
+  // Funded past due + 48h: overdue, but release and refund are not offered (only live rows).
+  const f = await funded(t)
+  await sql`update bookings set post_submitted_url = 'https://x.com/maya/status/1870000000000000123', post_submitted_at = ${new Date(t.getTime() + H)} where id = ${f.id}`
+  const [item] = (await bookingsNeedingOwner(new Date(f.dueAt!.getTime() + 49 * H))).filter((i) => i.code === f.code)
+  assert.deepEqual([item.why, item.canRelease, item.canRefund], ['overdue', false, false])
 })

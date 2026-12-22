@@ -19,7 +19,15 @@ export type XPost = { text: string; metrics: PostMetrics }
 /** What a post is: its own post, a quote of another, a reply, or a repost (retweet). */
 export type XTweetKind = 'post' | 'quote' | 'reply' | 'repost'
 /** One post read by id (the post check). Links in `text` are expanded (no t.co). Impressions null when X hides them. */
-export type XTweet = { authorId: string; createdAt: Date; text: string; impressions: number | null; kind: XTweetKind }
+export type XTweet = {
+  authorId: string
+  createdAt: Date
+  text: string
+  impressions: number | null
+  kind: XTweetKind
+  /** X's expanded URLs for the links in the post (entities.urls[].expanded_url), when the read gave them. */
+  urls?: string[]
+}
 
 export interface XProvider {
   userByHandle(h: string): Promise<XUserProfile | 'not_found' | 'suspended'>

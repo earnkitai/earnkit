@@ -25,6 +25,7 @@ test('parseTweet: author, time, impressions, and t.co links expanded in the text
     text: 'Try it https://earnkit.com/go/abcdefgh23 and https://draftbase.app',
     impressions: 1234,
     kind: 'post',
+    urls: ['https://earnkit.com/go/abcdefgh23', 'https://draftbase.app'],
   })
 })
 
@@ -52,6 +53,7 @@ test('parseTweet: a long post reads its note_tweet text and links', () => {
   })
   assert.ok(r !== 'not_found')
   assert.equal(r.text, 'long text https://earnkit.com/go/x')
+  assert.deepEqual(r.urls, ['https://earnkit.com/go/x'])
   assert.equal(r.impressions, null)
 })
 

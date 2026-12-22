@@ -178,6 +178,11 @@ export const COUNTER_MS = 48 * H
 export const PAY_MS = 48 * H
 /** A waiting post link holds the missed clock at most this long past due; the payout comes this long after live. */
 export const HOLD_MS = 24 * H
+/**
+ * A live booking still live this long past its payout time (flag_by) is overdue on /admin ("Payout waiting
+ * on X": the re-read can't decide). From then on the owner may release or refund it like a flagged one.
+ */
+export const LIVE_OVERDUE_MS = 6 * H
 /** A post date must be at least this long after the pay clock could start. */
 export const MIN_DUE_LEAD_MS = 72 * H
 /** A counter's date (or the preferred date it keeps): 48h to answer + 72h. */
@@ -243,6 +248,11 @@ export function pastCaptureLimit(b: Booking, now: Date): boolean {
   return b.paymentInfo !== null && now.getTime() >= b.paymentInfo.authorizationExpiry * 1000
 }
 
+/** A live booking more than LIVE_OVERDUE_MS past its payout time: the owner may decide it (owner override, Task 6 r1). */
+export function liveOverdue(b: Booking, now: Date): boolean {
+  return b.state === 'live' && b.flagBy !== null && now.getTime() > b.flagBy.getTime() + LIVE_OVERDUE_MS
+}
+
 /** The fields every transition into `to` sets. */
 export function transitionPatch(to: BookingState, now: Date): Patch {
   if (to === 'released') return { releasedAt: now, closedAt: now }
@@ -296,8 +306,8 @@ const FROM: Record<Event, readonly BookingState[]> = {
   authorized: ['accepted'],
   live: ['funded'],
   flag: ['live'],
-  release: ['flagged'],
-  refund: ['flagged'],
+  release: ['flagged', 'live'],
+  refund: ['flagged', 'live'],
 }
 
 export const PAID_OUT = 'This booking was already paid out.'
@@ -407,9 +417,11 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
       return { state: 'flagged', patch: { flagReason: reason, flagNote: note } }
     }
     case 'release':
+      if (b.state === 'live' && !liveOverdue(b, now)) return { error: CANT }
       if (pastCaptureLimit(b, now)) return { error: 'The escrow authorization has expired, so this can only be refunded.' }
       return { state: 'released', effect: 'capture', patch: transitionPatch('released', now) }
     case 'refund':
+      if (b.state === 'live' && !liveOverdue(b, now)) return { error: CANT }
       return { state: 'refunded', effect: 'void', patch: transitionPatch('refunded', now) }
   }
 }

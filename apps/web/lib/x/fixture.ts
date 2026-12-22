@@ -63,7 +63,7 @@ function fixtureTweet(id: string): XTweet | 'not_found' {
   if (id === FIXTURE_POSTS.mayaRepost) return maya('RT @devtom: Draftbase is live.', 50, 'repost')
   if (id === FIXTURE_POSTS.mayaReply) return maya('@devtom Draftbase looks great.', 80, 'reply')
   if (id === FIXTURE_POSTS.mayaQuote) return maya('This is how I launch now.', 700, 'quote')
-  if (id === FIXTURE_POSTS.mayaMustHaves) return maya('Launch posts in one minute with Draftbase. Try it: https://draftbase.dev Built by @devtom', 1500)
+  if (id === FIXTURE_POSTS.mayaMustHaves) return { ...maya('Launch posts in one minute with Draftbase. Try it: https://draftbase.dev Built by @devtom', 1500), urls: ['https://draftbase.dev'] }
   return 'not_found'
 }
 

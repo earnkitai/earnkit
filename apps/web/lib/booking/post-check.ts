@@ -13,7 +13,7 @@ import { act, confirmSubmission, getBooking, POST_USED, rejectSubmission, submit
  * theirs, made after the payment (funded_at) and by the due date, and carries the founder's must-haves: the
  * link (hasMustLink) and the tag (hasMustTag), when the founder ticked them. One X read at most (charged to the spend guard's post lane first); everything that can be
  * refused without X is refused before it. Called from the creator's paste action (rate-limited per user)
- * and the daily sweep (verifySubmitted).
+ * and the hourly sweep (verifySubmitted).
  *
  * Post checks are never starved by the X cap: they have a reserved lane (spend.ts 'post'). If the charge is
  * refused anyway, or X is unreachable or not set up, the link is kept as submitted (no refusal) and the
@@ -80,21 +80,31 @@ export function shownLink(link: string): string {
   return `${bareHost(u.hostname)}${trimSlash(u.pathname)}`
 }
 
+/** A URL in text: it ends at the first character that can't be in a URL (RFC 3986 unreserved, reserved and %). */
+const URL_IN_TEXT = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/gi
+
+/** True when one URL points at the must-have link: same host without www (any case), same path ignoring one trailing slash. */
+function sameLink(raw: string, host: string, path: string): boolean {
+  // Trailing punctuation belongs to the sentence, not the URL.
+  const u = parseLink(raw.replace(/[.,;:!?)\]}'"]+$/, ''))
+  return !!u && bareHost(u.hostname) === host && trimSlash(u.pathname) === path
+}
+
 /**
- * True when the post's text (t.co links already expanded by the provider) has a URL to the must-have link:
- * the same host without www (any case), and the same path ignoring one trailing slash. Scheme, query and
- * fragment are ignored. A longer path (/pricing-old for /pricing) or another host never matches.
+ * True when the post links the must-have link: in X's expanded URL entities (`urls`, when the read gave
+ * them), else in the text (t.co links already expanded by the provider). Host without www (any case), path
+ * ignoring one trailing slash; scheme, port, query and fragment ignored. A longer path (/pricing-old for
+ * /pricing) or another host never matches. In text, a URL ends at the first non-URL character, so an emoji,
+ * CJK punctuation or a dash right after the link doesn't hide it.
  */
-export function hasMustLink(text: string, link: string): boolean {
+export function hasMustLink(text: string, link: string, urls?: readonly string[]): boolean {
   const want = parseLink(link)
-  if (!want || typeof text !== 'string') return false
+  if (!want) return false
   const host = bareHost(want.hostname)
   const path = trimSlash(want.pathname)
-  for (const m of text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
-    // Trailing punctuation belongs to the sentence, not the URL.
-    const u = parseLink(m[0].replace(/[.,;:!?)\]}'"]+$/, ''))
-    if (u && bareHost(u.hostname) === host && trimSlash(u.pathname) === path) return true
-  }
+  if (Array.isArray(urls) && urls.some((u) => typeof u === 'string' && sameLink(u, host, path))) return true
+  if (typeof text !== 'string') return false
+  for (const m of text.matchAll(URL_IN_TEXT)) if (sameLink(m[0], host, path)) return true
   return false
 }
 
@@ -158,7 +168,7 @@ export async function checkPost(b: Booking, url: string, deps: Deps & { count?: 
   const fundedSec = Math.floor(b.fundedAt.getTime() / 1000) * 1000
   if (post.createdAt.getTime() < fundedSec) return { error: 'That post is from before the payment.' }
   if (post.createdAt.getTime() > b.dueAt.getTime()) return { error: 'That post is after the due date.' }
-  if (b.link && !hasMustLink(post.text, b.link)) return { error: `Add your link: ${shownLink(b.link)}` }
+  if (b.link && !hasMustLink(post.text, b.link, post.urls)) return { error: `Add your link: ${shownLink(b.link)}` }
   if (b.mustTag && !hasMustTag(post.text, b.mustTag)) return { error: `Tag @${b.mustTag.replace(/^@/, '')} in the post.` }
   return { postId: parsed.postId, impressions: post.impressions, url: parsed.url, text: post.text, createdAt: post.createdAt }
 }
@@ -182,8 +192,8 @@ export async function pastePost(b: Booking, who: { xUserId: string }, url: strin
 const NOT_DEFINITE = new Set([CANT, TOO_MANY, NOT_X])
 
 /**
- * The daily sweep (Task 6) checks a waiting post link, before it settles the booking: no clock runs first,
- * so the hold's expiry (due + 72h) never voids a post X would confirm. live: it passed and the booking is
+ * The hourly sweep checks a waiting post link, before it settles the booking: no clock runs first,
+ * so the hold's expiry (due + 24h) never voids a post X would confirm. live: it passed and the booking is
  * live with the post's data (store.confirmSubmission, even past the hold). rejected: X definitely refused
  * it (rejectSubmission: the reason is kept, the due clock runs again, and a passed due date gets the one
  * grace while it still gives time). waiting: still can't check, or the booking is busy. none: nothing waits.
@@ -235,7 +245,11 @@ export async function rereadPost(b: Booking, deps: Deps = {}): Promise<'present'
   try {
     const post = await provider.tweetById(b.postId)
     if (post === 'not_found') gone = true
-    else if (post.authorId === String(claim.creator_x)) return 'present'
+    else if (post.authorId === String(claim.creator_x)) {
+      // M-2: a present read clears an earlier not_found even if the settle that follows finds the row busy.
+      if (claim.post_gone_at) await sql`update bookings set post_gone_at = null where id = ${b.id} and state = 'live'`
+      return 'present'
+    }
     else {
       // Unreachable for a post that passed the check; the owner sees it as waiting on X.
       console.error('payout re-read: author changed')

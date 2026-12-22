@@ -40,12 +40,12 @@ export function OwnerButtons({ item }: { item: Item }) {
 
   return (
     <div className="adbtns">
-      {(item.why === 'flagged' || item.why === 'stuck') && item.canRelease && (
+      {(item.why === 'flagged' || item.why === 'stuck' || item.why === 'overdue') && item.canRelease && (
         <button type="button" className="btn sm" disabled={busy} onClick={() => run(() => releaseAction(item.code))}>
           Release
         </button>
       )}
-      {(item.why === 'flagged' || item.why === 'stuck') && item.canRefund && (
+      {(item.why === 'flagged' || item.why === 'stuck' || item.why === 'overdue') && item.canRefund && (
         <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => refundAction(item.code))}>
           Refund
         </button>
