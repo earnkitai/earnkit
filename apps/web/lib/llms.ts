@@ -5,7 +5,7 @@ import { ESCROW_ADDRESS, ESCROW_BASESCAN, X_URL } from './site';
 export function llmsTxt(site: string): string {
   return `# EarnKit
 
-> Know your worth. EarnKit shows creators on X what a sponsored post from them is worth, based on how many people see their posts, and lets founders book them for it. Payment is USDC on Base, locked in an audited escrow contract until the post is live. Creators pay no fees; founders pay 10% on top, and a founder's first booking has no fee.
+> Know your worth. EarnKit shows creators on X what a sponsored post from them is worth, based on how many people see their posts, and lets founders request them for it. Payment is USDC on Base, locked in an audited escrow contract until the post is live. Creators pay no fees; founders pay 10% on top, and a founder's first booking has no fee.
 
 ## How worth is worked out
 
@@ -19,16 +19,16 @@ export function llmsTxt(site: string): string {
 - Post: a post or quote post on X. Due within 7 days of payment.
 - Video: the creator records and posts a video. ${WORTH.videoMultiplier} x the post price. Due within 10 days.
 - Podcast or Space: a mention on their show. ${WORTH.podcastMultiplier} x the post price. Due within 21 days.
-- Creators pay 0%. Founders pay 10% on top, taken only when the money is released, so every refund is 100%. Your first booking has no fee.
+- Creators pay 0%. Founders pay 10% on top, taken only when the money is released, so every refund is 100%. Your first request has no fee.
 - Posts carry X's Paid partnership label. X does not allow crypto paid partnerships in the EU, the UK or Australia.
 
 ## Booking and escrow on Base
 
-- Booking is live. A founder picks a creator and a format, writes a brief and pays on Base. The creator replies within 48 hours, posts on X and pastes the link. EarnKit reads the post, never writes it. After 48 hours with no flag, the creator is paid the full price.
-
-- The founder pays USDC on Base. EarnKit never holds the money: it is locked in the audited Commerce Payments escrow (AuthCaptureEscrow, ${ESCROW_ADDRESS}) with the creator as receiver: ${ESCROW_BASESCAN}
-- The creator accepts, asks for one change, or declines within 48 hours. A decline, no reply or a missed due date refunds 100% automatically.
-- After the post is live, the founder has 48 hours to flag a problem, then the money is released to the creator. EarnKit reviews flags within 2 days.
+- Request a creator. Pay only after they say yes. A founder picks a creator and a format, writes a brief and sends a request. The creator accepts, counters once or declines. The founder then pays on Base. The creator posts on X and pastes the link. EarnKit reads the post, never writes it.
+- Your money sits in an audited escrow on Base. EarnKit never holds it: it is locked in the Commerce Payments escrow (AuthCaptureEscrow, ${ESCROW_ADDRESS}) with the creator as receiver: ${ESCROW_BASESCAN}
+- The creator is paid 24h after the post goes live. If the post is gone, you get it back.
+- No answer in 72h, or no payment in 48h after a yes: the request closes, nothing is charged.
+- Until it is paid out, the founder can flag a deleted post, a missing must-have or the wrong account. EarnKit reviews flags within 2 days.
 
 ## Pages
 

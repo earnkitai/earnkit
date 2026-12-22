@@ -111,6 +111,9 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
   const cdate = cn?.dueAt ? day(new Date(cn.dueAt)) : b.preferredAt ? day(b.preferredAt) : null
   const prefer = b.preferredAt ? day(b.preferredAt) : null
   const nothing = 'Nothing was charged.'
+  // What the founder would have owed: an unanswered counter changed the price, so show that total (fee 0 when waived).
+  const dueTotal = cn && cn.answer === null && cn.priceCents !== null ? cn.priceCents + (b.totalCents === b.priceCents ? 0 : Math.round(cn.priceCents / 10)) : b.totalCents
+  const TD = money(dueTotal)
 
   switch (kind) {
     case 'requested':
@@ -126,7 +129,7 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
     case 'lapsed': {
       const unpaid = b.acceptedAt !== null
       if (to === 'founder')
-        return { ...base, to: 'founder', subject: `Closed: ${T} ${f} with ${C}`, amount: T, money: `${T} not charged`, headline: unpaid ? 'Request closed. No payment in 48h.' : 'Request closed. No answer in 48h.', note: nothing, details: row('founder', null) }
+        return { ...base, to: 'founder', subject: `Closed: ${TD} ${f} with ${C}`, amount: TD, money: `${TD} not charged`, headline: unpaid ? 'Request closed. No payment in 48h.' : 'Request closed. No answer in 48h.', note: nothing, details: row('founder', null) }
       return { ...base, to: 'creator', subject: `Closed: ${P} ${f} from ${F}`, amount: P, money: `${P} for a ${f}`, headline: unpaid ? `${F} didn't pay. Nothing to do.` : `${F} didn't answer. Nothing to do.`, note: null, details: row('creator', null) }
     }
     case 'cancelled':

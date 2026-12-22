@@ -1,7 +1,7 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import postgres from 'postgres';
-import { seed, spendFreeBooking } from './helpers/seed';
+import { E2E_CHAIN_ID, seed, spendFreeBooking } from './helpers/seed';
 
 // The whole money journey, start to finish, on the fake escrow and fixture X (playwright.config.ts).
 // No real mail can go out: with the fakes on, every notification row records email_error 'no key'.
@@ -12,8 +12,9 @@ const SHOTS = join(__dirname, '../../../shots');
 const MAYA_WALLET = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
 const PAYER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const SECRET = 'e2e-cron-secret';
-const MAYA_LIVE = 'https://x.com/maya_builds/status/1870000000000000001';
+const MAYA_MUST_HAVES = 'https://x.com/maya_builds/status/1870000000000000007'; // https://draftbase.dev and @devtom (lib/x/fixture.ts)
 const BRIEF = 'Show how Draftbase turns a messy idea into a launch post in one minute.';
+const signIn = (page: Page, who: string, next: string) => page.goto(`/x/test-signin?handle=${who}&next=${encodeURIComponent(next)}`);
 const H = 3600_000;
 
 async function db<T>(f: (sql: postgres.Sql) => Promise<T>): Promise<T> {
@@ -33,58 +34,69 @@ test.beforeEach(async () => {
 });
 
 for (const [label, size] of [['desktop', { width: 1280, height: 800 }], ['phone 390', { width: 390, height: 844 }]] as const) {
-  test(`journey (${label}): book, change to a lower price, approve, accept, post, clock passes, paid`, async ({ page }) => {
+  test(`journey (${label}): request, counter, take it, pay, live, 24h, paid`, async ({ page }) => {
     await page.setViewportSize(size);
-    const tag = label === 'phone 390' ? 'phone' : 'desktop';
+    const tag = label === 'phone 390' ? '390' : '1280';
+    const shot = (n: string) => page.screenshot({ path: join(SHOTS, `v72-task8-${n}-${tag}.png`), animations: 'disabled' });
 
     // Maya is live at $540 with a payout wallet and an email; Tom (devtom) is signed in.
-    await page.goto('/x/test-signin?handle=maya_builds&next=/');
+    await signIn(page, 'maya_builds', '/');
     await db((sql) => sql`update kit.creators set live = true, price_video = 540, payout_address = ${MAYA_WALLET}, payout_via = 'base', email = 'maya@example.com' where handle_lc = 'maya_builds'`);
+    await signIn(page, 'devtom', '/');
+    await db((sql) => sql`update kit.creators set email = 'tom@example.com' where handle_lc = 'devtom'`);
     await page.addInitScript((address) => {
       (window as unknown as Record<string, unknown>).__kitTestSigner = { address, signTypedData: async () => `0x${'11'.repeat(65)}` };
     }, PAYER);
-    await page.goto('/x/test-signin?handle=devtom&next=/');
 
-    // 1. The founder books the Video and pays $594 on Base.
-    await page.goto('/@maya_builds?book=video');
+    // 1. Tom requests the Video with his link and a tag. Nothing is charged.
+    await signIn(page, 'devtom', '/@maya_builds?book=video');
     const sheet = page.getByRole('dialog');
-    await sheet.getByLabel('Brief').fill(BRIEF);
-    await sheet.getByRole('button', { name: 'Pay on Base' }).click();
+    await sheet.getByRole('textbox', { name: 'Brief' }).fill(BRIEF);
+    await sheet.getByLabel('Includes my link').check();
+    await sheet.getByLabel('Your link').fill('https://draftbase.dev');
+    await sheet.getByLabel('Tags @handle').check();
+    await sheet.getByRole('button', { name: 'Send request' }).click();
     await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/);
-    await expect(page.getByRole('heading', { name: 'Booked' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Request sent' })).toBeVisible();
     const code = page.url().split('/b/')[1];
-    expect(await row(code)).toMatchObject({ state: 'funded', price_cents: 54000, fee_cents: 5400, total_cents: 59400 });
+    expect(await row(code)).toMatchObject({ state: 'requested', price_cents: 54000, payment_info: null });
+    await shot('requested');
 
-    // 2. Maya suggests a lower price ($450) with a note.
-    await page.goto(`/x/test-signin?handle=maya_builds&next=${encodeURIComponent(`/b/${code}`)}`);
-    await page.getByRole('button', { name: 'Change' }).click();
-    const change = page.getByRole('dialog');
-    await change.getByRole('button', { name: 'Date' }).click();
-    await change.getByRole('button', { name: 'Price' }).click();
-    await change.getByLabel('Price').fill('450');
-    await change.getByLabel('Note').fill('A shorter cut, so a lower price.');
-    await change.getByRole('button', { name: /^Send to / }).click();
-    await expect(page.getByRole('heading', { name: 'Change sent' })).toBeVisible();
-    expect((await row(code)).state).toBe('change_requested');
+    // 2. Maya counters $450.
+    await signIn(page, 'maya_builds', `/b/${code}`);
+    await page.getByRole('button', { name: 'Counter' }).click();
+    const counter = page.getByRole('dialog', { name: 'Counter' });
+    await counter.getByRole('spinbutton', { name: 'Price' }).fill('450');
+    await counter.getByLabel('Note').fill('A shorter cut, so a lower price.');
+    await counter.getByRole('button', { name: /Send to/ }).click();
+    await expect(page.getByRole('heading', { name: /Waiting for Tom Reyes/ })).toBeVisible();
+    expect((await row(code)).state).toBe('countered');
+    await shot('countered');
 
-    // 3. The founder approves the lower price in one tap: $495 total, the same payment.
-    await page.goto(`/x/test-signin?handle=devtom&next=${encodeURIComponent(`/b/${code}`)}`);
-    await expect(page.getByText('Maya suggested a change')).toBeVisible();
-    await page.getByRole('button', { name: 'Approve' }).click();
-    await expect(page.locator('.fvtot')).toHaveText('$495');
-    expect(await row(code)).toMatchObject({ state: 'funded', price_cents: 45000, fee_cents: 4500, total_cents: 49500 });
+    // 3. Tom takes it: Maya's yes, receiver fixed, nothing held yet.
+    await signIn(page, 'devtom', `/b/${code}`);
+    await expect(page.getByRole('heading', { name: /suggests \$450/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Take it' }).click();
+    await expect(page.getByRole('heading', { name: '@maya_builds said yes.' })).toBeVisible();
+    expect(await row(code)).toMatchObject({ state: 'accepted', price_cents: 45000, receiver: MAYA_WALLET, payment_info: null });
+    await shot('accepted');
 
-    // 4. Maya accepts, posts, pastes the link, and it goes live.
-    await page.goto(`/x/test-signin?handle=maya_builds&next=${encodeURIComponent(`/b/${code}`)}`);
-    await page.getByRole('button', { name: 'Accept' }).click();
-    await expect(page.getByRole('heading', { name: 'Accepted' })).toBeVisible();
-    await page.getByLabel('Post link').fill(MAYA_LIVE);
+    // 4. Tom pays $495 ($450 plus the $45 fee).
+    await expect(page.locator('.fprows')).toContainText('Fee$45');
+    await page.getByRole('button', { name: 'Pay on Base' }).click();
+    await expect(page.getByRole('heading', { name: '$495 locked on Base' })).toBeVisible();
+    expect(await row(code)).toMatchObject({ state: 'funded', price_cents: 45000, fee_cents: 4500, total_cents: 49500, fee_waived: false });
+    await shot('locked');
+
+    // 5. Maya pastes the post with both must-haves; it goes live.
+    await signIn(page, 'maya_builds', `/b/${code}`);
+    await page.getByLabel('Post link').fill(MAYA_MUST_HAVES);
     await page.getByRole('button', { name: "Done, it's live" }).click();
     await expect(page.getByRole('heading', { name: "It's live" })).toBeVisible();
-    const live = await row(code);
-    expect(live.state).toBe('live');
+    expect((await row(code)).state).toBe('live');
+    await shot('live');
 
-    // 5. The flag window runs out. The sweep releases the money: the creator gets $450, the fee $45 goes to EarnKit.
+    // 6. The flag_by time passes. The sweep re-reads the post and captures: Maya gets $450, EarnKit the $45 fee.
     const t = Date.now();
     await db(
       (sql) => sql`update kit.bookings set accepted_at = ${new Date(t - 60 * H)}, live_at = ${new Date(t - 50 * H)}, posted_at = ${new Date(t - 50 * H)}, flag_by = ${new Date(t - 2 * H)} where code = ${code}`,
@@ -98,36 +110,52 @@ for (const [label, size] of [['desktop', { width: 1280, height: 800 }], ['phone 
     const [cap] = await db((sql) => sql`select call from kit.operator_txs where op = 'capture' and ${paid.capture_tx} = any(hashes)`);
     expect(cap.call.args.slice(1, 3).map((a: { $n: string }) => a.$n)).toEqual(['495000000', '45000000']);
 
-    // 6. Maya sees Earned $450 and the paid page; the creator's bell has booked, then paid.
+    // 7. Maya sees Earned $450 and the paid page.
     await page.goto('/home');
     await expect(page.locator('.hearn')).toHaveText('$450');
-    await page.getByRole('button', { name: 'Notifications' }).click();
-    await expect(page.getByRole('link', { name: 'Tom Reyes booked you · $540' })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Tom Reyes paid you · $450' })).toBeVisible();
-    await page.screenshot({ path: join(SHOTS, `v71-task7-bell-${tag}.png`) });
     await page.goto(`/b/${code}`);
     await expect(page.getByRole('heading', { name: '$450 is yours' })).toBeVisible();
-    await expect(page.getByText('In your Base Account, as USDC')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Basescan' })).toHaveAttribute('href', new RegExp(paid.capture_tx));
-    await page.screenshot({ path: join(SHOTS, `v71-task7-paid-${tag}.png`) });
+    await expect(page.getByRole('link', { name: /Basescan/ })).toHaveAttribute('href', new RegExp(paid.capture_tx));
+    await shot('paid-maya');
 
-    // 7. The founder sees Paid.
-    await page.goto(`/x/test-signin?handle=devtom&next=${encodeURIComponent(`/b/${code}`)}`);
-    await expect(page.getByText('Maya was paid.')).toBeVisible();
-    await expect(page.locator('.fvtot')).toHaveText('$495');
-    const dad = await db((sql) => sql`select kind from kit.notifications where user_x_id = 'fx-devtom' and booking_code = ${code}`);
-    expect(dad.length).toBeGreaterThanOrEqual(1);
-    await page.screenshot({ path: join(SHOTS, `v71-task7-founder-paid-${tag}.png`) });
+    // 8. Tom's bookings list shows Paid.
+    await signIn(page, 'devtom', '/bookings');
+    await expect(page.getByRole('list', { name: 'Your requests' }).getByText(/^Paid/).first()).toBeVisible();
+    await shot('bookings-founder');
 
-    // 8. Notifications: Maya got booked, change_answered and released; nothing was mailed.
-    const mine = await db((sql) => sql`select kind, email_error from kit.notifications where user_x_id = 'fx-maya_builds' and booking_code = ${code} order by id`);
-    expect(mine.map((n) => n.kind)).toEqual(['booked', 'change_answered', 'released']);
-    const all = await db((sql) => sql`select email_error, emailed_at from kit.notifications`);
-    expect(all.length).toBeGreaterThanOrEqual(3);
-    for (const n of all) {
+    // 9. Bell rows: requested, countered, accepted, locked, then live (founder) and paid (both people). Nothing was mailed.
+    const kinds = await db((sql) => sql`select kind, email_error, emailed_at from kit.notifications where booking_code = ${code} order by id`);
+    expect(kinds.map((n) => n.kind)).toEqual(['requested', 'countered', 'accepted', 'locked', 'live', 'paid', 'paid']);
+    for (const n of kinds) {
       expect(n.emailed_at).toBeNull();
-      expect(n.email_error).not.toMatch(/^failed/);
+      expect(n.email_error).toBe('no key');
     }
-    expect(mine.every((n) => n.email_error === 'no key')).toBe(true);
+    await signIn(page, 'maya_builds', '/home');
+    await page.getByRole('button', { name: 'Notifications' }).click();
+    await shot('bell');
   });
 }
+
+test('a yes that is never paid closes after the 48h window: nothing charged, no escrow call', async ({ page }) => {
+  await signIn(page, 'maya_builds', '/');
+  await signIn(page, 'devtom', '/');
+  const t = Date.now();
+  await db(async (sql) => {
+    await sql`update kit.creators set live = true, price_video = 540, payout_address = ${MAYA_WALLET}, payout_via = 'base' where handle_lc = 'maya_builds'`;
+    await sql`
+      insert into kit.bookings (chain_id, code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, state, receiver, accepted_at, due_at, reply_by, created_at, updated_at)
+      select ${E2E_CHAIN_ID}, 'nopay22222', c.id, f.id, 'video', ${BRIEF}, 54000, 5400, 59400, 'accepted', ${MAYA_WALLET},
+        ${new Date(t - 50 * H)}, ${new Date(t + 5 * 24 * H)}, ${new Date(t - H)}, ${new Date(t - 52 * H)}, now()
+      from kit.creators c, kit.creators f where c.handle_lc = 'maya_builds' and f.x_user_id = 'fx-devtom'`;
+  });
+  const before = await db((sql) => sql`select count(*)::int as n from kit.operator_txs`);
+  const r = await page.request.post('/api/sweep', { headers: { authorization: `Bearer ${SECRET}` } });
+  expect(r.status()).toBe(200);
+  const b = await row('nopay22222');
+  expect(b.state).toBe('lapsed');
+  expect(b.payment_info).toBeNull();
+  expect(await db((sql) => sql`select count(*)::int as n from kit.operator_txs`)).toEqual(before);
+  await signIn(page, 'devtom', '/b/nopay22222');
+  await expect(page.getByRole('heading', { name: 'Closed' })).toBeVisible();
+  await expect(page.getByText("It wasn't paid in time. Nothing was charged.")).toBeVisible();
+});

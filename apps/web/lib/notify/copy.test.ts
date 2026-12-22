@@ -126,6 +126,8 @@ test('lapsed: both sides, no payment in 48h', () => {
   // A counter nobody answered is a different reason.
   const none = noticeCopy('lapsed', ctx({ state: 'lapsed', counter: COUNTER }), 'founder')
   assert.equal(none.headline, 'Request closed. No answer in 48h.')
+  // The money shown is what the countered price would have cost, not the original total.
+  assert.equal(none.money, "$495 not charged")
 })
 
 test('locked, paid and refunded: the brief words', () => {

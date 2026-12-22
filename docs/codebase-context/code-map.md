@@ -587,3 +587,12 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `remindDue` covers requested, countered, accepted (reply_by) and funded without a link (due_at)
 - Booking screens take every state title from `statusOf`; `lib/booking/words.test.ts` greps for the old v7.1 words
 - Previews: `scripts/email-previews.mts` writes `shots/v72-email-<kind>` (a `-creator` or `-founder` file for the other side of a both-people kind)
+
+## v7.2 Task 8: cleanup, docs, the journey
+- New across v7.2: `lib/booking/{request,pay,flag,status,test-seed}.ts`, `lib/request-rules.ts`, `app/b/[code]/locked.tsx`, `app/home/RequestPanels.tsx`, `app/ui/RequestForm.tsx`, `app/ui/booking/{AcceptSheet,CounterSheet,FounderCounter,WalletStep,track}.tsx`, migrations `012_request_first.sql` and `013_request_rules.sql`
+- Deleted across v7.2: `lib/booking/{create,change,go}.ts`, `lib/link-preview.ts`, `app/book/actions.ts`, `app/go/[code]/route.ts`, `app/b/[code]/booked.tsx`, `app/ui/booking/{ChangeSheet,FounderChange}.tsx`
+- `lib/booking/no-v71-states.test.ts`: fails on `'pending'` as a booking state, `'abandoned'`, `'change_requested'`, `reauth`, `stale_payment`, `go_code`, `earnkit.com/go`, `linkPreview` under the booking, notify, home and admin code
+- `lib/docs-copy.ts`, `lib/llms.ts`: request-first copy (docs, llms.txt and llms-full.txt render from them)
+- `lib/notify/copy.ts`: the founder's lapsed notice shows the price actually due (an unanswered counter shows the counter total)
+- `e2e/journey.spec.ts`: request, counter, take it, pay $495, live, 24h, sweep, paid at 1280 and 390, plus the no-pay close
+

@@ -39,12 +39,12 @@ const faq = (start: string) => {
 
 test('each section says its facts', () => {
   const facts: Record<string, string[]> = {
-    'how-it-works': ['Base Account or your own wallet', '48 hours', 'Post within 7 days', 'Video within 10 days', 'Podcast or Space within 21 days'],
+    'how-it-works': ['Base Account or your own wallet', 'Request a creator. Pay only after they say yes.', 'Your money sits in an audited escrow on Base.', 'The creator is paid 24h after the post goes live. If the post is gone, you get it back.', 'No answer in 72h, or no payment in 48h after a yes: the request closes, nothing is charged.', 'Post within 7 days', 'Video within 10 days', 'Podcast or Space within 21 days'],
     fees: ['Creators pay nothing', '10% on top', 'every refund is 100%'],
     'your-money': ['never holds your money', 'AuthCaptureEscrow', '0xf96815976523E00e65Be8f34cA5e64b4f41EB19c', 'basescan.org/address/0xf96815976523E00e65Be8f34cA5e64b4f41EB19c', 'Basescan'],
     'prices-and-reach': ['last 20 original posts', 'past 90 days', 'fewer than 5 posts', '$4.70', 'never go below $20', '3 times a post', '1.67 times a post', '7 days'],
     'posting-on-x': ['Paid partnership', 'EU, the UK or Australia', 'never posts for you'],
-    'changes-and-refunds': ['one change per booking', 'up to 14 days later', '48 hours to flag', 'within 2 days'],
+    'changes-and-refunds': ['counter a request once', 'until it is paid out', 'within 2 days'],
     'for-agents': ['https://earnkit.com/mcp', 'find_creators', 'worth', 'claude mcp add --transport http earnkit https://earnkit.com/mcp', 'Booking through agents is coming next', '/llms.txt'],
   };
   for (const [id, want] of Object.entries(facts)) {

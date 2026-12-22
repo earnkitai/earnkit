@@ -237,7 +237,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
           <Steps
             items={[
               { key: 'acc', state: 'done', icon: <LockSimple size={19} weight="fill" />, t: statusOf('funded').label },
-              { key: 'post', state: 'done', icon: <f.Icon size={19} weight="fill" />, t: 'Live' },
+              { key: 'post', state: 'done', icon: <f.Icon size={19} weight="fill" />, t: statusOf('live').label },
               { key: 'pay', state: 'now', icon: <Coins size={19} />, t: price, d: at ? `to you ${day(at)}` : 'to you' },
             ]}
           />
