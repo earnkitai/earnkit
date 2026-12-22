@@ -4,6 +4,7 @@ import { headers } from 'next/headers'
 import { isAddress, type Address, type Hex } from 'viem'
 import { getSession } from '../../../lib/auth/session'
 import { preparePayment, submitSignature, usdcBalance, type Prepared } from '../../../lib/booking/pay'
+import { prepareLock, submitLock } from '../../../lib/booking/lock'
 import { flagBooking } from '../../../lib/booking/flag'
 import type { FlagReason } from '../../../lib/booking/machine'
 import { viewFor } from '../../../lib/booking/view'
@@ -217,6 +218,35 @@ export async function payAction(code: string, payer: string, signature: string):
   } catch (e) {
     logged('pay', e)
     return { error: PAY_FAILED }
+  }
+}
+
+// ---- lock it on yes (v7.3 Task 6): the founder signs at request time, nothing moves until the yes ----
+
+/** The lock to sign on a request just sent (the same one again while it still matches). */
+export async function prepareLockAction(code: string): Promise<Prepared | { error: string }> {
+  try {
+    // The founder gate (role on the stored row, then viewFor) runs before anything is built or read on chain.
+    const f = await asFounder(code)
+    if ('error' in f) return f
+    if (!payLimit(f.xUserId)) return { error: TOO_MANY }
+    return await prepareLock(String(code), f.xUserId)
+  } catch (e) {
+    logged('lock prepare', e)
+    return { error: WRONG }
+  }
+}
+
+/** The founder's signature on the lock: checked and kept. Nothing goes on chain until the creator says yes. */
+export async function lockAction(code: string, payer: string, signature: string): Promise<Result> {
+  try {
+    const f = await asFounder(code)
+    if ('error' in f) return f
+    if (!payLimit(f.xUserId)) return { error: TOO_MANY }
+    return await submitLock(String(code), f.xUserId, String(payer) as Address, String(signature) as Hex)
+  } catch (e) {
+    logged('lock', e)
+    return { error: WRONG }
   }
 }
 

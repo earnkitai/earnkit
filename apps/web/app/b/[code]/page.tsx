@@ -59,8 +59,8 @@ async function payProps(b: BookingView, now: Date): Promise<PayProps> {
  * released booking, or an offer to someone not on EarnKit; without one, signed out goes to sign-in and signed in gets a 404, whether or not the
  * booking exists.
  */
-export default async function BookingPage({ params }: { params: Promise<{ code: string }> }) {
-  const { code } = await params;
+export default async function BookingPage({ params, searchParams }: { params: Promise<{ code: string }>; searchParams: Promise<{ lock?: string | string[] }> }) {
+  const [{ code }, sp] = await Promise.all([params, searchParams]);
   if (!/^[a-z2-7]{10}$/.test(code)) notFound();
   const session = await getSession();
   const now = clockNow();
@@ -81,7 +81,7 @@ export default async function BookingPage({ params }: { params: Promise<{ code: 
         ) : b.state === 'funded' && !v.confirming && b.dueAt ? (
           <Locked totalCents={b.totalCents} creatorHandle={v.creator.handle} dueAt={b.dueAt} basescan={basescan(b.authTx)} />
         ) : (
-          <FounderView v={v} now={now} pay={pay} />
+          <FounderView v={v} now={now} pay={pay} lockMissed={sp.lock === 'no'} />
         )}
       </main>
     </div>

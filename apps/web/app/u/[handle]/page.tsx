@@ -162,6 +162,8 @@ type Viewer = {
   self: boolean;
   email: string | null;
   firstFree: boolean;
+  /** Lock it on yes (v7.3): a live creator with a saved payout wallet, so the founder may sign at request time. */
+  lockable: boolean;
   ruleError: string | null;
   mustTag: string;
   dates: { start: string; min: string; max: string };
@@ -211,11 +213,17 @@ async function bookViewer(
           and f.x_user_id = ${s.xUserId} and c.handle_lc = ${creator.handle.toLowerCase()} limit 1`;
       if (pb) prefill = { brief: String(pb.brief), link: (pb.link as string | null) ?? null, tag: (pb.must_tag as string | null) ?? null };
     }
+    // Never for someone not on EarnKit (rule null): an offer to them can't be locked (lock.ts prepareLock decides again).
+    const [lk] =
+      creator.rule === null || self
+        ? []
+        : await sql`select 1 from kit.creators where handle_lc = ${creator.handle.toLowerCase()} and live = true and payout_address is not null limit 1`;
     return {
       prefill,
       self,
       email: (me?.email as string | null) ?? null,
       firstFree: await firstBookingFree(s.xUserId),
+      lockable: !!lk,
       ruleError: check && 'error' in check ? check.error : null,
       mustTag: s.handle,
       dates,
@@ -225,6 +233,7 @@ async function bookViewer(
       self: s.handle.toLowerCase() === creator.handle.toLowerCase() || s.xUserId === creator.xUserId,
       email: null,
       firstFree: false,
+      lockable: false,
       ruleError: null,
       mustTag: s.handle,
       dates,

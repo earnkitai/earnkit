@@ -41,12 +41,13 @@ const STATE: Record<NoticeKind, Partial<NoticeBooking>> = {
   paid: { state: 'released' },
   refunded: { state: 'refunded' },
   flagged_owner: { state: 'flagged' },
+  locked_on_yes: { state: 'funded' },
   reminder: { state: 'requested' },
   owner_alert: { state: 'live' },
 }
 
 test('the kinds: the v7.2 list, with the v7.1 words gone', () => {
-  assert.deepEqual([...NOTIFY_KINDS], ['requested', 'countered', 'accepted', 'declined', 'expired', 'lapsed', 'cancelled', 'locked', 'live', 'paid', 'refunded', 'flagged_owner'])
+  assert.deepEqual([...NOTIFY_KINDS], ['requested', 'countered', 'accepted', 'declined', 'expired', 'lapsed', 'cancelled', 'locked', 'live', 'paid', 'refunded', 'flagged_owner', 'locked_on_yes'])
   assert.deepEqual([...NOTICE_KINDS], [...NOTIFY_KINDS, 'reminder', 'owner_alert'])
   for (const gone of ['booked', 'change', 'change_answered', 'released']) assert.ok(!(NOTICE_KINDS as readonly string[]).includes(gone), gone)
 })
@@ -68,11 +69,11 @@ test('every kind and audience has a subject, a headline, a money line and the on
   }
 })
 
-test('subjects carry the dollar amount, except the two the brief fixes word for word', () => {
+test('subjects carry the dollar amount, except the three the brief fixes word for word', () => {
   for (const kind of NOTICE_KINDS) {
     const s = noticeCopy(kind, ctx(STATE[kind])).subject
     assert.match(s, /\$\d/, `${kind}: ${s}`)
-    if (kind !== 'accepted') assert.match(s, /^(\$\d|[A-Z][a-z ]+: \$\d)/, `${kind}: ${s}`)
+    if (kind !== 'accepted' && kind !== 'locked_on_yes') assert.match(s, /^(\$\d|[A-Z][a-z ]+: \$\d)/, `${kind}: ${s}`)
   }
 })
 
@@ -145,6 +146,15 @@ test('locked, paid and refunded: the brief words', () => {
   const rc = noticeCopy('refunded', ctx(STATE.refunded), 'creator')
   assert.equal(rc.headline, 'Refunded to Draftbase.')
   assert.equal(noticeCopy('live', ctx(STATE.live)).note, '$540 goes to Maya on Dec 23. Flag a problem before then.')
+})
+
+test('locked_on_yes: the founder hears the yes and the locked total at once (v7.3 lock it on yes)', () => {
+  const n = noticeCopy('locked_on_yes', ctx({ state: 'funded', dueAt: new Date('2026-12-30T12:00:00Z') }))
+  assert.equal(n.to, 'founder')
+  assert.equal(n.subject, '@maya said yes. $594 is locked.')
+  assert.equal(n.note, '@maya posts by Dec 30.')
+  assert.equal(n.amount, '$594')
+  assert.equal(n.path, '/b/abcd2345ef')
 })
 
 test('declined, expired and cancelled: no money moved, and the words say so', () => {

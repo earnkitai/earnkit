@@ -36,6 +36,8 @@ export function BookSheet({
     self: boolean;
     email: string | null;
     firstFree?: boolean;
+    /** Lock it on yes (v7.3): the creator is live with a saved payout wallet. */
+    lockable?: boolean;
     ruleError?: string | null;
     mustTag?: string;
     dates?: { start: string; min: string; max: string };
@@ -96,6 +98,7 @@ export function BookSheet({
               format={format}
               price={price}
               firstFree={viewer.firstFree === true}
+              lockable={!offer && viewer.lockable === true}
               email={viewer.email}
               founderHandle={viewer.mustTag ?? ''}
               defaultDate={viewer.dates.start}

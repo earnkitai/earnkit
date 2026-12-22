@@ -633,3 +633,16 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `FounderView` `requested`: "Post the offer on X" (`offerIntent`); `Paid`: "Share your payout" (`payoutIntent`, only with a Basescan link); `/home` `BioPanel` ("Add this to your X bio", `CopyButton`)
 - `lib/booking/status.ts` `noAnswerLine(unclaimed, who)`: an expired request says 7 days (unclaimed) or 72 hours, in both booking views
 - e2e `e2e/share.spec.ts`; shots `shots/v73-task5-*`
+
+## v7.3 offers (Task 6: lock it on yes)
+
+- `db/migrations/015_lock_on_yes.sql`: `kit.bookings.lock jsonb` (`{ paymentInfo (bigints as strings, payer 0x0), salt, priceCents, feeWaived, feeCents, totalCents, receiver, replyBy, signedAt, signature, payer }`)
+- `lib/booking/lock.ts`: `prepareLock(code, founderXId, now?)` (returns pay.ts `Prepared`), `submitLock(code, founderXId, payer, signature, now?)` (chain-checked with `verifyTypedData` unless the fake escrow is on), `fundFromLock(code, now?)` -> `{ funded: true } | { fallback: LockFallback }`; events `lock_built`, `lock_signed`, `lock_applied`, `lock_fallback`, `lock_cleared`. Tests `lib/booking/lock.test.ts`, the two anvil "lock on yes" cases (both forks)
+- `lib/booking/machine.ts`: `BookingLock`, `Booking.lock` (not in `Patch`), `lockWindowOk`, `SIGN_MARGIN_MS` (moved from `quote.ts`, re-exported there)
+- `lib/booking/store.ts`: `toBooking` loads `lock`, `storeLock`; `authorizeAndFund(..., now, { window: 'pay' | 'lock' })`; `act(..., now, { notify: false })` leaves the event's own notice to the caller (`TxLog.mute`)
+- `lib/booking/request.ts` `acceptRequest`: with a signed lock, accept without its notice, `fundFromLock`, then `locked_on_yes` or `accepted` to the founder
+- `lib/chain/payment-info.ts` `buildPaymentInfo({ ..., preApprovalExpiry? })`; `lib/chain/fake-escrow.ts` `fakeUsdcBalance`, control `setUsdcBalance` (pay.ts `usdcBalance` reads it with the fake escrow)
+- `lib/notify/copy.ts` kind `locked_on_yes` (founder: "@maya said yes. $594 is locked.", "@maya posts by Dec 30.")
+- `app/b/[code]/actions.ts` `prepareLockAction`, `lockAction`; `app/ui/RequestForm.tsx` `lockable` tick and sign step (`getSigner`, so `window.__kitTestSigner` in e2e); `app/u/[handle]/page.tsx` `viewer.lockable`; `BookSheet` passes it; `FounderView` `requested` shows "Locks on yes: $594" or, with `?lock=no`, "Not locked. You pay after the yes."
+- `lib/chain/real-escrow.anvil.test.ts`: `KIT_ANVIL_CHAIN=base` forks Base mainnet (`KIT_BASE_RPC`), `KIT_CHAIN=base`, clears the payer's 7702 code with `anvil_setCode`
+- e2e `e2e/request.spec.ts` (lock, cancelled sign, no tick without a wallet); shots `shots/v73-task6-*`

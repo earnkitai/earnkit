@@ -10,6 +10,7 @@ import type { Address } from 'viem'
 import { currentChainId } from '../chain/config'
 import { canRequest } from '../request-rules'
 import { act, getBooking, insertRequest } from './store'
+import { fundFromLock } from './lock'
 import { apply, COUNTER_DUE_LEAD_MS, dueDateError, MAX_OPEN_REQUESTS, MAX_OPEN_UNCLAIMED, MAX_PRICE_CENTS, MIN_PRICE_CENTS, type Booking, type Event, type EventInput, type Format } from './machine'
 import { newCode } from './code'
 import { notify } from '../notify'
@@ -250,6 +251,7 @@ async function answer(
   input: { payout?: string; via?: string; email?: string },
   now: Date,
   eventInput: (b: Booking) => EventInput | { error: string },
+  actOpts: { notify?: boolean } = {},
 ): Promise<Booking | { error: string }> {
   const b = await mine(code, xId, 'creator')
   if (!b) return { error: NOT_YOURS }
@@ -271,10 +273,15 @@ async function answer(
     const r = await setEmailFor(xId, mail)
     if ('error' in r) console.error('request: creator email not saved')
   }
-  return act(code, { xUserId: xId }, event, { ...ev, receiver: w.address }, now)
+  return act(code, { xUserId: xId }, event, { ...ev, receiver: w.address }, now, actOpts)
 }
 
-/** The creator's yes: the post date and where the money goes. The founder then has 48h to pay. */
+/**
+ * The creator's yes: the post date and where the money goes. The founder then has 48h to pay, unless they
+ * locked it at request time (v7.3 Task 6): then the yes funds the booking from the signed lock right away
+ * (fundFromLock) and the founder hears `locked_on_yes`; on any fallback they get the usual `accepted` (pay
+ * after yes, 48h).
+ */
 export async function acceptRequest(
   code: string,
   creatorXId: string,
@@ -282,7 +289,15 @@ export async function acceptRequest(
   now: Date = clockNow(),
 ): Promise<Booking | { error: string }> {
   const i = (input ?? {}) as Partial<typeof input>
-  return answer(code, creatorXId, 'accept', i, now, () => ({ dueAt: parseDate(i.dueAt) }))
+  const before = typeof code === 'string' ? await getBooking(code) : null
+  const locked = !!before?.lock?.signature && !before.unclaimed
+  const r = await answer(code, creatorXId, 'accept', i, now, () => ({ dueAt: parseDate(i.dueAt) }), locked ? { notify: false } : {})
+  if ('error' in r || !locked) return r
+  const out = await fundFromLock(code, now)
+  const b = (await getBooking(code)) ?? r
+  // The creator's `locked` notice comes from authorizeAndFund; the founder hears once, here.
+  await notify('funded' in out ? 'locked_on_yes' : 'accepted', b)
+  return b
 }
 
 /**

@@ -56,7 +56,7 @@ function Closed({ title, line, again }: { title: string; line: string; again?: s
  * "Paid partnership"; no X embed), then how many saw it. Before the payout time the founder may flag an
  * objective miss.
  */
-export function FounderView({ v, now, pay }: { v: BookingView; now: Date; pay?: PayProps | null }) {
+export function FounderView({ v, now, pay, lockMissed = false }: { v: BookingView; now: Date; pay?: PayProps | null; lockMissed?: boolean }) {
   const b = v.booking;
   const f = FORMAT[b.format];
   const name = v.creator.name || `@${v.creator.handle}`;
@@ -93,6 +93,12 @@ export function FounderView({ v, now, pay }: { v: BookingView; now: Date; pay?: 
           <p className="mut bkdn">
             {handle} answers by {b.replyBy ? day(b.replyBy) : 'soon'}.
           </p>
+          {/* Lock it on yes (v7.3): signed at request time, nothing moves until the yes. */}
+          {b.lock?.signature ? (
+            <p className="bkdn fplock">Locks on yes: {money(b.lock.totalCents)}</p>
+          ) : lockMissed ? (
+            <p className="mut bkdn fplock">Not locked. You pay after the yes.</p>
+          ) : null}
           {/* v7.3: the founder's own post is how an unclaimed creator finds out; EarnKit never posts. */}
           <div className="bkda">
             <a

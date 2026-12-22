@@ -43,8 +43,15 @@ export function buildPaymentInfo(p: {
   now: Date
   /** 0 when the fee is waived (the founder's first booking): the escrow then refuses any fee. */
   maxFeeBps?: number
+  /**
+   * Lock it on yes (v7.3): the request's reply deadline, in seconds, in place of now + 30 min. The authorization
+   * and refund expiries stay now + 45 days.
+   */
+  preApprovalExpiry?: number
 }): PaymentInfo {
   if (!Number.isSafeInteger(p.totalCents) || p.totalCents <= 0) throw new Error('buildPaymentInfo: totalCents must be a whole number > 0')
+  if (p.preApprovalExpiry !== undefined && (!Number.isSafeInteger(p.preApprovalExpiry) || p.preApprovalExpiry <= Math.floor(p.now.getTime() / 1000)))
+    throw new Error('buildPaymentInfo: preApprovalExpiry must be a whole second after now')
   const cfg = chainConfig()
   const nowS = Math.floor(p.now.getTime() / 1000)
   return {
@@ -53,7 +60,7 @@ export function buildPaymentInfo(p: {
     receiver: p.receiver,
     token: cfg.usdc,
     maxAmount: usdcUnits(p.totalCents),
-    preApprovalExpiry: nowS + PRE_APPROVAL_SECONDS,
+    preApprovalExpiry: p.preApprovalExpiry ?? nowS + PRE_APPROVAL_SECONDS,
     authorizationExpiry: nowS + AUTHORIZATION_SECONDS,
     refundExpiry: nowS + AUTHORIZATION_SECONDS,
     minFeeBps: MIN_FEE_BPS,

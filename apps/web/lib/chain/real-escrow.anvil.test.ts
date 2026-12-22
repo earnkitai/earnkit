@@ -1,8 +1,10 @@
 /**
- * Real escrow against a Base Sepolia fork, every write through the outbox (so it needs the test DB).
+ * Real escrow against a Base Sepolia or Base mainnet fork, every write through the outbox (so it needs the test DB).
  * Skipped unless KIT_ANVIL=1 (needs `anvil` on PATH and network):
  *   KIT_ANVIL=1 DATABASE_URL=postgresql://localhost:5432/earnkit_test npx tsx --test --test-concurrency=1 lib/chain/real-escrow.anvil.test.ts
- * KIT_SEPOLIA_RPC overrides the fork source (default https://sepolia.base.org).
+ *   KIT_ANVIL=1 KIT_ANVIL_CHAIN=base DATABASE_URL=... (the same tests on a mainnet fork)
+ * KIT_ANVIL_CHAIN: base-sepolia (default) or base. KIT_SEPOLIA_RPC / KIT_BASE_RPC override the fork source
+ * (default https://sepolia.base.org / https://mainnet.base.org).
  */
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
@@ -10,8 +12,8 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
 import { createPublicClient, domainSeparator, encodeAbiParameters, parseAbi, http, keccak256, pad, toHex, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
-import { baseSepolia } from 'viem/chains'
-import { chainConfig } from './config'
+import { base, baseSepolia } from 'viem/chains'
+import { chainConfig, currentChainId } from './config'
 import { erc20Abi } from './abi'
 import { buildPaymentInfo, paymentInfoHash, receiveAuthTypedData, usdcUnits, withZeroPayer, type PaymentInfo } from './payment-info'
 import { EscrowError, type EscrowCall } from './escrow'
@@ -21,9 +23,15 @@ import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { act, authorizeAndFund, getBooking, settle } from '../booking/store'
 import { preparePayment, submitSignature } from '../booking/pay'
+import { fundFromLock, prepareLock, submitLock } from '../booking/lock'
+import { acceptRequest } from '../booking/request'
+import { REPLY_MS } from '../booking/machine'
 import { seedAccept, seedPayment, seedRequest } from '../booking/test-seed'
 
 const ON = process.env.KIT_ANVIL === '1' && isTestDb()
+/** Which fork: Base Sepolia (default) or Base mainnet. */
+const FORK = process.env.KIT_ANVIL_CHAIN === 'base' ? 'base' : 'base-sepolia'
+const FORK_CHAIN = FORK === 'base' ? base : baseSepolia
 
 // Anvil's default dev accounts (public test keys, hold nothing real).
 const KEYS = {
@@ -59,7 +67,7 @@ function freePort(): Promise<number> {
 
 async function startAnvil(): Promise<void> {
   const port = await freePort()
-  const fork = process.env.KIT_SEPOLIA_RPC || 'https://sepolia.base.org'
+  const fork = FORK === 'base' ? process.env.KIT_BASE_RPC || 'https://mainnet.base.org' : process.env.KIT_SEPOLIA_RPC || 'https://sepolia.base.org'
   const proc = spawn('anvil', ['--fork-url', fork, '--port', String(port), '--silent'], { stdio: ['ignore', 'ignore', 'pipe'] })
   let stderr = ''
   proc.stderr?.on('data', (d) => (stderr += String(d)))
@@ -86,7 +94,7 @@ async function rpcCall(method: string, params: unknown[]) {
 }
 
 function pub() {
-  return createPublicClient({ chain: baseSepolia, transport: http(rpc) })
+  return createPublicClient({ chain: FORK_CHAIN, transport: http(rpc) })
 }
 async function usdc(addr: Address): Promise<bigint> {
   return pub().readContract({ address: chainConfig().usdc, abi: erc20Abi, functionName: 'balanceOf', args: [addr] })
@@ -127,8 +135,11 @@ before(async () => {
       throw new Error(`anvil fork failed twice: ${String(e)} / ${String(e2)}`)
     })
   }
-  process.env.KIT_CHAIN = 'base-sepolia'
+  process.env.KIT_CHAIN = FORK
   process.env.KIT_RPC_URL = rpc
+  // Anvil's dev accounts carry EIP-7702 delegate code on Base mainnet: USDC would treat the payer as a contract
+  // (ERC-1271) and refuse its ECDSA signature. Clear it so the payer is a plain EOA, as on Sepolia.
+  if (FORK === 'base') await rpcCall('anvil_setCode', [payer.address, '0x'])
   process.env.KIT_OPERATOR_PRIVATE_KEY = KEYS.operator
   process.env.KIT_FEE_ADDRESS = feeReceiver
   delete process.env.KIT_FAKE_ESCROW
@@ -164,7 +175,10 @@ const capture = (pi: PaymentInfo, amount: bigint, fee: bigint) => write({ op: 'c
 const voidIt = (pi: PaymentInfo) => write({ op: 'void', pi })
 
 test('fork setup: payer holds 1000 USDC, operator is anvil account 0', opts, async () => {
+  // A wrong balance slot would leave the payer's real (zero) balance: fail loudly here.
   assert.equal(await usdc(payer.address), 1000_000000n)
+  assert.equal(chainConfig().chainId, FORK === 'base' ? 8453 : 84532)
+  if (FORK === 'base') assert.equal(await pub().getCode({ address: payer.address }), undefined)
   assert.equal(chainConfig().operator, operator.address)
   assert.equal(chainConfig().chainId, await pub().getChainId())
 })
@@ -181,8 +195,8 @@ test('our USDC EIP-712 domain matches the token DOMAIN_SEPARATOR', opts, async (
 
 test('on-chain getHash matches the local mirror (and the nonce zeroes the payer)', opts, async () => {
   const { pi, nonce } = await signed(59400)
-  assert.equal(await realEscrow.hash(pi), paymentInfoHash(pi, 84532))
-  assert.equal(nonce, paymentInfoHash(withZeroPayer(pi), 84532))
+  assert.equal(await realEscrow.hash(pi), paymentInfoHash(pi, currentChainId()))
+  assert.equal(nonce, paymentInfoHash(withZeroPayer(pi), currentChainId()))
 })
 
 test('authorize then capture: creator gets the price, fee receiver gets the fee', opts, async () => {
@@ -401,7 +415,7 @@ test('pay after yes: an accepted request is prepared, signed as Base Account wou
   // Tom's free first booking is used, so this one carries the $54 fee.
   await sql`
     insert into bookings (chain_id, code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, fee_waived, state, salt, funded_at, released_at, closed_at)
-    values (84532, 'spentfree2', ${maya.id}, ${tom.id}, 'post', 'Earlier', 9500, 0, 9500, true, 'released', '1', now(), now(), now())`
+    values (${currentChainId()}, 'spentfree2', ${maya.id}, ${tom.id}, 'post', 'Earlier', 9500, 0, 9500, true, 'released', '1', now(), now(), now())`
   const now = await chainNow()
   const req = await seedRequest({ creatorId: Number(maya.id), founderId: Number(tom.id), now })
   await seedAccept(req.code, 'fx-maya', receiver, now)
@@ -435,4 +449,93 @@ test('pay after yes: an accepted request is prepared, signed as Base Account wou
   assert.equal(await usdc(receiver), recv0 + 540_000000n)
   assert.equal(await usdc(feeReceiver), fee0 + 54_000000n)
   assert.deepEqual(await realEscrow.state(funded.paymentInfo!), { collected: true, capturable: 0n, refundable: 594_000000n })
+})
+
+// ---- lock it on yes (v7.3 Task 6) ----
+
+const ymd = (d: Date) => d.toISOString().slice(0, 10)
+
+/** A live creator with `receiver` saved and a founder whose free first booking is used. */
+async function lockPeople(tag: string) {
+  const [c] = await sql`insert into creators (x_user_id, handle, handle_lc, name, live, payout_address, price_video)
+    values (${'lk-c-' + tag}, ${'lkc' + tag}, ${'lkc' + tag}, 'Creator', true, ${receiver}, 540) returning id`
+  const [f] = await sql`insert into creators (x_user_id, handle, handle_lc, name) values (${'lk-f-' + tag}, ${'lkf' + tag}, ${'lkf' + tag}, 'Founder') returning id`
+  await sql`
+    insert into bookings (chain_id, code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, fee_waived, state, salt, funded_at, released_at, closed_at)
+    values (${currentChainId()}, ${('lkfree' + tag + 'aaaa').slice(0, 10)}, ${c.id}, ${f.id}, 'post', 'Earlier', 9500, 0, 9500, true, 'released', '1', now(), now(), now())`
+  return { creatorId: Number(c.id), founderId: Number(f.id), creatorX: 'lk-c-' + tag, founderX: 'lk-f-' + tag }
+}
+
+/** prepareLock, then the signature Base Account would make (from = the wallet), then submitLock (checked on chain). */
+async function signLock(code: string, founderX: string, at: Date) {
+  const p = await prepareLock(code, founderX, at)
+  assert.ok(!('error' in p), 'error' in p ? p.error : '')
+  const td = p.typedData
+  const message = { ...td.message, from: payer.address, value: BigInt(td.message.value), validAfter: BigInt(td.message.validAfter), validBefore: BigInt(td.message.validBefore) }
+  const signature = await payer.signTypedData({ ...td, message } as never)
+  assert.deepEqual(await submitLock(code, founderX, payer.address, signature, at), { ok: true })
+  return p
+}
+
+test('lock on yes: request, lock signed as Base Account would, accept funds on the fork; capture pays receiver and fee', opts, async () => {
+  await setUsdc(payer.address, usdcUnits(100_000))
+  const who = await lockPeople('a')
+  const now = await chainNow()
+  const req = await seedRequest({ creatorId: who.creatorId, founderId: who.founderId, now, priceCents: 54000 })
+  const p = await signLock(req.code, who.founderX, now)
+  assert.equal(p.totalCents, 59400)
+  assert.equal(p.paymentInfo.receiver, receiver)
+  assert.equal(p.paymentInfo.preApprovalExpiry, Math.floor((now.getTime() + REPLY_MS) / 1000))
+  // A signature from another wallet is refused (the chain check), and nothing is on chain before the yes.
+  const other = privateKeyToAccount(KEYS.fee)
+  const r2 = await seedRequest({ creatorId: who.creatorId, founderId: who.founderId, now, priceCents: 54000 })
+  const p2 = await prepareLock(r2.code, who.founderX, now)
+  assert.ok(!('error' in p2))
+  const bad = await other.signTypedData({ ...p2.typedData, message: { ...p2.typedData.message, from: other.address, value: BigInt(p2.typedData.message.value), validAfter: 0n, validBefore: BigInt(p2.typedData.message.validBefore) } } as never)
+  assert.ok('error' in (await submitLock(r2.code, who.founderX, payer.address, bad, now)))
+  const locked = (await getBooking(req.code))!.lock!
+  assert.deepEqual(await realEscrow.state({ ...locked.paymentInfo, payer: payer.address }), { collected: false, capturable: 0n, refundable: 0n })
+
+  const payer0 = await usdc(payer.address)
+  const recv0 = await usdc(receiver)
+  const fee0 = await usdc(feeReceiver)
+  const D = 24 * 3600_000
+  const yes = await acceptRequest(req.code, who.creatorX, { dueAt: ymd(new Date(now.getTime() + 10 * D)) }, now)
+  assert.ok(!('error' in yes), 'error' in yes ? yes.error : '')
+  const funded = (await getBooking(req.code))!
+  assert.equal(funded.state, 'funded')
+  assert.equal(funded.salt, locked.salt)
+  assert.equal(await usdc(payer.address), payer0 - 594_000000n)
+  assert.deepEqual(await realEscrow.state(funded.paymentInfo!), { collected: true, capturable: 594_000000n, refundable: 0n })
+  const auths = await sql`select count(*)::int as n from operator_txs where booking_id = ${funded.id} and op = 'authorize'`
+  assert.equal(auths[0].n, 1)
+  // A second fund from the same lock sends nothing.
+  assert.deepEqual(await fundFromLock(req.code, now), { funded: true })
+  assert.equal((await sql`select count(*)::int as n from operator_txs where booking_id = ${funded.id} and op = 'authorize'`)[0].n, 1)
+
+  const live = await act(req.code, { xUserId: who.creatorX }, 'live', { liveUrl: 'https://x.com/lkc/status/91', postId: '91' }, new Date(now.getTime() + 2 * D))
+  assert.ok(!('error' in live) && live.state === 'live', 'error' in live ? live.error : '')
+  const s = await settle(req.code, new Date(now.getTime() + 3 * D + 3600_000), { seen: { post: 'present' } })
+  assert.equal(s.state, 'released')
+  assert.equal(await usdc(receiver), recv0 + 540_000000n)
+  assert.equal(await usdc(feeReceiver), fee0 + 54_000000n)
+})
+
+test('lock on yes: accept after the window falls back and the chain shows nothing collected', opts, async () => {
+  await setUsdc(payer.address, usdcUnits(100_000))
+  const who = await lockPeople('b')
+  const now = await chainNow()
+  // Sent 72h - 90s ago: at the yes, the signed pre-approval has 90 seconds left (inside the 2-minute margin).
+  const sentAt = new Date(now.getTime() - REPLY_MS + 90_000)
+  const req = await seedRequest({ creatorId: who.creatorId, founderId: who.founderId, now: sentAt, priceCents: 54000 })
+  await signLock(req.code, who.founderX, sentAt)
+  const payer0 = await usdc(payer.address)
+  const yes = await acceptRequest(req.code, who.creatorX, { dueAt: ymd(new Date(now.getTime() + 10 * 24 * 3600_000)) }, now)
+  assert.ok(!('error' in yes), 'error' in yes ? yes.error : '')
+  const b = (await getBooking(req.code))!
+  assert.equal(b.state, 'accepted')
+  assert.equal(b.paymentInfo, null)
+  assert.deepEqual(await realEscrow.state({ ...b.lock!.paymentInfo, payer: payer.address }), { collected: false, capturable: 0n, refundable: 0n })
+  assert.equal(await usdc(payer.address), payer0)
+  assert.equal((await sql`select count(*)::int as n from operator_txs where booking_id = ${b.id}`)[0].n, 0)
 })

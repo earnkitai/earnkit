@@ -126,6 +126,7 @@
 .bkmust{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 .bktick{display:flex;align-items:center;gap:9px;font-size:14px}
 .bktick input{width:17px;height:17px;accent-color:var(--ink)}
+.bklock{align-items:flex-start}.bklock input{flex:none;margin-top:1px}
 .bkmoney{font-size:14px;margin:2px 0}
 .bkdont{font-size:13.5px;border:1px solid var(--hair);background:rgba(15,17,21,.03);border-radius:14px;padding:10px 14px;margin-top:14px}
 .bk .bkpay{width:100%}

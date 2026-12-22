@@ -61,6 +61,28 @@ export type PendingTx = {
   since?: string
 }
 
+/**
+ * Lock it on yes (v7.3 Task 6): the payment the founder pre-signed at request time, kept until the yes. Nothing
+ * goes on chain before it. paymentInfo has payer 0x0 (the signed nonce never carries one); replyBy is the
+ * request's reply deadline at signing (= paymentInfo.preApprovalExpiry), signedAt when it was built (its
+ * authorization expiry counts from here). signature and payer are null until the founder signs.
+ */
+export type BookingLock = {
+  paymentInfo: PaymentInfo
+  salt: string
+  priceCents: number
+  feeWaived: boolean
+  feeCents: number
+  totalCents: number
+  receiver: Address
+  /** ISO. */
+  replyBy: string
+  /** ISO. */
+  signedAt: string
+  signature: Hex | null
+  payer: Address | null
+}
+
 /** One kit.bookings row, camelCase. paymentInfo is parsed (bigints), salt stays a decimal string. */
 export type Booking = {
   id: number
@@ -133,6 +155,8 @@ export type Booking = {
   flagNote: string | null
   impressions: number | null
   impressionsD7: number | null
+  /** The pre-signed lock (v7.3), or null. Never changed by a transition: only lock.ts writes it. */
+  lock?: BookingLock | null
   createdAt: Date
   updatedAt: Date
 }
@@ -164,7 +188,7 @@ export type EventInput = {
 }
 
 export type Effect = 'void' | 'capture'
-export type Patch = Partial<Omit<Booking, 'id' | 'code' | 'creatorId' | 'founderId' | 'unclaimed' | 'createdAt' | 'updatedAt'>>
+export type Patch = Partial<Omit<Booking, 'id' | 'code' | 'creatorId' | 'founderId' | 'unclaimed' | 'lock' | 'createdAt' | 'updatedAt'>>
 export type ClockStep = { state: BookingState; effect?: Effect; error?: 'escrow_expired' }
 export type Applied = { state: BookingState; patch: Patch; effect?: Effect }
 /** The payout re-read of a live post (Task 6), done outside the row lock. */
@@ -246,6 +270,29 @@ export function paymentWindowOk(pi: PaymentInfo, builtAt: Date, dueAt: Date, now
     auth >= pre + 45 * D - H &&
     auth <= pre + 45 * D &&
     auth > now.getTime() &&
+    auth >= dueAt.getTime() + 2 * HOLD_MS + H
+  )
+}
+
+/** A stored payment stays signable (and a lock usable) until this long before its pre-approval expires. */
+export const SIGN_MARGIN_MS = 2 * 60_000
+
+/**
+ * The expiries of a lock signed at request time (v7.3 Task 6): preApprovalExpiry = the reply deadline at
+ * signing, refund expiry = authorization expiry = signedAt + 45d (1h tolerance below, none above), at least
+ * SIGN_MARGIN_MS left before the pre-approval expires, and the authorization outlives the longest path from the
+ * due date: link hold + payout + 1h.
+ */
+export function lockWindowOk(pi: PaymentInfo, signedAt: Date, replyBy: Date, dueAt: Date, now: Date): boolean {
+  const pre = pi.preApprovalExpiry * 1000
+  const auth = pi.authorizationExpiry * 1000
+  const signed = signedAt.getTime()
+  return (
+    pi.preApprovalExpiry === Math.floor(replyBy.getTime() / 1000) &&
+    pi.refundExpiry === pi.authorizationExpiry &&
+    auth >= signed + 45 * D - H &&
+    auth <= signed + 45 * D &&
+    now.getTime() < pre - SIGN_MARGIN_MS &&
     auth >= dueAt.getTime() + 2 * HOLD_MS + H
   )
 }
