@@ -24,7 +24,7 @@ export function HowItWorks() {
               <div className="frow">
                 <div className="flogo">D</div>
                 <div className="fname">Draftbase</div>
-                <span className="chipf"><LockSimple weight="fill" />Funded</span>
+                <span className="chipf"><LockSimple weight="fill" />Locked</span>
               </div>
               <div className="ext fmid">$540</div>
               <div className="mut" style={{ fontSize: 12, marginTop: 4 }}>Video · by Dec 29</div>
@@ -33,7 +33,7 @@ export function HowItWorks() {
           <div className="tcopy">
             <div className="tnum">02</div>
             <h3>Get booked</h3>
-            <p>The money is locked on Base before you say yes.</p>
+            <p>Say yes, then the founder locks the money on Base.</p>
           </div>
         </div>
         <div className="tile">
