@@ -5,6 +5,7 @@ import { act } from '../../../lib/booking/store'
 import { viewFor } from '../../../lib/booking/view'
 import { pastePost } from '../../../lib/booking/post-check'
 import { makeLimiter } from '../../../lib/rate-limit'
+import { bookPerMinute, createRequest, type RequestInput } from '../../../lib/booking/request'
 
 /**
  * The creator's and the founder's actions on /b/<code>. Each one starts with viewFor (which settles first) and goes on only
@@ -105,6 +106,24 @@ export async function flagAction(code: string, note?: string): Promise<Result> {
     return done(await act(String(code), f, 'flag', { note: typeof note === 'string' ? note.slice(0, 500) : undefined }))
   } catch (e) {
     logged('flag', e)
+    return { error: WRONG }
+  }
+}
+
+const requestLimit = makeLimiter(bookPerMinute(), 60_000)
+
+/**
+ * The founder's request. createRequest checks the format, the creator's rule and the open-request cap again on
+ * the server. Errors are logged by name only: never the session, the brief or the link.
+ */
+export async function requestAction(input: RequestInput): Promise<{ code: string } | { error: string }> {
+  const s = await getSession()
+  if (!s) return { error: SIGN_IN }
+  if (!requestLimit(s.xUserId)) return { error: TOO_MANY }
+  try {
+    return await createRequest(s.xUserId, input)
+  } catch (e) {
+    logged('request', e)
     return { error: WRONG }
   }
 }

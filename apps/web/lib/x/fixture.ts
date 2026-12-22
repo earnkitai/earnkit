@@ -7,11 +7,13 @@ type Fx = { name: string; bio: string; reach: number; posts?: number; protected?
 // few_posts has none so the initial fallback stays covered.
 const FIXTURES: Record<string, Fx> = {
   maya_builds: { name: 'Maya Chen', bio: 'Building AI agents and LLM tools. Shipping every week.', reach: 38200 },
-  devtom: { name: 'Tom Reyes', bio: 'Developer tools, SDK and API design. Open source.', reach: 42000 },
+  devtom: { name: 'Tom Reyes', bio: 'Developer tools, SDK and API design. Open source.', reach: 42000, verified: true },
   ana_ships: { name: 'Ana Lima', bio: 'Product design, UI and UX. Figma every day.', reach: 19500 },
   samokoro: { name: 'Sam Okoro', bio: 'Startups, founder, crypto and onchain builder.', reach: 61700 },
   leapark: { name: 'Lea Park', bio: 'Writing about products and people.', reach: 27300 },
   ravi_ai: { name: 'Ravi Shah', bio: 'Machine learning and AI research notes.', reach: 12800 },
+  // 500 followers (reach / 4), not verified: the founder a min-1000 creator turns away.
+  small_founder: { name: 'Small Founder', bio: 'Just starting.', reach: 2000 },
   few_posts: { name: 'Few Posts', bio: 'New here.', reach: 5000, posts: 3 },
   locked_acct: { name: 'Locked Account', bio: 'Private.', reach: 5000, protected: true },
 }

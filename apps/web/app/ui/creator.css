@@ -122,3 +122,10 @@
 .cp .cpaud.real summary{color:var(--green,#1a7f4b)}
 .cp .cpaud ul{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:6px}
 .cpnote{font-size:13.5px;margin-top:14px;max-width:560px}
+.bkrow{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.bkmust{border:0;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.bktick{display:flex;align-items:center;gap:9px;font-size:14px}
+.bktick input{width:17px;height:17px;accent-color:var(--ink)}
+.bkmoney{font-size:14px;margin:2px 0}
+.bkdont{font-size:13.5px;border:1px solid var(--hair);background:rgba(15,17,21,.03);border-radius:14px;padding:10px 14px;margin-top:14px}
+.bk .bkpay{width:100%}

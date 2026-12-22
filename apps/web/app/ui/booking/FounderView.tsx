@@ -78,6 +78,15 @@ export function FounderView({ v, now }: { v: BookingView; now: Date }) {
     );
 
   switch (b.state) {
+    case 'requested':
+      return (
+        <div className="sheet bkd cb cbc">
+          <h1 className="bkdt">Request sent</h1>
+          <p className="mut bkdn">
+            @{v.creator.handle} answers by {b.replyBy ? day(b.replyBy) : 'soon'}.
+          </p>
+        </div>
+      );
     case 'declined':
       return <Closed title="Declined" line={`${first} said no. Your ${total} is back with you.`} />;
     case 'expired':
