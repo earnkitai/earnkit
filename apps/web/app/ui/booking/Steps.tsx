@@ -24,7 +24,7 @@ export function Steps({ items }: { items: Step[] }) {
   );
 }
 
-const TRACK = ['Requested', 'Accepted', 'Locked', 'Live', 'Paid'] as const;
+const TRACK = (['requested', 'accepted', 'funded', 'live', 'released'] as const).map((s) => statusOf(s).label);
 
 /**
  * The five-step track every booking sits on: Requested, Accepted, Locked, Live, Paid. Where it is comes from

@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import { sql } from '../db'
 import { currentChainId } from '../chain/config'
 import { authSecret } from '../auth/session'
-import { displayName, noticeCopy, type NoticeBooking, type NoticeKind, type NotifyKind, type Person } from './copy'
+import { BOTH_KINDS, displayName, noticeCopy, type Notice, type NoticeBooking, type NoticeKind, type NotifyKind, type Person } from './copy'
 import { EMAIL_FROM, EMAIL_ORIGIN, renderEmail, type RenderedEmail } from './email-html'
 import { MailError, resendKey, resendSender, type EmailSender, type OutgoingEmail } from './send'
 
@@ -23,8 +23,8 @@ export type { OutgoingEmail, EmailSender } from './send'
  */
 
 export const OWNER_ROW = '~owner'
-/** Within this long before a reply or post deadline, the first sweep sends the reminder (so 12 to 36h ahead). */
-export const REMIND_WITHIN_MS = 36 * 3600_000
+/** Within this long before a reply, pay or post deadline, the first sweep sends the reminder. The sweep is hourly, so 11 to 12h ahead. */
+export const REMIND_WITHIN_MS = 12 * 3600_000
 const RETRY_FOR_MS = 7 * 24 * 3600_000
 /** Resend keeps an idempotency key for 24h: a send that may have gone out is retried only inside it. */
 const IDEMPOTENT_MS = 24 * 3600_000
@@ -85,7 +85,9 @@ function sourceFromRow(r: Row): NoticeSource {
     replyBy: r.reply_by ?? null,
     dueAt: r.due_at ?? null,
     flagBy: r.flag_by ?? null,
-    change: r.change ?? null,
+    acceptedAt: r.accepted_at ?? null,
+    preferredAt: r.preferred_at ?? null,
+    counter: r.counter ?? null,
     creatorId: Number(r.creator_id),
     founderId: Number(r.founder_id),
   }
@@ -126,26 +128,30 @@ async function record(kind: NoticeKind, src: NoticeSource, key: string): Promise
   const f = byId.get(src.founderId)
   if (!c || !f) return []
   const person = (p: Row): Person => ({ name: displayName(p.name as string | null, p.handle as string), handle: p.handle as string })
-  const n = noticeCopy(kind, { booking: src, founder: person(f), creator: person(c) })
+  const ctx = { booking: src, founder: person(f), creator: person(c) }
   const canSend = sender() !== null
 
-  const targets: Target[] = []
-  if (n.to === 'owner') {
-    for (const id of ownerIds()) targets.push({ xUserId: id, handle: null, error: 'bell only', email: null })
-    if (process.env.KIT_OWNER_EMAIL?.trim())
-      targets.push({ xUserId: OWNER_ROW, handle: null, error: canSend ? null : 'no key', email: canSend ? renderEmail(n, { handle: null, offUrl: null }) : null })
-  } else {
-    const p = n.to === 'creator' ? c : f
-    const xUserId = p.x_user_id as string
-    const error = !p.email ? 'no email' : p.email_bookings === false ? 'off' : canSend ? null : 'no key'
-    targets.push({ xUserId, handle: p.handle as string, error, email: error ? null : renderEmail(n, { handle: p.handle as string, offUrl: emailOffUrl(xUserId) }) })
+  const targets: (Target & { n: Notice })[] = []
+  // A kind that goes to both people is written once for each (the row's dedupe key is per person).
+  for (const side of BOTH_KINDS.has(kind) ? (['creator', 'founder'] as const) : [undefined]) {
+    const n = noticeCopy(kind, ctx, side)
+    if (n.to === 'owner') {
+      for (const id of ownerIds()) targets.push({ n, xUserId: id, handle: null, error: 'bell only', email: null })
+      if (process.env.KIT_OWNER_EMAIL?.trim())
+        targets.push({ n, xUserId: OWNER_ROW, handle: null, error: canSend ? null : 'no key', email: canSend ? renderEmail(n, { handle: null, offUrl: null }) : null })
+    } else {
+      const p = n.to === 'creator' ? c : f
+      const xUserId = p.x_user_id as string
+      const error = !p.email ? 'no email' : p.email_bookings === false ? 'off' : canSend ? null : 'no key'
+      targets.push({ n, xUserId, handle: p.handle as string, error, email: error ? null : renderEmail(n, { handle: p.handle as string, offUrl: emailOffUrl(xUserId) }) })
+    }
   }
 
   const fresh: number[] = []
   for (const t of targets) {
     const [r] = await sql`
       insert into notifications (user_x_id, kind, booking_code, title, body, email_error, dedupe_key, email)
-      values (${t.xUserId}, ${kind}, ${src.code}, ${n.headline}, ${n.amount}, ${t.error}, ${key}, ${t.email ? sql.json(t.email as never) : null})
+      values (${t.xUserId}, ${kind}, ${src.code}, ${t.n.headline}, ${t.n.amount}, ${t.error}, ${key}, ${t.email ? sql.json(t.email as never) : null})
       on conflict (user_x_id, dedupe_key) where dedupe_key is not null do nothing
       returning id`
     if (!r) continue
@@ -214,16 +220,17 @@ export async function alertOwner(bookingId: number): Promise<number> {
 // ---- the daily sweep's part ----
 
 /**
- * Reminders before a deadline: requested (the creator replies by reply_by), funded with no waiting link
- * (the creator posts by due_at). Task 7 adds the counter and pay reminders. One per person per
- * deadline; the first sweep within REMIND_WITHIN_MS of it sends it, so with a daily sweep it lands 12 to 36h
- * ahead. Returns how many were written.
+ * Reminders before a deadline: requested (the creator replies by reply_by), countered and accepted (the
+ * founder answers or pays by reply_by), funded with no waiting link (the creator posts by due_at). One per
+ * person per deadline; the first sweep within REMIND_WITHIN_MS of it sends it, so with the hourly sweep it
+ * lands 11 to 12h ahead. A counter that is taken moves reply_by, so the pay deadline gets its own. Returns
+ * how many were written.
  */
 export async function remindDue(now: Date): Promise<number> {
   const until = new Date(now.getTime() + REMIND_WITHIN_MS)
   const due = await sql`
     select * from bookings
-    where chain_id = ${currentChainId()} and ((state = 'requested' and reply_by > ${now} and reply_by <= ${until})
+    where chain_id = ${currentChainId()} and ((state in ('requested', 'countered', 'accepted') and reply_by > ${now} and reply_by <= ${until})
        or (state = 'funded' and post_submitted_url is null and due_at > ${now} and due_at <= ${until}))
     order by id`
   let n = 0

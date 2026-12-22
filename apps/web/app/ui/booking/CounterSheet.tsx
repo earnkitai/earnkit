@@ -70,7 +70,7 @@ export function CounterSheet({
   const go = () => {
     if (busy) return;
     if (!priceChanged && !dateChanged) {
-      setError('Change the price or the date.');
+      setError('Pick a new price or date.');
       return;
     }
     if (!payoutSaved) setWallet(true);

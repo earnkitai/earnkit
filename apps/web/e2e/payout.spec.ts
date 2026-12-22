@@ -127,6 +127,6 @@ test('a missed booking whose waiting post expired says so', async ({ page }) => 
     await sql`insert into kit.booking_events (booking_id, kind, at, data) select id, 'submission_expired', now(), '{}'::jsonb from kit.bookings where code = ${code}`;
   });
   await signIn(page, 'maya_builds', `/b/${code}`);
-  await expect(page.getByRole('heading', { name: 'Missed' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Refunded' })).toBeVisible();
   await expect(page.getByText("We couldn't confirm your post in time.")).toBeVisible();
 });

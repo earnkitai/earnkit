@@ -355,10 +355,11 @@ test('notify runs after each transition commits; a failing hook never blocks or 
   await sweep(new Date(t.getTime() + 5 * D))
   await settle(b.code, new Date(t.getTime() + 5 * D), PRESENT)
   assert.deepEqual(seen, [
+    ['requested', 'requested'],
     ['accepted', 'accepted'],
-    ['booked', 'funded'],
+    ['locked', 'funded'],
     ['live', 'live'],
-    ['released', 'released'],
+    ['paid', 'released'],
   ])
   setNotifyHook(async () => {
     throw new Error('mail down')
@@ -373,21 +374,21 @@ test('notify runs after each transition commits; a failing hook never blocks or 
   assert.ok((await getBooking(b.code))!.releasedAt)
 })
 
-test('notify: a yes after a counter, a flag, a refund and a missed clock each map to one kind', db, async () => {
+test('notify: a request, a counter, a yes, a flag, a refund and a missed clock each map to one kind', db, async () => {
   const seen: NotifyKind[] = []
   setNotifyHook(async (kind) => {
     seen.push(kind)
   })
   const t = clockNow()
   const a = await requested(t)
-  await act(a.code, MAYA, 'counter', { dueAt: new Date(t.getTime() + 12 * D), receiver: WALLET }, new Date(t.getTime() + H)) // Task 7 adds its notice
+  await act(a.code, MAYA, 'counter', { dueAt: new Date(t.getTime() + 12 * D), receiver: WALLET }, new Date(t.getTime() + H))
   await act(a.code, TOM, 'take_counter', {}, new Date(t.getTime() + 2 * H))
   const b = await live(t)
   await act(b.code, TOM, 'flag', { flagReason: 'deleted' }, new Date(t.getTime() + 2 * D + H))
   await act(b.code, OWNER, 'refund', {}, new Date(t.getTime() + 3 * D))
   const c = await funded(t)
   await settle(c.code, new Date(t.getTime() + 11 * D))
-  assert.deepEqual(seen, ['accepted', 'accepted', 'booked', 'live', 'flagged_owner', 'refunded', 'accepted', 'booked', 'expired'])
+  assert.deepEqual(seen, ['requested', 'countered', 'accepted', 'requested', 'accepted', 'locked', 'live', 'flagged_owner', 'refunded', 'requested', 'accepted', 'locked', 'refunded'])
 })
 
 // ---- the grace is recorded only when granted (store rejectSubmission) is covered in post-check.test.ts ----

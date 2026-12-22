@@ -10,6 +10,7 @@ import { canRequest } from '../request-rules'
 import { act, getBooking, insertRequest } from './store'
 import { apply, COUNTER_DUE_LEAD_MS, dueDateError, MAX_OPEN_REQUESTS, MIN_PRICE_CENTS, type Booking, type Event, type EventInput, type Format } from './machine'
 import { newCode } from './code'
+import { notify } from '../notify'
 
 /**
  * The founder's request (v7.2): a free ask. No money moves, no PaymentInfo is built, the escrow is not called.
@@ -136,6 +137,7 @@ export async function createRequest(founderXId: string, input: RequestInput, now
   })
   if ('error' in made) return made
   const b = made
+  await notify('requested', b)
   if (mail) {
     const r = await setEmailFor(founderXId, mail)
     if ('error' in r) console.error('request: email not saved')

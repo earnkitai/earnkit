@@ -1,5 +1,6 @@
 import { ArrowUpRight, Check, CircleNotch, Clock, Coins, LinkSimple, LockSimple, Tag } from '@phosphor-icons/react/dist/ssr';
 import { finishingLine, type BookingView } from '../../../lib/booking/view';
+import { statusOf } from '../../../lib/booking/status';
 import { COUNTER_DUE_LEAD_MS, MAX_DUE_MS, MIN_DUE_LEAD_MS } from '../../../lib/booking/machine';
 import { AutoRefresh } from './AutoRefresh';
 import { CreatorActions } from './CreatorActions';
@@ -129,26 +130,26 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
     case 'accepted':
       return waiting(`Waiting for ${who} to pay ${price}`, `By ${b.replyBy ? day(b.replyBy) : 'soon'}. Post once it is paid.`);
     case 'lapsed':
-      return <Closed title="Closed" line={v.counter && v.counter.answer === null ? `${who} didn't answer your counter. Nothing was charged.` : `${who} didn't pay in time. Nothing was charged.`} />;
+      return <Closed title={statusOf('lapsed').label} line={v.counter && v.counter.answer === null ? `${who} didn't answer your counter. Nothing was charged.` : `${who} didn't pay in time. Nothing was charged.`} />;
     case 'declined':
-      return <Closed title="Declined" line="You said no. Nothing was charged." />;
+      return <Closed title={statusOf('declined').label} line="You said no. Nothing was charged." />;
     case 'expired':
-      return <Closed title="Expired" line="There was no answer in 72 hours. Nothing was charged." />;
+      return <Closed title={statusOf('expired').label} line="There was no answer in 72 hours. Nothing was charged." />;
     case 'cancelled':
-      return <Closed title="Closed" line={v.counter?.answer === 'refused' ? `${who} passed on your counter. Nothing was charged.` : `${who} took the request back. Nothing was charged.`} />;
+      return <Closed title={statusOf('lapsed').label} line={v.counter?.answer === 'refused' ? `${who} passed on your counter. Nothing was charged.` : `${who} took the request back. Nothing was charged.`} />;
     case 'missed':
       return (
         <Closed
-          title="Missed"
+          title={statusOf('missed').label}
           line={v.submissionExpired ? "We couldn't confirm your post in time." : `The due date passed, so ${who} gets their ${total} back.`}
         />
       );
     case 'refunded':
-      return <Closed title="Refunded" line={`${who} got their ${total} back after a review.`} />;
+      return <Closed title={statusOf('refunded').label} line={`${who} got their ${total} back after a review.`} />;
     case 'released':
       return <Closed tick title={`${price} is yours`} line="Paid in USDC on Base." />;
     case 'flagged':
-      return <Closed title="Under review" line={`${who} flagged a problem. EarnKit reviews it within 2 days.`} />;
+      return <Closed title={statusOf('flagged').label} line={`${who} flagged a problem. EarnKit reviews it within 2 days.`} />;
 
     case 'requested': {
       const due = b.preferredAt ?? new Date(now.getTime() + 7 * D);
@@ -193,7 +194,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
           <h1 className="bkdt">{price} is locked</h1>
           <Steps
             items={[
-              { key: 'acc', state: 'done', icon: <LockSimple size={19} weight="fill" />, t: 'Locked' },
+              { key: 'acc', state: 'done', icon: <LockSimple size={19} weight="fill" />, t: statusOf('funded').label },
               { key: 'post', state: 'now', icon: <f.Icon size={19} />, t: 'Post it', d: `by ${day(due)}` },
               { key: 'pay', state: 'next', icon: <Coins size={19} />, t: price, d: 'to you' },
             ]}
@@ -235,7 +236,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
           <h1 className="bkdt">It&apos;s live</h1>
           <Steps
             items={[
-              { key: 'acc', state: 'done', icon: <LockSimple size={19} weight="fill" />, t: 'Locked' },
+              { key: 'acc', state: 'done', icon: <LockSimple size={19} weight="fill" />, t: statusOf('funded').label },
               { key: 'post', state: 'done', icon: <f.Icon size={19} weight="fill" />, t: 'Live' },
               { key: 'pay', state: 'now', icon: <Coins size={19} />, t: price, d: at ? `to you ${day(at)}` : 'to you' },
             ]}

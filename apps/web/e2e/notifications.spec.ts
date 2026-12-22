@@ -19,19 +19,16 @@ async function db<T>(f: (sql: postgres.Sql) => Promise<T>): Promise<T> {
   }
 }
 
-/** maya_builds is live at $540 a video; devtom, named Draftbase, books and pays. Returns the code. */
-async function draftbaseBooksMaya(page: Page): Promise<string> {
+/** maya_builds is live at $540 a video with a saved wallet; devtom, named Draftbase, sends a request. Returns the code. */
+async function draftbaseRequestsMaya(page: Page): Promise<string> {
   await page.goto('/x/test-signin?handle=maya_builds&next=/');
   await db((sql) => sql`update kit.creators set live = true, price_video = 540, payout_address = ${MAYA_WALLET}, email = 'maya@example.com' where handle_lc = 'maya_builds'`);
-  await page.addInitScript((address) => {
-    (window as unknown as Record<string, unknown>).__kitTestSigner = { address, signTypedData: async () => `0x${'11'.repeat(65)}` };
-  }, PAYER);
   await page.goto('/x/test-signin?handle=devtom&next=/');
   await db((sql) => sql`update kit.creators set name = 'Draftbase' where handle_lc = 'devtom'`);
   await page.goto('/@maya_builds?book=video');
   const sheet = page.getByRole('dialog');
-  await sheet.getByLabel('Brief').fill('Show how Draftbase turns a messy idea into a launch post in one minute.');
-  await sheet.getByRole('button', { name: 'Pay on Base' }).click();
+  await sheet.getByRole('textbox', { name: 'Brief' }).fill('Show how Draftbase turns a messy idea into a launch post in one minute.');
+  await sheet.getByRole('button', { name: 'Send request' }).click();
   await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/);
   return page.url().split('/b/')[1];
 }
@@ -41,8 +38,8 @@ test.beforeEach(async () => {
   await spendFreeBooking('devtom');
 });
 
-test('the bell: a dot after a booking, the item links to it, the dot clears once opened', async ({ page }) => {
-  const code = await draftbaseBooksMaya(page);
+test('the bell: a dot after a request, the item links to it, the dot clears once opened', async ({ page }) => {
+  const code = await draftbaseRequestsMaya(page);
   // The founder has nothing new.
   await expect(page.getByRole('button', { name: 'Notifications' })).toBeVisible();
   await expect(page.locator('.belldot')).toHaveCount(0);
@@ -57,12 +54,12 @@ test('the bell: a dot after a booking, the item links to it, the dot clears once
   expect(row.email_error).toBe('no key');
 
   await bell.click();
-  const item = page.getByRole('link', { name: 'Draftbase booked you · $540' });
+  const item = page.getByRole('link', { name: 'Draftbase wants a video · $540' });
   await expect(item).toBeVisible();
   await expect(item).toHaveAttribute('href', `/b/${code}`);
   await expect(page.locator('.belldot')).toHaveCount(0);
   await page.waitForTimeout(300);
-  await page.screenshot({ path: join(SHOTS, 'v71-task9-bell.png') });
+  await page.screenshot({ path: join(SHOTS, 'v72-task7-bell.png') });
 
   await page.reload();
   await expect(page.getByRole('button', { name: 'Notifications' })).toBeVisible();
@@ -74,9 +71,29 @@ test('the bell: a dot after a booking, the item links to it, the dot clears once
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/home');
   await page.getByRole('button', { name: 'Notifications' }).click();
-  await expect(page.getByRole('link', { name: 'Draftbase booked you · $540' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Draftbase wants a video · $540' })).toBeVisible();
   await page.waitForTimeout(300);
-  await page.screenshot({ path: join(SHOTS, 'v71-task9-bell-mobile.png') });
+  await page.screenshot({ path: join(SHOTS, 'v72-task7-bell-mobile.png') });
+});
+
+test('Accept sends the founder a bell item to pay, in the same words as the email', async ({ page }) => {
+  const code = await draftbaseRequestsMaya(page);
+  // The founder has nothing new yet.
+  await expect(page.locator('.belldot')).toHaveCount(0);
+  await page.goto(`/x/test-signin?handle=maya_builds&next=${encodeURIComponent(`/b/${code}`)}`);
+  await page.getByRole('button', { name: 'Accept' }).click();
+  await page.getByRole('dialog', { name: 'Accept' }).getByRole('button', { name: 'Accept' }).click();
+  await expect(page.getByRole('heading', { name: /Waiting for .* to pay \$540/ })).toBeVisible();
+  await page.goto('/x/test-signin?handle=devtom&next=/');
+  const bell = page.getByRole('button', { name: 'Notifications' });
+  await expect(page.locator('.belldot')).toBeVisible();
+  await bell.click();
+  const item = page.getByRole('link', { name: /@maya_builds said yes\. Pay \$594 to lock it\./ });
+  await expect(item).toBeVisible();
+  await expect(item).toHaveAttribute('href', `/b/${code}`);
+  const rows = await db((sql) => sql`select kind, title, user_x_id from kit.notifications where booking_code = ${code} order by id`);
+  expect(rows.map((r) => [r.kind, r.user_x_id])).toEqual([['requested', 'fx-maya_builds'], ['accepted', 'fx-devtom']]);
+  expect(rows[1].title).not.toMatch(/held|locked/);
 });
 
 test("a stranger's call to the notifications API gets 401", async ({ request }) => {

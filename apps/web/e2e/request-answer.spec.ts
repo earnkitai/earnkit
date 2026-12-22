@@ -97,7 +97,7 @@ for (const [name, size] of [['1280', { width: 1280, height: 900 }], ['390', { wi
       await page.getByRole('button', { name: 'Decline' }).click();
       await page.getByRole('button', { name: 'Ask is too much' }).click();
       await page.getByRole('dialog', { name: 'Decline?' }).getByRole('button', { name: 'Decline' }).click();
-      await expect(page.getByRole('heading', { name: 'Declined' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Closed' })).toBeVisible();
       expect((await row(c)).decline_reason).toBe('Ask is too much');
 
       // Home Needs you is empty of these (answered); /bookings lists them as Accepted, Requested, Closed.

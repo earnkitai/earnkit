@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ArrowUpRight, Check, CircleNotch } from '@phosphor-icons/react/dist/ssr';
 import { finishingLine, type BookingView } from '../../../lib/booking/view';
+import { statusOf } from '../../../lib/booking/status';
 import { formatReach } from '../../../lib/worth/worth';
 import { CreatorAvatar } from '../CreatorAvatar';
 import { AutoRefresh } from './AutoRefresh';
@@ -130,17 +131,17 @@ export function FounderView({ v, now, pay }: { v: BookingView; now: Date; pay?: 
         </div>
       );
     case 'declined':
-      return <Closed title="Declined" line={`${first} said no${b.declineReason ? `: ${b.declineReason}` : ''}. Nothing was charged.`} />;
+      return <Closed title={statusOf('declined').label} line={`${first} said no${b.declineReason ? `: ${b.declineReason}` : ''}. Nothing was charged.`} />;
     case 'expired':
-      return <Closed title="Expired" line={`${first} didn't answer in 72 hours. Nothing was charged.`} />;
+      return <Closed title={statusOf('expired').label} line={`${first} didn't answer in 72 hours. Nothing was charged.`} />;
     case 'cancelled':
-      return <Closed title="Closed" line={v.counter?.answer === 'refused' ? 'You passed on the counter. Nothing was charged.' : 'You took the request back. Nothing was charged.'} />;
+      return <Closed title={statusOf('cancelled').label} line={v.counter?.answer === 'refused' ? 'You passed on the counter. Nothing was charged.' : 'You took the request back. Nothing was charged.'} />;
     case 'missed':
-      return <Closed title="Missed" line={`${first} didn't post by the due date. Your ${total} is back with you.`} />;
+      return <Closed title={statusOf('missed').label} line={`${first} didn't post by the due date. Your ${total} is back with you.`} />;
     case 'refunded':
-      return <Closed title="Refunded" line={`EarnKit reviewed it. Your ${total} is back with you.`} />;
+      return <Closed title={statusOf('refunded').label} line={`EarnKit reviewed it. Your ${total} is back with you.`} />;
     case 'lapsed':
-      return <Closed title="Closed" line={v.counter && v.counter.answer === null ? "The counter wasn't answered in 48 hours. Nothing was charged." : "It wasn't paid in time. Nothing was charged."} />;
+      return <Closed title={statusOf('lapsed').label} line={v.counter && v.counter.answer === null ? "The counter wasn't answered in 48 hours. Nothing was charged." : "It wasn't paid in time. Nothing was charged."} />;
   }
 
   // funded, live, flagged, released: where it is, the post, the numbers (mock 11).

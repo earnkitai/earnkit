@@ -225,29 +225,36 @@ type TxLog = { moved: number; notices: [NotifyKind, Booking][]; alerts: Set<numb
 const txLogs = new WeakMap<object, TxLog>()
 
 /**
- * The notification a persisted transition sends (null: none). Task 7 adds the request kinds (request,
- * counter, answers, pay reminders); until then a move between unpaid states sends nothing. Missed by the
- * clock (including a waiting post link that ran out) is `expired` (M-6): the founder's money is back. An
- * owner's refund is `refunded`.
+ * The notification a persisted transition sends (null: none). An insert is the creator's `requested`; the
+ * answers go to whoever is waiting; the clock's moves are `expired` (a request nobody answered, no money) and
+ * `lapsed` (a counter or a yes that went nowhere, told to both). Only `authorized` (the money is in) says locked.
+ * A move to released is `paid`, to refunded or missed `refunded` (both people).
  */
 export function noticeKind(kind: string, from: BookingState, to: BookingState): NotifyKind | null {
+  if (kind === 'insert' || kind === 'created') return 'requested'
   if (from === to) return null
   switch (kind) {
-    case 'authorized':
-      return 'booked'
+    case 'counter':
+      return 'countered'
     case 'accept':
     case 'take_counter':
       return 'accepted'
     case 'decline':
       return 'declined'
+    case 'withdraw':
+    case 'refuse_counter':
+      return 'cancelled'
+    case 'authorized':
+      return 'locked'
     case 'live':
       return 'live'
     case 'flag':
       return 'flagged_owner'
   }
-  if (to === 'released') return 'released'
-  if (kind === 'clock' && to === 'missed') return 'expired'
+  if (to === 'released') return 'paid'
   if (to === 'refunded' || to === 'missed') return 'refunded'
+  if (kind === 'clock' && to === 'expired') return 'expired'
+  if (kind === 'clock' && to === 'lapsed') return 'lapsed'
   return null
 }
 
@@ -741,7 +748,11 @@ export async function insertRequest(n: NewRequest, inTx?: Db): Promise<Booking> 
     await writeEvent(tx, b.id, 'created', now, { to: 'requested' })
     return b
   }
-  return inTx ? body(inTx) : ((sql.begin((tx) => body(tx as unknown as Db)) as unknown) as Promise<Booking>)
+  if (inTx) return body(inTx)
+  const made = (await sql.begin((tx) => body(tx as unknown as Db))) as unknown as Booking
+  // After commit: the creator's bell row and email. (With a caller's transaction, the caller notifies once it commits.)
+  await notify('requested', made)
+  return made
 }
 
 export type SettleOptions = {
