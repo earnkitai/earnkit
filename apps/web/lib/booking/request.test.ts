@@ -128,3 +128,13 @@ test('the founder email is saved when given', db, async () => {
   const [t] = await sql`select email from creators where x_user_id = ${TOM}`
   assert.equal(t.email, 'tom@example.com')
 })
+
+test('five concurrent sends from one founder: exactly 3 rows, 2 refused with the cap error', db, async () => {
+  const rs = await Promise.all([1, 2, 3, 4, 5].map(() => req()))
+  const ok = rs.filter((r) => 'code' in r)
+  const no = rs.filter((r) => 'error' in r)
+  assert.equal(ok.length, 3)
+  assert.equal(no.length, 2)
+  for (const r of no) assert.deepEqual(r, { error: 'You have 3 open requests to @maya_builds. Wait for an answer.' })
+  assert.equal((await sql`select 1 from bookings`).length, 3)
+})

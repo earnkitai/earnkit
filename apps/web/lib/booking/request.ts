@@ -109,23 +109,31 @@ export async function createRequest(founderXId: string, input: RequestInput, now
   )
   if ('error' in ok) return ok
 
-  const [{ n }] = await sql`
-    select count(*)::int as n from bookings
-    where chain_id = ${currentChainId()} and founder_id = ${founder.id} and creator_id = ${c.id} and state in ('requested', 'countered', 'accepted')`
-  if (n >= MAX_OPEN_REQUESTS) return { error: `You have ${MAX_OPEN_REQUESTS} open requests to ${who}. Wait for an answer.` }
-
-  const b = await insertRequest({
-    code: newCode(),
-    creatorId: Number(c.id),
-    founderId: Number(founder.id),
-    format,
-    brief: text,
-    priceCents: offer,
-    preferredAt: when,
-    link,
-    mustTag: tag,
-    now,
+  // One transaction per founder: the count and the insert can't interleave with another send.
+  const made = await sql.begin(async (tx) => {
+    await tx`select pg_advisory_xact_lock(hashtext('kit.open_requests'), ${Number(founder.id)}::int)`
+    const [{ n }] = await tx`
+      select count(*)::int as n from bookings
+      where chain_id = ${currentChainId()} and founder_id = ${founder.id} and creator_id = ${c.id} and state in ('requested', 'countered', 'accepted')`
+    if (n >= MAX_OPEN_REQUESTS) return { error: `You have ${MAX_OPEN_REQUESTS} open requests to ${who}. Wait for an answer.` }
+    return insertRequest(
+      {
+        code: newCode(),
+        creatorId: Number(c.id),
+        founderId: Number(founder.id),
+        format,
+        brief: text,
+        priceCents: offer,
+        preferredAt: when,
+        link,
+        mustTag: tag,
+        now,
+      },
+      tx as unknown as Parameters<typeof insertRequest>[1],
+    )
   })
+  if ('error' in made) return made
+  const b = made
   if (mail) {
     const r = await setEmailFor(founderXId, mail)
     if ('error' in r) console.error('request: email not saved')

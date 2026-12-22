@@ -703,10 +703,10 @@ export type NewRequest = {
  * Inserts a `requested` booking and its `created` event. No money and no PaymentInfo: the salt, the payer
  * and the payment are made at pay time, after the yes. The creator answers by reply_by (REPLY_MS).
  */
-export async function insertRequest(n: NewRequest): Promise<Booking> {
+export async function insertRequest(n: NewRequest, inTx?: Db): Promise<Booking> {
   const now = n.now ?? clockNow()
   const fee = feeCents(n.priceCents)
-  return sql.begin(async (tx) => {
+  const body = async (tx: Db) => {
     const [r] = await tx`
       insert into bookings (chain_id, code, creator_id, founder_id, format, brief, link, must_tag, preferred_at, price_cents, fee_cents,
         total_cents, state, reply_by, created_at, updated_at)
@@ -716,7 +716,8 @@ export async function insertRequest(n: NewRequest): Promise<Booking> {
     const b = toBooking(r)
     await writeEvent(tx, b.id, 'created', now, { to: 'requested' })
     return b
-  }) as Promise<Booking>
+  }
+  return inTx ? body(inTx) : ((sql.begin((tx) => body(tx as unknown as Db)) as unknown) as Promise<Booking>)
 }
 
 export type SettleOptions = {
