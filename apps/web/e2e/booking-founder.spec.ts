@@ -146,44 +146,6 @@ test('devtom: Flag a problem moves it to flagged; the owner sees it on /admin an
   expect(b.capture_tx).toMatch(/^0x[0-9a-f]{64}$/);
 });
 
-test('devtom: approving a lower-price change works in one tap', async ({ page }) => {
-  await spendFreeBooking('devtom');
-  const code = await book(page);
-  const b = await row(code);
-  const newDue = new Date(new Date(b.due_at).getTime() + 5 * D);
-  const change = { dueAt: newDue.toISOString(), note: "I'm away until the 3rd. Can I show the team plan too?", priceCents: 45000, feeCents: 4500, totalCents: 49500, at: new Date().toISOString(), answer: null };
-  await db((sql) => sql`update kit.bookings set state = 'change_requested', change = ${sql.json(change)}, change_used = true, reply_by = ${new Date(Date.now() + 48 * H)} where code = ${code}`);
-  await page.goto(`/b/${code}`);
-  await expect(page.getByText('Maya suggested a change')).toBeVisible();
-  await expect(page.getByText('$495')).toBeVisible();
-  await expect(page.getByText("I'm away until the 3rd.", { exact: false })).toBeVisible();
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: join(SHOTS, 'v71-task5-change-answer.png') });
-  await page.getByRole('button', { name: 'Approve' }).click();
-  await expect(page.getByRole('heading', { name: 'Video by Maya Chen' })).toBeVisible();
-  await expect(page.locator('.fvtot')).toHaveText('$495');
-  const a = await row(code);
-  expect(a).toMatchObject({ state: 'funded', price_cents: 45000, fee_cents: 4500, total_cents: 49500, salt: b.salt });
-  expect(a.change.answer).toBe('approved');
-});
-
-test('devtom: a higher-price change is paid on Base, then the old payment comes back', async ({ page }) => {
-  await spendFreeBooking('devtom');
-  const code = await book(page);
-  const b = await row(code);
-  const change = { dueAt: new Date(new Date(b.due_at).getTime() + 2 * D).toISOString(), note: null, priceCents: 60000, feeCents: 6000, totalCents: 66000, at: new Date().toISOString(), answer: null };
-  await db((sql) => sql`update kit.bookings set state = 'change_requested', change = ${sql.json(change)}, change_used = true, reply_by = ${new Date(Date.now() + 48 * H)} where code = ${code}`);
-  await page.goto(`/b/${code}`);
-  await expect(page.getByText("You pay $660 on Base. Your $594 comes back once it's in.")).toBeVisible();
-  await page.getByRole('button', { name: 'Approve' }).click();
-  await expect(page.locator('.fvtot')).toHaveText('$660');
-  const a = await row(code);
-  expect(a).toMatchObject({ state: 'funded', total_cents: 66000, stale_payment_info: null, reauth: null });
-  expect(a.salt).not.toBe(b.salt);
-  const voids = await db((sql) => sql`select count(*)::int as n from kit.operator_txs where op = 'void' and call->'args'->0->'salt'->>'$n' = ${b.salt}`);
-  expect(voids[0].n).toBe(1);
-});
-
 test('devtom: after release, Book again opens the sheet with the old brief and link', async ({ page }) => {
   await spendFreeBooking('devtom');
   const code = await book(page);

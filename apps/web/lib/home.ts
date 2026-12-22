@@ -194,7 +194,7 @@ export async function creatorEarnings(xUserId: string): Promise<number> {
 
 export type NeedsYouItem = {
   code: string
-  /** reply: funded, accept or change by reply_by. post: accepted, post by due_at. */
+  /** reply: a request to answer by reply_by. post: paid (funded), post by due_at. */
   what: 'reply' | 'post'
   by: Date
   format: 'post' | 'video' | 'podcast'
@@ -204,9 +204,9 @@ export type NeedsYouItem = {
 }
 
 /**
- * What waits on this creator, soonest first: funded bookings (reply by) and accepted ones (post by). Each is
- * settled first (the read path; settle never waits), so a lapsed one is not listed. An accepted booking whose
- * link is already submitted and waiting for its check needs nothing from them.
+ * What waits on this creator, soonest first: requests (reply by) and paid ones (post by). Each is settled first
+ * (the read path; settle never waits), so a lapsed one is not listed. An accepted booking waits on the founder to
+ * pay, so it is never listed; a paid one whose link is already submitted and waiting for its check needs nothing.
  */
 export async function creatorNeedsYou(xUserId: string, now: Date = new Date()): Promise<NeedsYouItem[]> {
   const list = () => sql`

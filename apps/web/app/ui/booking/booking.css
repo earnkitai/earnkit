@@ -116,3 +116,13 @@
 .adrow{flex-wrap:wrap}
 .adbtns{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .cp main.bkpage.bkcol{flex-direction:column;align-items:center;justify-content:flex-start}
+
+/* v7.2 Task 4: what the founder asked for, on the request */
+.cbmust{list-style:none;padding:0;margin:12px 0 0;display:flex;flex-direction:column;gap:8px;font-size:13.5px}
+.cbmust li{display:flex;align-items:flex-start;gap:8px;line-height:1.4}
+.cbmust svg{flex:none;margin-top:2px}
+.cbmust span{min-width:0;overflow-wrap:anywhere}
+.fvq{font-size:13.5px;line-height:1.5;margin-top:14px;font-style:normal;border-left:2px solid var(--hair);padding-left:12px;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left}
+.bkrows{width:640px;max-width:100%;margin:0 auto 26px}
+.bkrows h2{font-size:15px;font-weight:600;margin:0 0 10px}
+.cb .steps .st{min-width:0}

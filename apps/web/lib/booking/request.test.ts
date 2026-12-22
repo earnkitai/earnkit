@@ -4,7 +4,8 @@ import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { fakeEscrowControl } from '../chain/fake-escrow'
 import { act, getBooking } from './store'
-import { cleanTag, createRequest, MAX_BRIEF } from './request'
+import { acceptRequest, cleanTag, counterRequest, createRequest, declineRequest, MAX_BRIEF, refuseCounter, takeCounter, withdrawRequest } from './request'
+import { creatorNeedsYou } from '../home'
 
 const run = isTestDb() && process.env.KIT_FAKE_ESCROW === '1'
 const db = { skip: run ? false : 'needs DATABASE_URL=earnkit_test and KIT_FAKE_ESCROW=1' }
@@ -137,4 +138,151 @@ test('five concurrent sends from one founder: exactly 3 rows, 2 refused with the
   assert.equal(no.length, 2)
   for (const r of no) assert.deepEqual(r, { error: 'You have 3 open requests to @maya_builds. Wait for an answer.' })
   assert.equal((await sql`select 1 from bookings`).length, 3)
+})
+
+// ---- answers (Task 4) ----
+
+const WALLET = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC'
+const MAYA_BASE = '0x5a5A5a5a5A5a5a5a5a5A5a5A5A5a5a5A5A5A5A5A'
+const code = async (o: Record<string, unknown> = {}) => ((await req(o)) as { code: string }).code
+const err = (r: unknown) => ('error' in (r as object) ? (r as { error: string }).error : null)
+
+test('accept without a saved wallet is refused unless one is given; the receiver is stored', db, async () => {
+  const c = await code()
+  assert.deepEqual(await acceptRequest(c, MAYA, { dueAt: DAY(10) }, NOW), { error: 'Add where we send your money.' })
+  assert.equal((await getBooking(c))!.state, 'requested')
+  const r = await acceptRequest(c, MAYA, { dueAt: DAY(10), payout: WALLET, via: 'wallet' }, NOW)
+  assert.ok(!('error' in r), err(r) ?? '')
+  const b = (await getBooking(c))!
+  assert.equal(b.state, 'accepted')
+  assert.equal(b.receiver, WALLET)
+  assert.equal(b.replyBy?.getTime(), NOW.getTime() + 48 * 3600_000)
+  assert.equal(b.dueAt?.toISOString().slice(0, 10), DAY(10))
+  const [m] = await sql`select payout_address, payout_via from creators where x_user_id = ${MAYA}`
+  assert.equal(m.payout_address, WALLET)
+})
+
+test('accept with a basename saves the resolved address on the creator and the booking', db, async () => {
+  const c = await code()
+  const r = await acceptRequest(c, MAYA, { dueAt: DAY(10), payout: 'maya.base.eth', via: 'wallet' }, NOW)
+  assert.ok(!('error' in r), err(r) ?? '')
+  assert.equal((await getBooking(c))!.receiver, MAYA_BASE)
+  const [m] = await sql`select payout_address, payout_name from creators where x_user_id = ${MAYA}`
+  assert.equal(m.payout_address, MAYA_BASE)
+  assert.equal(m.payout_name, 'maya.base.eth')
+})
+
+test('accept uses the saved wallet; a later wallet change never moves the receiver', db, async () => {
+  await sql`update creators set payout_address = ${WALLET} where x_user_id = ${MAYA}`
+  const c = await code()
+  assert.ok(!('error' in (await acceptRequest(c, MAYA, { dueAt: DAY(10) }, NOW))))
+  await sql`update creators set payout_address = ${MAYA_BASE} where x_user_id = ${MAYA}`
+  assert.equal((await getBooking(c))!.receiver, WALLET)
+})
+
+test('accept date checks: 72h to 30 days; a bad date saves no wallet', db, async () => {
+  const c = await code()
+  assert.equal(err(await acceptRequest(c, MAYA, { dueAt: DAY(1), payout: WALLET }, NOW)), 'Pick a date at least 3 days out.')
+  assert.equal(err(await acceptRequest(c, MAYA, { dueAt: DAY(40), payout: WALLET }, NOW)), 'Pick a date within 30 days.')
+  assert.equal(err(await acceptRequest(c, MAYA, { dueAt: 'soon', payout: WALLET }, NOW)), 'Pick a date.')
+  const [m] = await sql`select payout_address from creators where x_user_id = ${MAYA}`
+  assert.equal(m.payout_address, null)
+  assert.equal(err(await acceptRequest(c, MAYA, { dueAt: DAY(10), payout: 'not a wallet' }, NOW)), "That isn't a Base address.")
+})
+
+test('the founder cannot accept, decline or counter; the creator cannot take a counter or withdraw', db, async () => {
+  const c = await code()
+  const no = "You can't do that on this booking."
+  assert.equal(err(await acceptRequest(c, TOM, { dueAt: DAY(10), payout: WALLET }, NOW)), no)
+  assert.equal(err(await declineRequest(c, TOM, { reason: 'not_a_fit' }, NOW)), no)
+  assert.equal(err(await counterRequest(c, TOM, { priceCents: 45000, payout: WALLET }, NOW)), no)
+  assert.equal(err(await withdrawRequest(c, MAYA, NOW)), no)
+  assert.equal((await sql`select payout_address from creators where x_user_id = ${TOM}`)[0].payout_address, null)
+  assert.ok(!('error' in (await counterRequest(c, MAYA, { priceCents: 45000, payout: WALLET }, NOW))))
+  assert.equal(err(await takeCounter(c, MAYA, NOW)), no)
+  assert.equal(err(await refuseCounter(c, MAYA, NOW)), no)
+})
+
+test('counter: price floor, one only, needs a change, date lead 120h', db, async () => {
+  const c = await code()
+  assert.equal(err(await counterRequest(c, MAYA, { priceCents: 99, payout: WALLET }, NOW)), 'Pick a price of $1 or more.')
+  assert.equal(err(await counterRequest(c, MAYA, { payout: WALLET }, NOW)), 'Change the price or the date.')
+  assert.equal(err(await counterRequest(c, MAYA, { dueAt: DAY(4), payout: WALLET }, NOW)), 'Pick a date at least 5 days out.')
+  assert.equal(err(await counterRequest(c, MAYA, { priceCents: 45000 }, NOW)), 'Add where we send your money.')
+  const r = await counterRequest(c, MAYA, { priceCents: 45000, dueAt: DAY(12), note: 'Away first', payout: WALLET }, NOW)
+  assert.ok(!('error' in r), err(r) ?? '')
+  const b = (await getBooking(c))!
+  assert.equal(b.state, 'countered')
+  assert.equal(b.receiver, WALLET)
+  assert.equal(b.counter?.priceCents, 45000)
+  assert.equal(b.replyBy?.getTime(), NOW.getTime() + 48 * 3600_000)
+  assert.equal(err(await counterRequest(c, MAYA, { priceCents: 40000 }, NOW)), "This booking can't do that now.")
+})
+
+test('counter without a date when the preferred date is inside 120h says "Pick a date too."', db, async () => {
+  const c = await code({ preferredAt: DAY(4) })
+  assert.equal(err(await counterRequest(c, MAYA, { priceCents: 45000, payout: WALLET }, NOW)), 'Pick a date too.')
+  assert.ok(!('error' in (await counterRequest(c, MAYA, { priceCents: 45000, dueAt: DAY(9), payout: WALLET }, NOW))))
+})
+
+test('decline needs a reason and stores the words', db, async () => {
+  const a = await code()
+  assert.equal(err(await declineRequest(a, MAYA, { reason: 'nope' as never }, NOW)), 'Add a reason.')
+  assert.equal(err(await declineRequest(a, MAYA, { reason: 'note' }, NOW)), 'Add a reason.')
+  assert.equal(err(await declineRequest(a, MAYA, { reason: 'note', note: 'x'.repeat(501) }, NOW)), 'Keep the reason under 500 characters.')
+  assert.ok(!('error' in (await declineRequest(a, MAYA, { reason: 'too_much' }, NOW))))
+  assert.equal((await getBooking(a))!.declineReason, 'Ask is too much')
+  const b = await code()
+  await declineRequest(b, MAYA, { reason: 'not_a_fit' }, NOW)
+  assert.equal((await getBooking(b))!.declineReason, 'Not a fit')
+  const c = await code()
+  await declineRequest(c, MAYA, { reason: 'note', note: ' Booked out until March ' }, NOW)
+  assert.equal((await getBooking(c))!.declineReason, 'Booked out until March')
+})
+
+test('takeCounter applies the counter: accepted, reply_by +48h, receiver from the counter; refuse cancels', db, async () => {
+  const c = await code()
+  await counterRequest(c, MAYA, { priceCents: 45000, dueAt: DAY(12), payout: WALLET }, NOW)
+  await sql`update creators set payout_address = ${MAYA_BASE} where x_user_id = ${MAYA}`
+  const later = new Date(NOW.getTime() + 3600_000)
+  const r = await takeCounter(c, TOM, later)
+  assert.ok(!('error' in r), err(r) ?? '')
+  const b = (await getBooking(c))!
+  assert.equal(b.state, 'accepted')
+  assert.equal(b.priceCents, 45000)
+  assert.equal(b.receiver, WALLET)
+  assert.equal(b.dueAt?.toISOString().slice(0, 10), DAY(12))
+  assert.equal(b.replyBy?.getTime(), later.getTime() + 48 * 3600_000)
+  const d = await code()
+  await counterRequest(d, MAYA, { priceCents: 45000, payout: WALLET, dueAt: DAY(12) }, NOW)
+  assert.ok(!('error' in (await refuseCounter(d, TOM, NOW))))
+  assert.equal((await getBooking(d))!.state, 'cancelled')
+})
+
+test('withdraw works from requested, countered and accepted, not from funded', db, async () => {
+  const a = await code()
+  assert.ok(!('error' in (await withdrawRequest(a, TOM, NOW))))
+  assert.equal((await getBooking(a))!.state, 'cancelled')
+  const b = await code()
+  await counterRequest(b, MAYA, { priceCents: 45000, dueAt: DAY(12), payout: WALLET }, NOW)
+  assert.ok(!('error' in (await withdrawRequest(b, TOM, NOW))))
+  const c = await code()
+  await acceptRequest(c, MAYA, { dueAt: DAY(10), payout: WALLET }, NOW)
+  assert.ok(!('error' in (await withdrawRequest(c, TOM, NOW))))
+  assert.equal((await getBooking(c))!.state, 'cancelled')
+  const d = await code()
+  await acceptRequest(d, MAYA, { dueAt: DAY(10), payout: WALLET }, NOW)
+  await sql`update bookings set state = 'funded' where code = ${d}`
+  assert.equal(err(await withdrawRequest(d, TOM, NOW)), "This booking can't do that now.")
+})
+
+test('creatorNeedsYou lists a requested row as reply, a funded one as post, never an accepted one', db, async () => {
+  const q = await code()
+  const a = await code()
+  await acceptRequest(a, MAYA, { dueAt: DAY(10), payout: WALLET }, NOW)
+  const f = await code()
+  await acceptRequest(f, MAYA, { dueAt: DAY(11), payout: WALLET }, NOW)
+  await sql`update bookings set state = 'funded', funded_at = ${NOW}, reply_by = null where code = ${f}`
+  const items = await creatorNeedsYou(MAYA, new Date(NOW.getTime() + 3600_000))
+  assert.deepEqual(items.map((i) => [i.code, i.what]).sort(), [[q, 'reply'], [f, 'post']].sort())
 })

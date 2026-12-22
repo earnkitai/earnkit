@@ -1,20 +1,15 @@
 import Link from 'next/link';
-import { ArrowUpRight, Check, CircleNotch, Coins, HandTap, LockSimple } from '@phosphor-icons/react/dist/ssr';
+import { ArrowUpRight, Check, CircleNotch } from '@phosphor-icons/react/dist/ssr';
 import { finishingLine, type BookingView } from '../../../lib/booking/view';
 import { formatReach } from '../../../lib/worth/worth';
 import { CreatorAvatar } from '../CreatorAvatar';
 import { AutoRefresh } from './AutoRefresh';
 import { FlagButton } from './FlagButton';
-import { Steps, type Step } from './Steps';
+import { BookingTrack } from './track';
+import { FounderCounter, WithdrawButton } from './FounderCounter';
 import { FORMAT, day, firstName, money } from './format';
 
 const H = 3600_000;
-
-/** "in 31h", or "in 25m" under an hour. */
-function inHours(from: Date, to: Date): string {
-  const ms = Math.max(0, to.getTime() - from.getTime());
-  return ms >= H ? `in ${Math.ceil(ms / H)}h` : `in ${Math.max(1, Math.ceil(ms / 60_000))}m`;
-}
 
 /** "17h" since the post, "3d" past a day, "5m" under an hour. */
 function ago(from: Date, now: Date): string {
@@ -24,7 +19,7 @@ function ago(from: Date, now: Date): string {
   return `${Math.max(1, Math.floor(ms / 60_000))}m`;
 }
 
-/** Book again (owner call 2026-12-21): the same format, the sheet prefilled from this booking. */
+/** Request again (owner call 2026-12-21): the same format, the sheet prefilled from this booking. */
 export function bookAgainHref(handle: string, format: string, code: string): string {
   return `/@${handle}?book=${format}&brief=${code}`;
 }
@@ -37,7 +32,7 @@ function Closed({ title, line, again }: { title: string; line: string; again?: s
       {again && (
         <div className="bkda">
           <Link className="btn sm" href={again}>
-            Book again
+            Request again
           </Link>
         </div>
       )}
@@ -77,49 +72,69 @@ export function FounderView({ v, now }: { v: BookingView; now: Date }) {
       </div>
     );
 
+  const handle = `@${v.creator.handle}`;
+
   switch (b.state) {
     case 'requested':
       return (
         <div className="sheet bkd cb cbc">
           <h1 className="bkdt">Request sent</h1>
           <p className="mut bkdn">
-            @{v.creator.handle} answers by {b.replyBy ? day(b.replyBy) : 'soon'}.
+            {handle} answers by {b.replyBy ? day(b.replyBy) : 'soon'}.
           </p>
+          <BookingTrack state={b.state} b={b} />
+          <WithdrawButton code={b.code} />
+        </div>
+      );
+    case 'countered': {
+      const c = v.counter;
+      const cents = c?.priceCents ?? b.priceCents;
+      const when = c?.dueAt ? new Date(c.dueAt) : b.preferredAt;
+      return (
+        <div className="sheet bkd cb cbc">
+          <h1 className="bkdt">
+            {handle} suggests {money(cents)}
+            {when ? ` · by ${day(when)}` : ''}
+          </h1>
+          <p className="mut bkdn">
+            You asked for {money(b.priceCents)}
+            {b.preferredAt ? ` · by ${day(b.preferredAt)}` : ''}. Answer by {b.replyBy ? day(b.replyBy) : 'soon'}.
+          </p>
+          {c?.note && <blockquote className="fvq mut">{c.note}</blockquote>}
+          <BookingTrack state={b.state} b={b} />
+          <FounderCounter code={b.code} />
+        </div>
+      );
+    }
+    case 'accepted':
+      // Task 5 puts the pay step here. Until then: where it is, and the way out.
+      return (
+        <div className="sheet bkd cb cbc">
+          <h1 className="bkdt">Pay is next</h1>
+          <p className="mut bkdn">
+            {first} said yes: {money(b.priceCents)}{b.dueAt ? ` · post by ${day(b.dueAt)}` : ''}. Pay by {b.replyBy ? day(b.replyBy) : 'soon'}. No money has moved yet.
+          </p>
+          <BookingTrack state={b.state} b={b} />
+          <WithdrawButton code={b.code} />
         </div>
       );
     case 'declined':
-      return <Closed title="Declined" line={`${first} said no. Your ${total} is back with you.`} />;
+      return <Closed title="Declined" line={`${first} said no${b.declineReason ? `: ${b.declineReason}` : ''}. Nothing was charged.`} />;
     case 'expired':
-      return <Closed title="Expired" line={`${first} didn't answer in 48 hours. Your ${total} is back with you.`} />;
+      return <Closed title="Expired" line={`${first} didn't answer in 72 hours. Nothing was charged.`} />;
     case 'cancelled':
-      return <Closed title="Cancelled" line={`Your ${total} is back with you.`} />;
+      return <Closed title="Closed" line={v.counter?.answer === 'refused' ? 'You passed on the counter. Nothing was charged.' : 'You took the request back. Nothing was charged.'} />;
     case 'missed':
       return <Closed title="Missed" line={`${first} didn't post by the due date. Your ${total} is back with you.`} />;
     case 'refunded':
       return <Closed title="Refunded" line={`EarnKit reviewed it. Your ${total} is back with you.`} />;
     case 'lapsed':
-      return <Closed title="Closed" line="Nothing was charged." />;
+      return <Closed title="Closed" line={v.counter && v.counter.answer === null ? "The counter wasn't answered in 48 hours. Nothing was charged." : "It wasn't paid in time. Nothing was charged."} />;
   }
 
-  // funded, accepted, live, flagged, released: where it is, the post, the numbers (mock 11).
+  // funded, live, flagged, released: where it is, the post, the numbers (mock 11).
   const st = b.state;
   const isLive = st === 'live' || st === 'flagged' || st === 'released';
-  const steps: Step[] = [
-    { key: 'funded', state: 'done', icon: <LockSimple size={19} weight="fill" />, t: 'Funded', d: b.fundedAt ? day(b.fundedAt) : undefined },
-    st === 'funded'
-      ? { key: 'acc', state: 'now', icon: <HandTap size={19} />, t: 'Accepted', d: b.replyBy ? `by ${day(b.replyBy)}` : undefined }
-      : { key: 'acc', state: 'done', icon: <HandTap size={19} weight="fill" />, t: 'Accepted', d: b.acceptedAt ? day(b.acceptedAt) : undefined },
-    isLive
-      ? { key: 'live', state: 'done', icon: <f.Icon size={19} weight="fill" />, t: 'Live', d: b.liveAt ? day(b.liveAt) : undefined }
-      : { key: 'live', state: st === 'accepted' ? 'now' : 'next', icon: <f.Icon size={19} />, t: 'Live', d: b.dueAt ? `by ${day(b.dueAt)}` : undefined },
-    st === 'released'
-      ? { key: 'paid', state: 'done', icon: <Coins size={19} weight="fill" />, t: 'Paid', d: b.releasedAt ? day(b.releasedAt) : undefined }
-      : st === 'live' && b.flagBy
-        ? { key: 'paid', state: 'now', icon: <Coins size={19} />, t: 'Paid', d: inHours(now, b.flagBy) }
-        : st === 'flagged'
-          ? { key: 'paid', state: 'now', icon: <Coins size={19} />, t: 'Paid', d: 'on hold' }
-          : { key: 'paid', state: 'next', icon: <Coins size={19} />, t: 'Paid' },
-  ];
   const canFlag = st === 'live' && b.flagBy !== null && now.getTime() < b.flagBy.getTime();
   const saw = b.impressionsD7 ?? b.impressions;
 
@@ -134,7 +149,7 @@ export function FounderView({ v, now }: { v: BookingView; now: Date }) {
         </div>
         <div className="ext fvtot">{total}</div>
       </div>
-      <Steps items={steps} />
+      <BookingTrack state={b.state} b={b} />
 
       {isLive && (b.postText !== null || b.liveUrl) && (
         <article className="fvpost" aria-label={`${f.label} by ${name}`}>
@@ -169,8 +184,7 @@ export function FounderView({ v, now }: { v: BookingView; now: Date }) {
         </div>
       )}
 
-      {st === 'funded' && <p className="mut bkdn">{first} answers by {b.replyBy ? day(b.replyBy) : 'soon'}. If not, it comes back to you.</p>}
-      {st === 'accepted' && <p className="mut bkdn">{first} posts by {b.dueAt ? day(b.dueAt) : 'the due date'}. If not, it comes back to you.</p>}
+      {st === 'funded' && <p className="mut bkdn">{first} posts by {b.dueAt ? day(b.dueAt) : 'the due date'}. If not, it comes back to you.</p>}
       {canFlag && b.flagBy && (
         <p className="mut bkdn">
           {first} is paid on {day(b.flagBy)} unless you flag a problem.
@@ -184,7 +198,7 @@ export function FounderView({ v, now }: { v: BookingView; now: Date }) {
           </p>
           <div className="bkda">
             <Link className="btn sm" href={again}>
-              Book again
+              Request again
             </Link>
           </div>
         </>

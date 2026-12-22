@@ -94,33 +94,6 @@ test('maya_builds: funded, accept, paste a post, live', async ({ page }) => {
   await page.screenshot({ path: join(SHOTS, 'v71-task4-live.png') });
 });
 
-test('maya_builds: change the date by 5 days with a note, sent to the founder', async ({ page }) => {
-  const code = await fundedBooking(page);
-  const due = new Date((await row(code)).due_at);
-  const later = new Date(due.getTime() + 5 * 86_400_000);
-  await page.getByRole('button', { name: 'Change' }).click();
-  const sheet = page.getByRole('dialog');
-  await expect(sheet.getByRole('heading', { name: 'Suggest a change' })).toBeVisible();
-  await sheet.getByLabel('Post by').fill(later.toISOString().slice(0, 10));
-  await sheet.getByLabel('Note').fill("I'm away until the 3rd. Can I show the team plan too?");
-  const send = sheet.getByRole('button', { name: 'Send to Tom Reyes' });
-  await expect(send).toBeVisible();
-  await expect(sheet.getByText(day(later), { exact: true })).toBeVisible();
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: join(SHOTS, 'v71-task4-change.png') });
-  await send.click();
-
-  await expect(page.getByRole('heading', { name: 'Change sent' })).toBeVisible();
-  await expect(page.getByText("I'm away until the 3rd. Can I show the team plan too?", { exact: false })).toBeVisible();
-  const b = await row(code);
-  expect(b.state).toBe('change_requested');
-  expect(new Date(b.change.dueAt).getTime()).toBe(later.getTime());
-  expect(b.change.note).toBe("I'm away until the 3rd. Can I show the team plan too?");
-  expect(b.change.priceCents).toBeNull();
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: join(SHOTS, 'v71-task4-change-sent.png') });
-});
-
 test('maya_builds: decline with Busy; the founder is refunded with one void', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const code = await fundedBooking(page);

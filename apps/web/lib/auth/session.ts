@@ -86,10 +86,10 @@ export async function getSignedInNav(): Promise<{ handle: string; avatarUrl: str
   const s = await getSession()
   if (!s) return undefined
   try {
-    // bookings: any booking of theirs as a founder was paid (the nav then shows Bookings).
+    // bookings: they have any booking, as a founder or a creator (the nav then shows Bookings).
     // unseen: a notification they have not opened the bell for (Task 9).
     const [r] = await sql`
-      select c.avatar_url, exists (select 1 from kit.bookings b where b.chain_id = ${currentChainId()} and b.founder_id = c.id and b.funded_at is not null) as bookings,
+      select c.avatar_url, exists (select 1 from kit.bookings b where b.chain_id = ${currentChainId()} and (b.founder_id = c.id or b.creator_id = c.id)) as bookings,
         exists (select 1 from kit.notifications n where n.user_x_id = ${s.xUserId} and n.seen_at is null) as unseen
       from kit.creators c where c.x_user_id = ${s.xUserId}`
     return { handle: s.handle, avatarUrl: (r?.avatar_url as string | null) ?? null, bookings: r?.bookings === true, unseen: r?.unseen === true }

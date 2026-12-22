@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { Nav } from '../ui/Nav';
-import { getSession } from '../../lib/auth/session';
+import { getSession, getSignedInNav } from '../../lib/auth/session';
 import Link from 'next/link';
 import { creatorEarnings, creatorHome, creatorNeedsYou } from '../../lib/home';
 import { hasUnseen } from '../../lib/notify';
@@ -24,7 +24,7 @@ export default async function CreatorHomePage() {
   const me = await creatorHome(session.xUserId);
   if (!me) redirect('/x/start?next=/home');
   if (!me.live) redirect('/claim');
-  const [earned, needs, unseen] = await Promise.all([creatorEarnings(session.xUserId), creatorNeedsYou(session.xUserId, clockNow()), hasUnseen(session.xUserId)]);
+  const [earned, needs, unseen, nav] = await Promise.all([creatorEarnings(session.xUserId), creatorNeedsYou(session.xUserId, clockNow()), hasUnseen(session.xUserId), getSignedInNav()]);
 
   const site = siteUrl();
   const url = `${site}/@${me.handle}`;
@@ -33,7 +33,7 @@ export default async function CreatorHomePage() {
 
   return (
     <div className="sky page">
-      <Nav active="home" signedIn={{ handle: me.handle, avatarUrl: me.avatarUrl, unseen }} />
+      <Nav active="home" signedIn={{ handle: me.handle, avatarUrl: me.avatarUrl, unseen, bookings: nav?.bookings === true }} />
       <main className="hm">
         <div className="hlab mut">Earned</div>
         <div className="htop">
@@ -43,7 +43,7 @@ export default async function CreatorHomePage() {
 
         <h2 className="hh">Needs you</h2>
         {needs.length === 0 ? (
-          <div className="g hcard hempty mut">Nothing yet. Bookings show up here.</div>
+          <div className="g hcard hempty mut">Nothing yet. Requests show up here.</div>
         ) : (
           <ul className="g hcard hneeds" aria-label="Needs you">
             {needs.map((n) => (

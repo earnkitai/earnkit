@@ -2,11 +2,13 @@ import { sql } from '../db'
 import { now as clockNow } from '../clock'
 import { liveCreatorByHandle } from '../creator'
 import { normaliseHandle } from '../handle'
-import { BAD_EMAIL, setEmailFor } from '../home'
+import { BAD_EMAIL, checkEmail, setEmailFor, setPayoutFor } from '../home'
+import { resolvePayout } from '../payout'
+import type { Address } from 'viem'
 import { currentChainId } from '../chain/config'
 import { canRequest } from '../request-rules'
-import { insertRequest } from './store'
-import { dueDateError, MAX_OPEN_REQUESTS, MIN_PRICE_CENTS, type Format } from './machine'
+import { act, getBooking, insertRequest } from './store'
+import { apply, COUNTER_DUE_LEAD_MS, dueDateError, MAX_OPEN_REQUESTS, MIN_PRICE_CENTS, type Booking, type Event, type EventInput, type Format } from './machine'
 import { newCode } from './code'
 
 /**
@@ -139,4 +141,138 @@ export async function createRequest(founderXId: string, input: RequestInput, now
     if ('error' in r) console.error('request: email not saved')
   }
   return { code: b.code }
+}
+
+// ---- the creator's answers and the founder's (v7.2 Task 4) ----
+
+const NOT_YOURS = "You can't do that on this booking."
+const NO_WALLET = 'Add where we send your money.'
+const DECLINE_WORDS = { not_a_fit: 'Not a fit', too_much: 'Ask is too much' } as const
+
+type Who = 'creator' | 'founder'
+
+/** The booking, but only for the person who holds that side of it (null for anyone else, and for an unknown code). */
+async function mine(code: string, xId: string, side: Who): Promise<Booking | null> {
+  if (typeof code !== 'string' || typeof xId !== 'string') return null
+  const b = await getBooking(code)
+  if (!b) return null
+  const [p] = await sql`select x_user_id from creators where id = ${side === 'creator' ? b.creatorId : b.founderId}`
+  return p && p.x_user_id === xId ? b : null
+}
+
+type Wallet = { address: Address; name: string | null; via: 'base' | 'wallet'; fresh: boolean }
+
+/**
+ * Where the creator's money goes: the wallet they just gave (a basename or ENS name is resolved here, outside any
+ * row lock), else the one saved. The receiver is fixed from this at the yes or the counter and never changes.
+ */
+async function walletFor(xId: string, payout: unknown, via: unknown): Promise<Wallet | { error: string }> {
+  const given = typeof payout === 'string' ? payout.trim() : ''
+  if (given) {
+    const r = await resolvePayout(given)
+    if ('error' in r) return r
+    return { address: r.address, name: r.name, via: via === 'base' ? 'base' : 'wallet', fresh: true }
+  }
+  const [c] = await sql`select payout_address, payout_name, payout_via from creators where x_user_id = ${xId}`
+  if (!c?.payout_address) return { error: NO_WALLET }
+  return { address: c.payout_address as Address, name: (c.payout_name as string | null) ?? null, via: c.payout_via === 'base' ? 'base' : 'wallet', fresh: false }
+}
+
+/**
+ * A creator's yes or counter: check the wallet, dry-run the transition (nothing is saved on a refusal), save the
+ * wallet, then act. The dry run is the machine's own apply, so the rules live in one place.
+ */
+async function answer(
+  code: string,
+  xId: string,
+  event: 'accept' | 'counter',
+  input: { payout?: string; via?: string; email?: string },
+  now: Date,
+  eventInput: (b: Booking) => EventInput | { error: string },
+): Promise<Booking | { error: string }> {
+  const b = await mine(code, xId, 'creator')
+  if (!b) return { error: NOT_YOURS }
+  const mail = typeof input.email === 'string' ? input.email.trim() : ''
+  const badMail = checkEmail(mail)
+  if (badMail) return { error: badMail }
+  const w = await walletFor(xId, input.payout, input.via)
+  if ('error' in w) return w
+  const ev = eventInput(b)
+  if ('error' in ev) return ev
+  const dry = apply(b, event as Event, now, { ...ev, receiver: w.address })
+  if ('error' in dry) return dry
+  if (w.fresh) {
+    const saved = await setPayoutFor(xId, w.address, w.name, w.via)
+    if ('error' in saved) return saved
+  }
+  if (mail) {
+    const r = await setEmailFor(xId, mail)
+    if ('error' in r) console.error('request: creator email not saved')
+  }
+  return act(code, { xUserId: xId }, event, { ...ev, receiver: w.address }, now)
+}
+
+/** The creator's yes: the post date and where the money goes. The founder then has 48h to pay. */
+export async function acceptRequest(
+  code: string,
+  creatorXId: string,
+  input: { dueAt: string; payout?: string; via?: string; email?: string },
+  now: Date = clockNow(),
+): Promise<Booking | { error: string }> {
+  const i = (input ?? {}) as Partial<typeof input>
+  return answer(code, creatorXId, 'accept', i, now, () => ({ dueAt: parseDate(i.dueAt) }))
+}
+
+/**
+ * The creator's one counter: a price, a date, or both. The wallet is fixed now, so a counter the founder takes
+ * becomes a yes with no further creator step.
+ */
+export async function counterRequest(
+  code: string,
+  creatorXId: string,
+  input: { priceCents?: number | null; dueAt?: string | null; note?: string; payout?: string; via?: string; email?: string },
+  now: Date = clockNow(),
+): Promise<Booking | { error: string }> {
+  const i = (input ?? {}) as Partial<typeof input>
+  return answer(code, creatorXId, 'counter', i, now, (b) => {
+    const hasDate = i.dueAt !== undefined && i.dueAt !== null && i.dueAt !== ''
+    const hasPrice = i.priceCents !== undefined && i.priceCents !== null
+    // No new date keeps the founder's preferred one, which must still be 120h out.
+    if (!hasDate && b.preferredAt && dueDateError(b.preferredAt, now, COUNTER_DUE_LEAD_MS)) return { error: 'Pick a date too.' }
+    return {
+      ...(hasPrice ? { priceCents: i.priceCents as number } : {}),
+      ...(hasDate ? { dueAt: parseDate(i.dueAt) } : {}),
+      note: typeof i.note === 'string' ? i.note : undefined,
+    }
+  })
+}
+
+/** "Not a fit", "Ask is too much" or the creator's own words (1 to 500). The founder is told the reason. */
+export async function declineRequest(
+  code: string,
+  creatorXId: string,
+  input: { reason: 'not_a_fit' | 'too_much' | 'note'; note?: string },
+  now: Date = clockNow(),
+): Promise<Booking | { error: string }> {
+  if (!(await mine(code, creatorXId, 'creator'))) return { error: NOT_YOURS }
+  const k = input?.reason
+  const reason = k === 'not_a_fit' || k === 'too_much' ? DECLINE_WORDS[k] : k === 'note' && typeof input.note === 'string' ? input.note : ''
+  return act(code, { xUserId: creatorXId }, 'decline', { reason }, now)
+}
+
+/** The founder takes the counter: the price and date apply, and they have 48h to pay. */
+export async function takeCounter(code: string, founderXId: string, now: Date = clockNow()): Promise<Booking | { error: string }> {
+  if (!(await mine(code, founderXId, 'founder'))) return { error: NOT_YOURS }
+  return act(code, { xUserId: founderXId }, 'take_counter', {}, now)
+}
+
+export async function refuseCounter(code: string, founderXId: string, now: Date = clockNow()): Promise<Booking | { error: string }> {
+  if (!(await mine(code, founderXId, 'founder'))) return { error: NOT_YOURS }
+  return act(code, { xUserId: founderXId }, 'refuse_counter', {}, now)
+}
+
+/** From requested, countered or accepted (before any money). From funded the machine refuses. */
+export async function withdrawRequest(code: string, founderXId: string, now: Date = clockNow()): Promise<Booking | { error: string }> {
+  if (!(await mine(code, founderXId, 'founder'))) return { error: NOT_YOURS }
+  return act(code, { xUserId: founderXId }, 'withdraw', {}, now)
 }

@@ -5,7 +5,8 @@ import { act } from '../../../lib/booking/store'
 import { viewFor } from '../../../lib/booking/view'
 import { pastePost } from '../../../lib/booking/post-check'
 import { makeLimiter } from '../../../lib/rate-limit'
-import { bookPerMinute, createRequest, type RequestInput } from '../../../lib/booking/request'
+import { acceptRequest, bookPerMinute, counterRequest, createRequest, declineRequest, refuseCounter, takeCounter, withdrawRequest, type RequestInput } from '../../../lib/booking/request'
+import { TOO_MANY as PAYOUT_TOO_MANY, payoutAllowed } from '../../../lib/payout'
 
 /**
  * The creator's and the founder's actions on /b/<code>. Each one starts with viewFor (which settles first) and goes on only
@@ -30,41 +31,56 @@ function logged(what: string, e: unknown) {
 
 const done = (r: object): Result => ('error' in r ? { error: String((r as { error: string }).error) } : { ok: true })
 
-export async function acceptAction(code: string): Promise<Result> {
+/** A creator's answer (accept, counter, decline): the session, then viewFor (which settles first), then the rule. */
+async function asCreator(code: string, wallet = false): Promise<{ xUserId: string } | { error: string }> {
   const s = await getSession()
   if (!s) return { error: SIGN_IN }
   if (!CODE.test(String(code))) return { error: NOT_YOURS }
   if (!actLimit(s.xUserId)) return { error: TOO_MANY }
+  // A name lookup costs RPC calls: the same per-minute cap as the payout sheet.
+  if (wallet && !payoutAllowed(s.xUserId)) return { error: PAYOUT_TOO_MANY }
+  // Same answer for a stranger and an unknown code: nobody learns whether a booking exists.
+  if ((await viewFor(String(code), s))?.role !== 'creator') return { error: NOT_YOURS }
+  return { xUserId: s.xUserId }
+}
+
+type Answer = { payout?: string; via?: string; email?: string }
+const text = (v: unknown, max = 500) => (typeof v === 'string' ? v.slice(0, max) : undefined)
+const answerOf = (i: Answer) => ({ payout: text(i?.payout, 120), via: text(i?.via, 10), email: text(i?.email, 254) })
+
+export async function acceptAction(code: string, input: { dueAt: string } & Answer): Promise<Result> {
   try {
-    // Same answer for a stranger and an unknown code: nobody learns whether a booking exists.
-    if ((await viewFor(String(code), s))?.role !== 'creator') return { error: NOT_YOURS }
-    return done(await act(String(code), { xUserId: s.xUserId }, 'accept'))
+    const c = await asCreator(code, true)
+    if ('error' in c) return c
+    return done(await acceptRequest(String(code), c.xUserId, { dueAt: String(input?.dueAt ?? ''), ...answerOf(input) }))
   } catch (e) {
     logged('accept', e)
     return { error: WRONG }
   }
 }
 
-export async function declineAction(code: string, reason?: string): Promise<Result> {
-  const s = await getSession()
-  if (!s) return { error: SIGN_IN }
-  if (!CODE.test(String(code))) return { error: NOT_YOURS }
-  if (!actLimit(s.xUserId)) return { error: TOO_MANY }
+export async function counterAction(code: string, input: { priceCents?: number | null; dueAt?: string | null; note?: string } & Answer): Promise<Result> {
   try {
-    if ((await viewFor(String(code), s))?.role !== 'creator') return { error: NOT_YOURS }
-    const why = typeof reason === 'string' ? reason.slice(0, 500) : undefined
-    return done(await act(String(code), { xUserId: s.xUserId }, 'decline', { reason: why }))
+    const c = await asCreator(code, true)
+    if ('error' in c) return c
+    const price = typeof input?.priceCents === 'number' ? input.priceCents : null
+    const dueAt = typeof input?.dueAt === 'string' && input.dueAt ? input.dueAt : null
+    return done(await counterRequest(String(code), c.xUserId, { priceCents: price, dueAt, note: text(input?.note), ...answerOf(input) }))
   } catch (e) {
-    logged('decline', e)
+    logged('counter', e)
     return { error: WRONG }
   }
 }
 
-/** v7.2 stub until Task 4 (the creator's counter replaces the v7.1 change). */
-const NOT_NOW = "This booking can't do that now."
-
-export async function changeAction(_code: string, _input: { date: string; price?: number | null; note?: string }): Promise<Result> {
-  return { error: NOT_NOW }
+export async function declineAction(code: string, input: { reason: 'not_a_fit' | 'too_much' | 'note'; note?: string }): Promise<Result> {
+  try {
+    const c = await asCreator(code)
+    if ('error' in c) return c
+    return done(await declineRequest(String(code), c.xUserId, { reason: input?.reason, note: text(input?.note, 600) }))
+  } catch (e) {
+    logged('decline', e)
+    return { error: WRONG }
+  }
 }
 
 /**
@@ -106,6 +122,40 @@ export async function flagAction(code: string, note?: string): Promise<Result> {
     return done(await act(String(code), f, 'flag', { note: typeof note === 'string' ? note.slice(0, 500) : undefined }))
   } catch (e) {
     logged('flag', e)
+    return { error: WRONG }
+  }
+}
+
+/** The founder answers a counter or takes the request back. */
+export async function takeCounterAction(code: string): Promise<Result> {
+  try {
+    const f = await asFounder(code)
+    if ('error' in f) return f
+    return done(await takeCounter(String(code), f.xUserId))
+  } catch (e) {
+    logged('take counter', e)
+    return { error: WRONG }
+  }
+}
+
+export async function refuseCounterAction(code: string): Promise<Result> {
+  try {
+    const f = await asFounder(code)
+    if ('error' in f) return f
+    return done(await refuseCounter(String(code), f.xUserId))
+  } catch (e) {
+    logged('refuse counter', e)
+    return { error: WRONG }
+  }
+}
+
+export async function withdrawAction(code: string): Promise<Result> {
+  try {
+    const f = await asFounder(code)
+    if ('error' in f) return f
+    return done(await withdrawRequest(String(code), f.xUserId))
+  } catch (e) {
+    logged('withdraw', e)
     return { error: WRONG }
   }
 }

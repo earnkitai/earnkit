@@ -1,10 +1,11 @@
-import { ArrowUpRight, Check, CircleNotch, Coins, HandTap, LockSimple, Tag } from '@phosphor-icons/react/dist/ssr';
+import { ArrowUpRight, Check, CircleNotch, Coins, LinkSimple, LockSimple, Tag } from '@phosphor-icons/react/dist/ssr';
 import { finishingLine, type BookingView } from '../../../lib/booking/view';
-import { MAX_DUE_MS } from '../../../lib/booking/machine';
+import { COUNTER_DUE_LEAD_MS, MAX_DUE_MS, MIN_DUE_LEAD_MS } from '../../../lib/booking/machine';
 import { AutoRefresh } from './AutoRefresh';
 import { CreatorActions } from './CreatorActions';
 import { PasteLink } from './PasteLink';
 import { Steps } from './Steps';
+import { BookingTrack } from './track';
 import { FORMAT, day, isoDay, money } from './format';
 
 const D = 86_400_000;
@@ -19,7 +20,7 @@ function Founder({ v }: { v: BookingView }) {
       </div>
       <div>
         <div className="cbname">{f.name}</div>
-        <div className="mut cbsite">{f.site ?? `@${f.handle}`}</div>
+        <div className="mut cbsite">@{f.handle}</div>
       </div>
     </div>
   );
@@ -77,20 +78,32 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
       </div>
     );
 
+  const waiting = (title: string, line: string) => (
+    <div className="sheet bkd cb cbc">
+      <h1 className="bkdt">{title}</h1>
+      <p className="mut bkdn">{line}</p>
+      <BookingTrack state={b.state} b={b} />
+    </div>
+  );
+
   switch (b.state) {
-    // v7.2 stubs until Tasks 4 and 5 (the inbox, the counter and the pay step).
-    case 'countered':
-      return <Closed title="Counter sent" line={`${who} answers within 48 hours.`} />;
+    case 'countered': {
+      const c = v.counter;
+      return waiting(
+        `Waiting for ${who}`,
+        `You suggested ${money(c?.priceCents ?? b.priceCents)} · by ${day(c?.dueAt ? new Date(c.dueAt) : (b.preferredAt ?? now))}. They answer by ${b.replyBy ? day(b.replyBy) : 'soon'}.`,
+      );
+    }
     case 'accepted':
-      return <Closed title="Accepted" line={`${who} pays within 48 hours. Post once it is locked.`} />;
+      return waiting(`Waiting for ${who} to pay ${price}`, `By ${b.replyBy ? day(b.replyBy) : 'soon'}. Post once it is paid.`);
     case 'lapsed':
-      return <Closed title="Closed" line="Nothing was charged." />;
+      return <Closed title="Closed" line={v.counter && v.counter.answer === null ? `${who} didn't answer your counter. Nothing was charged.` : `${who} didn't pay in time. Nothing was charged.`} />;
     case 'declined':
-      return <Closed title="Declined" line={`${who} gets their ${total} back.`} />;
+      return <Closed title="Declined" line="You said no. Nothing was charged." />;
     case 'expired':
-      return <Closed title="Expired" line={`There was no answer in 48 hours, so ${who} gets their ${total} back.`} />;
+      return <Closed title="Expired" line="There was no answer in 72 hours. Nothing was charged." />;
     case 'cancelled':
-      return <Closed title="Cancelled" line={`The change was not approved, so ${who} gets their ${total} back.`} />;
+      return <Closed title="Closed" line={v.counter?.answer === 'refused' ? `${who} passed on your counter. Nothing was charged.` : `${who} took the request back. Nothing was charged.`} />;
     case 'missed':
       return (
         <Closed
@@ -112,26 +125,43 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
           <Founder v={v} />
           <div className="ext cbprice">{price}</div>
           <div className="cbmeta">
-            <span className="chipf cbchipf">
-              <LockSimple size={13} weight="fill" aria-hidden="true" />
-              Funded
-            </span>
             <span className="mut">
               {f.label} · by {day(due)}
             </span>
           </div>
           <p className="cbbrief">{b.brief}</p>
+          {(v.mustHaves.link || v.mustHaves.tag) && (
+            <ul className="cbmust" aria-label="Must-haves">
+              {v.mustHaves.link && (
+                <li>
+                  <LinkSimple size={16} aria-hidden="true" />
+                  <span>
+                    Include <b>{v.mustHaves.link}</b>
+                  </span>
+                </li>
+              )}
+              {v.mustHaves.tag && (
+                <li>
+                  <Tag size={16} aria-hidden="true" />
+                  <span>
+                    Tag <b>@{v.mustHaves.tag}</b>
+                  </span>
+                </li>
+              )}
+            </ul>
+          )}
           {readOnly ? null : (
             <>
               <CreatorActions
                 code={b.code}
                 founder={who}
-                total={total}
-                canChange={false}
-                dueDay={isoDay(due)}
-                minDay={isoDay(new Date(now.getTime() + D))}
+                price={price}
+                priceCents={b.priceCents}
+                preferredDay={isoDay(due)}
+                acceptMinDay={isoDay(new Date(now.getTime() + MIN_DUE_LEAD_MS))}
+                counterMinDay={isoDay(new Date(now.getTime() + COUNTER_DUE_LEAD_MS))}
                 maxDay={isoDay(new Date(now.getTime() + MAX_DUE_MS))}
-                price={b.priceCents / 100}
+                payoutSaved={v.payoutSaved}
               />
               {b.replyBy && <p className="fnt cbby">Answer by {day(b.replyBy)}.</p>}
             </>
@@ -147,10 +177,10 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
           <div className="tick" aria-hidden="true">
             <Check size={26} weight="bold" />
           </div>
-          <h1 className="bkdt">Accepted</h1>
+          <h1 className="bkdt">{price} is locked</h1>
           <Steps
             items={[
-              { key: 'acc', state: 'done', icon: <HandTap size={19} weight="fill" />, t: 'Accepted' },
+              { key: 'acc', state: 'done', icon: <LockSimple size={19} weight="fill" />, t: 'Locked' },
               { key: 'post', state: 'now', icon: <f.Icon size={19} />, t: 'Post it', d: `by ${day(due)}` },
               { key: 'pay', state: 'next', icon: <Coins size={19} />, t: price, d: 'to you' },
             ]}
@@ -191,7 +221,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
           <h1 className="bkdt">It&apos;s live</h1>
           <Steps
             items={[
-              { key: 'acc', state: 'done', icon: <HandTap size={19} weight="fill" />, t: 'Accepted' },
+              { key: 'acc', state: 'done', icon: <LockSimple size={19} weight="fill" />, t: 'Locked' },
               { key: 'post', state: 'done', icon: <f.Icon size={19} weight="fill" />, t: 'Live' },
               { key: 'pay', state: 'now', icon: <Coins size={19} />, t: price, d: at ? `to you ${day(at)}` : 'to you' },
             ]}

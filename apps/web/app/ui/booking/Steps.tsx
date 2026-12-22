@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react';
+import type { BookingState } from '../../../lib/booking/machine';
+import { statusOf } from '../../../lib/booking/status';
 
 export type Step = { key: string; state: 'done' | 'now' | 'next'; icon: ReactNode; t: ReactNode; d?: ReactNode };
 
@@ -20,4 +22,23 @@ export function Steps({ items }: { items: Step[] }) {
       ])}
     </ol>
   );
+}
+
+const TRACK = ['Requested', 'Accepted', 'Locked', 'Live', 'Paid'] as const;
+
+/**
+ * The five-step track every booking sits on: Requested, Accepted, Locked, Live, Paid. Where it is comes from
+ * statusOf, so the words match the status shown everywhere else. A closed booking has no track.
+ */
+export function Track({ state, icons, dates = {} }: { state: BookingState; icons: ReactNode[]; dates?: Partial<Record<number, string>> }) {
+  const at = statusOf(state).step;
+  const done = state === 'released';
+  const items: Step[] = TRACK.map((t, i) => ({
+    key: t,
+    state: done || i < at ? 'done' : i === at ? 'now' : 'next',
+    icon: icons[i],
+    t,
+    d: dates[i],
+  }));
+  return <Steps items={items} />;
 }
