@@ -32,6 +32,8 @@ import {
   type Seen,
 } from './machine'
 import { alertOwner, notify, type NotifyKind } from '../notify'
+import type { XProvider } from '../x/provider'
+import { rereadPost } from './post-check'
 
 /**
  * Applies machine transitions to kit.bookings under a row lock.
@@ -749,8 +751,13 @@ export type SettleOptions = {
    * page view leaves the booking funded until then.
    */
   expireSubmissions?: boolean
-  /** The payout re-read of a live post, done outside the row lock (Task 6). Without it a live booking waits. */
+  /**
+   * The payout re-read of a live post, done outside the row lock. Given, it is used as is (tests, the owner);
+   * left out, settle runs rereadPost itself when the stored row is live and flag_by has come.
+   */
   seen?: Seen
+  /** The X provider for that re-read (tests; the sweep passes its own). */
+  provider?: Pick<XProvider, 'tweetById' | 'ready'>
 }
 
 /**
@@ -765,6 +772,15 @@ export async function settle(code: string, now: Date = clockNow(), opts: SettleO
 export async function settleCounted(code: string, now: Date = clockNow(), opts: SettleOptions = {}): Promise<{ booking: Booking; moved: number }> {
   const failures: Failure[] = []
   const log: TxLog = { moved: 0, notices: [], alerts: new Set() }
+  if (!opts.seen) {
+    // The payout re-read (Task 6): read X before the row lock, never under it. A booking with a write in
+    // flight, or past the capture limit, waits without a read (settleLocked decides those).
+    const stored = await getBooking(code)
+    if (stored && stored.state === 'live' && stored.flagBy && now.getTime() >= stored.flagBy.getTime() && !stored.pendingTx && !pastCaptureLimit(stored, now)) {
+      const post = await rereadPost(stored, { provider: opts.provider, now })
+      opts = { ...opts, seen: post === 'unknown' ? {} : { post } }
+    }
+  }
   try {
     await settleLocked(code, now, failures, opts, log)
   } catch (e) {
@@ -787,6 +803,11 @@ async function settleLocked(code: string, now: Date, failures: Failure[], opts: 
     if (res.status === 'pending' || res.status === 'blocked') return
     if (res.failure) failures.push(res.failure)
     if (res.status === 'resolved') b = (await lockRow(tx, code))!
+    // A present re-read clears an earlier not_found, so only two not_found reads in a row can refund.
+    if (opts.seen?.post === 'present' && b.state === 'live' && b.postGoneAt) {
+      await tx`update bookings set post_gone_at = null where id = ${b.id}`
+      b = { ...b, postGoneAt: null }
+    }
     for (let i = 0; i < MAX_CLOCK_STEPS; i++) {
       if (i > 0) {
         const again = await lockRow(tx, code)

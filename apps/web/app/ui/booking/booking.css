@@ -118,7 +118,7 @@
 .cp main.bkpage.bkcol{flex-direction:column;align-items:center;justify-content:flex-start}
 
 /* v7.2 Task 4: what the founder asked for, on the request */
-.cbmust{list-style:none;padding:0;margin:12px 0 0;display:flex;flex-direction:column;gap:8px;font-size:13.5px}
+.cbmust{list-style:none;padding:0;margin:12px 0 0;text-align:left;display:flex;flex-direction:column;gap:8px;font-size:13.5px}
 .cbmust li{display:flex;align-items:flex-start;gap:8px;line-height:1.4}
 .cbmust svg{flex:none;margin-top:2px}
 .cbmust span{min-width:0;overflow-wrap:anywhere}

@@ -10,8 +10,8 @@ import { act, confirmSubmission, getBooking, POST_USED, rejectSubmission, submit
 
 /**
  * The post check (spec 5.1 step 5): the creator pastes the link to their post, and it counts when it is
- * theirs, made after they accepted and by the due date, and carries the booking's go link when the founder
- * gave one. One X read at most (charged to the spend guard's post lane first); everything that can be
+ * theirs, made after the payment (funded_at) and by the due date, and carries the founder's must-haves: the
+ * link (hasMustLink) and the tag (hasMustTag), when the founder ticked them. One X read at most (charged to the spend guard's post lane first); everything that can be
  * refused without X is refused before it. Called from the creator's paste action (rate-limited per user)
  * and the daily sweep (verifySubmitted).
  *
@@ -58,6 +58,53 @@ export function parsePostUrl(raw: string): { postId: string; url: string } | nul
   return { postId: m[2], url: `https://x.com/${m[1]}/status/${m[2]}` }
 }
 
+// ---- must-haves ----
+
+/** One trailing slash off a path: "/" and "" are the same root, "/pricing/" is "/pricing". */
+const trimSlash = (path: string) => (path.endsWith('/') ? path.slice(0, -1) : path)
+const bareHost = (host: string) => host.toLowerCase().replace(/^www\./, '')
+
+function parseLink(raw: string): URL | null {
+  try {
+    const u = new URL(raw)
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u : null
+  } catch {
+    return null
+  }
+}
+
+/** The must-have link as the creator is told it: no scheme, no www, no trailing slash, no query. */
+export function shownLink(link: string): string {
+  const u = parseLink(link)
+  if (!u) return link
+  return `${bareHost(u.hostname)}${trimSlash(u.pathname)}`
+}
+
+/**
+ * True when the post's text (t.co links already expanded by the provider) has a URL to the must-have link:
+ * the same host without www (any case), and the same path ignoring one trailing slash. Scheme, query and
+ * fragment are ignored. A longer path (/pricing-old for /pricing) or another host never matches.
+ */
+export function hasMustLink(text: string, link: string): boolean {
+  const want = parseLink(link)
+  if (!want || typeof text !== 'string') return false
+  const host = bareHost(want.hostname)
+  const path = trimSlash(want.pathname)
+  for (const m of text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
+    // Trailing punctuation belongs to the sentence, not the URL.
+    const u = parseLink(m[0].replace(/[.,;:!?)\]}'"]+$/, ''))
+    if (u && bareHost(u.hostname) === host && trimSlash(u.pathname) === path) return true
+  }
+  return false
+}
+
+/** True when the text tags @tag as a whole handle (any case): never inside @tagx, an email or after a dot. */
+export function hasMustTag(text: string, tag: string): boolean {
+  const t = typeof tag === 'string' ? tag.trim().replace(/^@/, '') : ''
+  if (!/^[A-Za-z0-9_]{1,15}$/.test(t) || typeof text !== 'string') return false
+  return new RegExp(`(?<![A-Za-z0-9_@.])@${t}(?![A-Za-z0-9_])`, 'i').test(text)
+}
+
 type Deps = { provider?: Pick<XProvider, 'tweetById' | 'ready'>; now?: Date }
 
 const CANT = "This booking can't do that now."
@@ -75,7 +122,8 @@ export type Unverified = { unverified: 'off' | 'cap' | 'unreachable'; postId: st
 export async function checkPost(b: Booking, url: string, deps: Deps & { count?: boolean } = {}): Promise<Checked | Unverified | { error: string }> {
   const parsed = parsePostUrl(url)
   if (!parsed) return { error: NOT_X }
-  if (b.state !== 'funded' || !b.acceptedAt || !b.dueAt) return { error: CANT }
+  // Only a paid booking (Review Focus 1): an accepted request has no money held.
+  if (b.state !== 'funded' || !b.fundedAt || !b.dueAt) return { error: CANT }
 
   const [c] = await sql`select x_user_id, handle from creators where id = ${b.creatorId}`
   if (!c) return { error: CANT }
@@ -106,11 +154,12 @@ export async function checkPost(b: Booking, url: string, deps: Deps & { count?: 
   if (post.authorId !== String(c.x_user_id)) return { error: `That post isn't from @${c.handle}.` }
   if (post.kind === 'repost') return { error: "Post it yourself. Reposts don't count." }
   if (post.kind === 'reply') return { error: 'Post it on your timeline, not as a reply.' }
-  // X gives created_at to the second: a post in the same second as the accept counts.
-  const acceptedSec = Math.floor(b.acceptedAt.getTime() / 1000) * 1000
-  if (post.createdAt.getTime() < acceptedSec) return { error: 'That post is from before you accepted.' }
+  // X gives created_at to the second: a post in the same second as the payment counts (M5: funded_at, not the yes).
+  const fundedSec = Math.floor(b.fundedAt.getTime() / 1000) * 1000
+  if (post.createdAt.getTime() < fundedSec) return { error: 'That post is from before the payment.' }
   if (post.createdAt.getTime() > b.dueAt.getTime()) return { error: 'That post is after the due date.' }
-  // v7.2: the go link is gone; Task 6 checks the must-have link and tag (hasMustLink, hasMustTag) here.
+  if (b.link && !hasMustLink(post.text, b.link)) return { error: `Add your link: ${shownLink(b.link)}` }
+  if (b.mustTag && !hasMustTag(post.text, b.mustTag)) return { error: `Tag @${b.mustTag.replace(/^@/, '')} in the post.` }
   return { postId: parsed.postId, impressions: post.impressions, url: parsed.url, text: post.text, createdAt: post.createdAt }
 }
 
@@ -154,4 +203,52 @@ export async function verifySubmitted(code: string, deps: Deps = {}): Promise<'l
   if (!('error' in a)) return 'live'
   if (a.error === POST_USED) return (await rejectSubmission(code, POST_USED, now, url)) ? 'rejected' : 'waiting'
   return 'waiting'
+}
+
+// ---- the payout re-read (live + 24h) ----
+
+/** A post is re-read at most once in this long, and only a second not_found at least this long after the first refunds. */
+export const REREAD_GAP_MS = 10 * 60_000
+
+/**
+ * The payout re-read of a live post at flag_by (store.settle calls it outside the row lock, then decides
+ * under it). Charged to the post lane. present: X shows the creator's post. gone: X said not_found (or a
+ * definite 400/404) now and at least 10 minutes before (post_gone_at). unknown: anything else (X not set up,
+ * the cap refused, X unreachable, a first not_found, a read under 10 minutes old, not live): no money moves.
+ * At most one read per booking per 10 minutes, claimed in the DB before the charge (post_rechecked_at), so
+ * two settles at once read once.
+ */
+export async function rereadPost(b: Booking, deps: Deps = {}): Promise<'present' | 'gone' | 'unknown'> {
+  const now = deps.now ?? clockNow()
+  if (b.state !== 'live' || !b.postId) return 'unknown'
+  const provider = deps.provider ?? getProvider()
+  if (provider.ready && !provider.ready()) return 'unknown'
+  const [claim] = await sql`
+    update bookings set post_rechecked_at = ${now}
+    where id = ${b.id} and state = 'live' and post_id = ${b.postId}
+      and (post_rechecked_at is null or post_rechecked_at <= ${new Date(now.getTime() - REREAD_GAP_MS)})
+    returning post_gone_at, (select x_user_id from creators where id = ${b.creatorId}) as creator_x`
+  if (!claim) return 'unknown'
+  if (!(await chargeX(X_COSTS.postRead, 'post', now))) return 'unknown'
+
+  let gone = false
+  try {
+    const post = await provider.tweetById(b.postId)
+    if (post === 'not_found') gone = true
+    else if (post.authorId === String(claim.creator_x)) return 'present'
+    else {
+      // Unreachable for a post that passed the check; the owner sees it as waiting on X.
+      console.error('payout re-read: author changed')
+      return 'unknown'
+    }
+  } catch (e) {
+    console.error(`payout re-read: x read failed ${e instanceof XApiError ? e.status : e instanceof Error ? e.name : 'unknown'}`)
+    if (!definiteXError(e)) return 'unknown'
+    gone = true
+  }
+  if (!gone) return 'unknown'
+  const first = claim.post_gone_at as Date | null
+  if (first && now.getTime() - first.getTime() >= REREAD_GAP_MS) return 'gone'
+  if (!first) await sql`update bookings set post_gone_at = ${now} where id = ${b.id} and post_gone_at is null`
+  return 'unknown'
 }

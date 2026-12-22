@@ -1,4 +1,4 @@
-import { ArrowUpRight, Check, CircleNotch, Coins, LinkSimple, LockSimple, Tag } from '@phosphor-icons/react/dist/ssr';
+import { ArrowUpRight, Check, CircleNotch, Clock, Coins, LinkSimple, LockSimple, Tag } from '@phosphor-icons/react/dist/ssr';
 import { finishingLine, type BookingView } from '../../../lib/booking/view';
 import { COUNTER_DUE_LEAD_MS, MAX_DUE_MS, MIN_DUE_LEAD_MS } from '../../../lib/booking/machine';
 import { AutoRefresh } from './AutoRefresh';
@@ -23,6 +23,38 @@ function Founder({ v }: { v: BookingView }) {
         <div className="mut cbsite">@{f.handle}</div>
       </div>
     </div>
+  );
+}
+
+/** The founder's must-haves: the link to include and the handle to tag (with `keep`, also keep it up). */
+function MustHaves({ v, keep = false }: { v: BookingView; keep?: boolean }) {
+  const { link, tag } = v.mustHaves;
+  if (!link && !tag && !keep) return null;
+  return (
+    <ul className="cbmust" aria-label="Must-haves">
+      {link && (
+        <li>
+          <LinkSimple size={16} aria-hidden="true" />
+          <span>
+            Include <b>{link}</b>
+          </span>
+        </li>
+      )}
+      {tag && (
+        <li>
+          <Tag size={16} aria-hidden="true" />
+          <span>
+            Tag <b>@{tag.replace(/^@/, '')}</b>
+          </span>
+        </li>
+      )}
+      {keep && (
+        <li>
+          <Clock size={16} aria-hidden="true" />
+          <span>Keep it up 24 hours. We check it before you are paid.</span>
+        </li>
+      )}
+    </ul>
   );
 }
 
@@ -130,26 +162,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
             </span>
           </div>
           <p className="cbbrief">{b.brief}</p>
-          {(v.mustHaves.link || v.mustHaves.tag) && (
-            <ul className="cbmust" aria-label="Must-haves">
-              {v.mustHaves.link && (
-                <li>
-                  <LinkSimple size={16} aria-hidden="true" />
-                  <span>
-                    Include <b>{v.mustHaves.link}</b>
-                  </span>
-                </li>
-              )}
-              {v.mustHaves.tag && (
-                <li>
-                  <Tag size={16} aria-hidden="true" />
-                  <span>
-                    Tag <b>@{v.mustHaves.tag}</b>
-                  </span>
-                </li>
-              )}
-            </ul>
-          )}
+          <MustHaves v={v} />
           {readOnly ? null : (
             <>
               <CreatorActions
@@ -199,6 +212,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
             <p className="mut bkdn">Got it. We&apos;ll confirm your post shortly.</p>
           ) : (
             <>
+              <MustHaves v={v} keep />
               {b.postRejectReason && (
                 <p className="bkerr cberr" role="alert">
                   {b.postRejectReason}
@@ -227,7 +241,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
             ]}
           />
           <p className="mut bkdn">
-            {price} comes to you {at ? `on ${day(at)}` : 'soon'}, unless {who} flags a problem.
+            {price} comes to you {at ? `on ${day(at)}` : 'soon'}. Keep the post up until then.
           </p>
           {b.liveUrl && /^https:\/\/x\.com\//.test(b.liveUrl) && (
             <div className="bkda">

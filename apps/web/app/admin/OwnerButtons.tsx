@@ -2,11 +2,11 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { droppedAction, refundAction, releaseAction, voidOldAction } from './actions';
+import { droppedAction, refundAction, releaseAction } from './actions';
 
 type Item = {
   code: string;
-  why: 'flagged' | 'tx' | 'old_payment' | 'stuck' | 'stale_closed' | 'overdue';
+  why: 'flagged' | 'tx' | 'stuck' | 'overdue';
   nonce?: number;
   canDrop?: boolean;
   /** act would take it now (lib/booking/admin.ts). */
@@ -53,11 +53,6 @@ export function OwnerButtons({ item }: { item: Item }) {
       {item.why === 'tx' && item.nonce !== undefined && item.canDrop && (
         <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => droppedAction(item.nonce!))}>
           Mark tx dropped
-        </button>
-      )}
-      {(item.why === 'old_payment' || item.why === 'stale_closed') && (
-        <button type="button" className="btn ghost sm" disabled={busy} onClick={() => run(() => voidOldAction(item.code))}>
-          Void old payment
         </button>
       )}
       {error && (

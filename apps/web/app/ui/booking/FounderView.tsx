@@ -5,6 +5,7 @@ import { formatReach } from '../../../lib/worth/worth';
 import { CreatorAvatar } from '../CreatorAvatar';
 import { AutoRefresh } from './AutoRefresh';
 import { FlagButton } from './FlagButton';
+import { FLAG_LABELS } from '../../../lib/booking/flag';
 import { BookingTrack } from './track';
 import { FounderCounter, WithdrawButton } from './FounderCounter';
 import { FORMAT, day, firstName, money } from './format';
@@ -48,7 +49,8 @@ function Closed({ title, line, again }: { title: string; line: string; again?: s
  * The booking page for the founder (mock 11, and mock 8b for a counter to answer). Server-rendered from
  * viewFor, which has already settled the clocks. v7.2 meanings: requested, countered and accepted have no
  * money held (accepted = said yes, unpaid: the pay card); only funded and later say locked or held. Where it is, then the post itself (text, author, time,
- * "Paid partnership"; no X embed), then two numbers: how many saw it and how many clicked through.
+ * "Paid partnership"; no X embed), then how many saw it. Before the payout time the founder may flag an
+ * objective miss.
  */
 export function FounderView({ v, now, pay }: { v: BookingView; now: Date; pay?: PayProps | null }) {
   const b = v.booking;
@@ -189,7 +191,7 @@ export function FounderView({ v, now, pay }: { v: BookingView; now: Date; pay?: 
               <div className="mut fvl">Saw it</div>
             </div>
           </div>
-          {canFlag && <FlagButton code={b.code} creator={first} />}
+          {canFlag && <FlagButton code={b.code} creator={first} reasons={FLAG_LABELS} />}
         </div>
       )}
 

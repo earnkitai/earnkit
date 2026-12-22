@@ -110,17 +110,97 @@ after(async () => {
 
 // ---- the sweep ----
 
-test('sweep leaves a live booking past its payout time for the re-read (Task 6): nothing is captured without it', db, async () => {
+test('sweep releases a live booking 24h after live when the post is present (capture total and fee); a second run is idempotent', db, async () => {
   const t = clockNow()
-  const b = await live(t)
-  const c = await sweep(new Date(t.getTime() + 4 * D))
-  assert.equal(c.moved, 0)
-  assert.equal((await getBooking(b.code))!.state, 'live')
-  assert.equal(ops('capture'), 0)
-  // With a present re-read it pays out: one capture of the total with the fee.
-  assert.equal((await settle(b.code, new Date(t.getTime() + 4 * D), PRESENT)).state, 'released')
+  const b = await live(t) // live at t + 2d: payout at t + 3d
+  const post = { authorId: 'fx-maya', createdAt: new Date(t.getTime() + 2 * D), text: 'x', impressions: 100, kind: 'post' as const }
+  const p = provider(post)
+  // Not yet: no read, no move.
+  assert.equal((await sweep(new Date(t.getTime() + 3 * D - 1000), { provider: p })).moved, 0)
+  assert.equal(p.reads, 0)
+  const at = new Date(t.getTime() + 3 * D)
+  const c = await sweep(at, { provider: p })
+  assert.equal(c.moved, 1)
+  assert.equal(p.reads, 1)
+  const s = (await getBooking(b.code))!
+  assert.equal(s.state, 'released')
+  assert.ok(s.captureTx)
   const cap = fakeEscrowControl.calls.find((x) => x.op === 'capture')!
   assert.deepEqual(cap.args, [594_000000n, 54_000000n])
+  // Again, an hour later: nothing moves, nothing is read or captured.
+  const again = await sweep(new Date(at.getTime() + H), { provider: p })
+  assert.equal(again.moved, 0)
+  assert.equal(p.reads, 1)
+  assert.equal(ops('capture'), 1)
+})
+
+test('sweep: X unreadable at payout leaves the booking live and lists it for the owner after 6h', db, async () => {
+  const t = clockNow()
+  const b = await live(t)
+  const pay = new Date(t.getTime() + 3 * D)
+  await sweep(pay, { provider: provider(null) })
+  await sweep(new Date(pay.getTime() + H), { provider: provider(null) })
+  assert.equal((await getBooking(b.code))!.state, 'live')
+  assert.equal(ops('capture') + ops('void'), 0)
+  assert.deepEqual(await bookingsNeedingOwner(new Date(pay.getTime() + 6 * H)), [])
+  const items = await bookingsNeedingOwner(new Date(pay.getTime() + 6 * H + 1000))
+  assert.deepEqual(items.map((i) => [i.code, i.why, i.note]), [[b.code, 'overdue', 'Payout waiting on X']])
+})
+
+test('sweep never selects accepted for capture', db, async () => {
+  const t = clockNow()
+  // A yes with a payment built (never funded) and leftover live fields: the sweep only lapses it.
+  const a = await accepted(t)
+  await seedPayment(a.code, t, { payer: PAYER })
+  await sql`update bookings set flag_by = ${new Date(t.getTime() + H)}, live_at = ${t}, post_id = '1870000000000000999' where id = ${a.id}`
+  const p = provider({ authorId: 'fx-maya', createdAt: t, text: 'x', impressions: 1, kind: 'post' as const })
+  // Before reply_by: not selected at all.
+  assert.equal((await sweep(new Date(t.getTime() + 2 * H), { provider: p })).settled, 0)
+  assert.equal((await getBooking(a.code))!.state, 'accepted')
+  // Past reply_by: lapsed, never captured, never read.
+  await sweep(new Date(t.getTime() + 49 * H), { provider: p })
+  assert.equal((await getBooking(a.code))!.state, 'lapsed')
+  assert.equal(ops('capture'), 0)
+  assert.equal(p.reads, 0)
+})
+
+test('sweep: a waiting (unverified) link holds missed until due + 24h, then the sweep checks it and misses it (void) on a refusal', db, async () => {
+  const t = clockNow()
+  const b = await funded(t)
+  await pastePost(b, MAYA, 'https://x.com/maya/status/1870000000000000007', { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
+  const due = b.dueAt!.getTime()
+  // X still down an hour past due, and just before due + 24h: held.
+  await sweep(new Date(due + H), { provider: provider(null) })
+  await sweep(new Date(due + 24 * H - 1000), { provider: provider(null) })
+  assert.equal((await getBooking(b.code))!.state, 'funded')
+  assert.equal(ops('void'), 0)
+  // At due + 24h X answers and refuses it (another author): rejected with no grace left, then missed and voided.
+  const other = { authorId: 'fx-other', createdAt: new Date(t.getTime() + 2 * H), text: 'x', impressions: 1, kind: 'post' as const }
+  const c = await sweep(new Date(due + 24 * H), { provider: provider(other) })
+  assert.equal(c.rejected, 1)
+  const s = (await getBooking(b.code))!
+  assert.equal(s.state, 'missed')
+  assert.ok(s.voidTx)
+  assert.equal(s.postRejectReason, "That post isn't from @maya.")
+  assert.equal(ops('void'), 1)
+  assert.equal(ops('capture'), 0)
+})
+
+test('/admin lists no void-old action', db, async () => {
+  const t = clockNow()
+  const b = await funded(t)
+  // A v7.1 leftover: a closed booking still holding a replaced payment is not an owner item in v7.2.
+  await sql`update bookings set state = 'expired', closed_at = now(), stale_payment_info = payment_info where id = ${b.id}`
+  assert.deepEqual(await bookingsNeedingOwner(new Date(t.getTime() + H)), [])
+  const admin = await import('./admin')
+  assert.equal('ownerVoidOld' in admin, false)
+  const actions = await import('../../app/admin/actions')
+  assert.equal('voidOldAction' in actions, false)
+  const { readFile } = await import('node:fs/promises')
+  for (const f of ['../../app/admin/OwnerButtons.tsx', '../../app/admin/page.tsx']) {
+    const src = await readFile(new URL(f, import.meta.url), 'utf8')
+    assert.doesNotMatch(src, /Void old payment|old_payment|stale_closed|voidOld/, f)
+  }
 })
 
 test('sweep closes each clock: a request expires, a yes lapses, a funded booking is missed with a void; flagged ones are left alone', db, async () => {
@@ -222,6 +302,8 @@ test('sweep reads impressions at day 7 through the post lane, once', db, async (
   const t = clockNow()
   const b = await live(t)
   const liveAt = (await getBooking(b.code))!.liveAt!
+  // Paid out at its payout time, so only the day-7 read is counted here.
+  assert.equal((await settle(b.code, new Date(liveAt.getTime() + D), PRESENT)).state, 'released')
   const post = { authorId: 'fx-maya', createdAt: liveAt, text: 'x', impressions: 24600, kind: 'post' as const }
   const p = provider(post)
   await sweep(new Date(liveAt.getTime() + 6 * D), { provider: p })
@@ -408,25 +490,20 @@ test('r1 I-1: a confirm whose payout would land past the capture limit is refuse
   assert.equal(ops('capture'), 0)
 })
 
-test('r1 I-2: /admin lists every clock more than a day overdue (not flagged), with a plain reason', db, async () => {
+test('/admin overdue: a live booking more than 6h past its payout time, and a funded one more than a day past due + 24h', db, async () => {
   const t = clockNow()
   const lv = await live(t) // payout at t + 3d
-  const rq = await requested(t) // reply_by t + 72h
-  const ac = await accepted(t) // pay by t + 48h
-  const fu = await funded(t) // due t + 10d
+  const rq = await requested(t) // reply_by t + 72h: no money, never overdue
+  const ac = await accepted(t) // pay by t + 48h: no money, never overdue
+  const fu = await funded(t) // due t + 10d: overdue after t + 12d
   const overdue = async (at: Date) => (await bookingsNeedingOwner(at)).filter((i) => i.why === 'overdue').map((i) => [i.code, i.note])
-  // Due, but not a day overdue yet: only the unpaid yes (pay by t + 2d) is past a day at t + 3d + 1h.
-  assert.deepEqual((await overdue(new Date(t.getTime() + 3 * D + H))).map(([code]) => code), [ac.code])
-  const late = new Date(t.getTime() + 16 * D)
-  const items = new Map((await overdue(late)).map(([code, note]) => [code, note]))
-  assert.equal(items.size, 4)
-  assert.match(String(items.get(lv.code)), /^Release was due /)
-  assert.match(String(items.get(rq.code)), /^Reply was due /)
-  assert.match(String(items.get(ac.code)), /^Pay was due /)
+  assert.deepEqual(await overdue(new Date(t.getTime() + 3 * D + 6 * H)), [])
+  assert.deepEqual(await overdue(new Date(t.getTime() + 3 * D + 6 * H + 1000)), [[lv.code, 'Payout waiting on X']])
+  assert.deepEqual((await overdue(new Date(t.getTime() + 12 * D))).map(([c]) => c), [lv.code])
+  const items = new Map((await overdue(new Date(t.getTime() + 12 * D + 1000))).map(([c, n]) => [c, n] as const))
+  assert.equal(items.size, 2)
   assert.match(String(items.get(fu.code)), /^Close was due /)
-  // Final bookings are never overdue; the live one waits on the payout re-read (Task 6).
-  await sweep(late)
-  assert.deepEqual((await overdue(late)).map(([code]) => code), [lv.code])
+  assert.ok(!items.has(rq.code) && !items.has(ac.code))
 })
 
 test('r1 M-2: a reject or confirm for a link the creator has since replaced does nothing', db, async () => {
@@ -462,6 +539,7 @@ test('r1 M-5: impressions are tried at most once a day, and each try is recorded
   const t = clockNow()
   const b = await live(t)
   const liveAt = (await getBooking(b.code))!.liveAt!
+  assert.equal((await settle(b.code, new Date(liveAt.getTime() + D), PRESENT)).state, 'released')
   const down = provider(null)
   const day7 = new Date(liveAt.getTime() + 7 * D + H)
   await sweep(day7, { provider: down })

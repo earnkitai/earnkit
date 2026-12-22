@@ -3664,3 +3664,16 @@ addresses, PaymentInfo order, fee rule and assert, free first booking (advisory 
 scoping and the write-ahead outbox are unchanged from v7.1. Nothing is authorized once the pay clock has run out
 (I2); an authorize first sent before `reply_by` that lands later still funds (I1: the outbox's sent time decides), and
 any other held money is voided by the lapse.
+
+**Post check, payout re-read, flags, hourly sweep (v7.2 Task 6):** the creator's pasted post counts only on a `funded`
+booking, made at or after `funded_at` (to the second; never the yes), by `due_at`, by the creator (not a repost or a
+reply), and carrying the founder's must-haves: the link (`hasMustLink`: host without www, path with one trailing slash
+ignored, scheme/query/fragment ignored, on the t.co-expanded text) and the tag (`hasMustTag`, whole handle, any case).
+At `flag_by` (live + 24h, `HOLD_MS`) `settle` re-reads the post outside the row lock (`rereadPost` in
+`lib/booking/post-check.ts`, post lane of the X spend guard, at most once per 10 minutes per booking, claimed through
+`post_rechecked_at`): present captures (and clears `post_gone_at` in the same transaction); `not_found` or a definite
+400/404 refunds only when `post_gone_at` is at least 10 minutes old (else it is set); X off, the cap, or any other error
+waits. A flag (`lib/booking/flag.ts flagBooking`: founder only, live, before `flag_by`, one of Deleted, Missing a
+must-have, Wrong account, Broke a written must-have) wins over any re-read and waits for the owner. The sweep runs every
+hour (`kit-sweep.yml`, minute 7). `/admin` lists flagged, tx, stuck and overdue (live 6h past payout: "Payout waiting on
+X"; funded a day past due + 24h); the void-old action and `/go/<code>` are gone (old links 404).

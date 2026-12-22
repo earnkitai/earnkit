@@ -3,7 +3,8 @@
 import { isAddress, type Address, type Hex } from 'viem'
 import { getSession } from '../../../lib/auth/session'
 import { preparePayment, submitSignature, usdcBalance, type Prepared } from '../../../lib/booking/pay'
-import { act } from '../../../lib/booking/store'
+import { flagBooking } from '../../../lib/booking/flag'
+import type { FlagReason } from '../../../lib/booking/machine'
 import { viewFor } from '../../../lib/booking/view'
 import { pastePost } from '../../../lib/booking/post-check'
 import { makeLimiter } from '../../../lib/rate-limit'
@@ -116,12 +117,15 @@ async function asFounder(code: string): Promise<{ xUserId: string } | { error: s
   return { xUserId: s.xUserId }
 }
 
-/** v7.2 stub until Task 6: flag takes a reason (FlagReason) there; without one act refuses it. */
-export async function flagAction(code: string, note?: string): Promise<Result> {
+/**
+ * The founder flags an objective miss before the payout time: one of the four reasons, a note optional.
+ * asFounder gates first (role on the stored row, then viewFor), so a stranger never settles or reads X.
+ */
+export async function flagAction(code: string, reason: FlagReason, note?: string): Promise<Result> {
   try {
     const f = await asFounder(code)
     if ('error' in f) return f
-    return done(await act(String(code), f, 'flag', { note: typeof note === 'string' ? note.slice(0, 500) : undefined }))
+    return done(await flagBooking(String(code), f.xUserId, reason, typeof note === 'string' ? note.slice(0, 600) : undefined))
   } catch (e) {
     logged('flag', e)
     return { error: WRONG }
