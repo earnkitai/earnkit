@@ -33,6 +33,7 @@ export function BookSheet({
     ruleError?: string | null;
     mustTag?: string;
     dates?: { start: string; min: string; max: string };
+    prefill?: { brief: string; link: string | null; tag: string | null } | null;
   } | null;
 }) {
   const page = `/@${creator.handle}`;
@@ -99,6 +100,7 @@ export function BookSheet({
               defaultDate={viewer.dates.start}
               minDate={viewer.dates.min}
               maxDate={viewer.dates.max}
+              prefill={viewer.prefill ?? null}
             />
           )
         )}

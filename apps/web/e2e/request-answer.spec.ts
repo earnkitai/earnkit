@@ -138,3 +138,21 @@ test('a request sent to maya shows in her Needs you as Reply by', async ({ page 
   await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/);
   expect(a).toBeTruthy();
 });
+
+test('Request again: a released booking prefills brief, link and tag for its founder only', async ({ page }) => {
+  await seed();
+  const [a] = await threeRequests(page);
+  await db((sql) => sql`update kit.bookings set state = 'released', released_at = now(), closed_at = now(), funded_at = now() where code = ${a}`);
+  await signIn(page, 'devtom', `/@maya_builds?book=video&brief=${a}`);
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByLabel('Brief')).toHaveValue('Show the new Draftbase dashboard 1');
+  await expect(sheet.getByLabel('Your link')).toHaveValue('https://draftbase.com/launch');
+  await expect(sheet.getByLabel('Handle to tag')).toHaveValue('@devtom');
+  await page.goto('/bookings');
+  await page.getByRole('link', { name: 'Request again' }).click();
+  await expect(page).toHaveURL(new RegExp(`/@maya_builds\\?book=video&brief=${a}$`));
+  await expect(page.getByRole('dialog').getByLabel('Brief')).toHaveValue('Show the new Draftbase dashboard 1');
+  // Someone who was not its founder gets an empty sheet.
+  await signIn(page, 'ana_ships', `/@maya_builds?book=video&brief=${a}`);
+  await expect(page.getByRole('dialog').getByLabel('Brief')).toHaveValue('');
+});

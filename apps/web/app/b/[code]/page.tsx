@@ -7,7 +7,6 @@ import { now as clockNow } from '../../../lib/clock';
 import { chainConfig } from '../../../lib/chain/config';
 import { CreatorBooking } from '../../ui/booking/CreatorBooking';
 import { FounderView } from '../../ui/booking/FounderView';
-import { Booked } from './booked';
 import { Paid } from './paid';
 import '../../ui/activate.css';
 import '../../ui/creator.css';
@@ -46,16 +45,6 @@ export default async function BookingPage({ params }: { params: Promise<{ code: 
           <Paid priceCents={b.priceCents} via={v.payoutVia} basescan={basescan(b.captureTx)} />
         ) : v.role !== 'founder' ? (
           <CreatorBooking v={v} now={now} readOnly={v.role === 'owner'} />
-        ) : b.state === 'funded' && !v.confirming && b.replyBy && b.dueAt ? (
-          <Booked
-            totalCents={b.totalCents}
-            creatorName={v.creator.name}
-            creatorHandle={v.creator.handle}
-            format={b.format}
-            replyBy={b.replyBy}
-            dueAt={b.dueAt}
-            basescan={basescan(b.authTx)}
-          />
         ) : (
           <FounderView v={v} now={now} />
         )}

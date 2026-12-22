@@ -23,6 +23,7 @@ export function RequestForm({
   defaultDate,
   minDate,
   maxDate,
+  prefill = null,
 }: {
   handle: string;
   format: string;
@@ -35,15 +36,17 @@ export function RequestForm({
   defaultDate: string;
   minDate: string;
   maxDate: string;
+  /** Request again: the old brief and must-haves. */
+  prefill?: { brief: string; link: string | null; tag: string | null } | null;
 }) {
   const router = useRouter();
-  const [brief, setBrief] = useState('');
+  const [brief, setBrief] = useState(prefill?.brief ?? '');
   const [offer, setOffer] = useState(String(price));
   const [date, setDate] = useState(defaultDate);
-  const [withLink, setWithLink] = useState(false);
-  const [link, setLink] = useState('');
-  const [withTag, setWithTag] = useState(false);
-  const [tag, setTag] = useState(founderHandle);
+  const [withLink, setWithLink] = useState(!!prefill?.link);
+  const [link, setLink] = useState(prefill?.link ?? '');
+  const [withTag, setWithTag] = useState(!!prefill?.tag);
+  const [tag, setTag] = useState(prefill?.tag ?? founderHandle);
   const [email, setEmail] = useState(savedEmail ?? '');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

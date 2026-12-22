@@ -127,7 +127,7 @@ export default async function CreatorPageView({ params, searchParams }: Props) {
   // Only formats the creator has on are offered.
   const book = asked && r.kind === 'member' && r.creator.formats.includes(asked) ? asked : null;
   const briefCode = typeof sp.brief === 'string' ? sp.brief : null;
-  const viewer = book && r.kind === 'member' ? await bookViewer(r.creator, book) : null;
+  const viewer = book && r.kind === 'member' ? await bookViewer(r.creator, book, briefCode) : null;
 
   return (
     <div className="sky page cp">
@@ -159,6 +159,8 @@ type Viewer = {
   ruleError: string | null;
   mustTag: string;
   dates: { start: string; min: string; max: string };
+  /** Request again: the brief and must-haves of the founder's own released booking (else null). */
+  prefill: { brief: string; link: string | null; tag: string | null } | null;
 };
 
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
@@ -167,7 +169,7 @@ const ymd = (d: Date) => d.toISOString().slice(0, 10);
  * The signed-in person requesting. firstFree: no booking of theirs ever reached funded (decided again at pay time).
  * The rule check here only decides what to show; createRequest checks it again on the server.
  */
-async function bookViewer(creator: CreatorPage, format: Format): Promise<Viewer | null> {
+async function bookViewer(creator: CreatorPage, format: Format, briefCode: string | null): Promise<Viewer | null> {
   const s = await getSession();
   if (!s) return null;
   const now = clockNow();
@@ -188,7 +190,18 @@ async function bookViewer(creator: CreatorPage, format: Format): Promise<Viewer 
       creator.rule,
       creator.handle,
     );
+    // Only the founder's own released booking with this creator and format prefills; anything else is an empty sheet.
+    let prefill: Viewer['prefill'] = null;
+    if (!self && briefCode && /^[a-z2-7]{10}$/.test(briefCode)) {
+      const [pb] = await sql`
+        select b.brief, b.link, b.must_tag from kit.bookings b
+        join kit.creators f on f.id = b.founder_id join kit.creators c on c.id = b.creator_id
+        where b.code = ${briefCode} and b.state = 'released' and b.format = ${format}
+          and f.x_user_id = ${s.xUserId} and c.handle_lc = ${creator.handle.toLowerCase()} limit 1`;
+      if (pb) prefill = { brief: String(pb.brief), link: (pb.link as string | null) ?? null, tag: (pb.must_tag as string | null) ?? null };
+    }
     return {
+      prefill,
       self,
       email: (me?.email as string | null) ?? null,
       firstFree: await firstBookingFree(s.xUserId),
@@ -204,6 +217,7 @@ async function bookViewer(creator: CreatorPage, format: Format): Promise<Viewer 
       ruleError: null,
       mustTag: s.handle,
       dates,
+      prefill: null,
     };
   }
 }

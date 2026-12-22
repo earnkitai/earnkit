@@ -32,13 +32,13 @@ function logged(what: string, e: unknown) {
 const done = (r: object): Result => ('error' in r ? { error: String((r as { error: string }).error) } : { ok: true })
 
 /** A creator's answer (accept, counter, decline): the session, then viewFor (which settles first), then the rule. */
-async function asCreator(code: string, wallet = false): Promise<{ xUserId: string } | { error: string }> {
+async function asCreator(code: string, input: { payout?: string } | null = null): Promise<{ xUserId: string } | { error: string }> {
   const s = await getSession()
   if (!s) return { error: SIGN_IN }
   if (!CODE.test(String(code))) return { error: NOT_YOURS }
   if (!actLimit(s.xUserId)) return { error: TOO_MANY }
-  // A name lookup costs RPC calls: the same per-minute cap as the payout sheet.
-  if (wallet && !payoutAllowed(s.xUserId)) return { error: PAYOUT_TOO_MANY }
+  // A name lookup costs RPC calls: the same per-minute cap as the payout sheet, charged only when a wallet is given.
+  if (typeof input?.payout === 'string' && input.payout.trim() && !payoutAllowed(s.xUserId)) return { error: PAYOUT_TOO_MANY }
   // Same answer for a stranger and an unknown code: nobody learns whether a booking exists.
   if ((await viewFor(String(code), s))?.role !== 'creator') return { error: NOT_YOURS }
   return { xUserId: s.xUserId }
@@ -50,7 +50,7 @@ const answerOf = (i: Answer) => ({ payout: text(i?.payout, 120), via: text(i?.vi
 
 export async function acceptAction(code: string, input: { dueAt: string } & Answer): Promise<Result> {
   try {
-    const c = await asCreator(code, true)
+    const c = await asCreator(code, input)
     if ('error' in c) return c
     return done(await acceptRequest(String(code), c.xUserId, { dueAt: String(input?.dueAt ?? ''), ...answerOf(input) }))
   } catch (e) {
@@ -61,7 +61,7 @@ export async function acceptAction(code: string, input: { dueAt: string } & Answ
 
 export async function counterAction(code: string, input: { priceCents?: number | null; dueAt?: string | null; note?: string } & Answer): Promise<Result> {
   try {
-    const c = await asCreator(code, true)
+    const c = await asCreator(code, input)
     if ('error' in c) return c
     const price = typeof input?.priceCents === 'number' ? input.priceCents : null
     const dueAt = typeof input?.dueAt === 'string' && input.dueAt ? input.dueAt : null
