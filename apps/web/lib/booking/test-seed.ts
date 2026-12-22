@@ -8,7 +8,7 @@ import { feeCents, type Booking, type Format } from './machine'
 
 /**
  * Test seeds for the request-first flow (tests only). A request goes through insertRequest and the creator's
- * accept through act, as in the app. seedPayment stands in for Task 5's preparePayment: it builds the
+ * accept through act, as in the app. seedPayment stands in for preparePayment (pay.ts): it builds the
  * PaymentInfo the founder signs on the accepted row (receiver = bookings.receiver).
  */
 

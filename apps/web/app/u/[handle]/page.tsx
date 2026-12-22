@@ -21,7 +21,7 @@ import { canRequest, ruleLine } from '../../../lib/request-rules';
 import { DUE_DAYS, type Format } from '../../../lib/booking/machine';
 import { now as clockNow } from '../../../lib/clock';
 import { normaliseHandle } from '../../../lib/handle';
-import { firstBookingFree } from '../../../lib/booking/create';
+import { firstBookingFree } from '../../../lib/booking/pay';
 import { lookup, type LookupResult } from '../../../lib/lookup';
 import { allowColdLookup, clientIp, makeLimiter } from '../../../lib/rate-limit';
 import { siteUrl } from '../../../lib/site';

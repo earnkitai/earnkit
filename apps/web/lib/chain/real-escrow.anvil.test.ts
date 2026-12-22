@@ -20,7 +20,7 @@ import { getOperatorTx, resolveOperatorTx, sendOperatorTx } from './outbox'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { act, authorizeAndFund, getBooking, settle } from '../booking/store'
-import { submitSignature } from '../booking/create'
+import { preparePayment, submitSignature } from '../booking/pay'
 import { seedAccept, seedPayment, seedRequest } from '../booking/test-seed'
 
 const ON = process.env.KIT_ANVIL === '1' && isTestDb()
@@ -394,24 +394,45 @@ for (const which of ['original', 'replacement'] as const) {
   })
 }
 
-test('pay flow: an accepted request, its typed data signed as Base Account would (from = wallet), funds through submitSignature', opts, async () => {
+test('pay after yes: an accepted request is prepared, signed as Base Account would (from = wallet) and funded; capture pays receiver and fee', opts, async () => {
   await setUsdc(payer.address, usdcUnits(100_000))
   const [maya] = await sql`insert into creators (x_user_id, handle, handle_lc, name, live, payout_address, price_video) values ('fx-maya', 'maya_builds', 'maya_builds', 'Maya Chen', true, ${receiver}, 540) returning id`
   const [tom] = await sql`insert into creators (x_user_id, handle, handle_lc, name) values ('fx-tom', 'devtom', 'devtom', 'Tom') returning id`
+  // Tom's free first booking is used, so this one carries the $54 fee.
+  await sql`
+    insert into bookings (chain_id, code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, fee_waived, state, salt, funded_at, released_at, closed_at)
+    values (84532, 'spentfree2', ${maya.id}, ${tom.id}, 'post', 'Earlier', 9500, 0, 9500, true, 'released', '1', now(), now(), now())`
   const now = await chainNow()
   const req = await seedRequest({ creatorId: Number(maya.id), founderId: Number(tom.id), now })
   await seedAccept(req.code, 'fx-maya', receiver, now)
-  // Task 5's preparePayment stand-in: payer 0x0 (the wallet is not known yet), tom's first booking has no fee.
-  const pi = (await seedPayment(req.code, now, { feeWaived: true })).paymentInfo!
-  const td = receiveAuthTypedData(pi, await realEscrow.nonce(pi))
-  const signature = await payer.signTypedData({ ...td, message: { ...td.message, from: payer.address } })
+  const p = await preparePayment(req.code, 'fx-tom', now)
+  assert.ok(!('error' in p), 'error' in p ? p.error : '')
+  assert.equal(p.totalCents, 59400)
+  assert.equal(p.feeCents, 5400)
+  assert.equal(p.paymentInfo.receiver, receiver)
+  assert.equal(p.paymentInfo.payer, '0x0000000000000000000000000000000000000000')
+  // What the browser signs: the server's typed data with `from` = the wallet (bigints back from strings).
+  const td = p.typedData
+  const message = { ...td.message, from: payer.address, value: BigInt(td.message.value), validAfter: BigInt(td.message.validAfter), validBefore: BigInt(td.message.validBefore) }
+  const signature = await payer.signTypedData({ ...td, message } as never)
   const payer0 = await usdc(payer.address)
+  const recv0 = await usdc(receiver)
+  const fee0 = await usdc(feeReceiver)
   assert.deepEqual(await submitSignature(req.code, 'fx-tom', payer.address, signature), { ok: true })
-  // tom's first booking: no fee, and the escrow accepted a PaymentInfo with maxFeeBps 0 (owner amendment 2026-12-21).
-  assert.equal(pi.maxFeeBps, 0)
-  assert.equal(await usdc(payer.address), payer0 - 540_000000n)
-  assert.equal((await getBooking(req.code))!.paymentInfo!.payer, payer.address)
-  const [b] = await sql`select state, payer from bookings where code = ${req.code}`
-  assert.equal(b.state, 'funded')
-  assert.equal(b.payer, payer.address)
+  assert.equal(await usdc(payer.address), payer0 - 594_000000n)
+  const funded = (await getBooking(req.code))!
+  assert.equal(funded.state, 'funded')
+  assert.equal(funded.payer, payer.address)
+  assert.match(funded.authTx ?? '', /^0x[0-9a-f]{64}$/)
+  assert.deepEqual(await realEscrow.state(funded.paymentInfo!), { collected: true, capturable: 594_000000n, refundable: 0n })
+
+  // The creator posts; after the flag window the capture sends the price to the receiver fixed at the yes and the fee to the fee receiver.
+  const D = 24 * 3600_000
+  const live = await act(req.code, { xUserId: 'fx-maya' }, 'live', { liveUrl: 'https://x.com/maya_builds/status/77', postId: '77' }, new Date(now.getTime() + 2 * D))
+  assert.ok(!('error' in live) && live.state === 'live', 'error' in live ? live.error : '')
+  const s = await settle(req.code, new Date(now.getTime() + 3 * D + 3600_000), { seen: { post: 'present' } })
+  assert.equal(s.state, 'released')
+  assert.equal(await usdc(receiver), recv0 + 540_000000n)
+  assert.equal(await usdc(feeReceiver), fee0 + 54_000000n)
+  assert.deepEqual(await realEscrow.state(funded.paymentInfo!), { collected: true, capturable: 0n, refundable: 594_000000n })
 })

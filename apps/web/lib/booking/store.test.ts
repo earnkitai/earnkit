@@ -1,6 +1,6 @@
 import { test, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { migrate, sql } from '../db'
+import { migrate, operatorSql, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { now as clockNow } from '../clock'
 import { fakeEscrowControl } from '../chain/fake-escrow'
@@ -610,9 +610,39 @@ test('an authorize in flight at the pay deadline holds the lapse clock; once it 
   assert.equal((await settle(b.code, late)).state, 'accepted') // waits on the tx, never lapses under it
   fakeEscrowControl.mine((await waiting(b.code)).hashes[0])
   const s = await settle(b.code, late)
-  // Task 5 decides whether a landing past the deadline funds; either way the money is never stuck.
-  assert.ok(s.state === 'funded' || s.state === 'lapsed', s.state)
-  if (s.state === 'lapsed') assert.equal((await getEscrow().state(b.paymentInfo!)).capturable, 0n)
+  // I1: sent before reply_by, so it funds even though it landed after (the outbox's sent time decides).
+  assert.equal(s.state, 'funded')
+  assert.equal(s.fundedAt?.getTime(), late.getTime())
+  assert.equal(ops('void'), 0)
+  assert.equal((await getEscrow().state(b.paymentInfo!)).capturable, 594_000000n)
+})
+
+test('I1: a landed authorize uses its first sent time (kept in the outbox intent), not a later replacement time', db, async () => {
+  const t = clockNow()
+  const b = await acceptedBooking(t)
+  fakeEscrowControl.slowNext('authorize')
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), CONFIRMING)
+  const row = await waiting(b.code)
+  assert.equal((row.intent!.data as { sentAt?: string }).sentAt, t.toISOString())
+  // A replacement after reply_by moves sent_at; the first send still counts.
+  await operatorSql`update operator_txs set sent_at = ${new Date(t.getTime() + 49 * H)} where nonce = ${row.nonce} and chain_id = 84532`
+  fakeEscrowControl.mine(row.hashes[0])
+  assert.equal((await settle(b.code, new Date(t.getTime() + 50 * H))).state, 'funded')
+})
+
+test('I1: an authorize first sent at or after reply_by never funds; the lapse voids it', db, async () => {
+  const t = clockNow()
+  const b = await acceptedBooking(t)
+  fakeEscrowControl.slowNext('authorize')
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), CONFIRMING)
+  const row = await waiting(b.code)
+  // As if it had been sent at the deadline (I2 refuses that now; older rows may still say so).
+  const atDeadline = new Date(t.getTime() + 48 * H).toISOString()
+  await operatorSql`update operator_txs set intent = jsonb_set(intent, '{data,sentAt}', to_jsonb(${atDeadline}::text)) where nonce = ${row.nonce} and chain_id = 84532`
+  fakeEscrowControl.mine(row.hashes[0])
+  const s = await settle(b.code, new Date(t.getTime() + 50 * H))
+  assert.equal(s.state, 'lapsed')
+  assert.equal((await getEscrow().state(b.paymentInfo!)).capturable, 0n)
 })
 
 test('authorizeAndFund rejects expiries outside policy', db, async () => {

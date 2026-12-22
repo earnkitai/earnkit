@@ -1,11 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import postgres from 'postgres';
-import { seed } from './helpers/seed';
+import { seed, spendFreeBooking } from './helpers/seed';
 
 // The server runs with KIT_FIXTURE_X=1 and KIT_FAKE_ESCROW=1 (playwright.config.ts).
 const SHOTS = join(__dirname, '../../../shots');
 const WALLET = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
+const PAYER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const D = 24 * 3600_000;
 
 async function db<T>(f: (sql: postgres.Sql) => Promise<T>): Promise<T> {
@@ -49,8 +50,13 @@ for (const [name, size] of [['1280', { width: 1280, height: 900 }], ['390', { wi
       await page.setViewportSize(size);
     });
 
-    test('accept asks for the wallet, counter reaches the founder, decline shows the reason', async ({ page }) => {
+    test('accept asks for the wallet, counter reaches the founder, decline shows the reason; the founder pays after the yes', async ({ page }) => {
       const [a, b, c] = await threeRequests(page);
+      // devtom's free first booking is used, so these carry the 10% fee. Base Account is stood in for by the test signer.
+      await spendFreeBooking('devtom');
+      await page.addInitScript((address) => {
+        (window as unknown as Record<string, unknown>).__kitTestSigner = { address, signTypedData: async () => `0x${'11'.repeat(65)}` };
+      }, PAYER);
 
       // Accept: the request shows offer, date and must-haves; no wallet saved, so Accept asks for one.
       await signIn(page, 'maya_builds', `/b/${a}`);
@@ -104,21 +110,47 @@ for (const [name, size] of [['1280', { width: 1280, height: 900 }], ['390', { wi
       await expect(toYou.getByText(/^Closed/)).toBeVisible();
       await page.screenshot({ path: join(SHOTS, `v72-task4-bookings-${name}.png`) });
 
-      // The founder: accepted shows Pay is next, the counter shows Take it, the decline shows the reason.
+      // The founder: accepted shows the pay card (nothing held yet), the counter shows Take it, the decline shows the reason.
       await signIn(page, 'devtom', `/b/${a}`);
-      await expect(page.getByRole('heading', { name: 'Pay is next' })).toBeVisible();
-      await expect(page.locator('.bkdn')).not.toContainText(/held|locked/i);
-      await page.screenshot({ path: join(SHOTS, `v72-task4-founder-accepted-${name}.png`) });
+      await expect(page.getByRole('heading', { name: '@maya_builds said yes.' })).toBeVisible();
+      await expect(page.locator('main')).not.toContainText(/held|locked/i);
+      await expect(page.locator('.fprows')).toContainText('Price$540');
+      await expect(page.locator('.fprows')).toContainText('Fee$54');
+      await expect(page.locator('.fprows')).toContainText('Total$594');
+      await expect(page.getByText(/^Pay by [A-Z][a-z]{2} \d{1,2} or the request closes\.$/)).toBeVisible();
+      await page.screenshot({ path: join(SHOTS, `v72-task5-pay-${name}.png`), animations: 'disabled' });
+      await page.getByRole('button', { name: 'Pay on Base' }).click();
+      await expect(page.getByRole('heading', { name: '$594 locked on Base' })).toBeVisible();
+      await expect(page.getByText(/^@maya_builds posts by [A-Z][a-z]{2} \d{1,2}$/)).toBeVisible();
+      await expect(page.getByText('If not, it comes back to you.')).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Basescan' })).toHaveAttribute('href', /^https:\/\/sepolia\.basescan\.org\/tx\/0x[0-9a-f]{64}$/);
+      await page.screenshot({ path: join(SHOTS, `v72-task5-locked-${name}.png`), animations: 'disabled' });
+      const paid = await row(a);
+      expect(paid.state).toBe('funded');
+      expect(paid.total_cents).toBe(59400);
+      expect(paid.fee_waived).toBe(false);
+      expect(paid.payer).toBe(PAYER);
+      expect(paid.payment_info.receiver).toBe(WALLET);
+
       await page.goto(`/b/${b}`);
       await expect(page.getByRole('heading', { name: /suggests \$450/ })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Take it' })).toBeVisible();
       await page.screenshot({ path: join(SHOTS, `v72-task4-founder-counter-${name}.png`) });
       await page.getByRole('button', { name: 'Take it' }).click();
-      await expect(page.getByRole('heading', { name: 'Pay is next' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '@maya_builds said yes.' })).toBeVisible();
       const taken = await row(b);
       expect(taken.state).toBe('accepted');
       expect(taken.price_cents).toBe(45000);
       expect(taken.receiver).toBe(WALLET);
+      // Not enough USDC: the short line and Add funds, nothing authorized.
+      await page.evaluate(() => {
+        (window as unknown as { __kitTestSigner: { balance?: string } }).__kitTestSigner.balance = '0';
+      });
+      await page.getByRole('button', { name: 'Pay on Base' }).click();
+      await expect(page.getByText('You need $495 USDC on Base.')).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Add funds' })).toHaveAttribute('href', 'https://keys.coinbase.com');
+      await page.screenshot({ path: join(SHOTS, `v72-task5-short-${name}.png`), animations: 'disabled' });
+      expect((await row(b)).state).toBe('accepted');
       await page.goto(`/b/${c}`);
       await expect(page.getByText(/said no: Ask is too much/)).toBeVisible();
       await page.screenshot({ path: join(SHOTS, `v72-task4-founder-declined-${name}.png`) });

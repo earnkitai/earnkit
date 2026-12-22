@@ -1,6 +1,8 @@
 'use server'
 
+import { isAddress, type Address, type Hex } from 'viem'
 import { getSession } from '../../../lib/auth/session'
+import { preparePayment, submitSignature, usdcBalance, type Prepared } from '../../../lib/booking/pay'
 import { act } from '../../../lib/booking/store'
 import { viewFor } from '../../../lib/booking/view'
 import { pastePost } from '../../../lib/booking/post-check'
@@ -103,7 +105,7 @@ export async function liveAction(code: string, url: string): Promise<Result> {
   }
 }
 
-// ---- the founder (Task 5) ----
+// ---- the founder ----
 
 async function asFounder(code: string): Promise<{ xUserId: string } | { error: string }> {
   const s = await getSession()
@@ -175,5 +177,51 @@ export async function requestAction(input: RequestInput): Promise<{ code: string
   } catch (e) {
     logged('request', e)
     return { error: WRONG }
+  }
+}
+
+// ---- the founder pays after the yes (Task 5) ----
+
+const payLimit = makeLimiter(20, 60_000)
+const balanceLimit = makeLimiter(20, 60_000)
+const PAY_FAILED = "The payment didn't go through. Try again in a minute."
+
+/** The payment to sign for an accepted request (the same one again while it is signable). */
+export async function prepareAction(code: string): Promise<Prepared | { error: string }> {
+  const s = await getSession()
+  if (!s) return { error: SIGN_IN }
+  if (!CODE.test(String(code))) return { error: NOT_YOURS }
+  if (!payLimit(s.xUserId)) return { error: TOO_MANY }
+  try {
+    return await preparePayment(String(code), s.xUserId)
+  } catch (e) {
+    logged('prepare', e)
+    return { error: PAY_FAILED }
+  }
+}
+
+/** The founder's signature: the server authorizes into escrow and funds the booking (authorizeAndFund). */
+export async function payAction(code: string, payer: string, signature: string): Promise<Result> {
+  const s = await getSession()
+  if (!s) return { error: SIGN_IN }
+  if (!CODE.test(String(code))) return { error: NOT_YOURS }
+  if (!payLimit(s.xUserId)) return { error: TOO_MANY }
+  try {
+    return await submitSignature(String(code), s.xUserId, String(payer) as Address, String(signature) as Hex)
+  } catch (e) {
+    logged('pay', e)
+    return { error: PAY_FAILED }
+  }
+}
+
+/** USDC on the booking chain, base units as a decimal string. Null when Base can't be read. */
+export async function balanceAction(address: string): Promise<string | null> {
+  const s = await getSession()
+  if (!s || !balanceLimit(s.xUserId) || typeof address !== 'string' || !isAddress(address, { strict: false })) return null
+  try {
+    return (await usdcBalance(address as Address)).toString()
+  } catch (e) {
+    logged('balance', e)
+    return null
   }
 }

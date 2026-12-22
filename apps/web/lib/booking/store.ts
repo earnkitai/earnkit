@@ -199,7 +199,7 @@ async function writeEvent(db: Db, bookingId: number, kind: string, at: Date, dat
   if (kind === 'needs_owner') txLogs.get(db)?.alerts.add(bookingId)
 }
 
-async function lockRow(tx: Tx, code: string): Promise<Booking | null> {
+export async function lockRow(tx: Tx, code: string): Promise<Booking | null> {
   const [r] = await tx`select * from bookings where chain_id = ${currentChainId()} and code = ${code} for update`
   return r ? toBooking(r) : null
 }
@@ -615,10 +615,11 @@ async function reconcileLanded(tx: Tx, code: string, now: Date): Promise<Resolve
  * M1: our authorize for this booking landed after the founder's wait. Under the row lock, an accepted booking is
  * funded when the chain shows the payment collected with capturable = maxAmount and nothing captured (the
  * same check authorizeAndFund makes). The PaymentInfo was checked field by field before the authorize was
- * sent. Anything else leaves it accepted (its lapse clock voids whatever is held). 'unreadable': the chain
- * could not be read, so nothing else should move now.
+ * sent. Past reply_by it funds only if our authorize was first sent before reply_by (I1: the outbox's sent
+ * time, never the landing time); funded_at is still `now`. Anything else leaves it accepted (its lapse clock
+ * voids whatever is held). 'unreadable': the chain could not be read, so nothing else should move now.
  */
-async function fundLanded(tx: Tx, b: Booking, now: Date, by: string): Promise<'funded' | 'no' | 'unreadable'> {
+export async function fundLanded(tx: Tx, b: Booking, now: Date, by: string): Promise<'funded' | 'no' | 'unreadable'> {
   const pi = b.paymentInfo
   if (b.state !== 'accepted' || !pi || !b.payer || !b.salt) return 'no'
   let s
@@ -629,9 +630,17 @@ async function fundLanded(tx: Tx, b: Booking, now: Date, by: string): Promise<'f
   }
   if (!s.collected || s.capturable !== pi.maxAmount || s.refundable !== 0n) return 'no'
   const authTx = b.authTx ?? (await landedAuthorize(b.id, b.salt!))
-  const a = apply(b, 'authorized', now, { authTx: authTx ?? undefined })
+  // I1: the pay clock is judged at the time our authorize was first sent (the outbox), not when it landed.
+  // One sent before reply_by funds even if it lands after; anything else is left for the lapse to void.
+  let at = now
+  if (b.replyBy && now.getTime() >= b.replyBy.getTime()) {
+    const sent = await authorizeSentAt(b.id, b.salt)
+    if (!sent || sent.getTime() >= b.replyBy.getTime()) return 'no'
+    at = sent
+  }
+  const a = apply(b, 'authorized', at, { authTx: authTx ?? undefined })
   if ('error' in a) return 'no'
-  await persist(tx, b, a.state, { ...a.patch, pendingTx: null, pendingNonce: null }, 'authorized', now, { by, authTx })
+  await persist(tx, b, a.state, { ...a.patch, fundedAt: now, pendingTx: null, pendingNonce: null }, 'authorized', now, { by, authTx, ...(at !== now ? { sentAt: at.toISOString() } : {}) })
   return 'funded'
 }
 
@@ -674,6 +683,19 @@ async function landedAuthorize(bookingId: number, salt: string): Promise<Hex | n
     where chain_id = ${currentChainId()} and booking_id = ${bookingId} and op = 'authorize' and status = 'landed' and call->'args'->0->'salt'->>'$n' = ${salt}
     order by nonce desc limit 1`
   return (r?.landed_hash as Hex | undefined) ?? null
+}
+
+/**
+ * When our authorize for this booking and salt was first sent, from the outbox: the intent's sentAt (written
+ * once, when the row is recorded) or, for a row without one, its sent_at (moved by a replacement, so later).
+ * The earliest landed authorize row for this salt. Null when the outbox has none.
+ */
+async function authorizeSentAt(bookingId: number, salt: string): Promise<Date | null> {
+  const [r] = await operatorSql`
+    select min(coalesce((intent->'data'->>'sentAt')::timestamptz, sent_at)) as at from operator_txs
+    where chain_id = ${currentChainId()} and booking_id = ${bookingId} and op = 'authorize' and status = 'landed'
+      and call->'args'->0->'salt'->>'$n' = ${salt}`
+  return r?.at ? new Date(r.at) : null
 }
 
 // ---- public ----
@@ -897,6 +919,16 @@ function samePaymentInfo(a: PaymentInfo, e: PaymentInfo): boolean {
 }
 
 export const FREE_USED = 'Your free first booking is already used. Book again.'
+export const PAY_CLOSED = 'The time to pay ran out. Send a new request.'
+
+/** The fee assert: fee = round(price x 10%) (0 when waived, $1 price floor) and total = price + fee. */
+function feeOk(b: Booking): boolean {
+  try {
+    return b.feeCents === feeCents(b.priceCents, b.feeWaived) && b.totalCents === b.priceCents + b.feeCents
+  } catch {
+    return false
+  }
+}
 
 /**
  * True when another booking of this founder used the free first booking: it reached funded, or it is a waived
@@ -942,10 +974,12 @@ function expectedPaymentInfo(b: Booking, pi: PaymentInfo, payer: Address, totalC
 
 /**
  * The only path to `funded` (Task 5 calls it with the founder's signature). Under the row lock:
- * 1. the booking is accepted (unpaid) and the founder is this booking's founder;
- * 2. the stored PaymentInfo equals one rebuilt here (operator, receiver = bookings.receiver, USDC,
- *    maxAmount = total, fee bps 0..1000, fee receiver, salt), its expiries follow policy (paymentWindowOk),
- *    and the payer matches;
+ * 1. the booking is accepted (unpaid), its pay clock has not run out (I2: nothing is sent once reply_by is
+ *    reached, even if settle could not lapse the row yet), and the founder is this booking's founder;
+ * 2. the fee assert holds (fee = feeCents(price, waived), total = price + fee), the stored PaymentInfo equals
+ *    one rebuilt here (operator, receiver = bookings.receiver, USDC, maxAmount = total, fee bps 0..1000, fee
+ *    receiver, salt), its expiries follow policy (paymentWindowOk), and the payer matches; a waived fee takes
+ *    the per-founder advisory lock and is refused once the free first booking is used (FREE_USED);
  * 3. authorize through the outbox, unless the chain already shows it collected (a retry);
  * 4. the chain shows collected with capturable = maxAmount and nothing captured;
  * 5. persist funded. auth_tx is only ever our own authorize hash.
@@ -974,9 +1008,12 @@ export async function authorizeAndFund(
       if (res.status === 'resolved') b = (await lockRow(tx, code))!
       if (b.pendingTx) return { error: EFFECT_ERROR }
       if (b.state !== 'accepted') {
-        if (b.state === 'lapsed') return { error: 'The time to pay ran out. Send a new request.' }
+        if (b.state === 'lapsed') return { error: PAY_CLOSED }
         return b.fundedAt ? null : { error: "This booking can't take a payment now." }
       }
+      // I2: the pay clock ran out but settle could not lapse the row yet (busy, or its void failed). Nothing is
+      // sent: an authorize sent now could never fund it.
+      if (nextOnClock(b, now)) return { error: PAY_CLOSED }
 
       const pi = b.paymentInfo
       const expected = pi && b.salt ? expectedPaymentInfo(b, pi, payer, b.totalCents, BigInt(b.salt)) : null
@@ -985,6 +1022,7 @@ export async function authorizeAndFund(
         !expected ||
         !b.paymentBuiltAt ||
         !b.dueAt ||
+        !feeOk(b) ||
         !samePaymentInfo(pi, expected) ||
         !paymentWindowOk(pi, b.paymentBuiltAt, b.dueAt, now) ||
         (b.payer && !isAddressEqual(b.payer, payer))
@@ -1003,7 +1041,8 @@ export async function authorizeAndFund(
         let s = await escrow.state(pi)
         if (!s.collected) {
           if (now.getTime() >= pi.preApprovalExpiry * 1000) return { error: 'This payment window closed. Pay again.' }
-          authTx = await write(b.id, { op: 'authorize', pi, signature }, now, { effect: 'authorize', to: null, kind: 'authorized', patch: {}, data: {} })
+          // The first send time goes on the outbox row (intent), so a landing after reply_by is judged by it (I1).
+          authTx = await write(b.id, { op: 'authorize', pi, signature }, now, { effect: 'authorize', to: null, kind: 'authorized', patch: {}, data: { sentAt: now.toISOString() } })
           s = await escrow.state(pi)
         }
         if (!s.collected || s.capturable !== pi.maxAmount || s.refundable !== 0n) return { error: "The payment didn't go through." }

@@ -4,7 +4,7 @@ import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { fakeEscrowControl } from '../chain/fake-escrow'
 import { act, getBooking } from './store'
-import { acceptRequest, cleanTag, counterRequest, createRequest, declineRequest, MAX_BRIEF, refuseCounter, takeCounter, withdrawRequest } from './request'
+import { acceptRequest, bookPerMinute, cleanTag, counterRequest, createRequest, declineRequest, MAX_BRIEF, refuseCounter, takeCounter, withdrawRequest } from './request'
 import { creatorNeedsYou } from '../home'
 
 const run = isTestDb() && process.env.KIT_FAKE_ESCROW === '1'
@@ -285,4 +285,11 @@ test('creatorNeedsYou lists a requested row as reply, a funded one as post, neve
   await sql`update bookings set state = 'funded', funded_at = ${NOW}, reply_by = null where code = ${f}`
   const items = await creatorNeedsYou(MAYA, new Date(NOW.getTime() + 3600_000))
   assert.deepEqual(items.map((i) => [i.code, i.what]).sort(), [[q, 'reply'], [f, 'post']].sort())
+})
+
+test('KIT_BOOK_PER_MINUTE is honoured outside production only', () => {
+  assert.equal(bookPerMinute({ KIT_BOOK_PER_MINUTE: '100', NODE_ENV: 'test' }), 100)
+  assert.equal(bookPerMinute({ KIT_BOOK_PER_MINUTE: '100', NODE_ENV: 'production' }), 10)
+  assert.equal(bookPerMinute({ NODE_ENV: 'development' }), 10)
+  for (const bad of ['0', '-3', '2.5', 'abc', '']) assert.equal(bookPerMinute({ KIT_BOOK_PER_MINUTE: bad, NODE_ENV: 'test' }), 10, bad)
 })

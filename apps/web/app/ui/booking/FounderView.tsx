@@ -8,8 +8,12 @@ import { FlagButton } from './FlagButton';
 import { BookingTrack } from './track';
 import { FounderCounter, WithdrawButton } from './FounderCounter';
 import { FORMAT, day, firstName, money } from './format';
+import { PayOnBase } from '../PayOnBase';
 
 const H = 3600_000;
+
+/** What the accepted card needs to pay: the chain and the money as the server would build it now. */
+export type PayProps = { chainId: number; quote: { priceCents: number; feeCents: number; totalCents: number; feeWaived: boolean } };
 
 /** "17h" since the post, "3d" past a day, "5m" under an hour. */
 function ago(from: Date, now: Date): string {
@@ -41,11 +45,12 @@ function Closed({ title, line, again }: { title: string; line: string; again?: s
 }
 
 /**
- * The booking page for the founder (mock 11, and mock 8b for a change to answer). Server-rendered from
- * viewFor, which has already settled the clocks. Where it is, then the post itself (text, author, time,
+ * The booking page for the founder (mock 11, and mock 8b for a counter to answer). Server-rendered from
+ * viewFor, which has already settled the clocks. v7.2 meanings: requested, countered and accepted have no
+ * money held (accepted = said yes, unpaid: the pay card); only funded and later say locked or held. Where it is, then the post itself (text, author, time,
  * "Paid partnership"; no X embed), then two numbers: how many saw it and how many clicked through.
  */
-export function FounderView({ v, now }: { v: BookingView; now: Date }) {
+export function FounderView({ v, now, pay }: { v: BookingView; now: Date; pay?: PayProps | null }) {
   const b = v.booking;
   const f = FORMAT[b.format];
   const name = v.creator.name || `@${v.creator.handle}`;
@@ -107,14 +112,18 @@ export function FounderView({ v, now }: { v: BookingView; now: Date }) {
       );
     }
     case 'accepted':
-      // Task 5 puts the pay step here. Until then: where it is, and the way out.
+      // Said yes, unpaid: nothing is held yet. The money, then Pay on Base, then the way out.
       return (
         <div className="sheet bkd cb cbc">
-          <h1 className="bkdt">Pay is next</h1>
-          <p className="mut bkdn">
-            {first} said yes: {money(b.priceCents)}{b.dueAt ? ` · post by ${day(b.dueAt)}` : ''}. Pay by {b.replyBy ? day(b.replyBy) : 'soon'}. No money has moved yet.
+          <h1 className="bkdt">{handle} said yes.</h1>
+          {pay ? (
+            <PayOnBase code={b.code} chainId={pay.chainId} quote={pay.quote} />
+          ) : (
+            <p className="mut bkdn">{money(b.totalCents)} to pay.</p>
+          )}
+          <p className="mut fpby">
+            {b.replyBy ? `Pay by ${day(b.replyBy)} or the request closes.` : 'Pay soon or the request closes.'}
           </p>
-          <BookingTrack state={b.state} b={b} />
           <WithdrawButton code={b.code} />
         </div>
       );

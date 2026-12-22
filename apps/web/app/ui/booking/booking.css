@@ -126,3 +126,13 @@
 .bkrows{width:640px;max-width:100%;margin:0 auto 26px}
 .bkrows h2{font-size:15px;font-weight:600;margin:0 0 10px}
 .cb .steps .st{min-width:0}
+/* v7.2 Task 5: the founder's pay card (accepted) and the Locked screen. */
+.fpay .cbprice{margin-top:22px}
+.fpay .fprows{margin-top:20px;text-align:left}
+.fpay .fptot{font-weight:600}
+.fpay .fperr{margin-top:14px}
+.fpay .fpbtn{margin-top:18px}
+.fpay .fpbtn:disabled,.fpshort .paybtn:disabled{opacity:.7;cursor:progress}
+.fpshort{margin-top:22px}
+.fpby{font-size:13px;margin-top:14px}
+.fplk{font-size:15px;font-weight:500}

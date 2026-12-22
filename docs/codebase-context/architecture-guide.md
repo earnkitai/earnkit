@@ -3655,3 +3655,12 @@ curl waits up to 300s. `scripts/sepolia-smoke.mts` bypasses the outbox, so it is
 a write in flight; it refuses itself when it can read the DB and finds an unresolved 84532 outbox row or pending write.
 Required production env for the web service now includes `KIT_RPC_URL` (a dedicated Base RPC, never the public
 default) and, on mainnet, `KIT_FEE_ADDRESS`.
+
+**Pay after yes (v7.2 Task 5):** a request carries no money until the creator says yes (`accepted`, receiver fixed
+at that moment, `reply_by` = yes + 48h). The founder's pay card calls `preparePayment` (`lib/booking/pay.ts`), which
+builds the PaymentInfo on the accepted row under its lock (or returns the stored one while it is signable), then the
+founder signs and `submitSignature` runs `authorizeAndFund`, still the only path to `funded`. The escrow and USDC
+addresses, PaymentInfo order, fee rule and assert, free first booking (advisory lock, `FREE_USED`), expiries, chain
+scoping and the write-ahead outbox are unchanged from v7.1. Nothing is authorized once the pay clock has run out
+(I2); an authorize first sent before `reply_by` that lands later still funds (I1: the outbox's sent time decides), and
+any other held money is voided by the lapse.
