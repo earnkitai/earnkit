@@ -241,13 +241,14 @@ test('real provider parsers handle captured X shapes', () => {
       description: 'AI agents',
       profile_image_url: 'https://pbs.twimg.com/profile_images/1/a_normal.jpg',
       protected: false,
+      verified: false,
       public_metrics: { followers_count: 9000 },
     },
   })
   // X's own casing, and the 400px photo instead of the blurry 48px "_normal" one.
   assert.deepEqual(u, {
     id: '123', handle: 'Maya_Builds', name: 'Maya Chen', avatarUrl: 'https://pbs.twimg.com/profile_images/1/a_400x400.jpg',
-    bio: 'AI agents', followers: 9000, protected: false,
+    bio: 'AI agents', followers: 9000, verified: false, protected: false,
   })
   assert.equal(parseUser({ errors: [{ title: 'Forbidden', detail: 'User has been suspended: [x].' }] }), 'suspended')
   assert.equal(parseUser({ errors: [{ detail: 'Could not find user with username: [zz].' }] }), 'not_found')

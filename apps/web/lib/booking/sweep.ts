@@ -10,14 +10,15 @@ import { settleCounted } from './store'
 import { alertsDue, remindDue, retryEmails } from '../notify'
 
 /**
- * The daily sweep (Task 6), the driver for money safety. POST /api/sweep runs it once a day (GitHub
- * workflow kit-sweep.yml, 06:30 UTC). Order:
+ * The sweep, the driver for money safety. POST /api/sweep runs it every hour (GitHub workflow
+ * kit-sweep.yml, minute 7), so a payout due at live + 24h lands within the hour. Order:
  * 1. every waiting post link is checked with X first (verifySubmitted), so the hold's expiry can never void
  *    a post X would confirm;
- * 2. every booking that may need settling is settled, with expireSubmissions on: not final with a clock that
- *    may be due (flagged never moves on its own), plus, whatever the state, any booking with a stale
- *    payment, a write pending (pending_tx), or an open operator outbox row (a released booking that still
- *    owes its remainder void included);
+ * 2. every booking that may need settling is settled, with expireSubmissions on: requested, countered and
+ *    accepted past reply_by (no money: expire or lapse, never a capture), funded past due_at, live past
+ *    flag_by (settle re-reads the post first: present captures, gone twice voids, unknown waits; flagged
+ *    never moves on its own), plus, whatever the state, any booking with a write pending (pending_tx) or an
+ *    open operator outbox row (a released booking that still owes its remainder void included);
  * 3. impressions are read once at day 7 after going live, on the reserved post lane;
  * 4. notifications (Task 9): reminders 12 to 36h before a reply or post deadline, the owner's alert for any
  *    booking that reached needs_owner and was not alerted yet, and the one retry of a failed email.
@@ -62,7 +63,7 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
   // 1. Waiting post links, before any clock.
   // Only the running chain's bookings: another chain's rows never move here (C1).
   const chainId = currentChainId()
-  const waiting = await sql`select id, code from bookings where chain_id = ${chainId} and state = 'accepted' and post_submitted_url is not null order by id`
+  const waiting = await sql`select id, code from bookings where chain_id = ${chainId} and state = 'funded' and post_submitted_url is not null order by id`
   for (const r of waiting) {
     try {
       // One check per link at a time: a second sweep running now skips it (no second X charge).
@@ -82,17 +83,15 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
   // 2. Settle. The clock columns pick a superset; settle decides exactly.
   const due = await sql`
     select b.code from bookings b
-    where b.chain_id = ${chainId} and ((b.state = 'pending' and b.created_at <= ${new Date(now.getTime() - 30 * 60_000)})
-      or (b.state in ('funded', 'change_requested') and b.reply_by <= ${now})
-      or (b.state = 'accepted' and b.due_at <= ${now})
+    where b.chain_id = ${chainId} and ((b.state in ('requested', 'countered', 'accepted') and b.reply_by <= ${now})
+      or (b.state = 'funded' and b.due_at <= ${now})
       or (b.state = 'live' and b.flag_by <= ${now})
-      or b.stale_payment_info is not null
       or b.pending_tx is not null
       or exists (select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner')))
     order by b.id`
   for (const r of due) {
     try {
-      const s = await settleCounted(String(r.code), now, { expireSubmissions: true })
+      const s = await settleCounted(String(r.code), now, { expireSubmissions: true, provider: deps.provider })
       c.settled++
       c.moved += s.moved
     } catch (e) {

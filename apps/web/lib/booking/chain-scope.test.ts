@@ -6,10 +6,11 @@ import { now as clockNow } from '../clock'
 import { buildPaymentInfo } from '../chain/payment-info'
 import { fakeEscrowControl } from '../chain/fake-escrow'
 import { sendOperatorTx, txsToResolve } from '../chain/outbox'
-import { authorizeAndFund, freeFirstUsed, getBooking, insertBooking } from './store'
+import { authorizeAndFund, freeFirstUsed, getBooking } from './store'
 import { sweep } from './sweep'
 import { bookingsNeedingOwner } from './admin'
-import { newCode, newSalt } from './code'
+import { newSalt } from './code'
+import { seedAccept, seedPayment, seedRequest } from './test-seed'
 
 /**
  * C1 (final review): kit.bookings and kit.operator_txs are scoped to the running chain. Rows written on Base
@@ -63,9 +64,10 @@ test('rows on Base Sepolia never touch Base: nonces, settling, sweeps, admin and
 
   // On Base Sepolia: the founder's free first booking is funded (outbox nonce 0), then four more writes of
   // it sit unresolved at nonces 1 to 4, one waiting on the owner.
-  const salt = newSalt()
-  const pi = buildPaymentInfo({ payer: PAYER, receiver: CREATOR_WALLET, totalCents: 54000, salt, now: t, maxFeeBps: 0 })
-  const sep = await insertBooking({ code: newCode(), creatorId, founderId, format: 'video', brief: 'x', link: null, goCode: null, priceCents: 54000, salt: salt.toString(), paymentInfo: pi, payer: PAYER, feeWaived: true, now: t })
+  const sep0 = await seedRequest({ creatorId, founderId, brief: 'x', now: t })
+  await seedAccept(sep0.code, 'fx-maya', CREATOR_WALLET, t)
+  const sep = await seedPayment(sep0.code, t, { payer: PAYER, feeWaived: true })
+  const salt = sep.salt!
   const funded = await authorizeAndFund(sep.code, 'fx-tom', '0x1234', PAYER, t)
   assert.ok(!('error' in funded), 'error' in funded ? funded.error : '')
   const [row0] = await sql`select chain_id, nonce from operator_txs`
@@ -73,7 +75,7 @@ test('rows on Base Sepolia never touch Base: nonces, settling, sweeps, admin and
   for (const n of [1, 2, 3, 4]) {
     await sql`
       insert into operator_txs (chain_id, nonce, booking_id, op, call, hashes, raw_last, max_fee, prio_fee, gas, status, sent_at)
-      values (84532, ${n}, ${sep.id}, 'void', ${sql.json({ fn: 'void', args: [{ salt: { $n: salt.toString() } }] })}, ${sql.array([`0x${String(n).repeat(64)}`])},
+      values (84532, ${n}, ${sep.id}, 'void', ${sql.json({ fn: 'void', args: [{ salt: { $n: salt } }] })}, ${sql.array([`0x${String(n).repeat(64)}`])},
         '0x00', 1, 1, 1, ${n === 4 ? 'needs_owner' : 'signed'}, ${t})`
   }
   assert.equal(await freeFirstUsed(sql, founderId), true, 'used on Sepolia')
@@ -88,8 +90,8 @@ test('rows on Base Sepolia never touch Base: nonces, settling, sweeps, admin and
   assert.deepEqual(await txsToResolve(sep.id, 1), [])
   assert.equal(await freeFirstUsed(sql, founderId), false)
 
-  // Its reply clock is long past, but a mainnet sweep never settles it, and /admin never lists it.
-  const later = new Date(t.getTime() + 5 * D)
+  // Its due date is long past, but a mainnet sweep never settles it, and /admin never lists it.
+  const later = new Date(t.getTime() + 11 * D)
   const counts = await sweep(later)
   assert.equal(counts.settled, 0)
   assert.equal(counts.errors, 0)
@@ -100,9 +102,9 @@ test('rows on Base Sepolia never touch Base: nonces, settling, sweeps, admin and
   assert.deepEqual(sepRows.map((r) => [Number(r.nonce), r.status]), [[0, 'landed'], [1, 'signed'], [2, 'signed'], [3, 'signed'], [4, 'needs_owner']])
 
   // A mainnet booking takes nonce 0 on 8453 (not 5), next to the Sepolia row at nonce 0.
-  const mSalt = newSalt()
-  const mpi = buildPaymentInfo({ payer: PAYER, receiver: CREATOR_WALLET, totalCents: 54000, salt: mSalt, now: t, maxFeeBps: 0 })
-  const main = await insertBooking({ code: newCode(), creatorId, founderId, format: 'video', brief: 'y', link: null, goCode: null, priceCents: 54000, salt: mSalt.toString(), paymentInfo: mpi, payer: PAYER, feeWaived: true, now: t })
+  const main0 = await seedRequest({ creatorId, founderId, brief: 'y', now: t })
+  await seedAccept(main0.code, 'fx-maya', CREATOR_WALLET, t)
+  const main = await seedPayment(main0.code, t, { payer: PAYER, feeWaived: true })
   const [m] = await sql`select chain_id from bookings where id = ${main.id}`
   assert.equal(m.chain_id, 8453)
   const mf = await authorizeAndFund(main.code, 'fx-tom', '0x1234', PAYER, t)

@@ -16,7 +16,7 @@ const REFUSED: Record<string, string> = {
 export async function goLiveChecked(
   xUserId: string,
   prices: PriceSet,
-  payoutAddress: string,
+  payoutAddress: string | undefined,
   payoutName: string | null = null,
   opts: { provider?: XProvider; via?: PayoutVia } = {},
 ): Promise<{ ok: true } | { error: string }> {

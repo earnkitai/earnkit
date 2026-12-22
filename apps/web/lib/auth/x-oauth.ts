@@ -5,7 +5,7 @@ import { largerAvatar } from '../x/avatar'
 export const X_SCOPES = 'users.read tweet.read'
 const AUTHORIZE = 'https://x.com/i/oauth2/authorize'
 const TOKEN = 'https://api.x.com/2/oauth2/token'
-const ME = 'https://api.x.com/2/users/me?user.fields=description,profile_image_url,public_metrics,protected'
+const ME = 'https://api.x.com/2/users/me?user.fields=description,profile_image_url,public_metrics,protected,verified,verified_type'
 
 export const OAUTH_COOKIE = 'kit_x_oauth'
 export const OAUTH_MAX_AGE = 600
@@ -80,6 +80,7 @@ export async function exchangeCode(code: string, nonce: string, secret: string, 
     avatarUrl: largerAvatar(typeof d.profile_image_url === 'string' ? d.profile_image_url : null),
     bio: typeof d.description === 'string' ? d.description : '',
     followers: Number(d.public_metrics?.followers_count) || 0,
+    verified: d.verified === true,
     protected: d.protected === true,
   }
 }

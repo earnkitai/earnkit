@@ -1,30 +1,53 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { PaymentInfo } from '../chain/payment-info'
-import { apply, feeCents, MIN_PRICE_CENTS, nextOnClock, paymentWindowOk, type Booking } from './machine'
+import {
+  apply,
+  COUNTER_DUE_LEAD_MS,
+  COUNTER_MS,
+  dueDateError,
+  dueDayBounds,
+  endOfUtcDay,
+  feeCents,
+  FINAL_STATES,
+  HOLD_MS,
+  MAX_DUE_MS,
+  MAX_OPEN_REQUESTS,
+  MIN_DUE_LEAD_MS,
+  MIN_PRICE_CENTS,
+  nextOnClock,
+  PAY_MIN_DUE_MS,
+  PAY_MS,
+  paymentWindowOk,
+  REPLY_MS,
+  UNPAID_STATES,
+  type Booking,
+  type BookingState,
+} from './machine'
 
 const H = 3600_000
 const D = 24 * H
 const T0 = new Date('2026-12-21T12:00:00Z')
 const at = (ms: number) => new Date(T0.getTime() + ms)
+const RECEIVER = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC' as const
 
 const PI: PaymentInfo = {
   operator: '0x000000000000000000000000000000000000fA4e',
   payer: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
-  receiver: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+  receiver: RECEIVER,
   token: '0x036CbD53842c5426634e7929541eC2318f3dCF7e',
   maxAmount: 594_000000n,
   preApprovalExpiry: T0.getTime() / 1000 + 1800,
-  authorizationExpiry: T0.getTime() / 1000 + 45 * 86400,
-  refundExpiry: T0.getTime() / 1000 + 45 * 86400,
+  authorizationExpiry: T0.getTime() / 1000 + 1800 + 45 * 86400,
+  refundExpiry: T0.getTime() / 1000 + 1800 + 45 * 86400,
   minFeeBps: 0,
   maxFeeBps: 1000,
   feeReceiver: '0x000000000000000000000000000000000000fA4e',
   salt: 1n,
 }
 
-/** A Video booking funded at T0: reply by T0+48h, due T0+10d. */
-function funded(over: Partial<Booking> = {}): Booking {
+/** A Video request ($540 offer) sent at T0: reply by T0+72h, preferred date T0+10d. No money. */
+function requested(over: Partial<Booking> = {}): Booking {
   return {
     id: 1,
     code: 'abcdefghij',
@@ -33,15 +56,22 @@ function funded(over: Partial<Booking> = {}): Booking {
     format: 'video',
     brief: 'Show the app',
     link: null,
-    goCode: null,
+    mustTag: null,
+    preferredAt: at(10 * D),
     priceCents: 54000,
     feeCents: 5400,
     totalCents: 59400,
     feeWaived: false,
-    state: 'funded',
-    fundedAt: T0,
-    replyBy: at(48 * H),
-    dueAt: at(10 * D),
+    state: 'requested',
+    counter: null,
+    receiver: null,
+    paymentBuiltAt: null,
+    flagReason: null,
+    postRecheckedAt: null,
+    postGoneAt: null,
+    fundedAt: null,
+    replyBy: at(72 * H),
+    dueAt: null,
     acceptedAt: null,
     liveAt: null,
     flagBy: null,
@@ -55,248 +85,339 @@ function funded(over: Partial<Booking> = {}): Booking {
     postSubmittedAt: null,
     postRejectReason: null,
     dueBeforeGrace: null,
-    payer: PI.payer,
-    paymentInfo: PI,
-    salt: '1',
-    authTx: '0xaa',
+    payer: null,
+    paymentInfo: null,
+    salt: null,
+    authTx: null,
     captureTx: null,
     voidTx: null,
     pendingTx: null,
     pendingNonce: null,
-    reauth: null,
-    stalePaymentInfo: null,
-    change: null,
-    changeUsed: false,
     declineReason: null,
     flagNote: null,
     impressions: null,
     impressionsD7: null,
-    clicks: null,
-    createdAt: at(-5 * 60_000),
+    createdAt: T0,
     updatedAt: T0,
     ...over,
   }
 }
 
+/** Accepted at T0+1h with due T0+10d: unpaid, pay by T0+1h+48h. */
+function accepted(over: Partial<Booking> = {}): Booking {
+  return requested({ state: 'accepted', acceptedAt: at(H), dueAt: at(10 * D), receiver: RECEIVER, replyBy: at(H + 48 * H), ...over })
+}
+
+/** Paid into escrow at T0+2h, due T0+10d. */
+function funded(over: Partial<Booking> = {}): Booking {
+  return accepted({ state: 'funded', fundedAt: at(2 * H), replyBy: null, payer: PI.payer, paymentInfo: PI, salt: '1', authTx: '0xaa', paymentBuiltAt: at(2 * H), ...over })
+}
+
+/** Live at T0+3d: payout at T0+4d. */
+function live(over: Partial<Booking> = {}): Booking {
+  return funded({ state: 'live', liveAt: at(3 * D), flagBy: at(4 * D), liveUrl: 'https://x.com/maya/status/1', postId: '1', ...over })
+}
+
+test('timers and limits have the brief values', () => {
+  assert.equal(REPLY_MS, 72 * H)
+  assert.equal(COUNTER_MS, 48 * H)
+  assert.equal(PAY_MS, 48 * H)
+  assert.equal(HOLD_MS, 24 * H)
+  assert.equal(MIN_DUE_LEAD_MS, 72 * H)
+  assert.equal(COUNTER_DUE_LEAD_MS, 120 * H)
+  assert.equal(MAX_DUE_MS, 30 * D)
+  assert.equal(PAY_MIN_DUE_MS, 24 * H)
+  assert.equal(MAX_OPEN_REQUESTS, 3)
+  assert.deepEqual([...FINAL_STATES], ['released', 'declined', 'expired', 'lapsed', 'cancelled', 'missed', 'refunded'])
+  assert.deepEqual([...UNPAID_STATES], ['requested', 'countered', 'accepted'])
+})
+
 test('fee is 10% of the price, rounded to the cent', () => {
   assert.equal(feeCents(54000), 5400)
   assert.equal(feeCents(18000), 1800)
-  assert.equal(feeCents(2005), 201) // $20.05 -> $2.005 -> $2.01
+  assert.equal(feeCents(2005), 201)
   assert.equal(feeCents(2004), 200)
 })
 
-test('M7: the fee never exceeds 10% of the total (the escrow maxFeeBps is 1000); tiny prices are refused', () => {
+test('M7: the fee never exceeds 10% of the total; tiny prices are refused', () => {
   assert.equal(MIN_PRICE_CENTS, 100)
   for (let p = MIN_PRICE_CENTS; p <= 20000; p++) {
     const f = feeCents(p)
     assert.ok(f * 10 <= p + f, `price ${p}: fee ${f} is over 10% of ${p + f}`)
   }
   assert.equal(feeCents(5, true), 0)
-  // Below the minimum, rounding could push the fee past 10% of the total ($0.05 -> $0.01 fee on $0.06).
   assert.throws(() => feeCents(5), /fee/)
   assert.throws(() => feeCents(99), /minimum/)
-  assert.deepEqual(apply(funded(), 'change', at(H), { dueAt: at(12 * D), priceCents: 99 }), { error: 'Pick a price of $1 or more.' })
-  assert.ok(!('error' in apply(funded(), 'change', at(H), { dueAt: at(12 * D), priceCents: 100 })))
+  assert.ok('error' in apply(requested(), 'counter', at(H), { priceCents: 99, receiver: RECEIVER }))
+  assert.ok(!('error' in apply(requested(), 'counter', at(H), { priceCents: 100, receiver: RECEIVER })))
 })
 
-test('clock: funded past the 48h reply window expires and voids', () => {
-  assert.equal(nextOnClock(funded(), at(48 * H - 1000)), null)
-  assert.deepEqual(nextOnClock(funded(), at(48 * H + 1000)), { state: 'expired', effect: 'void' })
+// ---- clocks ----
+
+test('clock: requested + 72h + 1s expires, no effect', () => {
+  assert.equal(nextOnClock(requested(), at(72 * H - 1000)), null)
+  assert.deepEqual(nextOnClock(requested(), at(72 * H + 1000)), { state: 'expired' })
 })
 
-test('clock: change_requested unanswered for 48h is cancelled and voids', () => {
-  const b = funded({ state: 'change_requested', replyBy: at(12 * H + 48 * H) })
-  assert.equal(nextOnClock(b, at(12 * H + 47 * H)), null)
-  assert.deepEqual(nextOnClock(b, at(12 * H + 48 * H)), { state: 'cancelled', effect: 'void' })
+test('clock: countered + 48h lapses, no effect', () => {
+  const b = requested({ state: 'countered', replyBy: at(H + 48 * H) })
+  assert.equal(nextOnClock(b, at(H + 47 * H)), null)
+  assert.deepEqual(nextOnClock(b, at(H + 48 * H)), { state: 'lapsed' })
 })
 
-test('clock: accepted past the due date is missed and voids', () => {
-  const b = funded({ state: 'accepted', acceptedAt: at(H) })
-  assert.equal(nextOnClock(b, at(10 * D - 1000)), null)
-  assert.deepEqual(nextOnClock(b, at(10 * D + 1000)), { state: 'missed', effect: 'void' })
+test('clock: accepted + 48h lapses with effect void (the store skips it when nothing is held)', () => {
+  assert.equal(nextOnClock(accepted(), at(H + 47 * H)), null)
+  assert.deepEqual(nextOnClock(accepted(), at(H + 48 * H)), { state: 'lapsed', effect: 'void' })
 })
 
-test('clock: live for 48h without a flag releases with a capture', () => {
-  const b = funded({ state: 'live', liveAt: at(3 * D), flagBy: at(3 * D + 48 * H) })
-  assert.equal(nextOnClock(b, at(3 * D + 47 * H)), null)
-  assert.deepEqual(nextOnClock(b, at(3 * D + 48 * H)), { state: 'released', effect: 'capture' })
+test('clock: funded past due is missed and voids', () => {
+  assert.equal(nextOnClock(funded(), at(10 * D - 1000)), null)
+  assert.deepEqual(nextOnClock(funded(), at(10 * D + 1000)), { state: 'missed', effect: 'void' })
 })
 
-test('clock: flagged never moves on its own, even after 30 days', () => {
-  assert.equal(nextOnClock(funded({ state: 'flagged', flagBy: at(5 * D) }), at(30 * D)), null)
+test('clock: a link pasted before due holds it until due + 24h, not 72h', () => {
+  const b = funded({ postSubmittedUrl: 'https://x.com/maya/status/9', postSubmittedAt: at(10 * D - H) })
+  assert.equal(nextOnClock(b, at(10 * D + 23 * H)), null)
+  assert.deepEqual(nextOnClock(b, at(10 * D + 24 * H)), { state: 'missed', effect: 'void' })
+  assert.deepEqual(nextOnClock(b, at(10 * D + 48 * H)), { state: 'missed', effect: 'void' })
+  // Pasted after due: no hold.
+  const late = funded({ postSubmittedUrl: 'https://x.com/maya/status/9', postSubmittedAt: at(10 * D + H) })
+  assert.deepEqual(nextOnClock(late, at(10 * D + 2 * H)), { state: 'missed', effect: 'void' })
 })
 
-test('clock: a release due past the authorization expiry is an error state, never a capture', () => {
-  const b = funded({ state: 'live', flagBy: at(3 * D) })
-  assert.deepEqual(nextOnClock(b, at(45 * D)), { state: 'live', error: 'escrow_expired' })
+test('clock: live past flag_by with no seen is null; present captures; gone voids', () => {
+  assert.equal(nextOnClock(live(), at(4 * D - 1000), { post: 'present' }), null)
+  assert.equal(nextOnClock(live(), at(4 * D + H)), null)
+  assert.equal(nextOnClock(live(), at(4 * D + H), {}), null)
+  assert.deepEqual(nextOnClock(live(), at(4 * D + H), { post: 'present' }), { state: 'released', effect: 'capture' })
+  assert.deepEqual(nextOnClock(live(), at(4 * D + H), { post: 'gone' }), { state: 'refunded', effect: 'void' })
 })
 
-test('clock: pending is abandoned (with a void) at max(created + 30 min, preApprovalExpiry + 2 min); final states never move', () => {
-  const p = funded({ state: 'pending', fundedAt: null, replyBy: null, dueAt: null, paymentInfo: null, createdAt: T0 })
-  assert.equal(nextOnClock(p, at(29 * 60_000)), null)
-  assert.deepEqual(nextOnClock(p, at(30 * 60_000)), { state: 'abandoned', effect: 'void' })
-  // Signed 10 minutes after creation: the signature is good until +40 min, so abandon at +42 min.
-  const signed = funded({ ...p, paymentInfo: { ...PI, preApprovalExpiry: T0.getTime() / 1000 + 40 * 60 } })
-  assert.equal(nextOnClock(signed, at(41 * 60_000)), null)
-  assert.deepEqual(nextOnClock(signed, at(42 * 60_000)), { state: 'abandoned', effect: 'void' })
-  for (const s of ['declined', 'expired', 'cancelled', 'missed', 'refunded', 'released', 'abandoned'] as const) {
-    assert.equal(nextOnClock(funded({ state: s }), at(365 * D)), null, s)
+test('clock: a payout due past the authorization expiry is an error state, never a capture', () => {
+  assert.deepEqual(nextOnClock(live(), at(46 * D), { post: 'present' }), { state: 'live', error: 'escrow_expired' })
+})
+
+test('clock: flagged + 30d is null; final states never move', () => {
+  assert.equal(nextOnClock(live({ state: 'flagged' }), at(30 * D), { post: 'present' }), null)
+  for (const s of FINAL_STATES) assert.equal(nextOnClock(funded({ state: s }), at(365 * D), { post: 'gone' }), null, s)
+})
+
+test('machine: live is refused from accepted (unpaid)', () => {
+  const r = apply(accepted(), 'live', at(2 * H), { liveUrl: 'https://x.com/maya/status/1', postId: '1' })
+  assert.ok('error' in r)
+  assert.ok('error' in apply(requested(), 'live', at(2 * H), { liveUrl: 'https://x.com/maya/status/1', postId: '1' }))
+})
+
+test('machine: no clock from accepted ever captures', () => {
+  const seens = [undefined, { post: 'present' as const }, { post: 'gone' as const }]
+  for (let ms = 0; ms <= 60 * D; ms += H) {
+    for (const seen of seens) {
+      for (const b of [accepted(), accepted({ paymentInfo: PI, payer: PI.payer, salt: '1', paymentBuiltAt: at(2 * H) })]) {
+        const step = nextOnClock(b, at(ms), seen)
+        assert.notEqual(step?.effect, 'capture', `+${ms / H}h`)
+        if (step) assert.equal(step.state, 'lapsed')
+      }
+    }
   }
 })
 
-test('authorized: only the stored payment counts; pending becomes funded with reply and due clocks from funding', () => {
-  const p = funded({ state: 'pending', fundedAt: null, replyBy: null, dueAt: null, authTx: null })
-  const r = apply(p, 'authorized', at(60_000), { authTx: '0xbb' })
-  assert.ok(!('error' in r))
-  assert.equal(r.state, 'funded')
-  assert.equal(r.effect, undefined)
-  assert.deepEqual(r.patch.fundedAt, at(60_000))
-  assert.deepEqual(r.patch.replyBy, at(60_000 + 48 * H))
-  assert.deepEqual(r.patch.dueAt, at(60_000 + 10 * D))
-  assert.equal(r.patch.authTx, '0xbb')
-  assert.equal('paymentInfo' in r.patch, false) // never taken from input
-  const post = apply({ ...p, format: 'post' }, 'authorized', T0, { authTx: '0xbb' })
-  assert.ok(!('error' in post) && post.patch.dueAt?.getTime() === at(7 * D).getTime())
-  const pod = apply({ ...p, format: 'podcast' }, 'authorized', T0, { authTx: '0xbb' })
-  assert.ok(!('error' in pod) && pod.patch.dueAt?.getTime() === at(21 * D).getTime())
-  const retry = apply(p, 'authorized', T0, {}) // authorized by an earlier attempt: no new hash
-  assert.ok(!('error' in retry) && retry.patch.authTx === null)
-  assert.ok('error' in apply({ ...p, paymentInfo: null }, 'authorized', T0, { authTx: '0xbb' }))
-  const mismatch = (pi: PaymentInfo) => apply({ ...p, paymentInfo: pi }, 'authorized', T0, { authTx: '0xbb' })
-  assert.deepEqual(mismatch({ ...PI, salt: 2n }), { error: "The payment doesn't match this booking." })
-  assert.ok('error' in mismatch({ ...PI, maxAmount: 1n }))
-  assert.ok('error' in apply({ ...p, payer: PI.receiver }, 'authorized', T0, { authTx: '0xbb' }))
-  assert.ok('error' in apply(funded(), 'authorized', T0, { authTx: '0xbb' }))
-})
+// ---- answers ----
 
-test('approve_change refuses a new date less than 24h away', () => {
-  const change = { dueAt: at(3 * D).toISOString(), note: null, priceCents: null, feeCents: null, totalCents: null, at: at(H).toISOString(), answer: null }
-  const b = funded({ state: 'change_requested', change, changeUsed: true, replyBy: at(3 * D + H) })
-  assert.deepEqual(apply(b, 'approve_change', at(2 * D + 1000)), { error: 'That date has passed. Cancel or ask for a new one.' })
-  assert.ok(!('error' in apply(b, 'approve_change', at(2 * D))))
-})
-
-test('change: one per booking, at most 14 days past the due date', () => {
-  const b = funded()
-  const ok = apply(b, 'change', at(H), { dueAt: at(15 * D), note: 'Need a week more' })
-  assert.ok(!('error' in ok))
-  assert.equal(ok.state, 'change_requested')
-  assert.equal(ok.patch.changeUsed, true)
-  assert.deepEqual(ok.patch.replyBy, at(H + 48 * H))
-  assert.equal(ok.patch.change?.dueAt, at(15 * D).toISOString())
-  assert.equal(ok.patch.change?.note, 'Need a week more')
-
-  const second = apply({ ...b, changeUsed: true }, 'change', at(H), { dueAt: at(11 * D) })
-  assert.deepEqual(second, { error: 'One change per booking.' })
-
-  const far = apply(b, 'change', at(H), { dueAt: at(10 * D + 14 * D + 1000) })
-  assert.ok('error' in far && /14 days/.test(far.error))
-  assert.ok(!('error' in apply(b, 'change', at(H), { dueAt: at(24 * D) })))
-  assert.ok('error' in apply(b, 'change', at(H), {}))
-  assert.ok('error' in apply(b, 'change', at(H), { dueAt: at(-D) }))
-})
-
-test('change with a lower price: approve patches price, fee and total; a higher one needs a new payment', () => {
-  const req = apply(funded(), 'change', at(H), { dueAt: at(12 * D), priceCents: 45000 })
-  assert.ok(!('error' in req))
-  const b = funded({ state: 'change_requested', change: req.patch.change!, changeUsed: true, replyBy: at(49 * H) })
-  const ok = apply(b, 'approve_change', at(2 * H))
-  assert.ok(!('error' in ok))
-  assert.equal(ok.state, 'funded')
-  assert.equal(ok.effect, undefined)
-  assert.deepEqual(ok.patch.dueAt, at(12 * D))
-  assert.equal(ok.patch.priceCents, 45000)
-  assert.equal(ok.patch.feeCents, 4500)
-  assert.equal(ok.patch.totalCents, 49500)
-  assert.deepEqual(ok.patch.replyBy, at(2 * H + 48 * H))
-  assert.equal(ok.patch.change?.answer, 'approved')
-
-  const up = apply(funded(), 'change', at(H), { dueAt: at(12 * D), priceCents: 60000 })
-  assert.ok(!('error' in up))
-  const hb = funded({ state: 'change_requested', change: up.patch.change!, changeUsed: true, replyBy: at(49 * H) })
-  assert.ok('error' in apply(hb, 'approve_change', at(2 * H)))
-})
-
-test('cancel_change refunds; decline from funded refunds with the reason', () => {
-  const b = funded({ state: 'change_requested', changeUsed: true, replyBy: at(49 * H), change: { dueAt: at(12 * D).toISOString(), note: null, priceCents: null, feeCents: null, totalCents: null, at: at(H).toISOString(), answer: null } })
-  const c = apply(b, 'cancel_change', at(2 * H))
-  assert.ok(!('error' in c))
-  assert.equal(c.state, 'cancelled')
-  assert.equal(c.effect, 'void')
-  assert.deepEqual(c.patch.closedAt, at(2 * H))
-
-  const d = apply(funded(), 'decline', at(H), { reason: 'Busy' })
-  assert.ok(!('error' in d))
-  assert.equal(d.state, 'declined')
-  assert.equal(d.effect, 'void')
-  assert.equal(d.patch.declineReason, 'Busy')
-  assert.deepEqual(d.patch.closedAt, at(H))
-})
-
-test('accept from expired (or after the reply window) is refused', () => {
-  assert.ok('error' in apply(funded({ state: 'expired' }), 'accept', at(H)))
-  assert.ok('error' in apply(funded(), 'accept', at(49 * H))) // the clock has passed: it is expired
-  const ok = apply(funded(), 'accept', at(H))
+test('accept: needs a receiver and a date 72h to 30d out; sets the pay clock', () => {
+  const b = requested()
+  assert.ok('error' in apply(b, 'accept', at(H), { dueAt: at(10 * D) })) // no receiver
+  assert.ok('error' in apply(b, 'accept', at(H), { receiver: RECEIVER })) // no date
+  assert.ok('error' in apply(b, 'accept', at(H), { dueAt: at(H + 72 * H - 1000), receiver: RECEIVER }))
+  // The latest is the end of the UTC day 30 days out (I-1): its last millisecond passes, the next one is refused.
+  const last = endOfUtcDay(at(H + 30 * D))
+  assert.ok(!('error' in apply(b, 'accept', at(H), { dueAt: last, receiver: RECEIVER })))
+  assert.ok('error' in apply(b, 'accept', at(H), { dueAt: new Date(last.getTime() + 1), receiver: RECEIVER }))
+  const ok = apply(b, 'accept', at(H), { dueAt: at(H + 72 * H), receiver: RECEIVER })
   assert.ok(!('error' in ok))
   assert.equal(ok.state, 'accepted')
+  assert.equal(ok.effect, undefined)
   assert.deepEqual(ok.patch.acceptedAt, at(H))
+  assert.deepEqual(ok.patch.dueAt, at(H + 72 * H))
+  assert.equal(ok.patch.receiver, RECEIVER)
+  assert.deepEqual(ok.patch.replyBy, at(H + 48 * H))
+  // After the reply window it has expired.
+  assert.ok('error' in apply(b, 'accept', at(73 * H), { dueAt: at(10 * D), receiver: RECEIVER }))
 })
 
-test('live opens a 48h flag window; flag holds it; owner release captures, refund voids', () => {
-  const acc = funded({ state: 'accepted', acceptedAt: at(H) })
-  assert.ok('error' in apply(acc, 'live', at(2 * D), {}))
-  const l = apply(acc, 'live', at(2 * D), { liveUrl: 'https://x.com/maya/status/1', postId: '1', impressions: 900 })
+test('counter: price or date, once; a date inside 120h is refused', () => {
+  const b = requested()
+  assert.ok('error' in apply(b, 'counter', at(H), { receiver: RECEIVER })) // neither price nor date
+  const near = apply(b, 'counter', at(H), { dueAt: at(H + 120 * H - 1000), receiver: RECEIVER })
+  assert.ok('error' in near)
+  const ok = apply(b, 'counter', at(H), { dueAt: at(H + 120 * H), priceCents: 60000, note: 'Needs a longer cut', receiver: RECEIVER })
+  assert.ok(!('error' in ok))
+  assert.equal(ok.state, 'countered')
+  assert.equal(ok.effect, undefined)
+  assert.deepEqual(ok.patch.replyBy, at(H + 48 * H))
+  assert.equal(ok.patch.receiver, RECEIVER)
+  assert.deepEqual(ok.patch.counter, { priceCents: 60000, dueAt: at(H + 120 * H).toISOString(), note: 'Needs a longer cut', at: at(H).toISOString(), answer: null })
+  const twice = apply(requested({ counter: ok.patch.counter! }), 'counter', at(2 * H), { priceCents: 50000, receiver: RECEIVER })
+  assert.deepEqual(twice, { error: 'One counter per request.' })
+  // A price-only counter keeps the preferred date, which then needs 120h too.
+  assert.ok('error' in apply(requested({ preferredAt: at(H + 100 * H) }), 'counter', at(H), { priceCents: 60000, receiver: RECEIVER }))
+  assert.ok(!('error' in apply(requested(), 'counter', at(H), { priceCents: 60000, receiver: RECEIVER })))
+})
+
+test('take_counter applies price and date and sets replyBy = now + 48h', () => {
+  const c = apply(requested(), 'counter', at(H), { dueAt: at(12 * D), priceCents: 60000, receiver: RECEIVER })
+  assert.ok(!('error' in c))
+  const b = requested({ state: 'countered', counter: c.patch.counter!, receiver: RECEIVER, replyBy: c.patch.replyBy! })
+  const r = apply(b, 'take_counter', at(5 * H))
+  assert.ok(!('error' in r))
+  assert.equal(r.state, 'accepted')
+  assert.equal(r.patch.priceCents, 60000)
+  assert.equal(r.patch.feeCents, 6000)
+  assert.equal(r.patch.totalCents, 66000)
+  assert.deepEqual(r.patch.dueAt, at(12 * D))
+  assert.deepEqual(r.patch.replyBy, at(5 * H + 48 * H))
+  assert.deepEqual(r.patch.acceptedAt, at(5 * H))
+  assert.equal(r.patch.counter?.answer, 'taken')
+  // A date-only counter keeps the offer.
+  const d = apply(requested(), 'counter', at(H), { dueAt: at(12 * D), receiver: RECEIVER })
+  assert.ok(!('error' in d))
+  const r2 = apply(requested({ state: 'countered', counter: d.patch.counter!, receiver: RECEIVER, replyBy: d.patch.replyBy! }), 'take_counter', at(2 * H))
+  assert.ok(!('error' in r2) && r2.patch.priceCents === undefined && r2.patch.dueAt?.getTime() === at(12 * D).getTime())
+  // A price-only counter takes the preferred date, re-checked against now.
+  const p = apply(requested(), 'counter', at(H), { priceCents: 60000, receiver: RECEIVER })
+  assert.ok(!('error' in p))
+  const pb = requested({ state: 'countered', counter: p.patch.counter!, receiver: RECEIVER, replyBy: p.patch.replyBy! })
+  const r3 = apply(pb, 'take_counter', at(2 * H))
+  assert.ok(!('error' in r3) && r3.patch.dueAt?.getTime() === at(10 * D).getTime())
+})
+
+test('refuse_counter cancels; withdraw from funded is refused; decline needs a reason', () => {
+  const b = requested({ state: 'countered', counter: { priceCents: 60000, dueAt: null, note: null, at: at(H).toISOString(), answer: null }, replyBy: at(49 * H) })
+  const r = apply(b, 'refuse_counter', at(2 * H))
+  assert.ok(!('error' in r))
+  assert.equal(r.state, 'cancelled')
+  assert.equal(r.effect, undefined)
+  assert.equal(r.patch.counter?.answer, 'refused')
+  assert.deepEqual(r.patch.closedAt, at(2 * H))
+
+  for (const s of [requested(), b, accepted()]) {
+    const w = apply(s, 'withdraw', at(2 * H))
+    assert.ok(!('error' in w), s.state)
+    assert.equal(w.state, 'cancelled')
+  }
+  assert.ok('error' in apply(funded(), 'withdraw', at(3 * H)))
+  assert.ok('error' in apply(accepted({ pendingTx: { op: 'authorize', effect: 'authorize', to: null, kind: 'authorized', patch: {}, data: {} } }), 'withdraw', at(2 * H)))
+
+  assert.ok('error' in apply(requested(), 'decline', at(H)))
+  assert.ok('error' in apply(requested(), 'decline', at(H), { reason: '  ' }))
+  const d = apply(requested(), 'decline', at(H), { reason: 'Busy' })
+  assert.ok(!('error' in d))
+  assert.equal(d.state, 'declined')
+  assert.equal(d.effect, undefined)
+  assert.equal(d.patch.declineReason, 'Busy')
+})
+
+test('authorized: accepted becomes funded; only the stored payment counts', () => {
+  const b = accepted({ paymentInfo: PI, payer: PI.payer, salt: '1', paymentBuiltAt: at(2 * H) })
+  const r = apply(b, 'authorized', at(2 * H), { authTx: '0xbb' })
+  assert.ok(!('error' in r))
+  assert.equal(r.state, 'funded')
+  assert.deepEqual(r.patch.fundedAt, at(2 * H))
+  assert.equal(r.patch.replyBy, null)
+  assert.equal(r.patch.authTx, '0xbb')
+  assert.ok('error' in apply({ ...b, paymentInfo: null }, 'authorized', at(2 * H)))
+  assert.ok('error' in apply({ ...b, salt: '2' }, 'authorized', at(2 * H)))
+  assert.ok('error' in apply(requested(), 'authorized', at(2 * H)))
+})
+
+test('live opens a 24h window; flag needs a reason before flag_by; owner release captures, refund voids', () => {
+  assert.ok('error' in apply(funded(), 'live', at(2 * D), {}))
+  const l = apply(funded(), 'live', at(2 * D), { liveUrl: 'https://x.com/maya/status/1', postId: '1', impressions: 900 })
   assert.ok(!('error' in l))
   assert.equal(l.state, 'live')
-  assert.deepEqual(l.patch.flagBy, at(2 * D + 48 * H))
-  assert.equal(l.patch.impressions, 900)
+  assert.deepEqual(l.patch.flagBy, at(2 * D + 24 * H))
 
-  const live = funded({ state: 'live', liveAt: at(2 * D), flagBy: at(4 * D) })
-  const f = apply(live, 'flag', at(3 * D), { note: 'No Paid partnership label' })
+  assert.ok('error' in apply(live(), 'flag', at(3 * D + H))) // no reason
+  const f = apply(live(), 'flag', at(3 * D + H), { flagReason: 'missing_must_have', note: 'No link' })
   assert.ok(!('error' in f))
   assert.equal(f.state, 'flagged')
-  assert.equal(f.patch.flagNote, 'No Paid partnership label')
-  assert.ok('error' in apply(live, 'flag', at(4 * D))) // window closed
-  assert.ok('error' in apply(live, 'flag', at(46 * D))) // closed even when the release clock is stuck on escrow_expired
+  assert.equal(f.patch.flagReason, 'missing_must_have')
+  assert.equal(f.patch.flagNote, 'No link')
+  assert.ok('error' in apply(live(), 'flag', at(4 * D), { flagReason: 'deleted' }))
 
-  const flagged = funded({ state: 'flagged', liveAt: at(2 * D), flagBy: at(4 * D) })
+  const flagged = live({ state: 'flagged', flagReason: 'deleted' })
   const rel = apply(flagged, 'release', at(5 * D))
-  assert.ok(!('error' in rel))
-  assert.equal(rel.state, 'released')
-  assert.equal(rel.effect, 'capture')
-  assert.deepEqual(rel.patch.releasedAt, at(5 * D))
+  assert.ok(!('error' in rel) && rel.state === 'released' && rel.effect === 'capture')
   const ref = apply(flagged, 'refund', at(5 * D))
-  assert.ok(!('error' in ref))
-  assert.equal(ref.state, 'refunded')
-  assert.equal(ref.effect, 'void')
-  assert.ok('error' in apply(flagged, 'release', at(45 * D))) // never capture past the authorization expiry
+  assert.ok(!('error' in ref) && ref.state === 'refunded' && ref.effect === 'void')
+  assert.ok('error' in apply(flagged, 'release', at(46 * D)))
 })
 
-test('events from the wrong state are refused', () => {
-  assert.ok('error' in apply(funded(), 'flag', at(H)))
-  assert.ok('error' in apply(funded(), 'release', at(H)))
-  assert.ok('error' in apply(funded(), 'approve_change', at(H)))
-  assert.ok('error' in apply(funded({ state: 'accepted' }), 'decline', at(H)))
-  assert.ok('error' in apply(funded({ state: 'declined' }), 'refund', at(H)))
-})
-
-test('paymentWindowOk: expiries follow policy', () => {
-  const created = T0
-  assert.equal(paymentWindowOk(PI, created, T0), true)
-  const pre = PI.preApprovalExpiry
-  assert.equal(paymentWindowOk({ ...PI, refundExpiry: PI.authorizationExpiry - 1 }, created, T0), false) // refund != authorization
-  assert.equal(paymentWindowOk({ ...PI, preApprovalExpiry: T0.getTime() / 1000 + 36 * 60 }, created, T0), false) // signed window too far out
-  const auth = (s: number) => ({ ...PI, authorizationExpiry: s, refundExpiry: s })
-  assert.equal(paymentWindowOk(auth(pre + 45 * 86400 - 3600), created, T0), true) // 1h tolerance
-  assert.equal(paymentWindowOk(auth(pre + 45 * 86400 - 3601), created, T0), false)
-  assert.equal(paymentWindowOk(auth(pre + 45 * 86400 + 1), created, T0), false)
-  // At funding, the authorization must outlive 21d + 14d + 48h + 48h.
-  assert.equal(paymentWindowOk(PI, created, at(45 * D - 39 * D)), true)
-  assert.equal(paymentWindowOk(PI, created, at(45 * D - 39 * D + 1000)), false)
-})
-
-test('any event on a released booking: already paid out', () => {
-  for (const e of ['refund', 'decline', 'cancel_change', 'release', 'flag'] as const) {
+test('events from the wrong state are refused; a released booking is paid out', () => {
+  assert.ok('error' in apply(requested(), 'flag', at(H), { flagReason: 'deleted' }))
+  assert.ok('error' in apply(requested(), 'take_counter', at(H)))
+  assert.ok('error' in apply(accepted(), 'decline', at(2 * H), { reason: 'Busy' }))
+  assert.ok('error' in apply(accepted(), 'accept', at(2 * H), { dueAt: at(10 * D), receiver: RECEIVER }))
+  for (const e of ['refund', 'decline', 'withdraw', 'release', 'flag'] as const)
     assert.deepEqual(apply(funded({ state: 'released' }), e, at(H)), { error: 'This booking was already paid out.' })
+})
+
+test('dueDateError: 72h lead by default, 30 days at most', () => {
+  assert.equal(dueDateError(at(72 * H), T0), null)
+  assert.ok(dueDateError(at(72 * H - 1), T0))
+  assert.equal(dueDateError(at(30 * D), T0), null)
+  // The latest is the end of the UTC day 30 days out (a picked day means its end).
+  assert.equal(dueDateError(new Date('2027-01-20T23:59:59.999Z'), T0), null)
+  assert.ok(dueDateError(new Date('2027-01-21T00:00:00Z'), T0))
+  assert.ok(dueDateError(at(119 * H), T0, COUNTER_DUE_LEAD_MS))
+  assert.equal(dueDateError(at(120 * H), T0, COUNTER_DUE_LEAD_MS), null)
+  assert.ok(dueDateError(new Date(NaN), T0))
+  for (const e of [dueDateError(at(H), T0), dueDateError(at(40 * D), T0), dueDateError(at(H), T0, COUNTER_DUE_LEAD_MS)]) assert.ok(!e!.includes('\u2014'))
+})
+
+test('paymentWindowOk: false when authorizationExpiry < due + 2 x 24h + 1h', () => {
+  const built = T0
+  const auth = PI.authorizationExpiry * 1000
+  const dueOk = new Date(auth - 2 * HOLD_MS - H)
+  assert.equal(paymentWindowOk(PI, built, dueOk, T0), true)
+  assert.equal(paymentWindowOk(PI, built, new Date(dueOk.getTime() + 1000), T0), false)
+  assert.equal(paymentWindowOk(PI, built, at(30 * D), T0), true)
+  // Policy on the expiries is kept.
+  const pre = PI.preApprovalExpiry
+  const a = (s: number) => ({ ...PI, authorizationExpiry: s, refundExpiry: s })
+  assert.equal(paymentWindowOk({ ...PI, refundExpiry: PI.authorizationExpiry - 1 }, built, at(10 * D), T0), false)
+  assert.equal(paymentWindowOk({ ...PI, preApprovalExpiry: T0.getTime() / 1000 + 36 * 60 }, built, at(10 * D), T0), false)
+  assert.equal(paymentWindowOk(a(pre + 45 * 86400 - 3600), built, at(10 * D), T0), true)
+  assert.equal(paymentWindowOk(a(pre + 45 * 86400 - 3601), built, at(10 * D), T0), false)
+  assert.equal(paymentWindowOk(a(pre + 45 * 86400 + 1), built, at(10 * D), T0), false)
+})
+
+test('every state is one of the listed ones', () => {
+  const all: BookingState[] = ['requested', 'countered', 'accepted', 'funded', 'live', 'flagged', 'released', 'declined', 'expired', 'lapsed', 'cancelled', 'missed', 'refunded']
+  assert.equal(new Set(all).size, 13)
+})
+
+test('I-1: a picked day is its end in UTC; the days the sheets offer are exactly the days the server takes', () => {
+  // 15:00 UTC: now + 72h is Dec 24 15:00, so Dec 24 (ending 23:59:59.999Z) is the first day; Dec 23 is not.
+  const now = new Date('2026-12-21T15:00:00Z')
+  const end = (day: string) => endOfUtcDay(new Date(`${day}T00:00:00Z`))
+  assert.equal(end('2026-12-29').toISOString(), '2026-12-29T23:59:59.999Z')
+  const accept = dueDayBounds(now, MIN_DUE_LEAD_MS)
+  assert.deepEqual(accept, { min: '2026-12-24', max: '2027-01-20' })
+  assert.equal(dueDateError(end(accept.min), now), null)
+  assert.ok(dueDateError(end('2026-12-23'), now))
+  assert.equal(dueDateError(end(accept.max), now), null)
+  assert.ok(dueDateError(end('2027-01-21'), now))
+  const counter = dueDayBounds(now, COUNTER_DUE_LEAD_MS)
+  assert.equal(counter.min, '2026-12-26')
+  assert.equal(dueDateError(end(counter.min), now, COUNTER_DUE_LEAD_MS), null)
+  assert.ok(dueDateError(end('2026-12-25'), now, COUNTER_DUE_LEAD_MS))
+  // Just before midnight and just after: the first day offered is still taken.
+  for (const iso of ['2026-12-21T00:00:00Z', '2026-12-21T23:59:59Z', '2026-12-21T00:00:01Z']) {
+    const n = new Date(iso)
+    const b = dueDayBounds(n)
+    assert.equal(dueDateError(end(b.min), n), null, iso)
+    assert.equal(dueDateError(end(b.max), n), null, iso)
+    assert.ok(dueDateError(new Date(end(b.min).getTime() - D), n), iso)
+    assert.ok(dueDateError(new Date(end(b.max).getTime() + 1), n), iso)
   }
 })

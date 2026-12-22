@@ -7,48 +7,40 @@ import { usdcUnits, type PaymentInfo } from '../chain/payment-info'
  */
 
 export type BookingState =
-  | 'pending' // signature not yet authorized
-  | 'funded'
-  | 'change_requested'
-  | 'accepted'
+  | 'requested' // sent by the founder, no money
+  | 'countered' // the creator's one counter, no money
+  | 'accepted' // the yes, unpaid (shown as Accepted)
+  | 'funded' // paid into escrow, waiting for the post (shown as Locked)
   | 'live'
   | 'flagged'
-  | 'released'
+  | 'released' // Paid
   | 'declined'
-  | 'expired'
+  | 'expired' // requested with no answer
+  | 'lapsed' // a counter or a yes with no next step
   | 'cancelled'
   | 'missed'
   | 'refunded'
-  | 'abandoned' // pending for 30 minutes; no money moved
 
 export type Format = 'post' | 'video' | 'podcast'
 
 /** States that never move again. */
-export const FINAL_STATES: readonly BookingState[] = ['released', 'declined', 'expired', 'cancelled', 'missed', 'refunded', 'abandoned']
+export const FINAL_STATES: readonly BookingState[] = ['released', 'declined', 'expired', 'lapsed', 'cancelled', 'missed', 'refunded']
+/** States with no money in escrow (the payment is built and authorized only from accepted). */
+export const UNPAID_STATES: readonly BookingState[] = ['requested', 'countered', 'accepted']
 
-export type BookingChange = {
-  /** The new due date, ISO. */
-  dueAt: string
-  note: string | null
-  /** Set only when the creator asks for a different price. */
+/** The creator's one counter on a request: a price, a date, or both. */
+export type Counter = {
   priceCents: number | null
-  feeCents: number | null
-  totalCents: number | null
-  /** When the creator asked, ISO. */
+  /** ISO. */
+  dueAt: string | null
+  note: string | null
+  /** When the creator countered, ISO. */
   at: string
-  answer: 'approved' | 'cancelled' | null
+  answer: 'taken' | 'refused' | null
 }
 
-/** A higher approved price waiting for the founder's new authorization (Task 5). */
-export type Reauth = {
-  /** The PaymentInfo the founder signs: new salt, maxAmount = the new total, same payer. */
-  paymentInfo: PaymentInfo
-  /** When it was built, ISO: its payment window counts from here (paymentWindowOk). */
-  createdAt: string
-  priceCents: number
-  feeCents: number
-  totalCents: number
-}
+export type FlagReason = 'deleted' | 'missing_must_have' | 'wrong_account' | 'broke_must_have'
+export const FLAG_REASONS: readonly FlagReason[] = ['deleted', 'missing_must_have', 'wrong_account', 'broke_must_have']
 
 export type PendingTx = {
   /** The write this transition waits on (its tx is kit.operator_txs at the booking's pending_nonce). */
@@ -56,10 +48,8 @@ export type PendingTx = {
   /**
    * The effect being run, and the transition it completes when the tx lands (null for authorize).
    * void_rest: after a release, void whatever is still capturable (the booking is already released).
-   * reauthorize: the new authorization of a higher price; when it lands the booking swaps to it.
-   * void_stale: void stale_payment_info (the authorization a higher price replaced).
    */
-  effect: Effect | 'authorize' | 'void_rest' | 'reauthorize' | 'void_stale'
+  effect: Effect | 'authorize' | 'void_rest'
   to: BookingState | null
   kind: string
   /** The transition's patch, JSON (dates as ISO strings). */
@@ -79,19 +69,34 @@ export type Booking = {
   founderId: number
   format: Format
   brief: string
+  /** The must-have link (null when not ticked). */
   link: string | null
-  goCode: string | null
+  /** The must-have tag, like @devtom (null when not ticked). */
+  mustTag: string | null
+  /** The founder's preferred post date. */
+  preferredAt: Date | null
+  /** The offer, then the agreed price. Fee and total are provisional until pay. */
   priceCents: number
   feeCents: number
   totalCents: number
   /** The founder's first funded booking: no fee, and the PaymentInfo allows none (maxFeeBps 0). */
   feeWaived: boolean
   state: BookingState
+  counter: Counter | null
+  /** The creator's payout wallet, fixed at the yes; the PaymentInfo receiver. */
+  receiver: Address | null
+  /** When the PaymentInfo was built (pay time): its window counts from here. */
+  paymentBuiltAt: Date | null
+  flagReason: FlagReason | null
+  postRecheckedAt: Date | null
+  postGoneAt: Date | null
   fundedAt: Date | null
+  /** The current state's answer deadline (requested, countered, accepted). */
   replyBy: Date | null
   dueAt: Date | null
   acceptedAt: Date | null
   liveAt: Date | null
+  /** Payout time: live + 24h. */
   flagBy: Date | null
   releasedAt: Date | null
   closedAt: Date | null
@@ -102,8 +107,8 @@ export type Booking = {
   postedAt: Date | null
   /**
    * A post link the creator pasted that could not be checked then (X unreachable, the spend cap, or no X
-   * credentials). The daily sweep checks it (post-check.ts verifySubmitted). Submitted before due_at, it
-   * holds the missed clock.
+   * credentials). The sweep checks it (post-check.ts verifySubmitted). Submitted before due_at, it holds the
+   * missed clock at most HOLD_MS.
    */
   postSubmittedUrl: string | null
   postSubmittedAt: Date | null
@@ -111,9 +116,10 @@ export type Booking = {
   postRejectReason: string | null
   /** The due date before the one rejection grace moved it (null: the grace is unused). */
   dueBeforeGrace: Date | null
+  /** Null until pay. */
   payer: Address | null
   paymentInfo: PaymentInfo | null
-  salt: string
+  salt: string | null
   authTx: Hex | null
   captureTx: Hex | null
   voidTx: Hex | null
@@ -121,45 +127,32 @@ export type Booking = {
   pendingTx: PendingTx | null
   /** The kit.operator_txs nonce pending_tx waits on; null for a hash-less retry. */
   pendingNonce: number | null
-  /** A higher approved price waiting for its new authorization. */
-  reauth: Reauth | null
-  /** An authorization held but never to be captured: voided by the store (void_stale). */
-  stalePaymentInfo: PaymentInfo | null
-  change: BookingChange | null
-  changeUsed: boolean
   declineReason: string | null
   flagNote: string | null
   impressions: number | null
   impressionsD7: number | null
-  clicks: number | null
   createdAt: Date
   updatedAt: Date
 }
 
-export type Event =
-  | 'authorized'
-  | 'reauthorized'
-  | 'accept'
-  | 'change'
-  | 'approve_change'
-  | 'cancel_change'
-  | 'decline'
-  | 'live'
-  | 'flag'
-  | 'release'
-  | 'refund'
+export type Event = 'accept' | 'counter' | 'take_counter' | 'refuse_counter' | 'withdraw' | 'decline' | 'authorized' | 'live' | 'flag' | 'release' | 'refund'
 
 /** What each event reads. Unused fields are ignored. */
 export type EventInput = {
-  /** authorized, reauthorized: set only by the store, from its own authorize call. */
-  authTx?: Hex
-  /** change */
+  /** accept, counter */
   dueAt?: Date
+  /** counter */
   priceCents?: number
-  /** change, flag */
+  /** counter, flag */
   note?: string
   /** decline */
   reason?: string
+  /** accept, counter: the creator's payout wallet */
+  receiver?: Address
+  /** flag */
+  flagReason?: FlagReason
+  /** authorized: set only by the store, from its own authorize call. */
+  authTx?: Hex
   /** live */
   liveUrl?: string
   postId?: string
@@ -172,46 +165,90 @@ export type Effect = 'void' | 'capture'
 export type Patch = Partial<Omit<Booking, 'id' | 'code' | 'creatorId' | 'founderId' | 'createdAt' | 'updatedAt'>>
 export type ClockStep = { state: BookingState; effect?: Effect; error?: 'escrow_expired' }
 export type Applied = { state: BookingState; patch: Patch; effect?: Effect }
+/** The payout re-read of a live post (Task 6), done outside the row lock. */
+export type Seen = { post?: 'present' | 'gone' }
 
 const H = 3600_000
 const D = 24 * H
-export const PENDING_MS = 30 * 60_000
-/** A signed payment can still be authorized until preApprovalExpiry; abandon only after it plus this grace. */
-export const PENDING_GRACE_MS = 2 * 60_000
-/** The authorization must outlive the longest path: podcast due + one change + reply windows (21d + 14d + 48h + 48h). */
-export const AUTH_MIN_AHEAD_MS = (21 + 14) * D + 48 * H + 48 * H
-/** An approved change must leave the creator at least this long before the new due date. */
-export const MIN_CHANGE_LEAD_MS = 24 * 3600_000
-export const REPLY_MS = 48 * H
-/** A waiting post link holds the missed clock at most this long past the due date. */
-export const SUBMISSION_HOLD_MS = 72 * H
-export const FLAG_MS = 48 * H
-/** A late confirmed post must leave its release at least this long before the authorization expires. */
+/** The creator answers a request within this. */
+export const REPLY_MS = 72 * H
+/** The founder answers a counter within this. */
+export const COUNTER_MS = 48 * H
+/** The founder pays within this of the yes. */
+export const PAY_MS = 48 * H
+/** A waiting post link holds the missed clock at most this long past due; the payout comes this long after live. */
+export const HOLD_MS = 24 * H
+/**
+ * A live booking still live this long past its payout time (flag_by) is overdue on /admin ("Payout waiting
+ * on X": the re-read can't decide). From then on the owner may release or refund it like a flagged one.
+ */
+export const LIVE_OVERDUE_MS = 6 * H
+/** A post date must be at least this long after the pay clock could start. */
+export const MIN_DUE_LEAD_MS = 72 * H
+/** A counter's date (or the preferred date it keeps): 48h to answer + 72h. */
+export const COUNTER_DUE_LEAD_MS = 120 * H
+/** A post date is at most this far out. */
+export const MAX_DUE_MS = 30 * D
+/** Pay refuses a due date less than this away. */
+export const PAY_MIN_DUE_MS = 24 * H
+/** Open requests one founder may have at a time. */
+export const MAX_OPEN_REQUESTS = 3
+/** A late confirmed post must leave its payout at least this long before the authorization expires. */
 export const CONFIRM_MARGIN_MS = H
-export const MAX_CHANGE_MS = 14 * D
+/** The suggested default post date per format (days from now). */
 export const DUE_DAYS: Record<Format, number> = { post: 7, video: 10, podcast: 21 }
 const NOTE_MAX = 500
 
+/** The last millisecond of `d`'s day in UTC (23:59:59.999Z): a picked day means the end of that day. */
+export function endOfUtcDay(d: Date): Date {
+  const e = new Date(d.getTime())
+  e.setUTCHours(23, 59, 59, 999)
+  return e
+}
+
+/** YYYY-MM-DD in UTC. */
+const ymd = (d: Date) => d.toISOString().slice(0, 10)
+
 /**
- * The PaymentInfo's expiries follow policy (buildPaymentInfo): signed within 35 min of creation, refund
- * expiry = authorization expiry = preApprovalExpiry + 45d (1h tolerance below, none above), and the
- * authorization outlives the longest booking path from `now` (funding).
+ * The days a date field may offer at `now` (YYYY-MM-DD, UTC), exactly the days dueDateError accepts once a
+ * day is read as its end: min is the day of now + lead (its end is always at or after now + lead), max is
+ * the day of now + 30 days (dueDateError allows up to the end of that day).
  */
-export function paymentWindowOk(pi: PaymentInfo, createdAt: Date, now: Date): boolean {
+export function dueDayBounds(now: Date, lead: number = MIN_DUE_LEAD_MS): { min: string; max: string } {
+  return { min: ymd(new Date(now.getTime() + lead)), max: ymd(new Date(now.getTime() + MAX_DUE_MS)) }
+}
+
+/** Why `d` can't be a post date at `now` (null: it can). `lead` is the shortest time from now; the latest is the end of the day 30 days out. */
+export function dueDateError(d: Date, now: Date, lead: number = MIN_DUE_LEAD_MS): string | null {
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) return 'Pick a date.'
+  if (d.getTime() < now.getTime() + lead) return `Pick a date at least ${Math.round(lead / D)} days out.`
+  if (d.getTime() > endOfUtcDay(new Date(now.getTime() + MAX_DUE_MS)).getTime()) return 'Pick a date within 30 days.'
+  return null
+}
+
+/**
+ * The PaymentInfo's expiries follow policy (buildPaymentInfo): signed within 35 min of being built, refund
+ * expiry = authorization expiry = preApprovalExpiry + 45d (1h tolerance below, none above), and the
+ * authorization outlives the longest path from the due date: link hold + payout + 1h.
+ */
+export function paymentWindowOk(pi: PaymentInfo, builtAt: Date, dueAt: Date, now: Date): boolean {
   const pre = pi.preApprovalExpiry * 1000
   const auth = pi.authorizationExpiry * 1000
   return (
     pi.refundExpiry === pi.authorizationExpiry &&
-    pre <= createdAt.getTime() + 35 * 60_000 &&
+    pre <= builtAt.getTime() + 35 * 60_000 &&
     auth >= pre + 45 * D - H &&
     auth <= pre + 45 * D &&
-    auth >= now.getTime() + AUTH_MIN_AHEAD_MS
+    auth > now.getTime() &&
+    auth >= dueAt.getTime() + 2 * HOLD_MS + H
   )
 }
 
 /** fee = round(price x 10%, to the cent); 0 when waived (the founder's first booking). */
 /** The lowest price a booking or a change may have ($1). Below it the rounded fee could pass 10% of the total. */
 export const MIN_PRICE_CENTS = 100
+/** The highest offer or counter price ($100,000). */
+export const MAX_PRICE_CENTS = 100_000_00
 
 /**
  * 10% of the price, rounded to the cent (0 when waived). The escrow caps the fee at maxFeeBps 1000 of the
@@ -232,6 +269,11 @@ export function pastCaptureLimit(b: Booking, now: Date): boolean {
   return b.paymentInfo !== null && now.getTime() >= b.paymentInfo.authorizationExpiry * 1000
 }
 
+/** A live booking more than LIVE_OVERDUE_MS past its payout time: the owner may decide it (owner override, Task 6 r1). */
+export function liveOverdue(b: Booking, now: Date): boolean {
+  return b.state === 'live' && b.flagBy !== null && now.getTime() > b.flagBy.getTime() + LIVE_OVERDUE_MS
+}
+
 /** The fields every transition into `to` sets. */
 export function transitionPatch(to: BookingState, now: Date): Patch {
   if (to === 'released') return { releasedAt: now, closedAt: now }
@@ -239,189 +281,169 @@ export function transitionPatch(to: BookingState, now: Date): Patch {
   return {}
 }
 
-/** A post link submitted before due_at still holds the missed clock at `now` (until due_at + 72h). */
+/** A post link submitted before due_at still holds the missed clock at `now` (until due_at + HOLD_MS). */
 export function submissionHolds(b: Booking, now: Date): boolean {
   if (!b.postSubmittedAt || !b.dueAt || b.postSubmittedAt.getTime() >= b.dueAt.getTime()) return false
-  return now.getTime() < b.dueAt.getTime() + SUBMISSION_HOLD_MS
+  return now.getTime() < b.dueAt.getTime() + HOLD_MS
 }
 
-/** The clock step due at `now`, or null. Flagged and final bookings never move on their own. */
-export function nextOnClock(b: Booking, now: Date): ClockStep | null {
+/**
+ * The clock step due at `now`, or null. Flagged and final bookings never move on their own. A live booking
+ * moves at flag_by only on the payout re-read (`seen`, Task 6): present captures, gone voids, unknown waits.
+ * No clock from an unpaid state ever captures.
+ */
+export function nextOnClock(b: Booking, now: Date, seen: Seen = {}): ClockStep | null {
   switch (b.state) {
-    case 'pending': {
-      // Abandon only once the signature can no longer be authorized; void anything that was (store skips when nothing is held).
-      let deadline = b.createdAt.getTime() + PENDING_MS
-      if (b.paymentInfo) deadline = Math.max(deadline, b.paymentInfo.preApprovalExpiry * 1000 + PENDING_GRACE_MS)
-      return now.getTime() >= deadline ? { state: 'abandoned', effect: 'void' } : null
-    }
-    case 'funded':
-      return reached(now, b.replyBy) ? { state: 'expired', effect: 'void' } : null
-    case 'change_requested':
-      return reached(now, b.replyBy) ? { state: 'cancelled', effect: 'void' } : null
+    case 'requested':
+      return reached(now, b.replyBy) ? { state: 'expired' } : null
+    case 'countered':
+      return reached(now, b.replyBy) ? { state: 'lapsed' } : null
     case 'accepted':
-      // A link pasted in time waits for its check, at most 72h past due (then missed as usual; a rejection
-      // restarts the clock).
+      // A payment may have been authorized without funding the row: void it (the store skips when nothing is held).
+      return reached(now, b.replyBy) ? { state: 'lapsed', effect: 'void' } : null
+    case 'funded':
+      // A link pasted in time waits for its check, at most HOLD_MS past due.
       if (submissionHolds(b, now)) return null
       return reached(now, b.dueAt) ? { state: 'missed', effect: 'void' } : null
     case 'live':
       if (!reached(now, b.flagBy)) return null
       // Unreachable with a 45-day authorization; if it happens, the owner decides.
       if (pastCaptureLimit(b, now)) return { state: 'live', error: 'escrow_expired' }
-      return { state: 'released', effect: 'capture' }
+      if (seen.post === 'present') return { state: 'released', effect: 'capture' }
+      if (seen.post === 'gone') return { state: 'refunded', effect: 'void' }
+      return null
     default:
       return null
   }
 }
 
-const FROM: Record<Event, BookingState> = {
-  authorized: 'pending',
-  reauthorized: 'change_requested',
-  accept: 'funded',
-  change: 'funded',
-  decline: 'funded',
-  approve_change: 'change_requested',
-  cancel_change: 'change_requested',
-  live: 'accepted',
-  flag: 'live',
-  release: 'flagged',
-  refund: 'flagged',
+const FROM: Record<Event, readonly BookingState[]> = {
+  accept: ['requested'],
+  counter: ['requested'],
+  take_counter: ['countered'],
+  refuse_counter: ['countered'],
+  withdraw: ['requested', 'countered', 'accepted'],
+  decline: ['requested'],
+  authorized: ['accepted'],
+  live: ['funded'],
+  flag: ['live'],
+  release: ['flagged', 'live'],
+  refund: ['flagged', 'live'],
 }
 
 export const PAID_OUT = 'This booking was already paid out.'
-export const HIGHER_PRICE = 'A higher price needs a new payment.'
-
-/** The change asks for a higher total than is held: approving it needs a new authorization. */
-export function needsReauth(b: Booking): boolean {
-  const t = b.change?.totalCents
-  return t !== null && t !== undefined && t > b.totalCents
-}
-
-/** Why the founder can't approve the change now (null: they can). Shared by approve_change and the re-authorization. */
-export function changeApprovalError(b: Booking, now: Date): string | null {
-  if (b.state !== 'change_requested') return "This booking can't do that now."
-  const c = b.change
-  if (!c) return 'There is no change to answer.'
-  if (reached(now, b.replyBy)) return 'This booking has moved on. Refresh to see where it is.'
-  if (new Date(c.dueAt).getTime() < now.getTime() + MIN_CHANGE_LEAD_MS) return 'That date has passed. Cancel or ask for a new one.'
-  return null
-}
+export const ONE_COUNTER = 'One counter per request.'
+const CANT = "This booking can't do that now."
+const MOVED = 'This booking has moved on. Refresh to see where it is.'
+const NO_WALLET = 'Add a payout wallet.'
+const BAD_PRICE = 'Pick a price of $1 or more.'
 
 const clean = (s: string | undefined) => {
-  const t = s?.trim()
+  const t = typeof s === 'string' ? s.trim() : ''
   return t ? t : null
+}
+const validDate = (d: unknown): d is Date => d instanceof Date && !Number.isNaN(d.getTime())
+const validReceiver = (a: unknown): a is Address => typeof a === 'string' && /^0x[0-9a-fA-F]{40}$/.test(a)
+
+/** Price, fee and total for an agreed price (provisional until pay decides the waiver). */
+function pricePatch(b: Booking, priceCents: number): Patch {
+  const fee = feeCents(priceCents, b.feeWaived)
+  return { priceCents, feeCents: fee, totalCents: priceCents + fee }
 }
 
 /** The result of `event` on `b` at `now`. Pure; refuses anything a clock has already overtaken. */
 export function apply(b: Booking, event: Event, now: Date, input: EventInput = {}): Applied | { error: string } {
   if (b.state === 'released') return { error: PAID_OUT }
-  if (b.state !== FROM[event]) return { error: "This booking can't do that now." }
+  if (!FROM[event].includes(b.state)) return { error: CANT }
   const due = nextOnClock(b, now)
-  if (due && !due.error) return { error: 'This booking has moved on. Refresh to see where it is.' }
+  if (due && !due.error) return { error: MOVED }
 
   switch (event) {
+    case 'accept': {
+      if (!validReceiver(input.receiver)) return { error: NO_WALLET }
+      if (!validDate(input.dueAt)) return { error: 'Pick a date.' }
+      const no = dueDateError(input.dueAt, now)
+      if (no) return { error: no }
+      return { state: 'accepted', patch: { acceptedAt: now, dueAt: input.dueAt, receiver: input.receiver, replyBy: plus(now, PAY_MS) } }
+    }
+    case 'counter': {
+      if (b.counter) return { error: ONE_COUNTER }
+      const hasPrice = input.priceCents !== undefined && input.priceCents !== null
+      const hasDate = input.dueAt !== undefined && input.dueAt !== null
+      if (!hasPrice && !hasDate) return { error: 'Change the price or the date.' }
+      if (hasPrice && (!Number.isSafeInteger(input.priceCents) || input.priceCents! < MIN_PRICE_CENTS)) return { error: BAD_PRICE }
+      if (hasPrice && input.priceCents! > MAX_PRICE_CENTS) return { error: 'Pick a price of $100,000 or less.' }
+      if (hasDate && !validDate(input.dueAt)) return { error: 'Pick a date.' }
+      if (!validReceiver(input.receiver)) return { error: NO_WALLET }
+      // The founder has 48h to answer, then the 72h lead: a kept preferred date needs it too.
+      const date = hasDate ? input.dueAt! : b.preferredAt
+      if (!date) return { error: 'Pick a date.' }
+      const no = dueDateError(date, now, COUNTER_DUE_LEAD_MS)
+      if (no) return { error: hasDate ? no : `The preferred date is too close. ${no}` }
+      const note = clean(input.note)
+      if (note && note.length > NOTE_MAX) return { error: `Keep the note under ${NOTE_MAX} characters.` }
+      const counter: Counter = {
+        priceCents: hasPrice ? input.priceCents! : null,
+        dueAt: hasDate ? input.dueAt!.toISOString() : null,
+        note,
+        at: now.toISOString(),
+        answer: null,
+      }
+      return { state: 'countered', patch: { counter, receiver: input.receiver, replyBy: plus(now, COUNTER_MS) } }
+    }
+    case 'take_counter': {
+      const c = b.counter
+      if (!c) return { error: 'There is no counter to answer.' }
+      if (!b.receiver) return { error: CANT }
+      const dueAt = c.dueAt ? new Date(c.dueAt) : b.preferredAt
+      if (!dueAt) return { error: 'Pick a date.' }
+      const no = dueDateError(dueAt, now)
+      if (no) return { error: no }
+      const price = c.priceCents !== null && c.priceCents !== b.priceCents ? pricePatch(b, c.priceCents) : {}
+      return { state: 'accepted', patch: { ...price, acceptedAt: now, dueAt, replyBy: plus(now, PAY_MS), counter: { ...c, answer: 'taken' } } }
+    }
+    case 'refuse_counter':
+      return {
+        state: 'cancelled',
+        patch: { ...transitionPatch('cancelled', now), ...(b.counter ? { counter: { ...b.counter, answer: 'refused' as const } } : {}) },
+      }
+    case 'withdraw': {
+      if (b.pendingTx) return { error: 'A payment is still confirming. Try again in a moment.' }
+      // From accepted a payment may have been authorized without funding: void it (skipped when nothing is held).
+      return { state: 'cancelled', ...(b.state === 'accepted' ? { effect: 'void' as const } : {}), patch: transitionPatch('cancelled', now) }
+    }
+    case 'decline': {
+      const reason = clean(input.reason)
+      if (!reason) return { error: 'Add a reason.' }
+      if (reason.length > NOTE_MAX) return { error: `Keep the reason under ${NOTE_MAX} characters.` }
+      return { state: 'declined', patch: { ...transitionPatch('declined', now), declineReason: reason } }
+    }
     case 'authorized': {
       // Only the stored payment info counts; store.authorizeAndFund has checked it field by field and on chain.
       const pi = b.paymentInfo
       const payer = b.payer
-      if (!pi || !payer) return { error: 'The payment is missing.' }
+      if (!pi || !payer || !b.salt) return { error: 'The payment is missing.' }
       if (pi.salt.toString() !== b.salt || pi.maxAmount !== usdcUnits(b.totalCents) || pi.payer.toLowerCase() !== payer.toLowerCase())
         return { error: "The payment doesn't match this booking." }
-      return {
-        state: 'funded',
-        patch: {
-          fundedAt: now,
-          replyBy: plus(now, REPLY_MS),
-          dueAt: plus(now, DUE_DAYS[b.format] * D),
-          payer,
-          authTx: input.authTx ?? b.authTx,
-        },
-      }
-    }
-    case 'accept':
-      return { state: 'accepted', patch: { acceptedAt: now } }
-    case 'change': {
-      if (b.changeUsed) return { error: 'One change per booking.' }
-      const d = input.dueAt
-      if (!(d instanceof Date) || Number.isNaN(d.getTime())) return { error: 'Pick a new date.' }
-      if (d.getTime() <= now.getTime()) return { error: 'Pick a date in the future.' }
-      if (b.dueAt && d.getTime() > b.dueAt.getTime() + MAX_CHANGE_MS) return { error: 'A new date can be at most 14 days after the due date.' }
-      let price: Pick<BookingChange, 'priceCents' | 'feeCents' | 'totalCents'> = { priceCents: null, feeCents: null, totalCents: null }
-      if (input.priceCents !== undefined && input.priceCents !== b.priceCents) {
-        if (!Number.isSafeInteger(input.priceCents) || input.priceCents < MIN_PRICE_CENTS) return { error: 'Pick a price of $1 or more.' }
-        const fee = feeCents(input.priceCents, b.feeWaived)
-        price = { priceCents: input.priceCents, feeCents: fee, totalCents: input.priceCents + fee }
-      }
-      const note = clean(input.note)
-      if (note && note.length > NOTE_MAX) return { error: `Keep the note under ${NOTE_MAX} characters.` }
-      return {
-        state: 'change_requested',
-        patch: {
-          change: { dueAt: d.toISOString(), note, ...price, at: now.toISOString(), answer: null },
-          changeUsed: true,
-          replyBy: plus(now, REPLY_MS),
-        },
-      }
-    }
-    case 'approve_change': {
-      const c = b.change
-      const no = changeApprovalError(b, now)
-      if (no || !c) return { error: no ?? 'There is no change to answer.' }
-      // A higher total needs a fresh authorization of the new amount (store.authorizeChange), not a patch.
-      if (needsReauth(b)) return { error: HIGHER_PRICE }
-      const price = c.priceCents !== null && c.feeCents !== null && c.totalCents !== null ? { priceCents: c.priceCents, feeCents: c.feeCents, totalCents: c.totalCents } : {}
-      return {
-        state: 'funded',
-        patch: { ...price, dueAt: new Date(c.dueAt), replyBy: plus(now, REPLY_MS), change: { ...c, answer: 'approved' } },
-      }
-    }
-    case 'reauthorized': {
-      // Only store.authorizeChange (or its landed tx) calls this, after checking the new PaymentInfo field by
-      // field and on chain. The lead time was checked before the authorize was sent, so it is not re-checked.
-      const c = b.change
-      const r = b.reauth
-      if (!c || !r || c.totalCents === null || !needsReauth(b)) return { error: 'There is no change to answer.' }
-      if (r.totalCents !== c.totalCents || r.paymentInfo.maxAmount !== usdcUnits(r.totalCents) || r.priceCents + r.feeCents !== r.totalCents)
-        return { error: "The payment doesn't match this booking." }
-      return {
-        state: 'funded',
-        patch: {
-          priceCents: r.priceCents,
-          feeCents: r.feeCents,
-          totalCents: r.totalCents,
-          paymentInfo: r.paymentInfo,
-          salt: r.paymentInfo.salt.toString(),
-          authTx: input.authTx ?? null,
-          reauth: null,
-          dueAt: new Date(c.dueAt),
-          replyBy: plus(now, REPLY_MS),
-          change: { ...c, answer: 'approved' },
-        },
-      }
-    }
-    case 'cancel_change':
-      return {
-        state: 'cancelled',
-        effect: 'void',
-        patch: { ...transitionPatch('cancelled', now), ...(b.change ? { change: { ...b.change, answer: 'cancelled' as const } } : {}) },
-      }
-    case 'decline': {
-      const reason = clean(input.reason)
-      if (reason && reason.length > NOTE_MAX) return { error: `Keep the reason under ${NOTE_MAX} characters.` }
-      return { state: 'declined', effect: 'void', patch: { ...transitionPatch('declined', now), declineReason: reason } }
+      return { state: 'funded', patch: { fundedAt: now, replyBy: null, payer, authTx: input.authTx ?? b.authTx } }
     }
     case 'live':
       return liveApplied(now, input)
     case 'flag': {
-      // The clock guard above lets escrow_expired through, so check the window here too.
-      if (reached(now, b.flagBy)) return { error: 'The 48 hours to flag this have passed.' }
+      // The clock guard above never moves a live booking without a re-read, so check the window here.
+      if (reached(now, b.flagBy)) return { error: 'The 24 hours to flag this have passed.' }
+      const reason = input.flagReason
+      if (!reason || !FLAG_REASONS.includes(reason)) return { error: 'Pick what is wrong.' }
       const note = clean(input.note)
       if (note && note.length > NOTE_MAX) return { error: `Keep the note under ${NOTE_MAX} characters.` }
-      return { state: 'flagged', patch: { flagNote: note } }
+      return { state: 'flagged', patch: { flagReason: reason, flagNote: note } }
     }
     case 'release':
+      if (b.state === 'live' && !liveOverdue(b, now)) return { error: CANT }
       if (pastCaptureLimit(b, now)) return { error: 'The escrow authorization has expired, so this can only be refunded.' }
       return { state: 'released', effect: 'capture', patch: transitionPatch('released', now) }
     case 'refund':
+      if (b.state === 'live' && !liveOverdue(b, now)) return { error: CANT }
       return { state: 'refunded', effect: 'void', patch: transitionPatch('refunded', now) }
   }
 }
@@ -435,21 +457,21 @@ function liveApplied(now: Date, input: EventInput): Applied | { error: string } 
   const postedAt = input.postedAt instanceof Date && !Number.isNaN(input.postedAt.getTime()) ? input.postedAt : null
   return {
     state: 'live',
-    patch: { liveAt: now, flagBy: plus(now, FLAG_MS), liveUrl: url, postId, impressions, postText, postedAt, postSubmittedUrl: null, postSubmittedAt: null, postRejectReason: null },
+    patch: { liveAt: now, flagBy: plus(now, HOLD_MS), liveUrl: url, postId, impressions, postText, postedAt, postSubmittedUrl: null, postSubmittedAt: null, postRejectReason: null },
   }
 }
 
 /**
- * The sweep confirmed a waiting post link with X (Task 6). It goes live even past the hold (due + 72h): the
+ * The sweep confirmed a waiting post link with X (Task 6). It goes live even past the hold (due + 24h): the
  * link was pasted before the due date and X says the post is good, so the hold's expiry never voids it.
- * Only while still accepted with a link submitted before the due date.
+ * Only while funded with a link submitted before the due date.
  */
 export function confirmSubmitted(b: Booking, now: Date, input: EventInput): Applied | { error: string } {
-  if (b.state !== 'accepted' || !b.postSubmittedUrl || !b.postSubmittedAt || !b.dueAt || b.postSubmittedAt.getTime() >= b.dueAt.getTime())
-    return { error: "This booking can't do that now." }
-  // The release at flag_by must still be capturable: never go live so late that the flag window ends within
-  // an hour of the authorization expiry. The hold then runs out into missed and a void (the founder is refunded).
-  if (b.paymentInfo && now.getTime() + FLAG_MS >= b.paymentInfo.authorizationExpiry * 1000 - CONFIRM_MARGIN_MS)
+  if (b.state !== 'funded' || !b.postSubmittedUrl || !b.postSubmittedAt || !b.dueAt || b.postSubmittedAt.getTime() >= b.dueAt.getTime())
+    return { error: CANT }
+  // The payout at flag_by must still be capturable: never go live so late that it lands within an hour of
+  // the authorization expiry. The hold then runs out into missed and a void (the founder is refunded).
+  if (b.paymentInfo && now.getTime() + HOLD_MS >= b.paymentInfo.authorizationExpiry * 1000 - CONFIRM_MARGIN_MS)
     return { error: 'Too late to release this payment. It goes back to the founder.' }
   return liveApplied(now, input)
 }

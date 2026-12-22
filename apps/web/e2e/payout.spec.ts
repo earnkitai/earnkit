@@ -1,63 +1,60 @@
 import { test, expect, type Page } from '@playwright/test';
 import { join } from 'node:path';
-import postgres from 'postgres';
-import { seed, spendFreeBooking } from './helpers/seed';
+import { seed } from './helpers/seed';
+import { db, paidBooking, row, signIn } from './helpers/booking';
 
 // The server runs with KIT_FIXTURE_X=1, KIT_FAKE_ESCROW=1 and KIT_CRON_SECRET=e2e-cron-secret (playwright.config.ts).
 const SHOTS = join(__dirname, '../../../shots');
-const MAYA_WALLET = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
-const PAYER = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const SECRET = 'e2e-cron-secret';
 const H = 3600_000;
-const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-
-async function db<T>(f: (sql: postgres.Sql) => Promise<T>): Promise<T> {
-  const sql = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
-  try {
-    return await f(sql);
-  } finally {
-    await sql.end();
-  }
-}
-const row = (code: string) => db(async (sql) => (await sql`select * from kit.bookings where code = ${code}`)[0]);
-
-/** devtom books maya_builds' Video ($540) and pays on Base. Leaves devtom signed in. */
-async function book(page: Page): Promise<string> {
-  await page.addInitScript((address) => {
-    (window as unknown as Record<string, unknown>).__kitTestSigner = { address, signTypedData: async () => `0x${'11'.repeat(65)}` };
-  }, PAYER);
-  await page.goto(`/x/test-signin?handle=devtom&next=${encodeURIComponent('/@maya_builds?book=video')}`);
-  const sheet = page.getByRole('dialog');
-  await sheet.getByLabel('Brief').fill('Show how Draftbase turns a messy idea into a launch post.');
-  await sheet.getByRole('button', { name: 'Pay on Base' }).click();
-  await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/);
-  await expect(page.getByRole('heading', { name: 'Booked' })).toBeVisible();
-  return page.url().split('/b/')[1];
-}
+// lib/x/fixture.ts FIXTURE_POSTS
+const MAYA_LIVE = 'https://x.com/maya_builds/status/1870000000000000001'; // no link, no tag
+const MAYA_MUST_HAVES = 'https://x.com/maya_builds/status/1870000000000000007'; // https://draftbase.dev and @devtom
 
 const sweep = (page: Page, auth?: string) =>
   page.request.post('/api/sweep', { headers: auth ? { authorization: auth } : {}, failOnStatusCode: false });
 
-test.beforeEach(async ({ page }) => {
+/** maya pastes the must-haves post on a paid booking: live. Leaves maya on /b/<code>. */
+async function goLive(page: Page, code: string, shots = false) {
+  await signIn(page, 'maya_builds', `/b/${code}`);
+  await expect(page.getByRole('heading', { name: '$540 is locked' })).toBeVisible();
+  const must = page.getByRole('list', { name: 'Must-haves' });
+  await expect(must).toContainText('https://draftbase.dev');
+  await expect(must).toContainText('@devtom');
+  await expect(must).toContainText('Keep it up 24 hours.');
+  if (shots) {
+    for (const [name, size] of [['1280', { width: 1280, height: 900 }], ['390', { width: 390, height: 844 }]] as const) {
+      await page.setViewportSize(size);
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(SHOTS, `v72-task6-paste-${name}.png`), fullPage: true });
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+  }
+  const field = page.getByLabel('Post link');
+  // A post without the must-haves is refused with one line, and nothing moves.
+  await field.fill(MAYA_LIVE);
+  await page.getByRole('button', { name: "Done, it's live" }).click();
+  await expect(page.locator('.cberr')).toHaveText('Add your link: draftbase.dev');
+  expect((await row(code)).state).toBe('funded');
+  await field.fill(MAYA_MUST_HAVES);
+  await page.getByRole('button', { name: "Done, it's live" }).click();
+  await expect(page.getByRole('heading', { name: "It's live" })).toBeVisible();
+  const b = await row(code);
+  expect(b).toMatchObject({ state: 'live', post_id: '1870000000000000007', live_url: MAYA_MUST_HAVES });
+  expect(new Date(b.flag_by).getTime() - new Date(b.live_at).getTime()).toBe(24 * H);
+}
+
+test.beforeEach(async () => {
   await seed();
-  await spendFreeBooking('devtom');
-  await page.goto('/x/test-signin?handle=maya_builds&next=/');
-  await db((sql) => sql`update kit.creators set live = true, price_video = 540, payout_address = ${MAYA_WALLET}, payout_via = 'base' where handle_lc = 'maya_builds'`);
 });
 
-test('the daily sweep pays Maya: Earned $540, the paid page, and Needs you lists what waits on her', async ({ page }) => {
-  // One booking live with its flag window over; the sweep releases it.
-  const paid = await book(page);
+test('funded, paste the must-haves post, live; 24h later the sweep re-reads it and pays Maya $540', async ({ page }) => {
+  const code = await paidBooking(page);
+  await goLive(page, code, true);
+
+  // 24h later: the payout time has passed.
   const now = Date.now();
-  await db(
-    (sql) => sql`update kit.bookings set state = 'live', accepted_at = ${new Date(now - 60 * H)}, live_at = ${new Date(now - 50 * H)},
-      flag_by = ${new Date(now - 2 * H)}, live_url = 'https://x.com/maya_builds/status/1870000000000000001', post_id = '1870000000000000001',
-      post_text = 'Draftbase in one minute', posted_at = ${new Date(now - 50 * H)} where code = ${paid}`,
-  );
-  // Two more: one funded (Maya replies), one accepted (Maya posts).
-  const toReply = await book(page);
-  const toPost = await book(page);
-  await db((sql) => sql`update kit.bookings set state = 'accepted', accepted_at = now() where code = ${toPost}`);
+  await db((sql) => sql`update kit.bookings set live_at = ${new Date(now - 25 * H)}, flag_by = ${new Date(now - H)} where code = ${code}`);
 
   expect((await sweep(page)).status()).toBe(401);
   expect((await sweep(page, 'Bearer wrong')).status()).toBe(401);
@@ -65,69 +62,71 @@ test('the daily sweep pays Maya: Earned $540, the paid page, and Needs you lists
   const r = await sweep(page, `Bearer ${SECRET}`);
   expect(r.status()).toBe(200);
   expect(await r.json()).toMatchObject({ moved: 1 });
-  const b = await row(paid);
+  const b = await row(code);
   expect(b.state).toBe('released');
   expect(b.capture_tx).toMatch(/^0x[0-9a-f]{64}$/);
+  expect(b.post_rechecked_at).toBeTruthy();
+  expect(b.post_gone_at).toBeNull();
   // A second run moves nothing.
   expect(await (await sweep(page, `Bearer ${SECRET}`)).json()).toMatchObject({ moved: 0 });
 
-  await page.goto('/x/test-signin?handle=maya_builds&next=/home');
-  await expect(page.locator('.hearn')).toHaveText('$540');
-  const needs = page.getByRole('list', { name: 'Needs you' });
-  const reply = await row(toReply);
-  const post = await row(toPost);
-  await expect(needs.getByRole('link').filter({ hasText: `Reply by ${day(reply.reply_by)}` })).toHaveAttribute('href', `/b/${toReply}`);
-  await expect(needs.getByRole('link').filter({ hasText: `Post by ${day(post.due_at)}` })).toHaveAttribute('href', `/b/${toPost}`);
-  await expect(needs.getByRole('listitem')).toHaveCount(2);
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: join(SHOTS, 'v71-task6-home-earned.png'), fullPage: true });
-
-  await page.goto(`/b/${paid}`);
+  await page.goto(`/b/${code}`);
   await expect(page.getByRole('heading', { name: '$540 is yours' })).toBeVisible();
   await expect(page.getByText('In your Base Account, as USDC')).toBeVisible();
   await expect(page.getByRole('link', { name: /Basescan/ })).toHaveAttribute('href', `https://sepolia.basescan.org/tx/${b.capture_tx}`);
-  await expect(page.getByRole('link', { name: 'Done' })).toHaveAttribute('href', '/home');
   await page.waitForTimeout(300);
-  await page.screenshot({ path: join(SHOTS, 'v71-task6-paid.png') });
-
+  await page.screenshot({ path: join(SHOTS, 'v72-task6-paid-1280.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await expect(page.getByRole('heading', { name: '$540 is yours' })).toBeVisible();
   await page.waitForTimeout(300);
-  await page.screenshot({ path: join(SHOTS, 'v71-task6-paid-mobile.png') });
+  await page.screenshot({ path: join(SHOTS, 'v72-task6-paid-390.png') });
   await page.goto('/home');
   await expect(page.locator('.hearn')).toHaveText('$540');
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: join(SHOTS, 'v71-task6-home-mobile.png'), fullPage: true });
+});
 
-  // An own wallet says so.
-  await db((sql) => sql`update kit.creators set payout_via = 'wallet' where handle_lc = 'maya_builds'`);
-  await page.goto(`/b/${paid}`);
-  await expect(page.getByText('In your wallet, as USDC')).toBeVisible();
+test('the founder flags an objective miss before payout; /admin shows the reason with Release and Refund, no void-old action', async ({ page }) => {
+  const code = await paidBooking(page);
+  await goLive(page, code);
+  await signIn(page, 'devtom', `/b/${code}`);
+  await page.getByRole('button', { name: 'Flag a problem' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Flag a problem' });
+  const reasons = sheet.getByRole('group', { name: "What's wrong?" }).getByRole('button');
+  await expect(reasons).toHaveText(['Deleted', 'Missing a must-have', 'Wrong account', 'Broke a written must-have']);
+  // A reason is needed.
+  await sheet.getByRole('button', { name: 'Flag it' }).click();
+  await expect(sheet.getByRole('alert')).toHaveText('Pick what is wrong.');
+  await sheet.getByRole('button', { name: 'Missing a must-have' }).click();
+  await sheet.getByLabel('Note (optional)').fill('The tag is in a reply, not the post.');
+  for (const [name, size] of [['1280', { width: 1280, height: 900 }], ['390', { width: 390, height: 844 }]] as const) {
+    await page.setViewportSize(size);
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(SHOTS, `v72-task6-flag-${name}.png`) });
+  }
+  await sheet.getByRole('button', { name: 'Flag it' }).click();
+  await expect(page.getByText('You flagged a problem. EarnKit reviews it within 2 days.')).toBeVisible();
+  expect(await row(code)).toMatchObject({ state: 'flagged', flag_reason: 'missing_must_have', flag_note: 'The tag is in a reply, not the post.' });
+
+  await signIn(page, 'samokoro', '/admin');
+  const item = page.getByRole('listitem').filter({ hasText: code });
+  await expect(item).toContainText('Flagged');
+  await expect(item).toContainText('Missing a must-have: The tag is in a reply, not the post.');
+  await expect(item.getByRole('button', { name: 'Release' })).toBeVisible();
+  await expect(item.getByRole('button', { name: 'Refund' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Void old payment' })).toHaveCount(0);
+});
+
+test('old /go links answer 404', async ({ page }) => {
+  expect((await page.request.get('/go/abcdefghij', { failOnStatusCode: false, maxRedirects: 0 })).status()).toBe(404);
 });
 
 test('a missed booking whose waiting post expired says so', async ({ page }) => {
-  const code = await book(page);
-  const now = Date.now();
+  const code = await paidBooking(page);
   await db(async (sql) => {
-    await sql`update kit.bookings set state = 'missed', closed_at = now(), accepted_at = ${new Date(now - 300 * H)} where code = ${code}`;
+    await sql`update kit.bookings set state = 'missed', closed_at = now() where code = ${code}`;
     await sql`insert into kit.booking_events (booking_id, kind, at, data) select id, 'submission_expired', now(), '{}'::jsonb from kit.bookings where code = ${code}`;
   });
-  await page.goto(`/x/test-signin?handle=maya_builds&next=${encodeURIComponent(`/b/${code}`)}`);
-  await expect(page.getByRole('heading', { name: 'Missed' })).toBeVisible();
+  await signIn(page, 'maya_builds', `/b/${code}`);
+  await expect(page.getByRole('heading', { name: 'Refunded' })).toBeVisible();
   await expect(page.getByText("We couldn't confirm your post in time.")).toBeVisible();
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: join(SHOTS, 'v71-task6-missed-expired.png') });
-});
-
-test('/admin shows a closed booking that still holds a stale payment', async ({ page }) => {
-  const code = await book(page);
-  await db((sql) => sql`update kit.bookings set state = 'expired', closed_at = now(), stale_payment_info = payment_info where code = ${code}`);
-  await page.goto('/x/test-signin?handle=samokoro&next=/admin');
-  const item = page.getByRole('listitem').filter({ hasText: code });
-  await expect(item).toContainText('Closed, old payment still held');
-  await expect(item.getByRole('button', { name: 'Void old payment' })).toBeVisible();
-  await expect(item.getByRole('button', { name: 'Release' })).toHaveCount(0);
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: join(SHOTS, 'v71-task6-admin.png') });
 });

@@ -48,12 +48,15 @@ test.describe('a live member', () => {
     await expect(page.getByText('See a typical post', { exact: true })).toBeVisible();
     await expect(page.getByText('3.1%', { exact: true })).toBeVisible();
     await expect(page.getByText('Engage with it')).toBeVisible();
-    for (const p of ['$180', '$540', '$300']) await expect(page.getByText(p, { exact: true })).toBeVisible();
-    for (const d of ['A post or quote post', 'Records and posts a video', 'A mention on their show']) {
+    for (const p of ['$180', '$540']) await expect(page.getByText(p, { exact: true })).toBeVisible();
+    for (const d of ['A post or quote post', 'Records and posts a video']) {
       await expect(page.getByText(d)).toBeVisible();
     }
+    // Podcast is off by default: no row, no price.
+    await expect(page.getByText('A mention on their show')).toHaveCount(0);
+    await expect(page.getByText('$300', { exact: true })).toHaveCount(0);
     const book = page.getByRole('link', { name: 'Book', exact: true });
-    await expect(book).toHaveCount(3);
+    await expect(book).toHaveCount(2);
     await expect(book.first()).toHaveAttribute('href', '/@maya_builds?book=post');
 
     const canonical = await page.locator('link[rel="canonical"]').getAttribute('href');
@@ -70,11 +73,24 @@ test.describe('a live member', () => {
     expect(ld.mainEntity['@type']).toBe('Person');
     expect(ld.mainEntity.alternateName).toBe('@maya_builds');
     expect(ld.mainEntity.sameAs).toBe('https://x.com/maya_builds');
-    expect(ld.mainEntity.makesOffer.map((o: { price: number }) => o.price)).toEqual([180, 540, 300]);
+    expect(ld.mainEntity.makesOffer.map((o: { price: number }) => o.price)).toEqual([180, 540]);
     expect(ld.mainEntity.makesOffer.every((o: { priceCurrency: string }) => o.priceCurrency === 'USD')).toBe(true);
 
     const html = await page.content();
     expect(html).not.toContain('\u2014');
+  });
+
+  test('after Podcast is turned on it shows, and a book link for an off format opens no sheet', async ({ page }) => {
+    await page.goto('/@maya_builds?book=podcast');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await db((sql) => sql`update kit.creators set formats_on = '{post,video,podcast}', wont_do = 'No gambling', request_rule = 'min_followers', request_min_followers = 1000 where handle_lc = 'maya_builds'`);
+    await page.goto('/@maya_builds');
+    await expect(page.getByText('A mention on their show')).toBeVisible();
+    await expect(page.getByText('$300', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Book', exact: true })).toHaveCount(3);
+    await expect(page.getByText("1,000+ followers")).toBeVisible();
+    await expect(page.getByText("I don't do: No gambling")).toBeVisible();
+    await db((sql) => sql`update kit.creators set formats_on = '{post,video}', wont_do = null, request_rule = 'anyone', request_min_followers = null where handle_lc = 'maya_builds'`);
   });
 
   test('matching is case-insensitive and the canonical uses the stored handle', async ({ page }) => {
@@ -91,7 +107,7 @@ test.describe('a live member', () => {
     const sheet = page.getByRole('dialog');
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole('link', { name: 'Continue with X' })).toBeVisible();
-    await expect(sheet.getByText('$180')).toBeVisible();
+    await expect(sheet.getByText(/You pay only if @maya_builds says yes\./)).toBeVisible();
     await sheet.getByRole('link', { name: 'Close' }).click();
     await expect(page).toHaveURL('/@maya_builds');
     await expect(page.getByRole('dialog')).toHaveCount(0);

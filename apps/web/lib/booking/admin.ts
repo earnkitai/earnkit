@@ -2,31 +2,23 @@ import { sql, operatorSql } from '../db'
 import { now as clockNow } from '../clock'
 import { currentChainId } from '../chain/config'
 import { dropEligible, markDropped } from '../chain/outbox'
-import { act, getBooking, ownerVoidStale, ownerXIds } from './store'
-import { apply, FINAL_STATES, type Booking, type BookingState } from './machine'
+import { act, getBooking, ownerXIds } from './store'
+import { apply, type Booking, type BookingState } from './machine'
 
 /**
  * The owner's desk (/admin, Task 5). Only KIT_OWNER_X_IDS may see or use any of it; the page answers 404
  * to everyone else. It lists what needs the owner and offers Release, Refund (both through act, which
- * checks the owner role again), a retry of a replaced payment's void, and Mark tx dropped.
+ * checks the owner role again) and Mark tx dropped.
  *
- * Task 6 adds what the daily sweep can't finish on its own (this page is how the owner hears of it in
- * v7.1; Task 9 adds an email): a write retried or in flight for over a day, or a landed write still being
- * reconciled a day after the first try (stuck), and a closed booking still holding a replaced payment
- * (stale_closed). Release and Refund show only where act would take them now.
+ * It also lists what the hourly sweep can't finish on its own: a write retried or in flight for over a day,
+ * or a landed write still being reconciled a day after the first try (stuck), and a clock that has not
+ * moved (overdue). v7.2 replaces no payment, so there is no old payment to void. Release and Refund show
+ * only where act would take them now.
  */
 
 const D = 24 * 3600_000
 const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 
-/** The clock a non-final, non-flagged booking waits on, and its plain reason when it is overdue. */
-const OVERDUE: Partial<Record<BookingState, string>> = {
-  live: 'Release',
-  funded: 'Reply',
-  change_requested: 'Reply',
-  accepted: 'Close',
-  pending: 'Abandon',
-}
 
 type Done = { ok: true } | { error: string }
 const NOT_YOU = "You can't do that."
@@ -39,12 +31,12 @@ export function isOwner(xUserId: string | null | undefined): boolean {
 export type OwnerItem = {
   code: string
   /**
-   * flagged: the founder flagged it. tx: an operator tx waits on the owner. old_payment: a replaced payment
-   * could not be voided. stuck: a write retried or in flight, or a reconcile, for over a day. stale_closed: a
-   * closed booking still holds a replaced payment. overdue: a clock more than a day past due that has not
-   * moved (a stopped cron, or a clock effect that keeps failing).
+   * flagged: the founder flagged it. tx: an operator tx waits on the owner. stuck: a write retried or in
+   * flight, or a reconcile, for over a day. overdue: money held on a clock that has not moved: a live
+   * booking more than 6h past its payout time (the re-read can't read X), or a funded one more than a day
+   * past due + 24h (a stopped cron, or a void that keeps failing).
    */
-  why: 'flagged' | 'tx' | 'old_payment' | 'stuck' | 'stale_closed' | 'overdue'
+  why: 'flagged' | 'tx' | 'stuck' | 'overdue'
   state: BookingState
   totalCents: number
   creator: string
@@ -66,6 +58,19 @@ function ownerCan(b: Booking | null, blocked: boolean, now: Date): { canRelease:
   return { canRelease: !('error' in apply(b, 'release', now)), canRefund: !('error' in apply(b, 'refund', now)) }
 }
 
+const REASON: Record<string, string> = {
+  deleted: 'Deleted',
+  missing_must_have: 'Missing a must-have',
+  wrong_account: 'Wrong account',
+  broke_must_have: 'Broke a written must-have',
+}
+
+/** The flag's reason, then the founder's note. */
+function flagLine(reason: unknown, note: unknown): string | null {
+  const parts = [typeof reason === 'string' ? REASON[reason] : null, typeof note === 'string' && note ? note : null].filter(Boolean)
+  return parts.length ? parts.join(': ') : null
+}
+
 export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<OwnerItem[]> {
   const dayAgo = new Date(now.getTime() - D)
   // Only the running chain: another chain's bookings and outbox rows are never listed or acted on here (C1).
@@ -75,31 +80,28 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
         select 1 from booking_events r where r.booking_id = b.id and r.kind = 'tx_reconciled' and r.at < ${dayAgo}
           and r.id > coalesce((select max(m.id) from booking_events m where m.booking_id = b.id and (m.data ? 'from' or m.kind = 'created')), 0)
       )`
-  // The clock each state waits on (accepted: the longest the post hold can keep it, due + 72h; pending: the
-  // later of 30 minutes and the payment window plus 2 minutes, as machine.ts nextOnClock).
-  const clockDue = sql`case b.state
-        when 'live' then b.flag_by
-        when 'funded' then b.reply_by
-        when 'change_requested' then b.reply_by
-        when 'accepted' then b.due_at + interval '72 hours'
-        when 'pending' then greatest(b.created_at + interval '30 minutes',
-          coalesce(to_timestamp((b.payment_info->>'preApprovalExpiry')::bigint) + interval '2 minutes', b.created_at))
+  // When a booking holding money is overdue: live, 6h past its payout time (flag_by); funded, a day past the
+  // longest the post hold can keep it (due + 24h, as machine.ts nextOnClock); accepted with a built payment, a
+  // day past its pay clock (its lapse void kept failing, so an authorization may still be held). Other unpaid
+  // states hold nothing.
+  const overdueAt = sql`case b.state
+        when 'live' then b.flag_by + interval '6 hours' -- machine.ts LIVE_OVERDUE_MS
+        when 'funded' then b.due_at + interval '48 hours'
+        when 'accepted' then case when b.payment_info is not null then b.reply_by + interval '24 hours' end
       end`
   const txs = await operatorSql`select nonce, booking_id, op, note from operator_txs where chain_id = ${chainId} and status = 'needs_owner' order by nonce`
   const txIds = txs.map((t) => Number(t.booking_id))
   const rows = await sql`
-    select b.id, b.code, b.state, b.total_cents, b.flag_note, b.stale_payment_info is not null as stale, b.pending_tx,
-      (select count(*)::int from booking_events e where e.booking_id = b.id and e.kind = 'void_stale_failed') as stale_fails,
+    select b.id, b.code, b.state, b.total_cents, b.flag_note, b.flag_reason, b.due_at, b.pending_tx,
       (b.pending_tx is not null and coalesce((b.pending_tx->>'since')::timestamptz, b.updated_at) < ${dayAgo}) as stuck_write,
       ${stuckReconcile} as stuck_reconcile,
-      ${clockDue} as clock_due,
+      ${overdueAt} < ${now} as overdue,
       c.handle as creator, f.handle as founder
     from bookings b join creators c on c.id = b.creator_id join creators f on f.id = b.founder_id
     where b.chain_id = ${chainId} and (b.state = 'flagged' or b.id = any(${txIds}::bigint[])
-      or (b.stale_payment_info is not null and b.pending_tx is null)
       or (b.pending_tx is not null and coalesce((b.pending_tx->>'since')::timestamptz, b.updated_at) < ${dayAgo})
       or ${stuckReconcile}
-      or ${clockDue} < ${dayAgo})
+      or ${overdueAt} < ${now})
     order by b.id`
   const out: OwnerItem[] = []
   for (const r of rows) {
@@ -107,7 +109,7 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
     const mine = txs.filter((x) => Number(x.booking_id) === Number(r.id))
     const can = ownerCan(await getBooking(String(r.code)), mine.length > 0, now)
     const base = { code: r.code as string, state, totalCents: Number(r.total_cents), creator: String(r.creator), founder: String(r.founder), ...can }
-    if (state === 'flagged') out.push({ ...base, why: 'flagged', note: r.flag_note ?? null })
+    if (state === 'flagged') out.push({ ...base, why: 'flagged', note: flagLine(r.flag_reason, r.flag_note) })
     for (const t of mine) {
       const canDrop = 'ok' in (await dropEligible(Number(t.nonce)))
       out.push({ ...base, why: 'tx', note: t.note ?? null, nonce: Number(t.nonce), op: String(t.op), canDrop })
@@ -116,26 +118,24 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
       const p = r.pending_tx as { effect?: string } | null
       out.push({ ...base, why: 'stuck', note: r.stuck_write ? `${p?.effect ?? 'write'} retrying` : 'reconciling a landed write' })
     }
-    const clock = r.clock_due as Date | null
-    if (OVERDUE[state] && clock && clock.getTime() < dayAgo.getTime())
-      out.push({ ...base, why: 'overdue', note: `${OVERDUE[state]} was due ${day(clock)}, more than a day ago. The daily sweep has not moved it.` })
-    if (r.stale && FINAL_STATES.includes(state)) out.push({ ...base, why: 'stale_closed', note: null })
-    else if (r.stale && Number(r.stale_fails) >= 5) out.push({ ...base, why: 'old_payment', note: null })
+    if (r.overdue && state === 'live') out.push({ ...base, why: 'overdue', note: 'Payout waiting on X' })
+    else if (r.overdue && state === 'funded' && r.due_at)
+      out.push({ ...base, why: 'overdue', note: `Close was due ${day(new Date((r.due_at as Date).getTime() + D))}, more than a day ago. The sweep has not moved it.` })
+    else if (r.overdue && state === 'accepted')
+      out.push({ ...base, why: 'overdue', note: 'Unpaid yes past its pay time by a day. The sweep has not closed it.' })
   }
   return out
 }
 
 export async function ownerRelease(code: string, xUserId: string, now: Date = clockNow()): Promise<Done> {
+  // Owner first: nobody else reaches act's settle (no re-read, no chain call); act checks the role again.
+  if (!isOwner(xUserId)) return { error: NOT_YOU }
   return done(await act(code, { xUserId }, 'release', {}, now))
 }
 
 export async function ownerRefund(code: string, xUserId: string, now: Date = clockNow()): Promise<Done> {
-  return done(await act(code, { xUserId }, 'refund', {}, now))
-}
-
-export async function ownerVoidOld(code: string, xUserId: string, now: Date = clockNow()): Promise<Done> {
   if (!isOwner(xUserId)) return { error: NOT_YOU }
-  return done(await ownerVoidStale(code, { xUserId }, now))
+  return done(await act(code, { xUserId }, 'refund', {}, now))
 }
 
 const DROP_ERRORS = {

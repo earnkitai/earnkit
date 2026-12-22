@@ -22,6 +22,7 @@ export function parseUser(json: any): XUserProfile | 'not_found' | 'suspended' {
     avatarUrl: largerAvatar(typeof d.profile_image_url === 'string' ? d.profile_image_url : null),
     bio: String(d.description ?? ''),
     followers: Number(d.public_metrics?.followers_count ?? 0),
+    verified: d.verified === true,
     protected: d.protected === true,
   }
 }
@@ -54,6 +55,12 @@ function expand(text: string, entities: any): string {
   return out
 }
 
+/** The expanded URLs X lists for a post's links (entities.urls[].expanded_url), at most 20. */
+function entityUrls(entities: any): string[] {
+  const urls: any[] = Array.isArray(entities?.urls) ? entities.urls : []
+  return urls.map((u) => u?.expanded_url).filter((u): u is string => typeof u === 'string' && u.length > 0 && u.length <= 2000).slice(0, 20)
+}
+
 /** GET /2/tweets/:id. No data (deleted, protected, suspended author) or a bad date is 'not_found'. Long posts read note_tweet. */
 export function parseTweet(json: any): XTweet | 'not_found' {
   const d = json?.data
@@ -61,11 +68,13 @@ export function parseTweet(json: any): XTweet | 'not_found' {
   const createdAt = new Date(d.created_at)
   if (Number.isNaN(createdAt.getTime())) return 'not_found'
   const note = d.note_tweet
-  const text = typeof note?.text === 'string' ? expand(note.text, note.entities) : expand(String(d.text ?? ''), d.entities)
+  const long = typeof note?.text === 'string'
+  const text = long ? expand(note.text, note.entities) : expand(String(d.text ?? ''), d.entities)
+  const urls = entityUrls(long ? note.entities : d.entities)
   const imp = d.public_metrics?.impression_count
   const refs: string[] = Array.isArray(d.referenced_tweets) ? d.referenced_tweets.map((r: any) => String(r?.type ?? '')) : []
   const kind: XTweetKind = refs.includes('retweeted') ? 'repost' : refs.includes('replied_to') ? 'reply' : refs.includes('quoted') ? 'quote' : 'post'
-  return { authorId: String(d.author_id), createdAt, text, impressions: typeof imp === 'number' ? imp : null, kind }
+  return { authorId: String(d.author_id), createdAt, text, impressions: typeof imp === 'number' ? imp : null, kind, ...(urls.length ? { urls } : {}) }
 }
 
 /** True when X_BEARER_TOKEN is set. Without it every X call is a 401, so lookups pause instead. */
@@ -90,7 +99,7 @@ export const realProvider: XProvider = {
   ready: hasBearerToken,
   async userByHandle(h) {
     const json = await get(
-      `/users/by/username/${encodeURIComponent(h)}?user.fields=description,profile_image_url,public_metrics,protected`,
+      `/users/by/username/${encodeURIComponent(h)}?user.fields=description,profile_image_url,public_metrics,protected,verified,verified_type`,
       true,
     )
     return parseUser(json)

@@ -1,7 +1,7 @@
 'use server'
 
 import { getSession } from '../../lib/auth/session'
-import { isOwner, markTxDropped, ownerRefund, ownerRelease, ownerVoidOld } from '../../lib/booking/admin'
+import { isOwner, markTxDropped, ownerRefund, ownerRelease } from '../../lib/booking/admin'
 import { makeLimiter } from '../../lib/rate-limit'
 
 /** The owner's buttons on /admin. Each checks KIT_OWNER_X_IDS again; the store checks the owner role too. */
@@ -38,16 +38,6 @@ export async function refundAction(code: string): Promise<Result> {
     return await ownerRefund(String(code), who)
   } catch (e) {
     return logged('refund', e)
-  }
-}
-
-export async function voidOldAction(code: string): Promise<Result> {
-  const who = await owner()
-  if (!who || !CODE.test(String(code))) return { error: NOT_YOU }
-  try {
-    return await ownerVoidOld(String(code), who)
-  } catch (e) {
-    return logged('void old', e)
   }
 }
 

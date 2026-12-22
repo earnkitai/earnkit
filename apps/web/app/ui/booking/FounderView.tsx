@@ -1,22 +1,22 @@
 import Link from 'next/link';
-import { ArrowUpRight, Check, CircleNotch, Coins, HandTap, LockSimple } from '@phosphor-icons/react/dist/ssr';
+import { ArrowUpRight, Check, CircleNotch } from '@phosphor-icons/react/dist/ssr';
 import { finishingLine, type BookingView } from '../../../lib/booking/view';
-import { needsReauth } from '../../../lib/booking/machine';
+import { statusOf } from '../../../lib/booking/status';
 import { formatReach } from '../../../lib/worth/worth';
 import { CreatorAvatar } from '../CreatorAvatar';
 import { AutoRefresh } from './AutoRefresh';
 import { FlagButton } from './FlagButton';
-import { FounderChange } from './FounderChange';
-import { Steps, type Step } from './Steps';
+import { FLAG_LABELS } from '../../../lib/booking/flag';
+import { BookingTrack } from './track';
+import { FounderCounter, WithdrawButton } from './FounderCounter';
 import { FORMAT, day, firstName, money } from './format';
+import { PayOnBase } from '../PayOnBase';
+import { goneAtPayout } from '../../../lib/notify/copy';
 
 const H = 3600_000;
 
-/** "in 31h", or "in 25m" under an hour. */
-function inHours(from: Date, to: Date): string {
-  const ms = Math.max(0, to.getTime() - from.getTime());
-  return ms >= H ? `in ${Math.ceil(ms / H)}h` : `in ${Math.max(1, Math.ceil(ms / 60_000))}m`;
-}
+/** What the accepted card needs to pay: the chain and the money as the server would build it now. */
+export type PayProps = { chainId: number; quote: { priceCents: number; feeCents: number; totalCents: number; feeWaived: boolean } };
 
 /** "17h" since the post, "3d" past a day, "5m" under an hour. */
 function ago(from: Date, now: Date): string {
@@ -26,7 +26,7 @@ function ago(from: Date, now: Date): string {
   return `${Math.max(1, Math.floor(ms / 60_000))}m`;
 }
 
-/** Book again (owner call 2026-12-21): the same format, the sheet prefilled from this booking. */
+/** Request again (owner call 2026-12-21): the same format, the sheet prefilled from this booking. */
 export function bookAgainHref(handle: string, format: string, code: string): string {
   return `/@${handle}?book=${format}&brief=${code}`;
 }
@@ -39,7 +39,7 @@ function Closed({ title, line, again }: { title: string; line: string; again?: s
       {again && (
         <div className="bkda">
           <Link className="btn sm" href={again}>
-            Book again
+            Request again
           </Link>
         </div>
       )}
@@ -48,11 +48,13 @@ function Closed({ title, line, again }: { title: string; line: string; again?: s
 }
 
 /**
- * The booking page for the founder (mock 11, and mock 8b for a change to answer). Server-rendered from
- * viewFor, which has already settled the clocks. Where it is, then the post itself (text, author, time,
- * "Paid partnership"; no X embed), then two numbers: how many saw it and how many clicked through.
+ * The booking page for the founder (mock 11, and mock 8b for a counter to answer). Server-rendered from
+ * viewFor, which has already settled the clocks. v7.2 meanings: requested, countered and accepted have no
+ * money held (accepted = said yes, unpaid: the pay card); only funded and later say locked or held. Where it is, then the post itself (text, author, time,
+ * "Paid partnership"; no X embed), then how many saw it. Before the payout time the founder may flag an
+ * objective miss.
  */
-export function FounderView({ v, now }: { v: BookingView; now: Date }) {
+export function FounderView({ v, now, pay }: { v: BookingView; now: Date; pay?: PayProps | null }) {
   const b = v.booking;
   const f = FORMAT[b.format];
   const name = v.creator.name || `@${v.creator.handle}`;
@@ -79,91 +81,73 @@ export function FounderView({ v, now }: { v: BookingView; now: Date }) {
       </div>
     );
 
-  switch (b.state) {
-    case 'declined':
-      return <Closed title="Declined" line={`${first} said no. Your ${total} is back with you.`} />;
-    case 'expired':
-      return <Closed title="Expired" line={`${first} didn't answer in 48 hours. Your ${total} is back with you.`} />;
-    case 'cancelled':
-      return <Closed title="Cancelled" line={`Your ${total} is back with you.`} />;
-    case 'missed':
-      return <Closed title="Missed" line={`${first} didn't post by the due date. Your ${total} is back with you.`} />;
-    case 'refunded':
-      return <Closed title="Refunded" line={`EarnKit reviewed it. Your ${total} is back with you.`} />;
+  const handle = `@${v.creator.handle}`;
 
-    case 'change_requested': {
-      const c = b.change;
-      const newDue = c ? new Date(c.dueAt) : null;
-      const higher = needsReauth(b);
+  switch (b.state) {
+    case 'requested':
       return (
-        <div className="sheet bkd cb">
-          <p className="mut fvsug">{first} suggested a change</p>
-          <div className="fvwho">
-            <CreatorAvatar name={v.creator.name} handle={v.creator.handle} url={v.creator.avatarUrl} size={42} />
-            <div className="cbname">{name}</div>
-          </div>
-          <div className="cbrows">
-            <div className="cbrowi">
-              <span className="mut">{f.label} by</span>
-              <span>
-                {newDue && b.dueAt && newDue.getTime() !== b.dueAt.getTime() ? (
-                  <>
-                    <s className="fnt">{day(b.dueAt)}</s> <b>{day(newDue)}</b>
-                  </>
-                ) : (
-                  <b>{b.dueAt ? day(b.dueAt) : ''}</b>
-                )}
-              </span>
-            </div>
-            <div className="cbrowi">
-              <span className="mut">Total</span>
-              <span className="ext fvamt">
-                {c?.totalCents ? (
-                  <>
-                    <s className="fnt">{total}</s> {money(c.totalCents)}
-                  </>
-                ) : (
-                  total
-                )}
-              </span>
-            </div>
-          </div>
-          {c?.note && <p className="cbbrief">&ldquo;{c.note}&rdquo;</p>}
-          {higher && c?.totalCents && (
-            <p className="mut fvline">
-              You pay {money(c.totalCents)} on Base. Your {total} comes back once it&apos;s in.
-            </p>
-          )}
-          <FounderChange code={b.code} creatorHandle={v.creator.handle} higher={higher} />
-          {b.replyBy && (
-            <p className="fnt cbby">
-              Answer by {day(b.replyBy)}. If not, your {total} comes back.
-            </p>
-          )}
+        <div className="sheet bkd cb cbc">
+          <h1 className="bkdt">Request sent</h1>
+          <p className="mut bkdn">
+            {handle} answers by {b.replyBy ? day(b.replyBy) : 'soon'}.
+          </p>
+          <BookingTrack state={b.state} b={b} />
+          <WithdrawButton code={b.code} />
+        </div>
+      );
+    case 'countered': {
+      const c = v.counter;
+      const cents = c?.priceCents ?? b.priceCents;
+      const when = c?.dueAt ? new Date(c.dueAt) : b.preferredAt;
+      return (
+        <div className="sheet bkd cb cbc">
+          <h1 className="bkdt">
+            {handle} suggests {money(cents)}
+            {when ? ` · by ${day(when)}` : ''}
+          </h1>
+          <p className="mut bkdn">
+            You asked for {money(b.priceCents)}
+            {b.preferredAt ? ` · by ${day(b.preferredAt)}` : ''}. Answer by {b.replyBy ? day(b.replyBy) : 'soon'}.
+          </p>
+          {c?.note && <blockquote className="fvq mut">{c.note}</blockquote>}
+          <BookingTrack state={b.state} b={b} />
+          <FounderCounter code={b.code} />
         </div>
       );
     }
+    case 'accepted':
+      // Said yes, unpaid: nothing is held yet. The money, then Pay on Base, then the way out.
+      return (
+        <div className="sheet bkd cb cbc">
+          <h1 className="bkdt">{handle} said yes.</h1>
+          {pay ? (
+            <PayOnBase code={b.code} chainId={pay.chainId} quote={pay.quote} />
+          ) : (
+            <p className="mut bkdn">{money(b.priceCents)} for the {f.label.toLowerCase()}. Pay shows the total.</p>
+          )}
+          <p className="mut fpby">
+            {b.replyBy ? `Pay by ${day(b.replyBy)} or the request closes.` : 'Pay soon or the request closes.'}
+          </p>
+          <WithdrawButton code={b.code} />
+        </div>
+      );
+    case 'declined':
+      return <Closed title={statusOf('declined').label} line={`${first} said no${b.declineReason ? `: ${b.declineReason}` : ''}. Nothing was charged.`} />;
+    case 'expired':
+      return <Closed title={statusOf('expired').label} line={`${first} didn't answer in 72 hours. Nothing was charged.`} />;
+    case 'cancelled':
+      return <Closed title={statusOf('cancelled').label} line={v.counter?.answer === 'refused' ? 'You passed on the counter. Nothing was charged.' : 'You took the request back. Nothing was charged.'} />;
+    case 'missed':
+      return <Closed title={statusOf('missed').label} line={`${first} didn't post by the due date. Your ${total} is back with you.`} />;
+    case 'refunded':
+      return <Closed title={statusOf('refunded').label} line={`${goneAtPayout(b) ? 'The post was gone at payout.' : 'EarnKit reviewed it.'} Your ${total} is back with you.`} />;
+    case 'lapsed':
+      return <Closed title={statusOf('lapsed').label} line={v.counter && v.counter.answer === null ? "The counter wasn't answered in 48 hours. Nothing was charged." : "It wasn't paid in time. Nothing was charged."} />;
   }
 
-  // funded, accepted, live, flagged, released: where it is, the post, the numbers (mock 11).
+  // funded, live, flagged, released: where it is, the post, the numbers (mock 11).
   const st = b.state;
   const isLive = st === 'live' || st === 'flagged' || st === 'released';
-  const steps: Step[] = [
-    { key: 'funded', state: 'done', icon: <LockSimple size={19} weight="fill" />, t: 'Funded', d: b.fundedAt ? day(b.fundedAt) : undefined },
-    st === 'funded'
-      ? { key: 'acc', state: 'now', icon: <HandTap size={19} />, t: 'Accepted', d: b.replyBy ? `by ${day(b.replyBy)}` : undefined }
-      : { key: 'acc', state: 'done', icon: <HandTap size={19} weight="fill" />, t: 'Accepted', d: b.acceptedAt ? day(b.acceptedAt) : undefined },
-    isLive
-      ? { key: 'live', state: 'done', icon: <f.Icon size={19} weight="fill" />, t: 'Live', d: b.liveAt ? day(b.liveAt) : undefined }
-      : { key: 'live', state: st === 'accepted' ? 'now' : 'next', icon: <f.Icon size={19} />, t: 'Live', d: b.dueAt ? `by ${day(b.dueAt)}` : undefined },
-    st === 'released'
-      ? { key: 'paid', state: 'done', icon: <Coins size={19} weight="fill" />, t: 'Paid', d: b.releasedAt ? day(b.releasedAt) : undefined }
-      : st === 'live' && b.flagBy
-        ? { key: 'paid', state: 'now', icon: <Coins size={19} />, t: 'Paid', d: inHours(now, b.flagBy) }
-        : st === 'flagged'
-          ? { key: 'paid', state: 'now', icon: <Coins size={19} />, t: 'Paid', d: 'on hold' }
-          : { key: 'paid', state: 'next', icon: <Coins size={19} />, t: 'Paid' },
-  ];
   const canFlag = st === 'live' && b.flagBy !== null && now.getTime() < b.flagBy.getTime();
   const saw = b.impressionsD7 ?? b.impressions;
 
@@ -178,7 +162,7 @@ export function FounderView({ v, now }: { v: BookingView; now: Date }) {
         </div>
         <div className="ext fvtot">{total}</div>
       </div>
-      <Steps items={steps} />
+      <BookingTrack state={b.state} b={b} />
 
       {isLive && (b.postText !== null || b.liveUrl) && (
         <article className="fvpost" aria-label={`${f.label} by ${name}`}>
@@ -208,19 +192,12 @@ export function FounderView({ v, now }: { v: BookingView; now: Date }) {
               <div className="ext fvn">{saw !== null ? formatReach(saw) : 'Soon'}</div>
               <div className="mut fvl">Saw it</div>
             </div>
-            {b.goCode && (
-              <div>
-                <div className="ext fvn">{formatReach(b.clicks ?? 0)}</div>
-                <div className="mut fvl">Clicked through</div>
-              </div>
-            )}
           </div>
-          {canFlag && <FlagButton code={b.code} creator={first} />}
+          {canFlag && <FlagButton code={b.code} creator={first} reasons={FLAG_LABELS} />}
         </div>
       )}
 
-      {st === 'funded' && <p className="mut bkdn">{first} answers by {b.replyBy ? day(b.replyBy) : 'soon'}. If not, it comes back to you.</p>}
-      {st === 'accepted' && <p className="mut bkdn">{first} posts by {b.dueAt ? day(b.dueAt) : 'the due date'}. If not, it comes back to you.</p>}
+      {st === 'funded' && <p className="mut bkdn">{first} posts by {b.dueAt ? day(b.dueAt) : 'the due date'}. If not, it comes back to you.</p>}
       {canFlag && b.flagBy && (
         <p className="mut bkdn">
           {first} is paid on {day(b.flagBy)} unless you flag a problem.
@@ -234,7 +211,7 @@ export function FounderView({ v, now }: { v: BookingView; now: Date }) {
           </p>
           <div className="bkda">
             <Link className="btn sm" href={again}>
-              Book again
+              Request again
             </Link>
           </div>
         </>

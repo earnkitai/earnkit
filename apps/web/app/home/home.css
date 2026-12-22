@@ -58,3 +58,9 @@
 /* Task 9: booking emails on or off, inline in the note. */
 .hinl{background:transparent;color:var(--ink);font:inherit;font-weight:500;padding:0;text-decoration:underline;text-decoration-color:rgba(15,17,21,.25);text-underline-offset:3px;cursor:pointer}
 .hemailv{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* v7.2: the Who can request control, the same pill as the book sheet's seg. */
+.hseg{display:flex;gap:4px;padding:4px;border-radius:999px;background:rgba(15,17,21,.06);max-width:460px}
+.hseg button{flex:1;text-align:center;padding:10px 0;border-radius:999px;font-size:13.5px;color:var(--ink2);background:transparent;cursor:pointer;font-family:inherit}
+.hseg button.on{background:#fff;color:var(--ink);font-weight:500;box-shadow:0 1px 5px rgba(0,0,0,.08)}
+.hseg button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.hminrow{margin-top:12px}

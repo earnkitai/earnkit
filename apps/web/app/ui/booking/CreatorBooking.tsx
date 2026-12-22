@@ -1,11 +1,12 @@
-import { ArrowUpRight, Check, CircleNotch, Coins, HandTap, LinkSimple, LockSimple, Tag } from '@phosphor-icons/react/dist/ssr';
+import { ArrowUpRight, Check, CircleNotch, Clock, Coins, LinkSimple, LockSimple, Tag } from '@phosphor-icons/react/dist/ssr';
 import { finishingLine, type BookingView } from '../../../lib/booking/view';
-import { MAX_CHANGE_MS } from '../../../lib/booking/machine';
-import { CopyButton } from '../CopyButton';
+import { statusOf } from '../../../lib/booking/status';
+import { COUNTER_DUE_LEAD_MS, dueDayBounds, MIN_DUE_LEAD_MS } from '../../../lib/booking/machine';
 import { AutoRefresh } from './AutoRefresh';
 import { CreatorActions } from './CreatorActions';
 import { PasteLink } from './PasteLink';
 import { Steps } from './Steps';
+import { BookingTrack } from './track';
 import { FORMAT, day, isoDay, money } from './format';
 
 const D = 86_400_000;
@@ -20,9 +21,41 @@ function Founder({ v }: { v: BookingView }) {
       </div>
       <div>
         <div className="cbname">{f.name}</div>
-        <div className="mut cbsite">{f.site ?? `@${f.handle}`}</div>
+        <div className="mut cbsite">@{f.handle}</div>
       </div>
     </div>
+  );
+}
+
+/** The founder's must-haves: the link to include and the handle to tag (with `keep`, also keep it up). */
+function MustHaves({ v, keep = false }: { v: BookingView; keep?: boolean }) {
+  const { link, tag } = v.mustHaves;
+  if (!link && !tag && !keep) return null;
+  return (
+    <ul className="cbmust" aria-label="Must-haves">
+      {link && (
+        <li>
+          <LinkSimple size={16} aria-hidden="true" />
+          <span>
+            Include <b>{link}</b>
+          </span>
+        </li>
+      )}
+      {tag && (
+        <li>
+          <Tag size={16} aria-hidden="true" />
+          <span>
+            Tag <b>@{tag.replace(/^@/, '')}</b>
+          </span>
+        </li>
+      )}
+      {keep && (
+        <li>
+          <Clock size={16} aria-hidden="true" />
+          <span>Keep it up 24 hours. We check it before you are paid.</span>
+        </li>
+      )}
+    </ul>
   );
 }
 
@@ -51,7 +84,6 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
   const who = v.founder.name || `@${v.founder.handle}`;
   const price = money(b.priceCents);
   const total = money(b.totalCents);
-  const goLink = b.goCode ? `earnkit.com/go/${b.goCode}` : null;
 
   // Past 10 minutes something is slow: check once a minute, not every few seconds.
   const every = v.confirmingSince && now.getTime() - v.confirmingSince.getTime() > 10 * 60_000 ? 60_000 : 4000;
@@ -79,63 +111,71 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
       </div>
     );
 
+  const waiting = (title: string, line: string) => (
+    <div className="sheet bkd cb cbc">
+      <h1 className="bkdt">{title}</h1>
+      <p className="mut bkdn">{line}</p>
+      <BookingTrack state={b.state} b={b} />
+    </div>
+  );
+
   switch (b.state) {
-    case 'pending':
-      return <Closed title="Not paid yet" line="Nothing is held for this booking yet." />;
-    case 'abandoned':
-      return <Closed title="Never paid" line="This booking was not paid, so there is nothing to do." />;
+    case 'countered': {
+      const c = v.counter;
+      return waiting(
+        `Waiting for ${who}`,
+        `You suggested ${money(c?.priceCents ?? b.priceCents)} · by ${day(c?.dueAt ? new Date(c.dueAt) : (b.preferredAt ?? now))}. They answer by ${b.replyBy ? day(b.replyBy) : 'soon'}.`,
+      );
+    }
+    case 'accepted':
+      return waiting(`Waiting for ${who} to pay ${price}`, `By ${b.replyBy ? day(b.replyBy) : 'soon'}. Post once it is paid.`);
+    case 'lapsed':
+      return <Closed title={statusOf('lapsed').label} line={v.counter && v.counter.answer === null ? `${who} didn't answer your counter. Nothing was charged.` : `${who} didn't pay in time. Nothing was charged.`} />;
     case 'declined':
-      return <Closed title="Declined" line={`${who} gets their ${total} back.`} />;
+      return <Closed title={statusOf('declined').label} line="You said no. Nothing was charged." />;
     case 'expired':
-      return <Closed title="Expired" line={`There was no answer in 48 hours, so ${who} gets their ${total} back.`} />;
+      return <Closed title={statusOf('expired').label} line="There was no answer in 72 hours. Nothing was charged." />;
     case 'cancelled':
-      return <Closed title="Cancelled" line={`The change was not approved, so ${who} gets their ${total} back.`} />;
+      return <Closed title={statusOf('lapsed').label} line={v.counter?.answer === 'refused' ? `${who} passed on your counter. Nothing was charged.` : `${who} took the request back. Nothing was charged.`} />;
     case 'missed':
       return (
         <Closed
-          title="Missed"
+          title={statusOf('missed').label}
           line={v.submissionExpired ? "We couldn't confirm your post in time." : `The due date passed, so ${who} gets their ${total} back.`}
         />
       );
     case 'refunded':
-      return <Closed title="Refunded" line={`${who} got their ${total} back after a review.`} />;
+      return <Closed title={statusOf('refunded').label} line={`${who} got their ${total} back after a review.`} />;
     case 'released':
       return <Closed tick title={`${price} is yours`} line="Paid in USDC on Base." />;
     case 'flagged':
-      return <Closed title="Under review" line={`${who} flagged a problem. EarnKit reviews it within 2 days.`} />;
+      return <Closed title={statusOf('flagged').label} line={`${who} flagged a problem. EarnKit reviews it within 2 days.`} />;
 
-    case 'funded': {
-      const due = b.dueAt!;
+    case 'requested': {
+      const due = b.preferredAt ?? new Date(now.getTime() + 7 * D);
       return (
         <div className="sheet bkd cb">
           <Founder v={v} />
           <div className="ext cbprice">{price}</div>
           <div className="cbmeta">
-            <span className="chipf cbchipf">
-              <LockSimple size={13} weight="fill" aria-hidden="true" />
-              Funded
-            </span>
             <span className="mut">
               {f.label} · by {day(due)}
             </span>
           </div>
           <p className="cbbrief">{b.brief}</p>
-          {goLink && (
-            <p className="mut cbgol">
-              <LinkSimple size={14} aria-hidden="true" /> Put {goLink} in your post.
-            </p>
-          )}
+          <MustHaves v={v} />
           {readOnly ? null : (
             <>
               <CreatorActions
                 code={b.code}
                 founder={who}
-                total={total}
-                canChange={!b.changeUsed}
-                dueDay={isoDay(due)}
-                minDay={isoDay(new Date(now.getTime() + D))}
-                maxDay={isoDay(new Date(due.getTime() + MAX_CHANGE_MS))}
-                price={b.priceCents / 100}
+                price={price}
+                priceCents={b.priceCents}
+                preferredDay={isoDay(due)}
+                acceptMinDay={dueDayBounds(now, MIN_DUE_LEAD_MS).min}
+                counterMinDay={dueDayBounds(now, COUNTER_DUE_LEAD_MS).min}
+                maxDay={dueDayBounds(now).max}
+                payoutSaved={v.payoutSaved}
               />
               {b.replyBy && <p className="fnt cbby">Answer by {day(b.replyBy)}.</p>}
             </>
@@ -144,60 +184,17 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
       );
     }
 
-    case 'change_requested': {
-      const c = b.change;
-      const newDue = c ? new Date(c.dueAt) : null;
-      return (
-        <div className="sheet bkd cb">
-          <Founder v={v} />
-          <h1 className="bkdt cbh">Change sent</h1>
-          <div className="cbrows">
-            <div className="cbrowi">
-              <span className="mut">Post by</span>
-              <span>
-                {newDue && b.dueAt && newDue.getTime() !== b.dueAt.getTime() ? (
-                  <>
-                    <s className="fnt">{day(b.dueAt)}</s> <b>{day(newDue)}</b>
-                  </>
-                ) : (
-                  <b>{b.dueAt ? day(b.dueAt) : ''}</b>
-                )}
-              </span>
-            </div>
-            <div className="cbrowi">
-              <span className="mut">Price</span>
-              <span>
-                {c?.priceCents ? (
-                  <>
-                    <s className="fnt">{price}</s> <b>{money(c.priceCents)}</b>
-                  </>
-                ) : (
-                  <b>{price}</b>
-                )}
-              </span>
-            </div>
-          </div>
-          {c?.note && <p className="cbbrief">&ldquo;{c.note}&rdquo;</p>}
-          {b.replyBy && (
-            <p className="mut bkdn">
-              {who} answers by {day(b.replyBy)}. If not, they get their {total} back.
-            </p>
-          )}
-        </div>
-      );
-    }
-
-    case 'accepted': {
+    case 'funded': {
       const due = b.dueAt!;
       return (
         <div className="sheet bkd cb cbc">
           <div className="tick" aria-hidden="true">
             <Check size={26} weight="bold" />
           </div>
-          <h1 className="bkdt">Accepted</h1>
+          <h1 className="bkdt">{price} is locked</h1>
           <Steps
             items={[
-              { key: 'acc', state: 'done', icon: <HandTap size={19} weight="fill" />, t: 'Accepted' },
+              { key: 'acc', state: 'done', icon: <LockSimple size={19} weight="fill" />, t: statusOf('funded').label },
               { key: 'post', state: 'now', icon: <f.Icon size={19} />, t: 'Post it', d: `by ${day(due)}` },
               { key: 'pay', state: 'next', icon: <Coins size={19} />, t: price, d: 'to you' },
             ]}
@@ -208,15 +205,6 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
               Turn on <b>Paid partnership</b> when you post on X.
             </span>
           </p>
-          {goLink && (
-            <div className="cbtip cbgo2">
-              <LinkSimple size={17} aria-hidden="true" />
-              <span>
-                Add your link: <b>{goLink}</b>
-              </span>
-              {!readOnly && <CopyButton text={`https://${goLink}`} />}
-            </div>
-          )}
           <details className="cbdet">
             <summary className="mut">The brief</summary>
             <p>{b.brief}</p>
@@ -225,6 +213,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
             <p className="mut bkdn">Got it. We&apos;ll confirm your post shortly.</p>
           ) : (
             <>
+              <MustHaves v={v} keep />
               {b.postRejectReason && (
                 <p className="bkerr cberr" role="alert">
                   {b.postRejectReason}
@@ -247,13 +236,13 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
           <h1 className="bkdt">It&apos;s live</h1>
           <Steps
             items={[
-              { key: 'acc', state: 'done', icon: <HandTap size={19} weight="fill" />, t: 'Accepted' },
-              { key: 'post', state: 'done', icon: <f.Icon size={19} weight="fill" />, t: 'Live' },
+              { key: 'acc', state: 'done', icon: <LockSimple size={19} weight="fill" />, t: statusOf('funded').label },
+              { key: 'post', state: 'done', icon: <f.Icon size={19} weight="fill" />, t: statusOf('live').label },
               { key: 'pay', state: 'now', icon: <Coins size={19} />, t: price, d: at ? `to you ${day(at)}` : 'to you' },
             ]}
           />
           <p className="mut bkdn">
-            {price} comes to you {at ? `on ${day(at)}` : 'soon'}, unless {who} flags a problem.
+            {price} comes to you {at ? `on ${day(at)}` : 'soon'}. Keep the post up until then.
           </p>
           {b.liveUrl && /^https:\/\/x\.com\//.test(b.liveUrl) && (
             <div className="bkda">

@@ -14,12 +14,15 @@ import { CreatorAvatar } from '../../ui/CreatorAvatar';
 import { WorthResult } from '../../ui/WorthResult';
 import { getSession, getSignedInNav } from '../../../lib/auth/session';
 import { sql } from '../../../lib/db';
-import { currentChainId } from '../../../lib/chain/config';
 import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
 import { rangeLabel } from '../../../lib/worth/worth';
 import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement, inviteHref } from '../../../lib/creator-page';
+import { canRequest, ruleLine } from '../../../lib/request-rules';
+import { DUE_DAYS, dueDayBounds, type Format } from '../../../lib/booking/machine';
+import { currentChainId } from '../../../lib/chain/config';
+import { now as clockNow } from '../../../lib/clock';
 import { normaliseHandle } from '../../../lib/handle';
-import { firstBookingFree } from '../../../lib/booking/create';
+import { firstBookingFree } from '../../../lib/booking/pay';
 import { lookup, type LookupResult } from '../../../lib/lookup';
 import { allowColdLookup, clientIp, makeLimiter } from '../../../lib/rate-limit';
 import { siteUrl } from '../../../lib/site';
@@ -121,9 +124,11 @@ export default async function CreatorPageView({ params, searchParams }: Props) {
   if (!r) notFound();
   const signedIn = await getSignedInNav();
   const site = siteUrl();
-  const book = r.kind === 'member' ? bookFormat(sp.book) : null;
+  const asked = r.kind === 'member' ? bookFormat(sp.book) : null;
+  // Only formats the creator has on are offered.
+  const book = asked && r.kind === 'member' && r.creator.formats.includes(asked) ? asked : null;
   const briefCode = typeof sp.brief === 'string' ? sp.brief : null;
-  const viewer = book && r.kind === 'member' ? await bookViewer(r.creator.handle, briefCode) : null;
+  const viewer = book && r.kind === 'member' ? await bookViewer(r.creator, book, briefCode) : null;
 
   return (
     <div className="sky page cp">
@@ -147,33 +152,71 @@ export default async function CreatorPageView({ params, searchParams }: Props) {
   );
 }
 
-/** Who opens the book sheet: null when signed out; self when it is their own page; their saved email. */
-type Viewer = { self: boolean; email: string | null; firstFree: boolean; prefill: { brief: string; link: string | null } | null };
+/** Who opens the request sheet: null when signed out; self on their own page; ruleError when the creator's rule turns them away. */
+type Viewer = {
+  self: boolean;
+  email: string | null;
+  firstFree: boolean;
+  ruleError: string | null;
+  mustTag: string;
+  dates: { start: string; min: string; max: string };
+  /** Request again: the brief and must-haves of the founder's own released booking (else null). */
+  prefill: { brief: string; link: string | null; tag: string | null } | null;
+};
+
+const ymd = (d: Date) => d.toISOString().slice(0, 10);
 
 /**
- * The signed-in person booking. firstFree: no booking of theirs ever reached funded (the server decides again).
- * prefill (Book again): ?brief=<code> of one of their own bookings with this creator; anything else is ignored.
+ * The signed-in person requesting. firstFree: no booking of theirs ever reached funded (decided again at pay time).
+ * The rule check here only decides what to show; createRequest checks it again on the server.
  */
-async function bookViewer(handle: string, briefCode: unknown): Promise<Viewer | null> {
+async function bookViewer(creator: CreatorPage, format: Format, briefCode: string | null): Promise<Viewer | null> {
   const s = await getSession();
   if (!s) return null;
+  const now = clockNow();
+  const day = 24 * 3600_000;
+  // Exactly the days createRequest accepts (a picked day is the end of that day in UTC).
+  const dates = { start: ymd(new Date(now.getTime() + DUE_DAYS[format] * day)), ...dueDayBounds(now) };
   try {
-    const [me] = await sql`select id, handle_lc, email from kit.creators where x_user_id = ${s.xUserId}`;
+    const [me] = await sql`select handle_lc, email, x_followers, x_verified from kit.creators where x_user_id = ${s.xUserId}`;
+    const self = me?.handle_lc === creator.handle.toLowerCase();
+    const check = canRequest(
+      {
+        followers: me?.x_followers == null ? null : Number(me.x_followers),
+        verified: me?.x_verified == null ? null : me.x_verified === true,
+      },
+      creator.rule,
+      creator.handle,
+    );
+    // Only the founder's own released booking with this creator and format prefills; anything else is an empty sheet.
     let prefill: Viewer['prefill'] = null;
-    if (me && typeof briefCode === 'string' && /^[a-z2-7]{10}$/.test(briefCode)) {
-      const [b] = await sql`
-        select b.brief, b.link from kit.bookings b join kit.creators c on c.id = b.creator_id
-        where b.chain_id = ${currentChainId()} and b.code = ${briefCode} and b.founder_id = ${me.id} and c.handle_lc = ${handle.toLowerCase()}`;
-      if (b) prefill = { brief: String(b.brief), link: (b.link as string | null) ?? null };
+    if (!self && briefCode && /^[a-z2-7]{10}$/.test(briefCode)) {
+      const [pb] = await sql`
+        select b.brief, b.link, b.must_tag from kit.bookings b
+        join kit.creators f on f.id = b.founder_id join kit.creators c on c.id = b.creator_id
+        where b.code = ${briefCode} and b.chain_id = ${currentChainId()} and b.state = 'released' and b.format = ${format}
+          and f.x_user_id = ${s.xUserId} and c.handle_lc = ${creator.handle.toLowerCase()} limit 1`;
+      if (pb) prefill = { brief: String(pb.brief), link: (pb.link as string | null) ?? null, tag: (pb.must_tag as string | null) ?? null };
     }
     return {
-      self: me?.handle_lc === handle.toLowerCase(),
+      prefill,
+      self,
       email: (me?.email as string | null) ?? null,
       firstFree: await firstBookingFree(s.xUserId),
-      prefill,
+      ruleError: 'error' in check ? check.error : null,
+      mustTag: s.handle,
+      dates,
     };
   } catch {
-    return { self: s.handle.toLowerCase() === handle.toLowerCase(), email: null, firstFree: false, prefill: null };
+    return {
+      self: s.handle.toLowerCase() === creator.handle.toLowerCase(),
+      email: null,
+      firstFree: false,
+      ruleError: null,
+      mustTag: s.handle,
+      dates,
+      prefill: null,
+    };
   }
 }
 
@@ -226,10 +269,17 @@ function Member({
       )}
       <AudienceLine input={{ followers: c.followers, typicalReach: c.reach, engagement: c.engagement, reachP90: c.reachP90 }} topics={c.topics} />
       <div className="offers g">
-        {FORMATS.map((f) => (
+        {FORMATS.filter((f) => c.formats.includes(f.key)).map((f) => (
           <OfferRow key={f.key} format={f.key} price={c.prices[f.key]} href={`/@${c.handle}?book=${f.key}`} />
         ))}
       </div>
+      {(c.wontDo || ruleLine(c.rule)) && (
+        <p className="mut cpnote">
+          {ruleLine(c.rule)}
+          {c.wontDo && ruleLine(c.rule) ? ' · ' : ''}
+          {c.wontDo && <>I don&apos;t do: {c.wontDo}</>}
+        </p>
+      )}
       {book && <BookSheet creator={c} format={book} viewer={viewer} briefCode={briefCode} />}
     </>
   );

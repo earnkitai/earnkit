@@ -1,75 +1,65 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { acceptAction } from '../../b/[code]/actions';
-import { ChangeSheet } from './ChangeSheet';
+import { AcceptSheet } from './AcceptSheet';
+import { CounterSheet } from './CounterSheet';
 import { DeclineSheet } from './DeclineSheet';
 
-/** Mock 7b: Accept, then Change and Decline, each opening its sheet. */
+/** The creator's three answers to a request: Accept, Counter, Decline, each opening its sheet. */
 export function CreatorActions({
   code,
   founder,
-  total,
-  canChange,
-  dueDay,
-  minDay,
-  maxDay,
   price,
+  priceCents,
+  preferredDay,
+  acceptMinDay,
+  counterMinDay,
+  maxDay,
+  payoutSaved,
 }: {
   code: string;
   founder: string;
-  total: string;
-  canChange: boolean;
-  dueDay: string;
-  minDay: string;
+  price: string;
+  priceCents: number;
+  preferredDay: string;
+  acceptMinDay: string;
+  counterMinDay: string;
   maxDay: string;
-  price: number;
+  payoutSaved: boolean;
 }) {
-  const router = useRouter();
-  const [open, setOpen] = useState<'change' | 'decline' | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const accept = async () => {
-    if (busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await acceptAction(code);
-      if ('error' in r) setError(r.error);
-      else router.refresh();
-    } catch {
-      setError('Something went wrong. Try again.');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const [open, setOpen] = useState<'accept' | 'counter' | 'decline' | null>(null);
+  const close = () => setOpen(null);
+  const acceptDay = preferredDay < acceptMinDay ? acceptMinDay : preferredDay > maxDay ? maxDay : preferredDay;
 
   return (
     <div className="cbacts">
-      {error && (
-        <p className="bkerr cberr" role="alert">
-          {error}
-        </p>
-      )}
-      <button type="button" className="btn cbgo" onClick={accept} disabled={busy} aria-busy={busy}>
-        {busy ? 'Accepting' : 'Accept'}
+      <button type="button" className="btn cbgo" onClick={() => setOpen('accept')}>
+        Accept
       </button>
       <div className="cbpair">
-        {canChange && (
-          <button type="button" className="btn ghost" onClick={() => setOpen('change')} disabled={busy}>
-            Change
-          </button>
-        )}
-        <button type="button" className="btn ghost" onClick={() => setOpen('decline')} disabled={busy}>
+        <button type="button" className="btn ghost" onClick={() => setOpen('counter')}>
+          Counter
+        </button>
+        <button type="button" className="btn ghost" onClick={() => setOpen('decline')}>
           Decline
         </button>
       </div>
-      {open === 'change' && (
-        <ChangeSheet code={code} founder={founder} dueDay={dueDay} minDay={minDay} maxDay={maxDay} price={price} onClose={() => setOpen(null)} />
+      {open === 'accept' && (
+        <AcceptSheet code={code} founder={founder} price={price} dueDay={acceptDay} minDay={acceptMinDay} maxDay={maxDay} payoutSaved={payoutSaved} onClose={close} />
       )}
-      {open === 'decline' && <DeclineSheet code={code} founder={founder} total={total} onClose={() => setOpen(null)} />}
+      {open === 'counter' && (
+        <CounterSheet
+          code={code}
+          founder={founder}
+          priceCents={priceCents}
+          preferredDay={preferredDay}
+          minDay={counterMinDay}
+          maxDay={maxDay}
+          payoutSaved={payoutSaved}
+          onClose={close}
+        />
+      )}
+      {open === 'decline' && <DeclineSheet code={code} founder={founder} onClose={close} />}
     </div>
   );
 }

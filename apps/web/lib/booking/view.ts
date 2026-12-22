@@ -2,15 +2,22 @@ import { sql } from '../db'
 import { now as clockNow } from '../clock'
 import { IN_FLIGHT, txsToResolve } from '../chain/outbox'
 import { getBooking, ownerXIds, settle } from './store'
-import type { Booking } from './machine'
+import type { Booking, Counter } from './machine'
 
 export type Role = 'creator' | 'founder' | 'owner'
 export type BookingView = {
   role: Role
   booking: Booking
   creator: { handle: string; name: string; avatarUrl: string | null }
-  /** site: the founder link's host, without www (null without a link). */
-  founder: { handle: string; name: string; site: string | null }
+  founder: { handle: string; name: string }
+  /** What the creator won't do (their own words), shown on the request; null when blank. */
+  wontDo: string | null
+  /** What the founder asked for in the post: a link to include and a handle to tag. */
+  mustHaves: { link: string | null; tag: string | null }
+  /** The creator's one counter, when there is one. */
+  counter: Counter | null
+  /** The creator has a payout wallet saved (so Accept needs no wallet step). Only for the creator's own view. */
+  payoutSaved: boolean
   /** A chain write is in flight (pending_tx, or an outbox row still signed, sent or waiting on the owner). */
   confirming: boolean
   /** Released with a write still open (the remainder void), or a write waiting on the owner: money is safe, EarnKit finishes. */
@@ -28,15 +35,6 @@ const CODE = /^[a-z2-7]{10}$/
 /** The line shown while finishing: "Paid." only when the booking really is released. */
 export function finishingLine(state: Booking['state']): string {
   return state === 'released' ? 'Paid. EarnKit is finishing up.' : 'EarnKit is finishing up. Nothing for you to do.'
-}
-
-function siteOf(link: string | null): string | null {
-  if (!link) return null
-  try {
-    return new URL(link).hostname.replace(/^www\./, '') || null
-  } catch {
-    return null
-  }
 }
 
 /**
@@ -63,7 +61,7 @@ export async function viewFor(code: string, session: { xUserId: string } | null,
   }
   if (!b) return null
 
-  const people = await sql`select id, handle, coalesce(nullif(name, ''), handle) as name, avatar_url, payout_via from creators where id in (${b.creatorId}, ${b.founderId})`
+  const people = await sql`select id, handle, coalesce(nullif(name, ''), handle) as name, avatar_url, payout_via, payout_address, wont_do from creators where id in (${b.creatorId}, ${b.founderId})`
   const c = people.find((p) => Number(p.id) === b!.creatorId)
   const f = people.find((p) => Number(p.id) === b!.founderId)
   const rows = await txsToResolve(b.id, b.pendingNonce)
@@ -80,7 +78,11 @@ export async function viewFor(code: string, session: { xUserId: string } | null,
     role,
     booking: b,
     creator: { handle: String(c?.handle ?? ''), name: String(c?.name ?? ''), avatarUrl: (c?.avatar_url as string | null) ?? null },
-    founder: { handle: String(f?.handle ?? ''), name: String(f?.name ?? ''), site: siteOf(b.link) },
+    founder: { handle: String(f?.handle ?? ''), name: String(f?.name ?? '') },
+    wontDo: (c?.wont_do as string | null) || null,
+    mustHaves: { link: b.link, tag: b.mustTag },
+    counter: b.counter,
+    payoutSaved: role === 'creator' && !!c?.payout_address,
     confirming,
     finishing,
     confirmingSince,

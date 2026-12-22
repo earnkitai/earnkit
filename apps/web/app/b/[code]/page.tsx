@@ -1,14 +1,15 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { Nav } from '../../ui/Nav';
 import { getSession, getSignedInNav } from '../../../lib/auth/session';
-import { viewFor } from '../../../lib/booking/view';
+import { viewFor, type BookingView } from '../../../lib/booking/view';
 import { now as clockNow } from '../../../lib/clock';
 import { chainConfig } from '../../../lib/chain/config';
 import { CreatorBooking } from '../../ui/booking/CreatorBooking';
-import { FounderView } from '../../ui/booking/FounderView';
-import { Booked } from './booked';
+import { FounderView, type PayProps } from '../../ui/booking/FounderView';
+import { payQuote } from '../../../lib/booking/quote';
+import { sql } from '../../../lib/db';
+import { Locked } from './locked';
 import { Paid } from './paid';
 import '../../ui/activate.css';
 import '../../ui/creator.css';
@@ -23,10 +24,16 @@ function basescan(tx: string | null): string | null {
   return `${chainConfig().chain === 'base' ? 'https://basescan.org' : 'https://sepolia.basescan.org'}/tx/${tx}`;
 }
 
+/** The money the accepted card shows before Pay: the shared quote (lib/booking/quote.ts). Pay decides again on the server. */
+async function payProps(b: BookingView, now: Date): Promise<PayProps> {
+  return { chainId: chainConfig().chainId, quote: await payQuote(sql, b.booking, now) };
+}
+
 /**
  * /b/<code>. viewFor settles the booking first (the read path), then says who is looking: the creator
- * (mocks 7 and 8; once released, the paid page), the founder (Booked right after paying, mock 6c; then mock 11, and mock 8b for a
- * change to answer), or an owner (the creator's view, read-only). Anyone else gets a 404, whether or not the booking exists.
+ * (mocks 7 and 8; once released, the paid page), the founder (the pay card once accepted, Locked once paid,
+ * then mock 11; mock 8b for a counter to answer), or an owner (the creator's view, read-only). Anyone else gets
+ * a 404, whether or not the booking exists.
  */
 export default async function BookingPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
@@ -38,6 +45,7 @@ export default async function BookingPage({ params }: { params: Promise<{ code: 
   if (!v) notFound();
   const b = v.booking;
   const signedIn = await getSignedInNav();
+  const pay = v.role === 'founder' && b.state === 'accepted' && !v.confirming ? await payProps(v, now) : null;
 
   return (
     <div className="sky page cp">
@@ -47,28 +55,10 @@ export default async function BookingPage({ params }: { params: Promise<{ code: 
           <Paid priceCents={b.priceCents} via={v.payoutVia} basescan={basescan(b.captureTx)} />
         ) : v.role !== 'founder' ? (
           <CreatorBooking v={v} now={now} readOnly={v.role === 'owner'} />
-        ) : b.state === 'funded' && !b.change && !v.confirming && b.replyBy && b.dueAt ? (
-          <Booked
-            totalCents={b.totalCents}
-            creatorName={v.creator.name}
-            creatorHandle={v.creator.handle}
-            format={b.format}
-            replyBy={b.replyBy}
-            dueAt={b.dueAt}
-            basescan={basescan(b.authTx)}
-          />
-        ) : b.state !== 'pending' && b.state !== 'abandoned' ? (
-          <FounderView v={v} now={now} />
+        ) : b.state === 'funded' && !v.confirming && b.dueAt ? (
+          <Locked totalCents={b.totalCents} creatorHandle={v.creator.handle} dueAt={b.dueAt} basescan={basescan(b.authTx)} />
         ) : (
-          <div className="sheet bkd">
-            <h1 className="bkdt">{b.state === 'pending' ? 'Waiting for your payment' : 'This booking is closed'}</h1>
-            <p className="mut bkdn">{b.state === 'pending' ? 'Nothing was charged yet.' : 'Any money held went back to you.'}</p>
-            <div className="bkda">
-              <Link className="btn sm" href={`/@${v.creator.handle}`}>
-                Back to @{v.creator.handle}
-              </Link>
-            </div>
-          </div>
+          <FounderView v={v} now={now} pay={pay} />
         )}
       </main>
     </div>

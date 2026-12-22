@@ -12,7 +12,7 @@ export type Faq = { q: string; a: string };
 const cpm = WORTH.cpm.toFixed(2);
 
 export const DOCS_INTRO =
-  'EarnKit shows creators on X what a post from them is worth, then lets founders book them for it. Know your worth.';
+  'EarnKit shows creators on X what a post from them is worth, then lets founders request them for it. Know your worth.';
 
 export const DOCS_SECTIONS: DocSection[] = [
   {
@@ -23,26 +23,27 @@ export const DOCS_SECTIONS: DocSection[] = [
         h: 'For creators',
         p: [
           'Continue with X and see what a post from you is worth, based on how many people see your recent posts. Your prices start there and you can change them any time.',
-          'When you go live, tell us where founders should pay you: a Base Account or your own wallet. When a founder books you, the money is already locked. Accept, post it on X with Paid partnership turned on, and paste the link. You are paid in USDC on Base 48 hours later.',
+          'A founder sends you a request. You accept, counter once or decline. Say yes and tell us where to pay you: a Base Account or your own wallet. The founder then pays and the money is locked. Post it on X with Paid partnership turned on, and paste the link. You are paid in USDC on Base 24 hours after the post goes live.',
         ],
       },
       {
         h: 'For founders',
         p: [
-          'Find a creator, pick a post, a video or a podcast mention, write a short brief and pay on Base. The creator has 48 hours to accept.',
-          'Your money sits in an audited contract on Base, not with EarnKit. It goes to the creator 48 hours after their post is live, or comes back to you in full if they decline, go quiet or miss the date.',
+          'Request a creator. Pay only after they say yes. Pick a post or a video, write a short brief and send it. Nothing is charged until the creator accepts.',
+          'Your money sits in an audited escrow on Base. EarnKit never holds it. The creator is paid 24h after the post goes live. If the post is gone, you get it back.',
         ],
       },
       {
         h: 'How booking works',
         p: [
-          'One booking, six steps. The founder pays on Base and the money is locked. The creator accepts within 48 hours, or asks for one change, or declines. The creator posts on X and pastes the link. EarnKit reads the post. The founder has 48 hours to flag a problem. Then the creator is paid.',
+          'Five steps. The founder sends a request. The creator accepts, counters once or declines. The founder pays on Base and the money is locked. The creator posts on X and pastes the link, and EarnKit reads the post. 24 hours later EarnKit reads it again and the creator is paid.',
+          'No answer in 72h, or no payment in 48h after a yes: the request closes, nothing is charged.',
           'You can follow every step on the booking page, and every payment links to Basescan.',
         ],
       },
       {
         h: 'Due dates',
-        p: ['Counted from the moment you pay: a Post within 7 days, a Video within 10 days, a Podcast or Space within 21 days.'],
+        p: ['The founder picks a post date, 3 to 30 days out. The creator accepts it or counters once with another date. The date shown is the last day to post, to the end of that day in UTC.'],
       },
     ],
   },
@@ -53,7 +54,7 @@ export const DOCS_SECTIONS: DocSection[] = [
       {
         p: [
           'Creators pay nothing. Founders pay 10% on top of the creator\'s price. A $180 post costs the founder $198, and the creator gets $180.',
-          'Your first booking has no fee.',
+          'Your first paid booking has no fee.',
           'The fee is only taken when the money is released to the creator. So every refund is 100%, fee included.',
         ],
       },
@@ -66,8 +67,8 @@ export const DOCS_SECTIONS: DocSection[] = [
       {
         p: [
           `EarnKit never holds your money. Payments run through the Commerce Payments escrow on Base, an audited contract (AuthCaptureEscrow, [${ESCROW_ADDRESS}](${ESCROW_BASESCAN})), not an EarnKit wallet.`,
-          'When a founder pays, the USDC is locked in that contract with the creator named as the receiver. From there it can only go two ways: to the creator once the post is live and the flag window has passed, or back to the founder.',
-          'Refunds follow rules, not requests: a decline, no reply in 48 hours or a missed date returns 100% automatically, fee included. A flagged post is reviewed by EarnKit and either released or refunded. Every booking links to its transactions on Basescan.',
+          'Nothing is charged until the creator says yes. When the founder pays, the USDC is locked in that contract with the creator named as the receiver. From there it can only go two ways: to the creator 24h after the post goes live, or back to the founder.',
+          'Refunds follow rules, not requests: a missed date or a post that is gone at 24h returns 100% automatically, fee included. A flagged post is reviewed by EarnKit and either released or refunded. Every booking links to its transactions on Basescan.',
         ],
       },
     ],
@@ -105,9 +106,9 @@ export const DOCS_SECTIONS: DocSection[] = [
     blocks: [
       {
         p: [
-          'A creator can ask for one change per booking: a new date (up to 14 days later), a new price or a new angle. The founder approves or cancels. Cancel returns 100%.',
-          'A lower price returns the difference. A higher price asks the founder to approve the new total on Base.',
-          'After a post is live, the founder has 48 hours to flag a problem. EarnKit reviews every flag within 2 days and either releases the money or refunds it.',
+          'A creator can counter a request once, with a new price, a new date or both. The founder takes it or lets it go, and nothing is charged until the founder pays.',
+          'If the founder pays and the post does not go live by the due date, the money returns 100%.',
+          'After a post is live, the founder can flag a problem until it is paid out: a deleted post, a missing must-have, the wrong account. EarnKit reviews every flag within 2 days and either releases the money or refunds it.',
         ],
       },
     ],
@@ -135,7 +136,7 @@ export const FAQ: Faq[] = [
   },
   {
     q: 'Is it safe to pay a creator on EarnKit?',
-    a: 'Yes. Your USDC is locked in an audited escrow contract on Base, not held by EarnKit. It only goes to the creator 48 hours after the post is live. If they decline, go quiet or miss the date, you get 100% back.',
+    a: 'Yes. Nothing is charged until the creator says yes. Your USDC then sits in an audited escrow on Base, not with EarnKit. The creator is paid 24h after the post goes live. If the post is gone, you get it back.',
   },
   {
     q: 'Does EarnKit post for me?',
@@ -147,7 +148,7 @@ export const FAQ: Faq[] = [
   },
   {
     q: "What happens if the creator doesn't post?",
-    a: 'The founder gets 100% back, fee included. Each format has a due date: a Post within 7 days, a Video within 10, a Podcast or Space within 21.',
+    a: 'The founder gets 100% back, fee included. Every booking has a post date, agreed before the founder pays, 3 to 30 days out.',
   },
   {
     q: 'Can I use EarnKit outside the US?',

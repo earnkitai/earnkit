@@ -145,6 +145,66 @@ test('payout sheet: Paste fills the field, Change goes back', async ({ page, con
   await expect(sheet.getByRole('button', { name: 'Get paid on Base' })).toBeVisible();
 });
 
+test('Who can request: Anyone, Verified and Min followers with a number save and survive reload', async ({ page }) => {
+  await liveMaya(page);
+  const seg = page.getByRole('radiogroup', { name: 'Who can request' });
+  await expect(seg.getByRole('radio', { name: 'Anyone' })).toHaveAttribute('aria-checked', 'true');
+  await seg.getByRole('radio', { name: 'Verified' }).click();
+  await expect(page.getByText('Saved')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('radio', { name: 'Verified' })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('radio', { name: 'Min followers' }).click();
+  const n = page.getByRole('textbox', { name: 'Minimum followers' });
+  await n.fill('0');
+  await page.getByRole('button', { name: 'Save minimum followers' }).click();
+  await expect(page.getByText('Pick a number from 1 to 10,000,000.')).toBeVisible();
+  await n.fill('2,500');
+  await page.getByRole('button', { name: 'Save minimum followers' }).click();
+  await expect(page.getByText('Saved')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('radio', { name: 'Min followers' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('textbox', { name: 'Minimum followers' })).toHaveValue('2500');
+  await page.getByRole('radio', { name: 'Anyone' }).click();
+  await expect(page.getByText('Saved')).toBeVisible();
+  const row = await db(async (sql) => (await sql`select request_rule, request_min_followers from kit.creators where handle_lc = 'maya_builds'`)[0]);
+  expect(row).toEqual({ request_rule: 'anyone', request_min_followers: null });
+});
+
+test("I don't do saves, survives reload, and clears", async ({ page }) => {
+  await liveMaya(page);
+  const f = page.getByRole('textbox', { name: "I don't do" });
+  await f.fill('Gambling and adult');
+  await page.getByRole('button', { name: "Save I don't do" }).click();
+  await expect(page.getByText('Saved')).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('textbox', { name: "I don't do" })).toHaveValue('Gambling and adult');
+  await page.getByRole('textbox', { name: "I don't do" }).fill('');
+  await page.getByRole('button', { name: "Save I don't do" }).click();
+  await expect(page.getByText('Saved')).toBeVisible();
+  const w = await db(async (sql) => (await sql`select wont_do from kit.creators where handle_lc = 'maya_builds'`)[0].wont_do);
+  expect(w).toBeNull();
+});
+
+test('Formats: Podcast turns on and survives reload; the last format cannot be turned off', async ({ page }) => {
+  await liveMaya(page);
+  const post = page.getByRole('button', { name: 'Post', exact: true });
+  const video = page.getByRole('button', { name: 'Video', exact: true });
+  const pod = page.getByRole('button', { name: 'Podcast', exact: true });
+  await expect(post).toHaveAttribute('aria-pressed', 'true');
+  await expect(video).toHaveAttribute('aria-pressed', 'true');
+  await expect(pod).toHaveAttribute('aria-pressed', 'false');
+  await pod.click();
+  await expect(pod).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForLoadState('networkidle');
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Podcast', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Post', exact: true }).click();
+  await page.getByRole('button', { name: 'Video', exact: true }).click();
+  await page.getByRole('button', { name: 'Podcast', exact: true }).click();
+  await expect(page.getByText('Keep at least one format on.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Podcast', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('sign out posts and lands signed out', async ({ page }) => {
   await liveMaya(page);
   await page.getByRole('button', { name: 'Sign out' }).click();

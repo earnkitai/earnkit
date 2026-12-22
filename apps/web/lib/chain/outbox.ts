@@ -39,7 +39,9 @@ import { EscrowError, type TxReceiptStatus } from './errors'
 
 export type TxStatus = 'signed' | 'sent' | 'landed' | 'reverted' | 'dropped' | 'needs_owner'
 /** The booking transition a write completes: pending_tx without op and attempts (dates as ISO strings). */
-export type TxIntent = { effect: string; to: string | null; kind: string; patch: Record<string, unknown>; data: Record<string, unknown> }
+/** The effects a write can complete: authorize (pay), capture, void, and void_rest (the remainder after a capture). */
+export type TxEffect = 'authorize' | 'capture' | 'void' | 'void_rest'
+export type TxIntent = { effect: TxEffect; to: string | null; kind: string; patch: Record<string, unknown>; data: Record<string, unknown> }
 
 export type OperatorTx = {
   nonce: number

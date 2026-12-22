@@ -61,7 +61,7 @@ export function safeNext(next: string | null | undefined, fallback = '/claim'): 
   return next
 }
 
-/** Insert or update on x_user_id. Never touches live, prices or payout. */
+/** Insert or update on x_user_id. Never touches live, prices or payout. Stores the followers and verified flag X reported. */
 export async function upsertCreatorFromX(u: XUserProfile): Promise<{ id: number }> {
   const lc = u.handle.toLowerCase()
   return sql.begin(async (tx) => {
@@ -70,11 +70,12 @@ export async function upsertCreatorFromX(u: XUserProfile): Promise<{ id: number 
       update kit.creators set handle_lc = '~' || x_user_id
       where handle_lc = ${lc} and x_user_id <> ${u.id}`
     const [row] = await tx`
-      insert into kit.creators (x_user_id, handle, handle_lc, name, avatar_url, bio)
-      values (${u.id}, ${u.handle}, ${lc}, ${u.name}, ${u.avatarUrl}, ${u.bio})
+      insert into kit.creators (x_user_id, handle, handle_lc, name, avatar_url, bio, x_followers, x_verified, x_seen_at)
+      values (${u.id}, ${u.handle}, ${lc}, ${u.name}, ${u.avatarUrl}, ${u.bio}, ${u.followers}, ${u.verified}, now())
       on conflict (x_user_id) do update set
         handle = excluded.handle, handle_lc = excluded.handle_lc, name = excluded.name,
-        avatar_url = excluded.avatar_url, bio = excluded.bio, updated_at = now()
+        avatar_url = excluded.avatar_url, bio = excluded.bio,
+        x_followers = excluded.x_followers, x_verified = excluded.x_verified, x_seen_at = now(), updated_at = now()
       returning id`
     return { id: Number(row.id) }
   })
@@ -85,10 +86,10 @@ export async function getSignedInNav(): Promise<{ handle: string; avatarUrl: str
   const s = await getSession()
   if (!s) return undefined
   try {
-    // bookings: any booking of theirs as a founder was paid (the nav then shows Bookings).
+    // bookings: they have any booking, as a founder or a creator (the nav then shows Bookings).
     // unseen: a notification they have not opened the bell for (Task 9).
     const [r] = await sql`
-      select c.avatar_url, exists (select 1 from kit.bookings b where b.chain_id = ${currentChainId()} and b.founder_id = c.id and b.funded_at is not null) as bookings,
+      select c.avatar_url, exists (select 1 from kit.bookings b where b.chain_id = ${currentChainId()} and (b.founder_id = c.id or b.creator_id = c.id)) as bookings,
         exists (select 1 from kit.notifications n where n.user_x_id = ${s.xUserId} and n.seen_at is null) as unseen
       from kit.creators c where c.x_user_id = ${s.xUserId}`
     return { handle: s.handle, avatarUrl: (r?.avatar_url as string | null) ?? null, bookings: r?.bookings === true, unseen: r?.unseen === true }

@@ -1,17 +1,19 @@
 import type { XProvider, XUserProfile, XPost, XTweet } from './provider'
 import { now as clockNow } from '../clock'
 
-type Fx = { name: string; bio: string; reach: number; posts?: number; protected?: boolean }
+type Fx = { name: string; bio: string; reach: number; posts?: number; protected?: boolean; verified?: boolean }
 
 // Photos are local files (public/fixtures, scripts/fixture-avatars.mts), never an external host.
 // few_posts has none so the initial fallback stays covered.
 const FIXTURES: Record<string, Fx> = {
   maya_builds: { name: 'Maya Chen', bio: 'Building AI agents and LLM tools. Shipping every week.', reach: 38200 },
-  devtom: { name: 'Tom Reyes', bio: 'Developer tools, SDK and API design. Open source.', reach: 42000 },
+  devtom: { name: 'Tom Reyes', bio: 'Developer tools, SDK and API design. Open source.', reach: 42000, verified: true },
   ana_ships: { name: 'Ana Lima', bio: 'Product design, UI and UX. Figma every day.', reach: 19500 },
   samokoro: { name: 'Sam Okoro', bio: 'Startups, founder, crypto and onchain builder.', reach: 61700 },
   leapark: { name: 'Lea Park', bio: 'Writing about products and people.', reach: 27300 },
   ravi_ai: { name: 'Ravi Shah', bio: 'Machine learning and AI research notes.', reach: 12800 },
+  // 500 followers (reach / 4), not verified: the founder a min-1000 creator turns away.
+  small_founder: { name: 'Small Founder', bio: 'Just starting.', reach: 2000 },
   few_posts: { name: 'Few Posts', bio: 'New here.', reach: 5000, posts: 3 },
   locked_acct: { name: 'Locked Account', bio: 'Private.', reach: 5000, protected: true },
 }
@@ -48,6 +50,8 @@ export const FIXTURE_POSTS = {
   mayaRepost: '1870000000000000004',
   mayaReply: '1870000000000000005',
   mayaQuote: '1870000000000000006',
+  /** By maya_builds, made at read time: carries the must-haves https://draftbase.dev (t.co expanded) and @devtom. */
+  mayaMustHaves: '1870000000000000007',
 } as const
 
 function fixtureTweet(id: string): XTweet | 'not_found' {
@@ -59,6 +63,7 @@ function fixtureTweet(id: string): XTweet | 'not_found' {
   if (id === FIXTURE_POSTS.mayaRepost) return maya('RT @devtom: Draftbase is live.', 50, 'repost')
   if (id === FIXTURE_POSTS.mayaReply) return maya('@devtom Draftbase looks great.', 80, 'reply')
   if (id === FIXTURE_POSTS.mayaQuote) return maya('This is how I launch now.', 700, 'quote')
+  if (id === FIXTURE_POSTS.mayaMustHaves) return { ...maya('Launch posts in one minute with Draftbase. Try it: https://draftbase.dev Built by @devtom', 1500), urls: ['https://draftbase.dev'] }
   return 'not_found'
 }
 
@@ -78,6 +83,7 @@ export const fixtureProvider: XProvider = {
       avatarUrl: key === 'few_posts' ? null : `/fixtures/${key}.png`,
       bio: fx.bio,
       followers: Math.round(fx.reach / 4),
+      verified: fx.verified === true,
       protected: fx.protected === true,
     }
     return user

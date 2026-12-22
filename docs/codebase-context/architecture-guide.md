@@ -3480,6 +3480,8 @@ never the public default), `KIT_CRON_SECRET`, `RESEND_API_KEY`, `KIT_OWNER_EMAIL
 production (both are ignored there anyway). Node `>=20` (`engines`). Cutover order: deploy `web`, check it on its own domain with
 `KIT_LEGACY_ORIGIN` set, then move the earnkit.com domain from the old service to `web`.
 
+> Removed in v7.2: the pay-first flow below (`create.ts`, the `pending` booking, `lib/link-preview.ts`). Booking is now request first; see "v7.2 request first" at the end of this section.
+
 **v7.1 book and pay (Task 3).** The book sheet on `/@handle?book=<format>` is server-rendered; signed in it holds
 the `PayOnBase` client form. Pay creates a `pending` booking on the server (`lib/booking/create.ts`): price from the
 DB, PaymentInfo built server-side with payer `0x0` (the wallet is unknown until the founder connects) and stored.
@@ -3489,6 +3491,8 @@ payer once, then `authorizeAndFund` rebuilds the PaymentInfo, authorizes through
 chain; it is the only path to `funded`. The founder lands on `/b/<code>` (Booked). The brief can be prefilled from
 the founder's link through `lib/link-preview.ts`, which pins each connection to a vetted public IP (SSRF).
 
+> Removed in v7.2: the creator's Change (one per booking). A creator now accepts, counters once or declines.
+
 **v7.1 creator booking page (Task 4).** `/b/<code>` goes through `viewFor` (`lib/booking/view.ts`), which settles
 the booking first and returns the viewer's role or null (404 for strangers, never a hint that the booking exists).
 The creator sees mocks 7 and 8: Accept, Change (date at most 14 days later, price, angle note; one per booking) and
@@ -3497,6 +3501,8 @@ is one, and the paste field. Server actions in `app/b/[code]/actions.ts` start w
 check (`lib/booking/post-check.ts`) reads X once per paste through the spend guard (post scope since 6a, $0.005), only after
 every free check passes, and pastes are limited to 10 an hour per user. While a chain write is in flight the page
 shows "Confirming on Base" and no buttons, and refreshes itself.
+
+> Removed in v7.2: change approval and `reauth` (`startReauth`, `authorizeChange`, `stale_payment_info`, "Void old payment"), the `/go/<code>` link and its click counts (`go_clicks`, `bookings.clicks`, Saw it and Clicked through), and the 72h hold. The free first booking, `/bookings`, Book again and `/admin` stay, reshaped as below.
 
 **v7.1 founder side (Task 5).** The founder's `/b/<code>` is mock 11 (`FounderView`): four steps (Funded, Accepted,
 Live, Paid in Nh), the post as the check read it (`post_text`, `posted_at`; server-rendered, no X embed), Saw it
@@ -3537,6 +3543,8 @@ holds the missed clock only until `due_at + 72h` (`submission_expired`, then mis
 is given once (`due_before_grace`) and never moves `due_at` past that date + 24h; every paste counts toward the 30;
 X 400 and 404 are definite refusals; post ids are positive int64 (at most 19 digits); a busy outbox lock during a
 clock or retry is not a failure (no retry counted, no `effect_failed`).
+
+> Removed in v7.2: the daily 06:30 UTC sweep below. The sweep now runs hourly (`kit-sweep.yml`) with the v7.2 clocks; the `change_requested` and `accepted past due_at` clocks and the change notice kinds are v7.1 history. See "Post check, payout re-read, flags, hourly sweep (v7.2 Task 6)".
 
 **v7.1 release, daily sweep, notifications and earnings (Task 6).** `POST /api/sweep` (`app/api/sweep/route.ts`) runs
 `sweep(now)` (`lib/booking/sweep.ts`) once a day from the GitHub workflow `.github/workflows/kit-sweep.yml` (06:30 UTC
@@ -3655,3 +3663,55 @@ curl waits up to 300s. `scripts/sepolia-smoke.mts` bypasses the outbox, so it is
 a write in flight; it refuses itself when it can read the DB and finds an unresolved 84532 outbox row or pending write.
 Required production env for the web service now includes `KIT_RPC_URL` (a dedicated Base RPC, never the public
 default) and, on mainnet, `KIT_FEE_ADDRESS`.
+
+**Pay after yes (v7.2 Task 5):** a request carries no money until the creator says yes (`accepted`, receiver fixed
+at that moment, `reply_by` = yes + 48h). The founder's pay card calls `preparePayment` (`lib/booking/pay.ts`), which
+builds the PaymentInfo on the accepted row under its lock (or returns the stored one while it is signable), then the
+founder signs and `submitSignature` runs `authorizeAndFund`, still the only path to `funded`. The escrow and USDC
+addresses, PaymentInfo order, fee rule and assert, free first booking (advisory lock, `FREE_USED`), expiries, chain
+scoping and the write-ahead outbox are unchanged from v7.1. Nothing is authorized once the pay clock has run out
+(I2); an authorize first sent before `reply_by` that lands later still funds (I1: the outbox's sent time decides), and
+any other held money is voided by the lapse.
+
+**Post check, payout re-read, flags, hourly sweep (v7.2 Task 6):** the creator's pasted post counts only on a `funded`
+booking, made at or after `funded_at` (to the second; never the yes), by `due_at`, by the creator (not a repost or a
+reply), and carrying the founder's must-haves: the link (`hasMustLink`: host without www, path with one trailing slash
+ignored, scheme/query/fragment ignored, on the t.co-expanded text) and the tag (`hasMustTag`, whole handle, any case).
+At `flag_by` (live + 24h, `HOLD_MS`) `settle` re-reads the post outside the row lock (`rereadPost` in
+`lib/booking/post-check.ts`, post lane of the X spend guard, at most once per 10 minutes per booking, claimed through
+`post_rechecked_at`): present captures (and clears `post_gone_at` in the same transaction); `not_found` or a definite
+400/404 refunds only when `post_gone_at` is at least 10 minutes old (else it is set); X off, the cap, or any other error
+waits. A flag (`lib/booking/flag.ts flagBooking`: founder only, live, before `flag_by`, one of Deleted, Missing a
+must-have, Wrong account, Broke a written must-have) wins over any re-read and waits for the owner. The sweep runs every
+hour (`kit-sweep.yml`, minute 7). `/admin` lists flagged, tx, stuck and overdue (live 6h past payout: "Payout waiting on
+X"; funded a day past due + 24h); the void-old action and `/go/<code>` are gone (old links 404).
+
+### v7.2 request first
+
+Request a creator. Pay only after they say yes. A request carries no money: the founder sends format, brief, offer,
+preferred date and must-haves (an https link, a tag, stays up). The creator answers; the founder pays only after a yes.
+
+| State | Meaning | Timer | Next |
+|---|---|---|---|
+| `requested` | sent, no money | `reply_by` = +72h (`REPLY_MS`) | accepted, countered, declined, `expired` |
+| `countered` | one counter (price and/or date) | `reply_by` = +48h (`COUNTER_MS`) | founder takes it (`accepted`), refuses (`cancelled`), `lapsed` |
+| `accepted` | creator said yes, receiver fixed, nothing held | pay by +48h (`PAY_MS`) | `funded`, `lapsed`, `cancelled` |
+| `funded` | paid, locked in escrow | post by `due_at` | `live`, `missed` (refund) |
+| `live` | post passed the check | `flag_by` = live +24h (`HOLD_MS`) | `released`, `refunded`, `flagged` |
+| `flagged` | founder flagged an objective miss | owner review, 2 days | `released` or `refunded` |
+| `released`, `missed`, `refunded`, `declined`, `expired`, `lapsed`, `cancelled` | final | none | none |
+
+- **Receiver fixed at Accept.** The creator's payout wallet is asked for at Accept (or Counter), resolved outside the row lock, and stored in `bookings.receiver`. The PaymentInfo built at pay uses it; a later wallet change does not move a booking in flight. Signup needs only X and prices.
+- **Pay after yes** (`lib/booking/pay.ts`). `preparePayment` runs under the row lock: founder only, state `accepted`, nothing in flight, pay clock not run out. It re-reads the price and fee: if the total changed since the card was shown (the free first booking was used elsewhere), it returns the new total and signs nothing; only the second tap signs. `authorizeAndFund` refuses while a clock (`nextOnClock`) has run out. A late-landing authorization sent before `reply_by` still funds.
+- **Name reconciliation.** The Request, Counter, Accept and Decline words are the user's; the stored states are `requested`, `countered`, `accepted`, `declined`. One `statusOf(state)` (`lib/booking/status.ts`) gives every screen its label (Requested, Accepted, Locked, Live, Paid, Refunded, Flagged, Closed), its step and where the money is. Counter is still Requested, and `lapsed`, `expired`, `declined`, `cancelled` all read Closed with "Nothing was charged".
+- **Re-read rule.** At `flag_by` (live + 24h, for everyone) `settle` re-reads the post (`rereadPost`): present captures, gone refunds after a second look at least 10 minutes later, unreadable waits. The post check at paste also needs the must-have link and tag (`hasMustLink`, `hasMustTag`).
+- **Flags** (`lib/booking/flag.ts`): founder only, until payout, objective reasons only: Deleted, Missing a must-have, Wrong account, Broke a written must-have.
+- **Hourly sweep.** `.github/workflows/kit-sweep.yml` posts to `/api/sweep` every hour (minute 7), so a 24h hold pays within the hour. Page views also settle.
+- **Owner on `/admin`.** Flagged rows get Release and Refund. A live row more than 6h past its payout time (X unreadable, shown as "Payout waiting on X") also gets Release and Refund, so a payout never waits for the 45-day authorization to end.
+- **Free first booking.** The first funded booking of a founder has no fee. The re-prepare stop above is what protects the founder when the free booking is spent between the card and the tap.
+- **Creator rules** (`lib/request-rules.ts`): anyone, verified X accounts only, or a minimum follower count; an "I don't do" line; formats on or off; at most 3 open requests per founder (advisory lock around count and insert).
+- **Dates (final fix wave).** A picked day (YYYY-MM-DD: the request's preferred date, Accept, Counter) means the end of that day in UTC, 23:59:59.999Z (`request.ts` `parseDate`; a day that doesn't exist is refused). `dueDateError` takes from now + lead (72h, 120h for a counter) up to the end of the UTC day 30 days out; `machine.dueDayBounds(now, lead)` gives the sheets exactly those days (founder sheet in `app/u/[handle]/page.tsx`, Accept and Counter in `CreatorBooking.tsx`). "Post by Dec 29" is due Dec 29 23:59:59.999Z, so a post that day passes `checkPost`.
+- **One pay quote** (`lib/booking/quote.ts`): `freeFirstUsed` (moved from store, re-exported there), `keepsStored` (preparePayment's keep-the-stored-payment rule) and `payQuote(db, booking, now)`. The pay card, the "said yes" email and its accepted reminder (`notify` fills `payTotalCents`) all state the same total, so a free first booking says $180, not $198. A payer set by a failed try is not kept: the next prepare rebuilds with a new salt so the founder can switch wallet.
+- **Must-have link.** When X returns URL entities for the post, only they decide (no text fallback); the text is read only when the post has none.
+- **Refund words.** A refund with no flag after the re-read saw the post gone says "The post was gone at payout." (`copy.goneAtPayout`), never "reviewed". Counter prices are capped at $100,000 like offers (`MAX_PRICE_CENTS`). `/admin` also lists an `accepted` row with a built payment a day past its pay time (its lapse void kept failing).
+- **Removed:** `create.ts` and the `pending` and `abandoned` states, `change_requested`, `change.ts`, `reauth`, `stale_payment_info`, `ownerVoidOld`, `/go/<code>`, `link-preview`, `booked.tsx` (replaced by `locked.tsx`), click counting. Columns stay in place, unused (migrations are additive: `012_request_first.sql`, `013_request_rules.sql`). `lib/booking/no-v71-states.test.ts` fails if any of these words returns to the booking code.

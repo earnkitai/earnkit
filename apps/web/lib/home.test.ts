@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { migrate, sql } from './db'
 import { isTestDb, resetKitForTests } from './test-db'
 import { goLiveFor } from './creator'
-import { BAD_EMAIL, UPDATED_TODAY, checkEmail, creatorHome, refreshFor, savePricesFor, setEmailBookingsFor, setEmailFor, setPayoutFor, setTopicsFor } from './home'
+import { BAD_EMAIL, UPDATED_TODAY, checkEmail, creatorHome, refreshFor, savePricesFor, setEmailBookingsFor, setEmailFor, setPayoutFor, setTopicsFor, setFormatsFor, setRequestRuleFor, setWontDoFor } from './home'
 import { fixtureProvider } from './x/fixture'
 
 const run = isTestDb()
@@ -157,4 +157,54 @@ test('numbers fetched within 24h (e.g. at claim) count as today\'s refresh', db,
   const counting = { ...fixtureProvider, userByHandle: async (h: string) => (calls++, fixtureProvider.userByHandle(h)) }
   assert.deepEqual(await refreshFor(ID, { provider: counting }), { error: UPDATED_TODAY })
   assert.equal(calls, 0)
+})
+
+test('a new creator row has post and video on, anyone may request', db, async () => {
+  const [c] = await sql`select formats_on, request_rule, request_min_followers, wont_do from creators where x_user_id = ${ID}`
+  assert.deepEqual(c.formats_on, ['post', 'video'])
+  assert.equal(c.request_rule, 'anyone')
+  assert.equal(c.request_min_followers, null)
+  assert.equal(c.wont_do, null)
+})
+
+test('setFormatsFor needs one format, saves a valid set, drops unknown ones', db, async () => {
+  assert.deepEqual(await setFormatsFor(ID, []), { error: 'Keep at least one format on.' })
+  assert.deepEqual(await setFormatsFor(ID, ['nope' as any]), { error: 'Keep at least one format on.' })
+  assert.deepEqual(await setFormatsFor(ID, ['post', 'podcast', 'post']), { ok: true })
+  const [c] = await sql`select formats_on from creators where x_user_id = ${ID}`
+  assert.deepEqual(c.formats_on, ['post', 'podcast'])
+  assert.ok('error' in (await setFormatsFor('nobody', ['post'])))
+})
+
+test('setWontDoFor trims, keeps 280, refuses 281, clears on blank', db, async () => {
+  assert.deepEqual(await setWontDoFor(ID, '  no gambling  '), { ok: true })
+  assert.equal((await sql`select wont_do from creators where x_user_id = ${ID}`)[0].wont_do, 'no gambling')
+  assert.deepEqual(await setWontDoFor(ID, 'a'.repeat(280)), { ok: true })
+  assert.ok('error' in (await setWontDoFor(ID, 'a'.repeat(281))))
+  assert.equal((await sql`select wont_do from creators where x_user_id = ${ID}`)[0].wont_do, 'a'.repeat(280))
+  assert.deepEqual(await setWontDoFor(ID, '   '), { ok: true })
+  assert.equal((await sql`select wont_do from creators where x_user_id = ${ID}`)[0].wont_do, null)
+})
+
+test('setRequestRuleFor saves each rule and checks the follower number', db, async () => {
+  assert.deepEqual(await setRequestRuleFor(ID, { kind: 'verified' }), { ok: true })
+  assert.equal((await sql`select request_rule from creators where x_user_id = ${ID}`)[0].request_rule, 'verified')
+  assert.deepEqual(await setRequestRuleFor(ID, { kind: 'min_followers', min: 2500 }), { ok: true })
+  const [a] = await sql`select request_rule, request_min_followers from creators where x_user_id = ${ID}`
+  assert.deepEqual({ ...a }, { request_rule: 'min_followers', request_min_followers: 2500 })
+  assert.ok('error' in (await setRequestRuleFor(ID, { kind: 'min_followers', min: 0 })))
+  assert.ok('error' in (await setRequestRuleFor(ID, { kind: 'min_followers', min: 10_000_001 })))
+  assert.ok('error' in (await setRequestRuleFor(ID, { kind: 'min_followers', min: 1.5 })))
+  assert.deepEqual(await setRequestRuleFor(ID, { kind: 'anyone' }), { ok: true })
+  const [b] = await sql`select request_rule, request_min_followers from creators where x_user_id = ${ID}`
+  assert.deepEqual({ ...b }, { request_rule: 'anyone', request_min_followers: null })
+})
+
+test('creatorHome returns the rule, the note and the formats', db, async () => {
+  await setRequestRuleFor(ID, { kind: 'min_followers', min: 1000 })
+  await setWontDoFor(ID, 'no casinos')
+  const h = await creatorHome(ID)
+  assert.deepEqual(h?.rule, { kind: 'min_followers', min: 1000 })
+  assert.equal(h?.wontDo, 'no casinos')
+  assert.deepEqual(h?.formats, ['post', 'video'])
 })

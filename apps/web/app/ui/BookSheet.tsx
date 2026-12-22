@@ -3,14 +3,13 @@ import { X } from '@phosphor-icons/react/dist/ssr';
 import { FORMATS, type FormatKey } from '../../lib/creator-page';
 import type { PriceSet } from '../../lib/prices';
 import { CreatorAvatar } from './CreatorAvatar';
-import { PayOnBase } from './PayOnBase';
 import { XGlyph } from './XGlyph';
-
-const money = (n: number) => `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+import { RequestForm } from './RequestForm';
 
 /**
- * Book a creator (mock 6a). Server-rendered from ?book=<format>: the format seg and closing are links.
- * Signed out: Continue with X comes first, then the money rows. Signed in: the book form and Pay on Base.
+ * Request a creator (mock 6a). Server-rendered from ?book=<format>: the format seg and closing are links.
+ * Signed out: Continue with X first. Signed in: their "I don't do" line, the request form and the money line
+ * (nothing is charged until they say yes). A founder the creator's rule turns away sees the rule line and no form.
  * Centred card on desktop; on a phone it rises from the bottom.
  */
 export function BookSheet({
@@ -19,19 +18,27 @@ export function BookSheet({
   viewer,
   briefCode,
 }: {
-  creator: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet };
+  creator: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet; formats: FormatKey[]; wontDo: string | null };
   format: FormatKey;
-  /** Book again: the earlier booking's code, kept on the format links. */
+  /** Kept on the format links. */
   briefCode?: string | null;
-  /** null: signed out. firstFree: their first booking has no fee. prefill: Book again from an earlier booking. */
-  viewer: { self: boolean; email: string | null; firstFree?: boolean; prefill?: { brief: string; link: string | null } | null } | null;
+  /**
+   * null: signed out. ruleError: the creator's rule turns this founder away (the line to show instead of the form).
+   * mustTag: their own handle, the tag field's start. dates: the date field's start and bounds (YYYY-MM-DD).
+   */
+  viewer: {
+    self: boolean;
+    email: string | null;
+    firstFree?: boolean;
+    ruleError?: string | null;
+    mustTag?: string;
+    dates?: { start: string; min: string; max: string };
+    prefill?: { brief: string; link: string | null; tag: string | null } | null;
+  } | null;
 }) {
   const page = `/@${creator.handle}`;
   const price = creator.prices[format];
-  const fee = Math.round(price * 10) / 100;
-  const label = FORMATS.find((f) => f.key === format)!.label;
   const next = `${page}?book=${format}`;
-  const brief = viewer?.prefill ? (briefCode ?? '') : '';
   return (
     <div className="bkwrap">
       <Link href={page} scroll={false} className="bkdim" aria-hidden="true" tabIndex={-1} />
@@ -48,10 +55,10 @@ export function BookSheet({
           </Link>
         </div>
         <div className="seg" role="tablist" aria-label="Format">
-          {FORMATS.map((f) => (
+          {FORMATS.filter((f) => creator.formats.includes(f.key)).map((f) => (
             <Link
               key={f.key}
-              href={`${page}?book=${f.key}${viewer?.prefill ? `&brief=${brief}` : ''}`}
+              href={`${page}?book=${f.key}`}
               scroll={false}
               replace
               role="tab"
@@ -62,41 +69,40 @@ export function BookSheet({
             </Link>
           ))}
         </div>
-        {viewer && !viewer.self ? (
-          <PayOnBase
-            handle={creator.handle}
-            format={format}
-            formatLabel={label}
-            price={price}
-            fee={fee}
-            firstFree={viewer.firstFree}
-            email={viewer.email}
-            prefill={viewer.prefill}
-          />
-        ) : (
+        {creator.wontDo && (
+          <p className="bkdont">
+            <b>I don&apos;t do:</b> {creator.wontDo}
+          </p>
+        )}
+        {viewer?.self ? (
+          <p className="mut bknote">This is your page. Share it so founders can request you.</p>
+        ) : !viewer ? (
           <>
-            {viewer?.self ? (
-              <p className="mut bknote">This is your page. Share it so founders can book you.</p>
-            ) : (
-              <a href={`/x/start?next=${encodeURIComponent(next)}`} className="btn bkcx" aria-label="Continue with X">
-                Continue with <XGlyph />
-              </a>
-            )}
-            <div className="sum">
-              <div>
-                <span className="mut">{label}</span>
-                <span>{money(price)}</span>
-              </div>
-              <div>
-                <span className="mut">Fee</span>
-                <span>{money(fee)}</span>
-              </div>
-              <div className="tot">
-                <span>Total</span>
-                <span>{money(price + fee)}</span>
-              </div>
-            </div>
+            <a href={`/x/start?next=${encodeURIComponent(next)}`} className="btn bkcx" aria-label="Continue with X">
+              Continue with <XGlyph />
+            </a>
+            <p className="mut bknote">You pay only if @{creator.handle} says yes.</p>
           </>
+        ) : viewer.ruleError ? (
+          <p className="bkerr" role="alert">
+            {viewer.ruleError}
+          </p>
+        ) : (
+          viewer.dates && (
+            <RequestForm
+              key={format}
+              handle={creator.handle}
+              format={format}
+              price={price}
+              firstFree={viewer.firstFree === true}
+              email={viewer.email}
+              founderHandle={viewer.mustTag ?? ''}
+              defaultDate={viewer.dates.start}
+              minDate={viewer.dates.min}
+              maxDate={viewer.dates.max}
+              prefill={viewer.prefill ?? null}
+            />
+          )
         )}
       </div>
     </div>

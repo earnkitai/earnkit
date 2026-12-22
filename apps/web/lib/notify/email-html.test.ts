@@ -15,22 +15,25 @@ const booking = (over: Partial<NoticeBooking> = {}): NoticeBooking => ({
   replyBy: new Date(T.getTime() + D),
   dueAt: new Date(T.getTime() + 10 * D),
   flagBy: new Date(T.getTime() + 2 * D),
-  change: null,
+  acceptedAt: null,
+  preferredAt: new Date(T.getTime() + 9 * D),
+  counter: null,
   ...over,
 })
 const ctx = (over: Partial<NoticeBooking> = {}) => ({ booking: booking(over), founder: { name: 'Draftbase', handle: 'draftbase' }, creator: { name: 'Maya', handle: 'maya_builds' } })
 const OFF = 'https://earnkit.com/email/off?u=fx-maya&t=tok123'
 const BANNED = /[\u2013\u2014\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/u
 const STATE: Partial<Record<NoticeKind, Partial<NoticeBooking>>> = {
-  change: { state: 'change_requested', change: { dueAt: new Date(T.getTime() + 12 * D).toISOString(), priceCents: null, totalCents: null, answer: null } },
-  change_answered: { change: { dueAt: new Date(T.getTime() + 12 * D).toISOString(), priceCents: null, totalCents: null, answer: 'approved' } },
+  countered: { state: 'countered', counter: { priceCents: 45000, dueAt: new Date(T.getTime() + 12 * D).toISOString(), answer: null } },
+  accepted: { state: 'accepted', acceptedAt: T },
   expired: { state: 'expired' },
+  reminder: { state: 'requested' },
 }
 
 test('from EarnKit <bookings@earnkit.com>, with List-Unsubscribe headers for one-click', () => {
   assert.equal(EMAIL_FROM, 'EarnKit <bookings@earnkit.com>')
-  const m = renderEmail(noticeCopy('booked', ctx()), { handle: 'maya_builds', offUrl: OFF })
-  assert.equal(m.subject, 'Booked: $540 video from Draftbase')
+  const m = renderEmail(noticeCopy('requested', ctx()), { handle: 'maya_builds', offUrl: OFF })
+  assert.equal(m.subject, 'Request: $540 video from Draftbase')
   assert.equal(m.headers['List-Unsubscribe'], `<${OFF}>`)
   assert.equal(m.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click')
 })
@@ -53,8 +56,8 @@ test('every kind: only the logo image, every href on https://earnkit.com, no em 
 })
 
 test('the HTML: money line, headline, details card, one black pill, the muted line and the footer', () => {
-  const m = renderEmail(noticeCopy('booked', ctx()), { handle: 'maya_builds', offUrl: OFF })
-  for (const s of ['$540 for a video', 'Draftbase booked you', 'Founder', 'Format', 'Due', 'Brief', 'Reply by Dec 22 or it returns to Draftbase.', "You get this because you're on EarnKit as @maya_builds.", 'Turn off booking emails', 'EarnKit · earnkit.com'])
+  const m = renderEmail(noticeCopy('requested', ctx()), { handle: 'maya_builds', offUrl: OFF })
+  for (const s of ['$540 for a video', 'Draftbase wants a video', 'Founder', 'Format', 'Due', 'Brief', 'Answer by Dec 22.', "You get this because you're on EarnKit as @maya_builds.", 'Turn off booking emails', 'EarnKit · earnkit.com'])
     assert.ok(m.html.includes(s.replace(/'/g, '&#39;').replace(/&(?!#)/g, '&amp;')) || m.html.includes(s), s)
   const ctas = [...m.html.matchAll(/>Open booking</g)]
   assert.equal(ctas.length, 1)
@@ -68,9 +71,9 @@ test('the HTML: money line, headline, details card, one black pill, the muted li
 })
 
 test('paid uses the green tick colour', () => {
-  const m = renderEmail(noticeCopy('released', ctx({ state: 'released' })), { handle: 'maya_builds', offUrl: OFF })
+  const m = renderEmail(noticeCopy('paid', ctx({ state: 'released' })), { handle: 'maya_builds', offUrl: OFF })
   assert.match(m.html, /#1F9D55/)
-  assert.doesNotMatch(renderEmail(noticeCopy('booked', ctx()), { handle: 'maya_builds', offUrl: OFF }).html, /#1F9D55/)
+  assert.doesNotMatch(renderEmail(noticeCopy('requested', ctx()), { handle: 'maya_builds', offUrl: OFF }).html, /#1F9D55/)
 })
 
 test('the text part has the same facts', () => {
