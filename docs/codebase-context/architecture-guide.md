@@ -3688,6 +3688,8 @@ X"; funded a day past due + 24h); the void-old action and `/go/<code>` are gone 
 
 ### v7.2 request first
 
+Shipped 2026-12-22: PR #250 (squash 1a3a7b68), deployed to Railway `web` with `railway up` from a clean archive; migrations 012 and 013 applied in prod; `KIT_CHAIN=base-sepolia`. PR #251 fixed the Kit sweep workflow YAML (it never ran before; first manual run 200). Live Sepolia smoke not yet rerun: the operator holds 0.05 test USDC and needs 1.
+
 Request a creator. Pay only after they say yes. A request carries no money: the founder sends format, brief, offer,
 preferred date and must-haves (an https link, a tag, stays up). The creator answers; the founder pays only after a yes.
 
