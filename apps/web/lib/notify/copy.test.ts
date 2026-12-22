@@ -199,3 +199,23 @@ test('r1: display names lose emoji and em or en dashes; nothing left falls back 
   assert.equal(n.subject, 'Request: $540 video from @draftbase')
   assert.equal(n.headline, '@draftbase wants a video')
 })
+
+test('M-1: an automatic refund (post gone at payout, no flag) never says "review"; a flagged one does', () => {
+  const gone = { state: 'refunded', flagReason: null, postGoneAt: T }
+  for (const to of ['founder', 'creator'] as const) {
+    const n = noticeCopy('refunded', ctx(gone), to)
+    assert.match(n.note!, /^The post was gone at payout\./)
+    assert.doesNotMatch(n.note!, /review/i)
+  }
+  assert.match(noticeCopy('refunded', ctx({ state: 'refunded', flagReason: 'deleted', postGoneAt: T }), 'founder').note!, /^After a review\./)
+  assert.match(noticeCopy('refunded', ctx({ state: 'refunded' }), 'founder').note!, /^After a review\./)
+})
+
+test('I-2: accepted and its reminder say the pay total when given (free first booking: $540, not $594)', () => {
+  const free = { state: 'accepted', acceptedAt: T, payTotalCents: 54000 }
+  assert.equal(noticeCopy('accepted', ctx(free)).subject, '@maya said yes. Pay $540 to lock it.')
+  assert.equal(noticeCopy('accepted', ctx(free)).amount, '$540')
+  assert.match(noticeCopy('reminder', ctx(free)).subject, /^\$540 to lock your video: pay by /)
+  const paid = { state: 'accepted', acceptedAt: T, payTotalCents: 59400 }
+  assert.equal(noticeCopy('accepted', ctx(paid)).subject, '@maya said yes. Pay $594 to lock it.')
+})

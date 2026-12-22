@@ -190,7 +190,7 @@ test('/admin lists no void-old action', db, async () => {
   const t = clockNow()
   const b = await funded(t)
   // A v7.1 leftover: a closed booking still holding a replaced payment is not an owner item in v7.2.
-  await sql`update bookings set state = 'expired', closed_at = now(), stale_payment_info = payment_info where id = ${b.id}`
+  await sql`update bookings set state = 'expired', closed_at = now(), stale_payment_info = payment_info where id = ${b.id}` // v7.1 leftover
   assert.deepEqual(await bookingsNeedingOwner(new Date(t.getTime() + H)), [])
   const admin = await import('./admin')
   assert.equal('ownerVoidOld' in admin, false)
@@ -505,6 +505,17 @@ test('/admin overdue: a live booking more than 6h past its payout time, and a fu
   assert.equal(items.size, 2)
   assert.match(String(items.get(fu.code)), /^Close was due /)
   assert.ok(!items.has(rq.code) && !items.has(ac.code))
+})
+
+test('M-6: an accepted booking with a built payment a day past its pay time is on /admin (its lapse void kept failing)', db, async () => {
+  const t = clockNow()
+  const ac = await accepted(t) // pay by t + 48h
+  await seedPayment(ac.code, t, { payer: PAYER })
+  const bare = await accepted(t) // no payment built: holds nothing, never listed
+  const overdue = async (at: Date) => (await bookingsNeedingOwner(at)).filter((i) => i.why === 'overdue').map((i) => [i.code, i.note])
+  assert.deepEqual(await overdue(new Date(t.getTime() + 72 * H)), [])
+  assert.deepEqual(await overdue(new Date(t.getTime() + 72 * H + 1000)), [[ac.code, 'Unpaid yes past its pay time by a day. The sweep has not closed it.']])
+  assert.ok(!(await overdue(new Date(t.getTime() + 80 * H))).some(([c]) => c === bare.code))
 })
 
 test('r1 M-2: a reject or confirm for a link the creator has since replaced does nothing', db, async () => {

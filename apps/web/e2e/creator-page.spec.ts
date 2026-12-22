@@ -107,6 +107,7 @@ test.describe('a live member', () => {
     const sheet = page.getByRole('dialog');
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole('link', { name: 'Continue with X' })).toBeVisible();
+    await expect(sheet.getByText(/You pay only if @maya_builds says yes\./)).toBeVisible();
     await sheet.getByRole('link', { name: 'Close' }).click();
     await expect(page).toHaveURL('/@maya_builds');
     await expect(page.getByRole('dialog')).toHaveCount(0);

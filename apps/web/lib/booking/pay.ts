@@ -11,6 +11,7 @@ import { buildPaymentInfo, MAX_FEE_BPS, receiveAuthTypedData, withZeroPayer, typ
 import { authorizeAndFund, freeFirstUsed, fundLanded, getBooking, lockRow, PAY_CLOSED, settle } from './store'
 import { feeCents, nextOnClock, PAY_MIN_DUE_MS } from './machine'
 import { newSalt } from './code'
+import { keepsStored } from './quote'
 
 /**
  * Paying for an accepted request (v7.2 Task 5: request first, pay after yes).
@@ -27,8 +28,6 @@ const CONFIRMING = 'A payment is still confirming. Try again in a moment.'
 const BUSY = 'Busy. Try again in a moment.'
 const NO_BASE = "Couldn't reach Base. Try again."
 export const PAID = 'Paid. Refresh.'
-/** A stored PaymentInfo is reused while at least this long is left to sign it. */
-const SIGN_MARGIN_MS = 2 * 60_000
 
 /** bigints as decimal strings, so the result crosses a server action and JSON as is. */
 type Wire<T> = { [K in keyof T]: T[K] extends bigint ? string : T[K] extends object ? Wire<T[K]> : T[K] }
@@ -60,7 +59,7 @@ const isLockTimeout = (e: unknown) => (e as { code?: string } | null)?.code === 
 /**
  * The payment the founder signs for an accepted request. Founder only, state accepted, nothing in flight, the
  * pay clock not run out, and the post date at least PAY_MIN_DUE_MS away. A stored PaymentInfo still signable
- * (2 minutes left at least) is returned as is, so a double tap signs the same thing; one the chain shows
+ * (2 minutes left at least, no payer set by a failed try) is returned as is, so a double tap signs the same thing; one the chain shows
  * collected funds the row (fundLanded) and answers PAID. Otherwise a new one: new salt, payer 0x0, payer
  * column cleared, fee waived only while the founder's free first booking is unused.
  */
@@ -103,10 +102,11 @@ export async function preparePayment(code: string, founderXId: string, now: Date
           if (r === 'unreadable') return { error: NO_BASE }
           return { error: CONFIRMING }
         }
-        const signable = now.getTime() < stored.preApprovalExpiry * 1000 - SIGN_MARGIN_MS
-        // A stored free booking whose free first booking got used meanwhile is rebuilt with the fee.
-        const freeGone = b.feeWaived && (await freeFirstUsed(tx, b.founderId, b.id))
-        if (signable && !freeGone) return { pi: stored, b }
+        // A stored free booking whose free first booking got used meanwhile is rebuilt with the fee (quote.ts rule).
+        const waivedNow = !b.feeWaived || !(await freeFirstUsed(tx, b.founderId, b.id))
+        // A payer set by a failed try (nothing collected, nothing in flight: checked above) is not kept: the
+        // payment is rebuilt with a new salt so the founder can switch wallet (M-4).
+        if (!b.payer && keepsStored(stored, b.feeWaived, waivedNow, now)) return { pi: stored, b }
       }
 
       const waived = !(await freeFirstUsed(tx, b.founderId, b.id))

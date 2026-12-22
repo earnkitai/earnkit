@@ -6,6 +6,7 @@ import { fakeEscrowControl } from '../chain/fake-escrow'
 import { act, getBooking } from './store'
 import { acceptRequest, bookPerMinute, cleanTag, counterRequest, createRequest, declineRequest, MAX_BRIEF, refuseCounter, takeCounter, withdrawRequest } from './request'
 import { creatorNeedsYou } from '../home'
+import { COUNTER_DUE_LEAD_MS, dueDayBounds, MIN_DUE_LEAD_MS } from './machine'
 
 const run = isTestDb() && process.env.KIT_FAKE_ESCROW === '1'
 const db = { skip: run ? false : 'needs DATABASE_URL=earnkit_test and KIT_FAKE_ESCROW=1' }
@@ -206,6 +207,9 @@ test('the founder cannot accept, decline or counter; the creator cannot take a c
 test('counter: price floor, one only, needs a change, date lead 120h', db, async () => {
   const c = await code()
   assert.equal(err(await counterRequest(c, MAYA, { priceCents: 99, payout: WALLET }, NOW)), 'Pick a price of $1 or more.')
+  // M-5: the same $100,000 cap as the offer (a bigger number would overflow the int column).
+  assert.equal(err(await counterRequest(c, MAYA, { priceCents: 100_000_01, payout: WALLET }, NOW)), 'Pick a price of $100,000 or less.')
+  assert.equal(err(await counterRequest(c, MAYA, { priceCents: 2 ** 31, payout: WALLET }, NOW)), 'Pick a price of $100,000 or less.')
   assert.equal(err(await counterRequest(c, MAYA, { payout: WALLET }, NOW)), 'Change the price or the date.')
   assert.equal(err(await counterRequest(c, MAYA, { dueAt: DAY(4), payout: WALLET }, NOW)), 'Pick a date at least 5 days out.')
   assert.equal(err(await counterRequest(c, MAYA, { priceCents: 45000 }, NOW)), 'Add where we send your money.')
@@ -292,4 +296,41 @@ test('KIT_BOOK_PER_MINUTE is honoured outside production only', () => {
   assert.equal(bookPerMinute({ KIT_BOOK_PER_MINUTE: '100', NODE_ENV: 'production' }), 10)
   assert.equal(bookPerMinute({ NODE_ENV: 'development' }), 10)
   for (const bad of ['0', '-3', '2.5', 'abc', '']) assert.equal(bookPerMinute({ KIT_BOOK_PER_MINUTE: bad, NODE_ENV: 'test' }), 10, bad)
+})
+
+test('I-1: at 15:00 UTC the lowest and highest days the sheets offer are taken, stored as the end of that day', db, async () => {
+  const at3 = new Date('2026-12-21T15:00:00Z')
+  const send = dueDayBounds(at3)
+  // The founder's sheet: the first day (Dec 24) and the last (Jan 20); the days outside are refused.
+  const lo = await createRequest(TOM, { ...good, preferredAt: send.min } as never, at3)
+  assert.ok('code' in lo, err(lo) ?? '')
+  assert.equal((await getBooking(lo.code))!.preferredAt?.toISOString(), '2026-12-24T23:59:59.999Z')
+  const hi = await createRequest(TOM, { ...good, preferredAt: send.max } as never, at3)
+  assert.ok('code' in hi, err(hi) ?? '')
+  assert.equal(err(await createRequest(TOM, { ...good, preferredAt: '2026-12-23' } as never, at3)), 'Pick a date at least 3 days out.')
+  assert.equal(err(await createRequest(TOM, { ...good, preferredAt: '2027-01-21' } as never, at3)), 'Pick a date within 30 days.')
+  assert.equal(err(await createRequest(TOM, { ...good, preferredAt: '2027-02-31' } as never, at3)), 'Pick a date.')
+
+  // The creator answers a day later at 15:00: Accept's first day and the counter's first day are taken.
+  const later = new Date(at3.getTime() + 24 * 3600_000)
+  const accept = dueDayBounds(later, MIN_DUE_LEAD_MS)
+  const counter = dueDayBounds(later, COUNTER_DUE_LEAD_MS)
+  assert.equal(err(await acceptRequest(lo.code, MAYA, { dueAt: '2026-12-24', payout: WALLET }, later)), 'Pick a date at least 3 days out.')
+  const yes = await acceptRequest(lo.code, MAYA, { dueAt: accept.min, payout: WALLET }, later)
+  assert.ok(!('error' in yes), err(yes) ?? '')
+  assert.equal((yes as { dueAt: Date }).dueAt.toISOString(), '2026-12-25T23:59:59.999Z')
+  assert.equal(err(await counterRequest(hi.code, MAYA, { dueAt: '2026-12-26', payout: WALLET }, later)), 'Pick a date at least 5 days out.')
+  const ctr = await counterRequest(hi.code, MAYA, { dueAt: counter.min, payout: WALLET }, later)
+  assert.ok(!('error' in ctr), err(ctr) ?? '')
+  assert.equal((await getBooking(hi.code))!.counter?.dueAt, '2026-12-27T23:59:59.999Z')
+})
+
+test('I-1: Accept takes the last day offered and refuses the day after', db, async () => {
+  const at3 = new Date('2026-12-21T15:00:00Z')
+  const c = (await createRequest(TOM, good as never, at3)) as { code: string }
+  const { max } = dueDayBounds(at3)
+  assert.equal(err(await acceptRequest(c.code, MAYA, { dueAt: '2027-01-21', payout: WALLET }, at3)), 'Pick a date within 30 days.')
+  const r = await acceptRequest(c.code, MAYA, { dueAt: max, payout: WALLET }, at3)
+  assert.ok(!('error' in r), err(r) ?? '')
+  assert.equal((r as { dueAt: Date }).dueAt.toISOString(), '2027-01-20T23:59:59.999Z')
 })

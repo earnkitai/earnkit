@@ -34,6 +34,7 @@ import {
 import { alertOwner, notify, type NotifyKind } from '../notify'
 import type { XProvider } from '../x/provider'
 import { rereadPost } from './post-check'
+import { freeFirstUsed } from './quote'
 
 /**
  * Applies machine transitions to kit.bookings under a row lock.
@@ -962,22 +963,8 @@ function feeOk(b: Booking): boolean {
   }
 }
 
-/**
- * True when another booking of this founder used the free first booking: it reached funded, or it is a waived
- * booking whose authorize may still land (pending_tx set, or an outbox row still signed, sent or waiting on
- * the owner). `except`: the booking asking. Only the running chain counts: a Sepolia booking never uses the
- * mainnet free booking.
- */
-export async function freeFirstUsed(db: Db, founderId: number, except: number | null = null): Promise<boolean> {
-  const chainId = currentChainId()
-  const [used] = await db`
-    select 1 from bookings b
-    where b.chain_id = ${chainId} and b.founder_id = ${founderId} and b.id <> ${except ?? -1}
-      and (b.funded_at is not null or (b.fee_waived and (b.pending_tx is not null or exists (
-        select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner')))))
-    limit 1`
-  return !!used
-}
+/** Moved to quote.ts (shared with notify and the pay card); kept exported here for callers. */
+export { freeFirstUsed }
 
 /**
  * The PaymentInfo this booking accepts, rebuilt from the server's own values: operator, payer, receiver =

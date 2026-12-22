@@ -16,10 +16,11 @@ export function llmsTxt(site: string): string {
 
 ## Formats and fees
 
-- Post: a post or quote post on X. Due within 7 days of payment.
-- Video: the creator records and posts a video. ${WORTH.videoMultiplier} x the post price. Due within 10 days.
-- Podcast or Space: a mention on their show. ${WORTH.podcastMultiplier} x the post price. Due within 21 days.
-- Creators pay 0%. Founders pay 10% on top, taken only when the money is released, so every refund is 100%. Your first request has no fee.
+- Post: a post or quote post on X.
+- Video: the creator records and posts a video. ${WORTH.videoMultiplier} x the post price.
+- Podcast or Space: a mention on their show. ${WORTH.podcastMultiplier} x the post price. Off unless the creator turns it on.
+- Post date: the founder picks one, 3 to 30 days out. The creator can accept it or counter once with another.
+- Creators pay 0%. Founders pay 10% on top, taken only when the money is released, so every refund is 100%. Your first paid booking has no fee.
 - Posts carry X's Paid partnership label. X does not allow crypto paid partnerships in the EU, the UK or Australia.
 
 ## Booking and escrow on Base

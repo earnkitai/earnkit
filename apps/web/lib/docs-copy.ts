@@ -43,7 +43,7 @@ export const DOCS_SECTIONS: DocSection[] = [
       },
       {
         h: 'Due dates',
-        p: ['Counted from the day the creator says yes: a Post within 7 days, a Video within 10 days, a Podcast or Space within 21 days.'],
+        p: ['The founder picks a post date, 3 to 30 days out. The creator accepts it or counters once with another date. The date shown is the last day to post, to the end of that day in UTC.'],
       },
     ],
   },
@@ -54,7 +54,7 @@ export const DOCS_SECTIONS: DocSection[] = [
       {
         p: [
           'Creators pay nothing. Founders pay 10% on top of the creator\'s price. A $180 post costs the founder $198, and the creator gets $180.',
-          'Your first request has no fee.',
+          'Your first paid booking has no fee.',
           'The fee is only taken when the money is released to the creator. So every refund is 100%, fee included.',
         ],
       },
@@ -148,7 +148,7 @@ export const FAQ: Faq[] = [
   },
   {
     q: "What happens if the creator doesn't post?",
-    a: 'The founder gets 100% back, fee included. Each format has a due date: a Post within 7 days, a Video within 10, a Podcast or Space within 21.',
+    a: 'The founder gets 100% back, fee included. Every booking has a post date, agreed before the founder pays, 3 to 30 days out.',
   },
   {
     q: 'Can I use EarnKit outside the US?',

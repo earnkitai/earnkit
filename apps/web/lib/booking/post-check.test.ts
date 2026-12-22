@@ -11,6 +11,7 @@ import type { Booking } from './machine'
 import type { XTweet } from '../x/provider'
 import { checkPost, hasMustLink, hasMustTag, parsePostUrl, pastePost, rereadPost, verifySubmitted, MAX_POST_CHECKS } from './post-check'
 import { FIXTURE_POSTS, fixtureProvider } from '../x/fixture'
+import { parseDate } from './request'
 import { chargeX, currentMonth } from '../x/spend'
 import { XApiError } from '../x/real'
 
@@ -26,7 +27,7 @@ async function person(xId: string, handle: string, payout: string | null = null)
   return Number(r.id)
 }
 
-type FundOpts = { link?: string | null; tag?: string | null; creatorX?: string; payAt?: Date }
+type FundOpts = { link?: string | null; tag?: string | null; creatorX?: string; payAt?: Date; dueAt?: Date }
 
 /**
  * A funded (Locked) Video booking, through the real path: request at t, the creator's yes at t + 1h (due
@@ -39,7 +40,7 @@ async function funded(t: Date, ids?: { creatorId: number; founderId: number }, l
   const yes = new Date(t.getTime() + H)
   const payAt = o.payAt ?? yes
   const b = await seedRequest({ creatorId, founderId, link: o.link !== undefined ? o.link : link, mustTag: o.tag ?? null, now: t })
-  await seedAccept(b.code, creatorX, WALLET, yes, new Date(t.getTime() + 10 * 24 * H))
+  await seedAccept(b.code, creatorX, WALLET, yes, o.dueAt ?? new Date(t.getTime() + 10 * 24 * H))
   await seedPayment(b.code, payAt, { payer: PAYER })
   const f = await authorizeAndFund(b.code, 'fx-tom', '0x1234', PAYER, payAt)
   assert.ok(!('error' in f), 'error' in f ? f.error : '')
@@ -138,6 +139,21 @@ test('checkPost rejects each case with one line', db, async () => {
   assert.deepEqual(await check(ok, 'https://example.com/post/1'), { error: 'Paste a link to your post on X.' })
   // X unreachable is not a refusal: the link is kept for a later check (6a).
   assert.deepEqual(await check(null), { unverified: 'unreachable', postId: '1870000000000000001', url: URL_OF() })
+})
+
+test('I-1: due "Dec 29" is the end of Dec 29 UTC: a post at 18:00 UTC that day passes, one after midnight is late', db, async () => {
+  const t = clockNow()
+  const dayIso = new Date(t.getTime() + 7 * 24 * H).toISOString().slice(0, 10)
+  const due = parseDate(dayIso)
+  assert.equal(due.toISOString(), `${dayIso}T23:59:59.999Z`)
+  const b = await funded(t, undefined, null, { dueAt: due })
+  assert.equal(b.dueAt!.toISOString(), `${dayIso}T23:59:59.999Z`)
+  const post = (iso: string) => ({ authorId: MAYA, createdAt: new Date(iso), text: 'Draftbase', impressions: 5, kind: 'post' as const })
+  const at = new Date(t.getTime() + 3 * H)
+  assert.ok(!('error' in (await checkPost(b, URL_OF(), { provider: provider(post(`${dayIso}T18:00:00Z`)), now: at }))))
+  assert.ok(!('error' in (await checkPost(b, URL_OF(), { provider: provider(post(`${dayIso}T23:59:59Z`)), now: at }))))
+  const next = new Date(due.getTime() + 1).toISOString()
+  assert.deepEqual(await checkPost(b, URL_OF(), { provider: provider(post(next)), now: at }), { error: 'That post is after the due date.' })
 })
 
 test('checkPost: the must-have link shows without its scheme, www or trailing slash', db, async () => {
@@ -516,13 +532,19 @@ test('hasMustLink (fix round 1): text touching the link never hides it; lookalik
   assert.equal(hasMustLink('See https://draftbase.dev/pricing/annual—', 'https://draftbase.dev/pricing'), false)
 })
 
-test('hasMustLink (fix round 1): X expanded URL entities are matched first; the text is the fallback', () => {
+test('hasMustLink: X URL entities decide alone when present; the text is read only when the post has none', () => {
   const root = 'https://draftbase.dev'
   // The text holds a t.co link X did not expand, but the entity has the real URL.
   assert.equal(hasMustLink('Try https://t.co/abc🚀', root, ['https://draftbase.dev']), true)
   assert.equal(hasMustLink('Try it', 'https://draftbase.dev/pricing', ['http://www.draftbase.dev/pricing/?utm=x']), true)
-  // Entities with other links fall back to the text.
-  assert.equal(hasMustLink('Try https://draftbase.dev', root, ['https://example.com']), true)
+  // Entities without the link refuse, whatever the text says (no text fallback).
+  assert.equal(hasMustLink('Try https://draftbase.dev', root, ['https://example.com']), false)
+  // The ideographic-dot lookalike in the text with an entity list that lacks the link: refused.
+  assert.equal(hasMustLink('Try https://draftbase.dev\u3002evil.com', root, ['https://draftbase.dev\u3002evil.com']), false)
+  assert.equal(hasMustLink('Try draftbase.dev\u3002evil.com', root, ['https://evil.com']), false)
+  // No entities at all: the text decides.
+  assert.equal(hasMustLink('Try https://draftbase.dev', root, []), true)
+  assert.equal(hasMustLink('Try https://draftbase.dev', root), true)
   assert.equal(hasMustLink('Try https://t.co/abc', root, ['https://draftbase.dev.evil.com', 'https://evil.com/draftbase.dev']), false)
   assert.equal(hasMustLink('Try https://t.co/abc', root, []), false)
 })

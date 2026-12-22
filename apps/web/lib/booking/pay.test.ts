@@ -124,12 +124,7 @@ test('prepare twice returns the same typed data while signable; a new salt after
   const b = await prepared(code, new Date(t.getTime() + 20 * M))
   assert.deepEqual(b.typedData, a.typedData)
   assert.deepEqual(b.paymentInfo, a.paymentInfo)
-  // A wallet set by a failed try is kept while it is signable...
-  fakeEscrowControl.failNext('authorize')
-  assert.ok('error' in (await submitSignature(code, TOM, PAYER, SIG)))
-  assert.equal((await getBooking(code))!.payer, PAYER)
-  assert.deepEqual((await prepared(code, new Date(t.getTime() + 21 * M))).typedData, a.typedData)
-  // ...and cleared with a new salt once fewer than 2 minutes are left to sign.
+  // A new salt once fewer than 2 minutes are left to sign.
   const later = new Date(t.getTime() + 28 * M + 30_000)
   const c = await prepared(code, later)
   assert.notEqual(c.paymentInfo.salt, a.paymentInfo.salt)
@@ -138,7 +133,26 @@ test('prepare twice returns the same typed data while signable; a new salt after
   assert.equal(row.payer, null)
   assert.equal(row.salt, c.paymentInfo.salt)
   assert.equal(row.paymentBuiltAt?.getTime(), later.getTime())
-  assert.equal(ops('authorize'), 1) // only the refused try
+  assert.equal(ops('authorize'), 0)
+})
+
+test('M-4: a wallet set by a failed try is cleared by the next prepare, so another wallet can pay', db, async () => {
+  const t = clockNow()
+  const code = await accepted(t)
+  const a = await prepared(code, t)
+  fakeEscrowControl.failNext('authorize')
+  assert.ok('error' in (await submitSignature(code, TOM, PAYER, SIG)))
+  assert.equal((await getBooking(code))!.payer, PAYER)
+  // Without a new prepare the other wallet is still refused.
+  assert.deepEqual(await submitSignature(code, TOM, OTHER_PAYER, SIG), MISMATCH)
+  const b = await prepared(code, new Date(t.getTime() + M))
+  assert.notEqual(b.paymentInfo.salt, a.paymentInfo.salt)
+  assert.equal((await getBooking(code))!.payer, null)
+  assert.deepEqual(await submitSignature(code, TOM, OTHER_PAYER, SIG), { ok: true })
+  const f = (await getBooking(code))!
+  assert.equal(f.state, 'funded')
+  assert.equal(f.payer, OTHER_PAYER)
+  assert.equal(ops('authorize'), 2) // the refused try and the paid one
 })
 
 test('prepare: founder only, accepted only, the post date at least 24h out', db, async () => {

@@ -7,8 +7,7 @@ import { now as clockNow } from '../../../lib/clock';
 import { chainConfig } from '../../../lib/chain/config';
 import { CreatorBooking } from '../../ui/booking/CreatorBooking';
 import { FounderView, type PayProps } from '../../ui/booking/FounderView';
-import { feeCents } from '../../../lib/booking/machine';
-import { freeFirstUsed } from '../../../lib/booking/store';
+import { payQuote } from '../../../lib/booking/quote';
 import { sql } from '../../../lib/db';
 import { Locked } from './locked';
 import { Paid } from './paid';
@@ -25,20 +24,9 @@ function basescan(tx: string | null): string | null {
   return `${chainConfig().chain === 'base' ? 'https://basescan.org' : 'https://sepolia.basescan.org'}/tx/${tx}`;
 }
 
-/**
- * The money the accepted card shows before Pay: a stored, still-signable payment as built, else price + fee
- * as preparePayment would build it now (no fee while the founder's free first booking is unused). Pay
- * decides again on the server.
- */
-async function payQuote(b: BookingView, now: Date): Promise<PayProps> {
-  const k = b.booking;
-  const chainId = chainConfig().chainId;
-  const waived = !(await freeFirstUsed(sql, k.founderId, k.id));
-  // Same rule as preparePayment: a signable stored payment is kept unless it is free and the free booking is gone.
-  if (k.paymentInfo && now.getTime() < k.paymentInfo.preApprovalExpiry * 1000 - 2 * 60_000 && (waived || !k.feeWaived))
-    return { chainId, quote: { priceCents: k.priceCents, feeCents: k.feeCents, totalCents: k.totalCents, feeWaived: k.feeWaived } };
-  const fee = feeCents(k.priceCents, waived);
-  return { chainId, quote: { priceCents: k.priceCents, feeCents: fee, totalCents: k.priceCents + fee, feeWaived: waived } };
+/** The money the accepted card shows before Pay: the shared quote (lib/booking/quote.ts). Pay decides again on the server. */
+async function payProps(b: BookingView, now: Date): Promise<PayProps> {
+  return { chainId: chainConfig().chainId, quote: await payQuote(sql, b.booking, now) };
 }
 
 /**
@@ -57,7 +45,7 @@ export default async function BookingPage({ params }: { params: Promise<{ code: 
   if (!v) notFound();
   const b = v.booking;
   const signedIn = await getSignedInNav();
-  const pay = v.role === 'founder' && b.state === 'accepted' && !v.confirming ? await payQuote(v, now) : null;
+  const pay = v.role === 'founder' && b.state === 'accepted' && !v.confirming ? await payProps(v, now) : null;
 
   return (
     <div className="sky page cp">

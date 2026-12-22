@@ -1,7 +1,7 @@
 import { ArrowUpRight, Check, CircleNotch, Clock, Coins, LinkSimple, LockSimple, Tag } from '@phosphor-icons/react/dist/ssr';
 import { finishingLine, type BookingView } from '../../../lib/booking/view';
 import { statusOf } from '../../../lib/booking/status';
-import { COUNTER_DUE_LEAD_MS, MAX_DUE_MS, MIN_DUE_LEAD_MS } from '../../../lib/booking/machine';
+import { COUNTER_DUE_LEAD_MS, dueDayBounds, MIN_DUE_LEAD_MS } from '../../../lib/booking/machine';
 import { AutoRefresh } from './AutoRefresh';
 import { CreatorActions } from './CreatorActions';
 import { PasteLink } from './PasteLink';
@@ -172,9 +172,9 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
                 price={price}
                 priceCents={b.priceCents}
                 preferredDay={isoDay(due)}
-                acceptMinDay={isoDay(new Date(now.getTime() + MIN_DUE_LEAD_MS))}
-                counterMinDay={isoDay(new Date(now.getTime() + COUNTER_DUE_LEAD_MS))}
-                maxDay={isoDay(new Date(now.getTime() + MAX_DUE_MS))}
+                acceptMinDay={dueDayBounds(now, MIN_DUE_LEAD_MS).min}
+                counterMinDay={dueDayBounds(now, COUNTER_DUE_LEAD_MS).min}
+                maxDay={dueDayBounds(now).max}
                 payoutSaved={v.payoutSaved}
               />
               {b.replyBy && <p className="fnt cbby">Answer by {day(b.replyBy)}.</p>}

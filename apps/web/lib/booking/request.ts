@@ -8,7 +8,7 @@ import type { Address } from 'viem'
 import { currentChainId } from '../chain/config'
 import { canRequest } from '../request-rules'
 import { act, getBooking, insertRequest } from './store'
-import { apply, COUNTER_DUE_LEAD_MS, dueDateError, MAX_OPEN_REQUESTS, MIN_PRICE_CENTS, type Booking, type Event, type EventInput, type Format } from './machine'
+import { apply, COUNTER_DUE_LEAD_MS, dueDateError, MAX_OPEN_REQUESTS, MAX_PRICE_CENTS, MIN_PRICE_CENTS, type Booking, type Event, type EventInput, type Format } from './machine'
 import { newCode } from './code'
 import { notify } from '../notify'
 
@@ -20,7 +20,6 @@ import { notify } from '../notify'
 
 export const MAX_BRIEF = 1000
 const MAX_LINK = 500
-const MAX_OFFER_CENTS = 100_000_00
 const BAD_LINK = 'Use an https link.'
 const BAD_TAG = 'Use an X handle, like @draftbase.'
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
@@ -69,9 +68,13 @@ export function cleanTag(raw: unknown): string | null | { error: string } {
   return /^[A-Za-z0-9_]{1,15}$/.test(s) ? s : { error: BAD_TAG }
 }
 
-function parseDate(raw: unknown): Date {
+/** A picked day (YYYY-MM-DD) is the end of that day in UTC, 23:59:59.999Z ("Post by Dec 29" ends Dec 29). A full ISO time is taken as is. */
+export function parseDate(raw: unknown): Date {
   if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}(T[\d:.]+Z?)?$/.test(raw)) return new Date(NaN)
-  return new Date(raw.length === 10 ? `${raw}T00:00:00Z` : raw)
+  if (raw.length !== 10) return new Date(raw)
+  const d = new Date(`${raw}T23:59:59.999Z`)
+  // 2026-02-31 would roll into March: refuse a day that doesn't exist.
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== raw ? new Date(NaN) : d
 }
 
 export async function createRequest(founderXId: string, input: RequestInput, now: Date = clockNow()): Promise<{ code: string } | { error: string }> {
@@ -88,7 +91,7 @@ export async function createRequest(founderXId: string, input: RequestInput, now
   if (text.length > MAX_BRIEF) return { error: 'Keep the brief under 1,000 characters.' }
   const offer = i.offerCents
   if (typeof offer !== 'number' || !Number.isSafeInteger(offer) || offer < MIN_PRICE_CENTS) return { error: 'Offer at least $1.' }
-  if (offer > MAX_OFFER_CENTS) return { error: 'Offer at most $100,000.' }
+  if (offer > MAX_PRICE_CENTS) return { error: 'Offer at most $100,000.' }
   const when = parseDate(i.preferredAt)
   const late = dueDateError(when, now)
   if (late) return { error: late }

@@ -91,8 +91,8 @@ function sameLink(raw: string, host: string, path: string): boolean {
 }
 
 /**
- * True when the post links the must-have link: in X's expanded URL entities (`urls`, when the read gave
- * them), else in the text (t.co links already expanded by the provider). Host without www (any case), path
+ * True when the post links the must-have link: in X's expanded URL entities (`urls`) when the read gave any
+ * (then only there, never the text), else in the text (t.co links already expanded by the provider). Host without www (any case), path
  * ignoring one trailing slash; scheme, port, query and fragment ignored. A longer path (/pricing-old for
  * /pricing) or another host never matches. In text, a URL ends at the first non-URL character, so an emoji,
  * CJK punctuation or a dash right after the link doesn't hide it.
@@ -102,7 +102,8 @@ export function hasMustLink(text: string, link: string, urls?: readonly string[]
   if (!want) return false
   const host = bareHost(want.hostname)
   const path = trimSlash(want.pathname)
-  if (Array.isArray(urls) && urls.some((u) => typeof u === 'string' && sameLink(u, host, path))) return true
+  // When X gave URL entities, they alone decide: the text is read only when the post has none.
+  if (Array.isArray(urls) && urls.length > 0) return urls.some((u) => typeof u === 'string' && sameLink(u, host, path))
   if (typeof text !== 'string') return false
   for (const m of text.matchAll(URL_IN_TEXT)) if (sameLink(m[0], host, path)) return true
   return false

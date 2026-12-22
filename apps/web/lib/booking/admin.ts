@@ -81,10 +81,13 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
           and r.id > coalesce((select max(m.id) from booking_events m where m.booking_id = b.id and (m.data ? 'from' or m.kind = 'created')), 0)
       )`
   // When a booking holding money is overdue: live, 6h past its payout time (flag_by); funded, a day past the
-  // longest the post hold can keep it (due + 24h, as machine.ts nextOnClock). Unpaid states hold nothing.
+  // longest the post hold can keep it (due + 24h, as machine.ts nextOnClock); accepted with a built payment, a
+  // day past its pay clock (its lapse void kept failing, so an authorization may still be held). Other unpaid
+  // states hold nothing.
   const overdueAt = sql`case b.state
         when 'live' then b.flag_by + interval '6 hours' -- machine.ts LIVE_OVERDUE_MS
         when 'funded' then b.due_at + interval '48 hours'
+        when 'accepted' then case when b.payment_info is not null then b.reply_by + interval '24 hours' end
       end`
   const txs = await operatorSql`select nonce, booking_id, op, note from operator_txs where chain_id = ${chainId} and status = 'needs_owner' order by nonce`
   const txIds = txs.map((t) => Number(t.booking_id))
@@ -118,6 +121,8 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
     if (r.overdue && state === 'live') out.push({ ...base, why: 'overdue', note: 'Payout waiting on X' })
     else if (r.overdue && state === 'funded' && r.due_at)
       out.push({ ...base, why: 'overdue', note: `Close was due ${day(new Date((r.due_at as Date).getTime() + D))}, more than a day ago. The sweep has not moved it.` })
+    else if (r.overdue && state === 'accepted')
+      out.push({ ...base, why: 'overdue', note: 'Unpaid yes past its pay time by a day. The sweep has not closed it.' })
   }
   return out
 }

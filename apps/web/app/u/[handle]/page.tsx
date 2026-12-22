@@ -18,7 +18,8 @@ import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
 import { rangeLabel } from '../../../lib/worth/worth';
 import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement, inviteHref } from '../../../lib/creator-page';
 import { canRequest, ruleLine } from '../../../lib/request-rules';
-import { DUE_DAYS, type Format } from '../../../lib/booking/machine';
+import { DUE_DAYS, dueDayBounds, type Format } from '../../../lib/booking/machine';
+import { currentChainId } from '../../../lib/chain/config';
 import { now as clockNow } from '../../../lib/clock';
 import { normaliseHandle } from '../../../lib/handle';
 import { firstBookingFree } from '../../../lib/booking/pay';
@@ -174,11 +175,8 @@ async function bookViewer(creator: CreatorPage, format: Format, briefCode: strin
   if (!s) return null;
   const now = clockNow();
   const day = 24 * 3600_000;
-  const dates = {
-    start: ymd(new Date(now.getTime() + DUE_DAYS[format] * day)),
-    min: ymd(new Date(now.getTime() + 4 * day)),
-    max: ymd(new Date(now.getTime() + 30 * day)),
-  };
+  // Exactly the days createRequest accepts (a picked day is the end of that day in UTC).
+  const dates = { start: ymd(new Date(now.getTime() + DUE_DAYS[format] * day)), ...dueDayBounds(now) };
   try {
     const [me] = await sql`select handle_lc, email, x_followers, x_verified from kit.creators where x_user_id = ${s.xUserId}`;
     const self = me?.handle_lc === creator.handle.toLowerCase();
@@ -196,7 +194,7 @@ async function bookViewer(creator: CreatorPage, format: Format, briefCode: strin
       const [pb] = await sql`
         select b.brief, b.link, b.must_tag from kit.bookings b
         join kit.creators f on f.id = b.founder_id join kit.creators c on c.id = b.creator_id
-        where b.code = ${briefCode} and b.state = 'released' and b.format = ${format}
+        where b.code = ${briefCode} and b.chain_id = ${currentChainId()} and b.state = 'released' and b.format = ${format}
           and f.x_user_id = ${s.xUserId} and c.handle_lc = ${creator.handle.toLowerCase()} limit 1`;
       if (pb) prefill = { brief: String(pb.brief), link: (pb.link as string | null) ?? null, tag: (pb.must_tag as string | null) ?? null };
     }

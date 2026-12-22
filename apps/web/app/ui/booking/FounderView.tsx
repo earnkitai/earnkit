@@ -11,6 +11,7 @@ import { BookingTrack } from './track';
 import { FounderCounter, WithdrawButton } from './FounderCounter';
 import { FORMAT, day, firstName, money } from './format';
 import { PayOnBase } from '../PayOnBase';
+import { goneAtPayout } from '../../../lib/notify/copy';
 
 const H = 3600_000;
 
@@ -122,7 +123,7 @@ export function FounderView({ v, now, pay }: { v: BookingView; now: Date; pay?: 
           {pay ? (
             <PayOnBase code={b.code} chainId={pay.chainId} quote={pay.quote} />
           ) : (
-            <p className="mut bkdn">{money(b.totalCents)} to pay.</p>
+            <p className="mut bkdn">{money(b.priceCents)} for the {f.label.toLowerCase()}. Pay shows the total.</p>
           )}
           <p className="mut fpby">
             {b.replyBy ? `Pay by ${day(b.replyBy)} or the request closes.` : 'Pay soon or the request closes.'}
@@ -139,7 +140,7 @@ export function FounderView({ v, now, pay }: { v: BookingView; now: Date; pay?: 
     case 'missed':
       return <Closed title={statusOf('missed').label} line={`${first} didn't post by the due date. Your ${total} is back with you.`} />;
     case 'refunded':
-      return <Closed title={statusOf('refunded').label} line={`EarnKit reviewed it. Your ${total} is back with you.`} />;
+      return <Closed title={statusOf('refunded').label} line={`${goneAtPayout(b) ? 'The post was gone at payout.' : 'EarnKit reviewed it.'} Your ${total} is back with you.`} />;
     case 'lapsed':
       return <Closed title={statusOf('lapsed').label} line={v.counter && v.counter.answer === null ? "The counter wasn't answered in 48 hours. Nothing was charged." : "It wasn't paid in time. Nothing was charged."} />;
   }

@@ -30,9 +30,11 @@ function files(p: string): string[] {
 test('no v7.1 states or paths remain in the booking code', () => {
   const hits: string[] = []
   for (const f of PATHS.flatMap(files)) {
-    // This file, and the sweep test that plants a v7.1 leftover row on purpose.
-    if (f.endsWith('no-v71-states.test.ts') || f.endsWith('sweep.test.ts')) continue
-    const src = readFileSync(f, 'utf8')
+    // This file is skipped. In sweep.test.ts only the lines that plant a v7.1 leftover row on purpose (marked
+    // "v7.1 leftover") are skipped; the rest of that file is guarded.
+    if (f.endsWith('no-v71-states.test.ts')) continue
+    let src = readFileSync(f, 'utf8')
+    if (f.endsWith('sweep.test.ts')) src = src.split('\n').filter((l) => !l.includes('v7.1 leftover')).join('\n')
     for (const [name, re] of BANNED) if (re.test(src)) hits.push(`${f.replace(ROOT + '/', '')}: ${name}`)
   }
   assert.deepEqual(hits, [])

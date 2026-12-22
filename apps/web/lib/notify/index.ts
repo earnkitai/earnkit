@@ -1,6 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { sql } from '../db'
 import { currentChainId } from '../chain/config'
+import { payQuote } from '../booking/quote'
+import { now as clockNow } from '../clock'
 import { authSecret } from '../auth/session'
 import { BOTH_KINDS, displayName, noticeCopy, type Notice, type NoticeBooking, type NoticeKind, type NotifyKind, type Person } from './copy'
 import { EMAIL_FROM, EMAIL_ORIGIN, renderEmail, type RenderedEmail } from './email-html'
@@ -88,6 +90,8 @@ function sourceFromRow(r: Row): NoticeSource {
     acceptedAt: r.accepted_at ?? null,
     preferredAt: r.preferred_at ?? null,
     counter: r.counter ?? null,
+    flagReason: r.flag_reason ?? null,
+    postGoneAt: r.post_gone_at ?? null,
     creatorId: Number(r.creator_id),
     founderId: Number(r.founder_id),
   }
@@ -120,6 +124,38 @@ export async function turnOffEmails(xUserId: string, token: string): Promise<boo
 
 type Target = { xUserId: string; handle: string | null; error: string | null; email: RenderedEmail | null }
 
+/**
+ * The "said yes" email and the accepted reminder state what Pay will ask for: the same quote as the pay card
+ * (quote.ts), so a free first booking says $180, not $198. Read from the row; on a failed read the stored total.
+ */
+async function withPayTotal(kind: NoticeKind, src: NoticeSource): Promise<NoticeSource> {
+  if (!(kind === 'accepted' || (kind === 'reminder' && src.state === 'accepted'))) return src
+  try {
+    const [r] = await sql`
+      select id, founder_id, price_cents, fee_cents, total_cents, fee_waived, payment_info from bookings
+      where code = ${src.code} and chain_id = ${currentChainId()}`
+    if (!r) return src
+    const pi = r.payment_info as { preApprovalExpiry?: unknown } | null
+    const q = await payQuote(
+      sql,
+      {
+        id: Number(r.id),
+        founderId: Number(r.founder_id),
+        priceCents: Number(r.price_cents),
+        feeCents: Number(r.fee_cents),
+        totalCents: Number(r.total_cents),
+        feeWaived: r.fee_waived === true,
+        paymentInfo: pi && typeof pi.preApprovalExpiry === 'number' ? { preApprovalExpiry: pi.preApprovalExpiry } : null,
+      },
+      clockNow(),
+    )
+    return { ...src, payTotalCents: q.totalCents }
+  } catch (e) {
+    logged('quote', e)
+    return src
+  }
+}
+
 /** Writes the bell rows for one event, then sends their emails in the background. Returns the new row ids. */
 async function record(kind: NoticeKind, src: NoticeSource, key: string): Promise<number[]> {
   const people = await sql`select id, x_user_id, handle, name, email, email_bookings from creators where id in (${src.creatorId}, ${src.founderId})`
@@ -128,7 +164,7 @@ async function record(kind: NoticeKind, src: NoticeSource, key: string): Promise
   const f = byId.get(src.founderId)
   if (!c || !f) return []
   const person = (p: Row): Person => ({ name: displayName(p.name as string | null, p.handle as string), handle: p.handle as string })
-  const ctx = { booking: src, founder: person(f), creator: person(c) }
+  const ctx = { booking: await withPayTotal(kind, src), founder: person(f), creator: person(c) }
   const canSend = sender() !== null
 
   const targets: (Target & { n: Notice })[] = []

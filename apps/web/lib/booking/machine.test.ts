@@ -6,6 +6,8 @@ import {
   COUNTER_DUE_LEAD_MS,
   COUNTER_MS,
   dueDateError,
+  dueDayBounds,
+  endOfUtcDay,
   feeCents,
   FINAL_STATES,
   HOLD_MS,
@@ -226,7 +228,10 @@ test('accept: needs a receiver and a date 72h to 30d out; sets the pay clock', (
   assert.ok('error' in apply(b, 'accept', at(H), { dueAt: at(10 * D) })) // no receiver
   assert.ok('error' in apply(b, 'accept', at(H), { receiver: RECEIVER })) // no date
   assert.ok('error' in apply(b, 'accept', at(H), { dueAt: at(H + 72 * H - 1000), receiver: RECEIVER }))
-  assert.ok('error' in apply(b, 'accept', at(H), { dueAt: at(H + 30 * D + 1000), receiver: RECEIVER }))
+  // The latest is the end of the UTC day 30 days out (I-1): its last millisecond passes, the next one is refused.
+  const last = endOfUtcDay(at(H + 30 * D))
+  assert.ok(!('error' in apply(b, 'accept', at(H), { dueAt: last, receiver: RECEIVER })))
+  assert.ok('error' in apply(b, 'accept', at(H), { dueAt: new Date(last.getTime() + 1), receiver: RECEIVER }))
   const ok = apply(b, 'accept', at(H), { dueAt: at(H + 72 * H), receiver: RECEIVER })
   assert.ok(!('error' in ok))
   assert.equal(ok.state, 'accepted')
@@ -360,7 +365,9 @@ test('dueDateError: 72h lead by default, 30 days at most', () => {
   assert.equal(dueDateError(at(72 * H), T0), null)
   assert.ok(dueDateError(at(72 * H - 1), T0))
   assert.equal(dueDateError(at(30 * D), T0), null)
-  assert.ok(dueDateError(at(30 * D + 1), T0))
+  // The latest is the end of the UTC day 30 days out (a picked day means its end).
+  assert.equal(dueDateError(new Date('2027-01-20T23:59:59.999Z'), T0), null)
+  assert.ok(dueDateError(new Date('2027-01-21T00:00:00Z'), T0))
   assert.ok(dueDateError(at(119 * H), T0, COUNTER_DUE_LEAD_MS))
   assert.equal(dueDateError(at(120 * H), T0, COUNTER_DUE_LEAD_MS), null)
   assert.ok(dueDateError(new Date(NaN), T0))
@@ -387,4 +394,30 @@ test('paymentWindowOk: false when authorizationExpiry < due + 2 x 24h + 1h', () 
 test('every state is one of the listed ones', () => {
   const all: BookingState[] = ['requested', 'countered', 'accepted', 'funded', 'live', 'flagged', 'released', 'declined', 'expired', 'lapsed', 'cancelled', 'missed', 'refunded']
   assert.equal(new Set(all).size, 13)
+})
+
+test('I-1: a picked day is its end in UTC; the days the sheets offer are exactly the days the server takes', () => {
+  // 15:00 UTC: now + 72h is Dec 24 15:00, so Dec 24 (ending 23:59:59.999Z) is the first day; Dec 23 is not.
+  const now = new Date('2026-12-21T15:00:00Z')
+  const end = (day: string) => endOfUtcDay(new Date(`${day}T00:00:00Z`))
+  assert.equal(end('2026-12-29').toISOString(), '2026-12-29T23:59:59.999Z')
+  const accept = dueDayBounds(now, MIN_DUE_LEAD_MS)
+  assert.deepEqual(accept, { min: '2026-12-24', max: '2027-01-20' })
+  assert.equal(dueDateError(end(accept.min), now), null)
+  assert.ok(dueDateError(end('2026-12-23'), now))
+  assert.equal(dueDateError(end(accept.max), now), null)
+  assert.ok(dueDateError(end('2027-01-21'), now))
+  const counter = dueDayBounds(now, COUNTER_DUE_LEAD_MS)
+  assert.equal(counter.min, '2026-12-26')
+  assert.equal(dueDateError(end(counter.min), now, COUNTER_DUE_LEAD_MS), null)
+  assert.ok(dueDateError(end('2026-12-25'), now, COUNTER_DUE_LEAD_MS))
+  // Just before midnight and just after: the first day offered is still taken.
+  for (const iso of ['2026-12-21T00:00:00Z', '2026-12-21T23:59:59Z', '2026-12-21T00:00:01Z']) {
+    const n = new Date(iso)
+    const b = dueDayBounds(n)
+    assert.equal(dueDateError(end(b.min), n), null, iso)
+    assert.equal(dueDateError(end(b.max), n), null, iso)
+    assert.ok(dueDateError(new Date(end(b.min).getTime() - D), n), iso)
+    assert.ok(dueDateError(new Date(end(b.max).getTime() + 1), n), iso)
+  }
 })

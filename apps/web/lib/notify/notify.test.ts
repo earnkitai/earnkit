@@ -225,10 +225,11 @@ test('accept tells the founder to pay, and never says money is held or locked (M
   await notificationsIdle()
   const tom = await rows('fx-tom')
   assert.deepEqual(tom.map((r) => [r.kind, r.booking_code]), [['accepted', a.code]])
-  assert.equal(tom[0].title, '@maya_builds said yes. Pay $594 to lock it.')
-  assert.equal(tom[0].body, '$594')
+  // Tom's first booking: no fee, so the email says what the pay card asks for ($540, not $594).
+  assert.equal(tom[0].title, '@maya_builds said yes. Pay $540 to lock it.')
+  assert.equal(tom[0].body, '$540')
   const m = sent.find((x) => x.to === 'tom@example.com')!
-  assert.equal(m.subject, '@maya_builds said yes. Pay $594 to lock it.')
+  assert.equal(m.subject, '@maya_builds said yes. Pay $540 to lock it.')
   assert.match(m.text, /Pay by [A-Z][a-z]{2} \d{1,2} or the request closes\./)
   assert.doesNotMatch(`${m.subject}\n${m.text}`, /\b(held|hold|locked|escrow)\b/i)
   // Taking a counter says the same, at the countered price.
@@ -241,12 +242,40 @@ test('accept tells the founder to pay, and never says money is held or locked (M
   const mine = (await rows('fx-tom')).filter((r) => r.booking_code === c.code)
   assert.deepEqual(mine.map((r) => r.kind), ['countered', 'accepted'])
   assert.match(mine[0].title, /^@maya_builds suggests \$450 by [A-Z][a-z]{2} \d{1,2}$/)
-  assert.equal(mine[1].title, '@maya_builds said yes. Pay $495 to lock it.')
+  assert.equal(mine[1].title, '@maya_builds said yes. Pay $450 to lock it.')
   for (const r of mine.slice(1)) assert.doesNotMatch(`${r.title} ${JSON.stringify(r.email)}`, /\b(held|hold|locked|escrow)\b/i)
-  assert.equal(sent.filter((x) => x.subject.includes('Pay $495')).length, 1)
+  assert.equal(sent.filter((x) => x.subject.includes('Pay $450')).length, 1)
   // Locked is the first notice that says so.
   const l = await funded(t)
   assert.match((await rows('fx-maya')).find((r) => r.booking_code === l.code)!.title, /locked/)
+})
+
+test('I-2: the said-yes email and its reminder state the pay card total: $180 on the free first booking, $198 after', db, async () => {
+  const t = clockNow()
+  const { maya, tom } = await cast()
+  const first = await seedRequest({ creatorId: maya, founderId: tom, format: 'post', priceCents: 18000, now: t })
+  await seedAccept(first.code, MAYA.xUserId, WALLET, t)
+  await notificationsIdle()
+  const yes = (await rows('fx-tom')).find((r) => r.booking_code === first.code && r.kind === 'accepted')!
+  assert.equal(yes.title, '@maya_builds said yes. Pay $180 to lock it.')
+  assert.ok(sent.some((m) => m.subject === '@maya_builds said yes. Pay $180 to lock it.'))
+  assert.ok(!sent.some((m) => m.subject.includes('$198')))
+  await sweep(new Date(t.getTime() + 37 * H))
+  await notificationsIdle()
+  assert.ok(sent.some((m) => m.subject.startsWith('$180 to lock your post: pay by')))
+
+  // Tom's free booking is used (another one funded): the next yes asks $198, and so does its reminder.
+  await funded(t)
+  sent = []
+  const second = await seedRequest({ creatorId: maya, founderId: tom, format: 'post', priceCents: 18000, now: t })
+  await seedAccept(second.code, MAYA.xUserId, WALLET, new Date(t.getTime() + H))
+  await notificationsIdle()
+  const yes2 = (await rows('fx-tom')).find((r) => r.booking_code === second.code && r.kind === 'accepted')!
+  assert.equal(yes2.title, '@maya_builds said yes. Pay $198 to lock it.')
+  assert.ok(sent.some((m) => m.subject === '@maya_builds said yes. Pay $198 to lock it.'))
+  await sweep(new Date(t.getTime() + 38 * H))
+  await notificationsIdle()
+  assert.ok(sent.some((m) => m.subject.startsWith('$198 to lock your post: pay by')))
 })
 
 test('the other outcomes: declined, expired, cancelled and a refused counter each tell the right person', db, async () => {
@@ -369,7 +398,8 @@ test('reminders: once per deadline, from the first hourly sweep within 12h of it
   const ar = await reminders('fx-tom', a.code)
   assert.equal(ar.length, 1)
   assert.equal(ar[0].title, '@maya_builds said yes. Pay to lock it.')
-  const am = sent.find((m) => m.subject.startsWith('$594 to lock your video: pay by'))!
+  // Tom's first booking: no fee in the reminder either.
+  const am = sent.find((m) => m.subject.startsWith('$540 to lock your video: pay by'))!
   assert.ok(am)
   assert.doesNotMatch(`${am.subject}\n${am.text}`, /\b(held|hold|locked|escrow)\b/i)
 

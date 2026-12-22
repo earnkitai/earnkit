@@ -39,8 +39,8 @@ const faq = (start: string) => {
 
 test('each section says its facts', () => {
   const facts: Record<string, string[]> = {
-    'how-it-works': ['Base Account or your own wallet', 'Request a creator. Pay only after they say yes.', 'Your money sits in an audited escrow on Base.', 'The creator is paid 24h after the post goes live. If the post is gone, you get it back.', 'No answer in 72h, or no payment in 48h after a yes: the request closes, nothing is charged.', 'Post within 7 days', 'Video within 10 days', 'Podcast or Space within 21 days'],
-    fees: ['Creators pay nothing', '10% on top', 'every refund is 100%'],
+    'how-it-works': ['Base Account or your own wallet', 'Request a creator. Pay only after they say yes.', 'Your money sits in an audited escrow on Base.', 'The creator is paid 24h after the post goes live. If the post is gone, you get it back.', 'No answer in 72h, or no payment in 48h after a yes: the request closes, nothing is charged.', 'picks a post date, 3 to 30 days out', 'counters once with another date'],
+    fees: ['Creators pay nothing', '10% on top', 'every refund is 100%', 'Your first paid booking has no fee.'],
     'your-money': ['never holds your money', 'AuthCaptureEscrow', '0xf96815976523E00e65Be8f34cA5e64b4f41EB19c', 'basescan.org/address/0xf96815976523E00e65Be8f34cA5e64b4f41EB19c', 'Basescan'],
     'prices-and-reach': ['last 20 original posts', 'past 90 days', 'fewer than 5 posts', '$4.70', 'never go below $20', '3 times a post', '1.67 times a post', '7 days'],
     'posting-on-x': ['Paid partnership', 'EU, the UK or Australia', 'never posts for you'],
@@ -53,6 +53,9 @@ test('each section says its facts', () => {
   }
   assert.ok(faq('Can I use EarnKit outside the US?').includes('EU, the UK or Australia'));
   assert.ok(faq('What does EarnKit cost creators?').includes('Nothing'));
+  assert.ok(faq("What happens if the creator doesn't post?").includes('3 to 30 days out'));
+  // v7.2: no v7.1 per-format due-date promise anywhere in the docs.
+  for (const s of DOCS_SECTIONS) for (const t of s.blocks.flatMap((b) => b.p)) assert.ok(!/within (7|10|21) days/.test(t), t);
   assert.ok(faq('Does EarnKit post for me?').startsWith('No.'));
 });
 
@@ -81,4 +84,13 @@ test('llms.txt follows llmstxt.org: H1, summary quote, link sections, MCP marked
   assert.match(t, /- \[Brand kit\]\(https:\/\/earnkit\.com\/brand\)/);
   assert.match(t, /v7\.2/);
   assert.ok(t.includes('Know your worth'));
+});
+
+test('v7.2 dates and the free booking: llms.txt and the docs say the agreed date and the first paid booking', () => {
+  const t = all()
+  assert.ok(!/Due within|within (7|10|21) days|first request has no fee/.test(t))
+  const l = llmsTxt('https://earnkit.com')
+  assert.ok(l.includes('the founder picks one, 3 to 30 days out'))
+  assert.ok(l.includes('Your first paid booking has no fee.'))
+  assert.ok(l.includes('Off unless the creator turns it on.'))
 });

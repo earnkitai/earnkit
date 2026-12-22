@@ -199,11 +199,30 @@ export const CONFIRM_MARGIN_MS = H
 export const DUE_DAYS: Record<Format, number> = { post: 7, video: 10, podcast: 21 }
 const NOTE_MAX = 500
 
-/** Why `d` can't be a post date at `now` (null: it can). `lead` is the shortest time from now. */
+/** The last millisecond of `d`'s day in UTC (23:59:59.999Z): a picked day means the end of that day. */
+export function endOfUtcDay(d: Date): Date {
+  const e = new Date(d.getTime())
+  e.setUTCHours(23, 59, 59, 999)
+  return e
+}
+
+/** YYYY-MM-DD in UTC. */
+const ymd = (d: Date) => d.toISOString().slice(0, 10)
+
+/**
+ * The days a date field may offer at `now` (YYYY-MM-DD, UTC), exactly the days dueDateError accepts once a
+ * day is read as its end: min is the day of now + lead (its end is always at or after now + lead), max is
+ * the day of now + 30 days (dueDateError allows up to the end of that day).
+ */
+export function dueDayBounds(now: Date, lead: number = MIN_DUE_LEAD_MS): { min: string; max: string } {
+  return { min: ymd(new Date(now.getTime() + lead)), max: ymd(new Date(now.getTime() + MAX_DUE_MS)) }
+}
+
+/** Why `d` can't be a post date at `now` (null: it can). `lead` is the shortest time from now; the latest is the end of the day 30 days out. */
 export function dueDateError(d: Date, now: Date, lead: number = MIN_DUE_LEAD_MS): string | null {
   if (!(d instanceof Date) || Number.isNaN(d.getTime())) return 'Pick a date.'
   if (d.getTime() < now.getTime() + lead) return `Pick a date at least ${Math.round(lead / D)} days out.`
-  if (d.getTime() > now.getTime() + MAX_DUE_MS) return 'Pick a date within 30 days.'
+  if (d.getTime() > endOfUtcDay(new Date(now.getTime() + MAX_DUE_MS)).getTime()) return 'Pick a date within 30 days.'
   return null
 }
 
@@ -228,6 +247,8 @@ export function paymentWindowOk(pi: PaymentInfo, builtAt: Date, dueAt: Date, now
 /** fee = round(price x 10%, to the cent); 0 when waived (the founder's first booking). */
 /** The lowest price a booking or a change may have ($1). Below it the rounded fee could pass 10% of the total. */
 export const MIN_PRICE_CENTS = 100
+/** The highest offer or counter price ($100,000). */
+export const MAX_PRICE_CENTS = 100_000_00
 
 /**
  * 10% of the price, rounded to the cent (0 when waived). The escrow caps the fee at maxFeeBps 1000 of the
@@ -351,6 +372,7 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
       const hasDate = input.dueAt !== undefined && input.dueAt !== null
       if (!hasPrice && !hasDate) return { error: 'Change the price or the date.' }
       if (hasPrice && (!Number.isSafeInteger(input.priceCents) || input.priceCents! < MIN_PRICE_CENTS)) return { error: BAD_PRICE }
+      if (hasPrice && input.priceCents! > MAX_PRICE_CENTS) return { error: 'Pick a price of $100,000 or less.' }
       if (hasDate && !validDate(input.dueAt)) return { error: 'Pick a date.' }
       if (!validReceiver(input.receiver)) return { error: NO_WALLET }
       // The founder has 48h to answer, then the 72h lead: a kept preferred date needs it too.
