@@ -188,12 +188,12 @@ const PAY_FAILED = "The payment didn't go through. Try again in a minute."
 
 /** The payment to sign for an accepted request (the same one again while it is signable). */
 export async function prepareAction(code: string): Promise<Prepared | { error: string }> {
-  const s = await getSession()
-  if (!s) return { error: SIGN_IN }
-  if (!CODE.test(String(code))) return { error: NOT_YOURS }
-  if (!payLimit(s.xUserId)) return { error: TOO_MANY }
   try {
-    return await preparePayment(String(code), s.xUserId)
+    // The founder gate (role on the stored row, then viewFor) runs before anything can settle or read the chain.
+    const f = await asFounder(code)
+    if ('error' in f) return f
+    if (!payLimit(f.xUserId)) return { error: TOO_MANY }
+    return await preparePayment(String(code), f.xUserId)
   } catch (e) {
     logged('prepare', e)
     return { error: PAY_FAILED }
@@ -202,12 +202,11 @@ export async function prepareAction(code: string): Promise<Prepared | { error: s
 
 /** The founder's signature: the server authorizes into escrow and funds the booking (authorizeAndFund). */
 export async function payAction(code: string, payer: string, signature: string): Promise<Result> {
-  const s = await getSession()
-  if (!s) return { error: SIGN_IN }
-  if (!CODE.test(String(code))) return { error: NOT_YOURS }
-  if (!payLimit(s.xUserId)) return { error: TOO_MANY }
   try {
-    return await submitSignature(String(code), s.xUserId, String(payer) as Address, String(signature) as Hex)
+    const f = await asFounder(code)
+    if ('error' in f) return f
+    if (!payLimit(f.xUserId)) return { error: TOO_MANY }
+    return await submitSignature(String(code), f.xUserId, String(payer) as Address, String(signature) as Hex)
   } catch (e) {
     logged('pay', e)
     return { error: PAY_FAILED }

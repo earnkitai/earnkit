@@ -188,3 +188,40 @@ test('Request again: a released booking prefills brief, link and tag for its fou
   await signIn(page, 'ana_ships', `/@maya_builds?book=video&brief=${a}`);
   await expect(page.getByRole('dialog').getByLabel('Brief')).toHaveValue('');
 });
+
+test('a total that changed before paying is shown first; only the second tap signs', async ({ page }) => {
+  await seed();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const [a] = await threeRequests(page);
+  // maya said yes (receiver fixed); devtom's free first booking is unused, so the card shows $540 with no fee.
+  await db(
+    (sql) => sql`update kit.bookings set state = 'accepted', receiver = ${WALLET}, accepted_at = now(), due_at = now() + interval '10 days',
+      reply_by = now() + interval '48 hours' where code = ${a}`,
+  );
+  await page.addInitScript((address) => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__kitSigns = 0;
+    w.__kitTestSigner = {
+      address,
+      signTypedData: async () => {
+        w.__kitSigns = (w.__kitSigns as number) + 1;
+        return `0x${'11'.repeat(65)}`;
+      },
+    };
+  }, PAYER);
+  await signIn(page, 'devtom', `/b/${a}`);
+  await expect(page.locator('.fprows')).toContainText('Fee$0 · first booking');
+  await expect(page.locator('.fprows')).toContainText('Total$540');
+  // The free booking is used elsewhere before the tap: the server's total is now $594.
+  await spendFreeBooking('devtom');
+  await page.getByRole('button', { name: 'Pay on Base' }).click();
+  await expect(page.getByText('Your free booking was used. New total $594.')).toBeVisible();
+  await expect(page.locator('.fprows')).toContainText('Fee$54');
+  await expect(page.locator('.fprows')).toContainText('Total$594');
+  expect(await page.evaluate(() => (window as unknown as { __kitSigns: number }).__kitSigns)).toBe(0);
+  expect((await row(a)).state).toBe('accepted');
+  await page.screenshot({ path: join(SHOTS, 'v72-task5-new-total-390.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: 'Pay on Base' }).click();
+  await expect(page.getByRole('heading', { name: '$594 locked on Base' })).toBeVisible();
+  expect((await row(a)).total_cents).toBe(59400);
+});

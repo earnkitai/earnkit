@@ -918,7 +918,7 @@ function samePaymentInfo(a: PaymentInfo, e: PaymentInfo): boolean {
   )
 }
 
-export const FREE_USED = 'Your free first booking is already used. Book again.'
+export const FREE_USED = 'Your free first booking is used. Pay again to pay with the fee.'
 export const PAY_CLOSED = 'The time to pay ran out. Send a new request.'
 
 /** The fee assert: fee = round(price x 10%) (0 when waived, $1 price floor) and total = price + fee. */

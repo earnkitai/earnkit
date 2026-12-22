@@ -322,3 +322,28 @@ test('the pay-window line for a PaymentInfo built by hand is still checked (no f
   assert.deepEqual(await submitSignature(code, TOM, PAYER, SIG), MISMATCH)
   assert.equal(ops('authorize'), 0)
 })
+
+test('a stranger with the code is refused before anything settles or reads the chain', db, async () => {
+  await person('fx-lea', 'leapark')
+  const t = clockNow()
+  const code = await accepted(t)
+  await prepared(code, t)
+  await sql`update bookings set payer = ${PAYER}, payment_info = jsonb_set(payment_info, '{payer}', to_jsonb(${PAYER}::text)) where code = ${code}`
+  // Past reply_by: any settle would lapse the row (and its void would read the chain).
+  fakeEscrowControl.failNext('state', new EscrowError('timeout', 'fake: no chain read expected'), 99)
+  const late = new Date(t.getTime() + 49 * H)
+  const before = (await getBooking(code))!
+  assert.deepEqual(await preparePayment(code, 'fx-lea', late), { error: 'Booking not found.' })
+  assert.deepEqual(await preparePayment(code, 'fx-nobody', late), { error: 'Booking not found.' })
+  assert.deepEqual(await submitSignature(code, 'fx-lea', PAYER, SIG), { error: 'Booking not found.' })
+  const after = (await getBooking(code))!
+  assert.equal(after.state, 'accepted')
+  assert.equal(after.updatedAt.getTime(), before.updatedAt.getTime())
+  const [ev] = await sql`select count(*)::int as n from booking_events where booking_id = ${after.id} and kind in ('effect_failed', 'lapsed', 'clock')`
+  assert.equal(ev.n, 0)
+  // The founder's own call settles: the clock runs (its void can't read the chain yet, so it stays accepted and records the failure).
+  assert.deepEqual(await preparePayment(code, TOM, late), { error: 'The time to pay ran out. Send a new request.' })
+  const [ev2] = await sql`select count(*)::int as n from booking_events where booking_id = ${after.id} and kind = 'effect_failed'`
+  assert.equal(ev2.n, 1)
+  fakeEscrowControl.reset()
+})

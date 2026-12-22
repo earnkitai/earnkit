@@ -6,12 +6,18 @@ import { ArrowUpRight } from '@phosphor-icons/react';
 import { BasePayButton } from './BasePayButton';
 import { balanceAction, payAction, prepareAction } from '../b/[code]/actions';
 import { getSigner, typedDataJson, usdc, type Provider } from './base-signer';
+import { money } from './booking/format';
 
 const ADD_FUNDS = 'https://keys.coinbase.com';
 const PAID = 'Paid. Refresh.';
-const money = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
+const FREE_USED = 'Your free first booking is used. Pay again to pay with the fee.';
 
 type Quote = { priceCents: number; feeCents: number; totalCents: number; feeWaived: boolean };
+type PreparedOk = Extract<Awaited<ReturnType<typeof prepareAction>>, { typedData: unknown }>;
+const quoteOf = (p: PreparedOk): Quote => ({ priceCents: p.priceCents, feeCents: p.feeCents, totalCents: p.totalCents, feeWaived: p.feeWaived });
+/** The line shown when the server's total is not the one on the card: the card updates, the next tap pays. */
+const changed = (from: Quote, to: Quote) =>
+  from.feeWaived && !to.feeWaived ? `Your free booking was used. New total ${money(to.totalCents)}.` : `The total changed. New total ${money(to.totalCents)}.`;
 
 /**
  * The founder's pay step on an accepted request: the money (price, fee, total), then Pay on Base. Pay: the
@@ -25,6 +31,7 @@ export function PayOnBase({ code, chainId, quote }: { code: string; chainId: num
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [short, setShort] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   /** One Pay at a time, even before React re-renders the disabled button. */
   const paying = useRef(false);
   const provider = useRef<Provider | null>(null);
@@ -34,6 +41,7 @@ export function PayOnBase({ code, chainId, quote }: { code: string; chainId: num
     paying.current = true;
     setError(null);
     setShort(null);
+    setNote(null);
     try {
       setBusy('Paying');
       const p = await prepareAction(code);
@@ -42,7 +50,12 @@ export function PayOnBase({ code, chainId, quote }: { code: string; chainId: num
         else setError(p.error);
         return;
       }
-      setQ({ priceCents: p.priceCents, feeCents: p.feeCents, totalCents: p.totalCents, feeWaived: p.feeWaived });
+      // Money first: never open the wallet for a total the founder has not seen. Show it; the next tap pays.
+      if (p.totalCents !== q.totalCents) {
+        setNote(changed(q, quoteOf(p)));
+        setQ(quoteOf(p));
+        return;
+      }
 
       setBusy('Confirm in Base');
       const signer = await getSigner(p.chainId || chainId, provider);
@@ -61,6 +74,15 @@ export function PayOnBase({ code, chainId, quote }: { code: string; chainId: num
       setBusy('Paying');
       const r = await payAction(code, signer.address, signature);
       if ('error' in r) {
+        // The free first booking went to another booking meanwhile: show the total with the fee, the next tap pays it.
+        if (r.error === FREE_USED) {
+          const again = await prepareAction(code);
+          if (!('error' in again) && again.totalCents !== q.totalCents) {
+            setNote(changed(q, quoteOf(again)));
+            setQ(quoteOf(again));
+            return;
+          }
+        }
         setError(r.error);
         return;
       }
@@ -102,6 +124,11 @@ export function PayOnBase({ code, chainId, quote }: { code: string; chainId: num
           <span>{money(q.totalCents)}</span>
         </div>
       </div>
+      {note && (
+        <p className="fpnote" role="status">
+          {note}
+        </p>
+      )}
       {error && (
         <p className="bkerr cberr fperr" role="alert">
           {error}

@@ -33,9 +33,10 @@ function basescan(tx: string | null): string | null {
 async function payQuote(b: BookingView, now: Date): Promise<PayProps> {
   const k = b.booking;
   const chainId = chainConfig().chainId;
-  if (k.paymentInfo && now.getTime() < k.paymentInfo.preApprovalExpiry * 1000 - 2 * 60_000)
-    return { chainId, quote: { priceCents: k.priceCents, feeCents: k.feeCents, totalCents: k.totalCents, feeWaived: k.feeWaived } };
   const waived = !(await freeFirstUsed(sql, k.founderId, k.id));
+  // Same rule as preparePayment: a signable stored payment is kept unless it is free and the free booking is gone.
+  if (k.paymentInfo && now.getTime() < k.paymentInfo.preApprovalExpiry * 1000 - 2 * 60_000 && (waived || !k.feeWaived))
+    return { chainId, quote: { priceCents: k.priceCents, feeCents: k.feeCents, totalCents: k.totalCents, feeWaived: k.feeWaived } };
   const fee = feeCents(k.priceCents, waived);
   return { chainId, quote: { priceCents: k.priceCents, feeCents: fee, totalCents: k.priceCents + fee, feeWaived: waived } };
 }

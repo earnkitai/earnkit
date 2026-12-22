@@ -66,7 +66,10 @@ const isLockTimeout = (e: unknown) => (e as { code?: string } | null)?.code === 
  */
 export async function preparePayment(code: string, founderXId: string, now: Date = clockNow()): Promise<Prepared | { error: string }> {
   if (typeof code !== 'string' || !/^[a-z2-7]{10}$/.test(code)) return { error: NOT_FOUND }
-  if (!(await getBooking(code))) return { error: NOT_FOUND }
+  // Role first, on the row as it stands (M5): a stranger never triggers a settle or a chain read.
+  const found = await getBooking(code)
+  const [me] = found ? await sql`select id from creators where x_user_id = ${founderXId}` : []
+  if (!found || !me || Number(me.id) !== found.founderId) return { error: NOT_FOUND }
   await settle(code, now)
   let out: { pi: PaymentInfo; b: { priceCents: number; feeCents: number; totalCents: number; feeWaived: boolean } } | { error: string }
   try {
