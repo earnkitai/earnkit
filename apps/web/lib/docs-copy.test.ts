@@ -37,9 +37,18 @@ const faq = (start: string) => {
   return f.a;
 };
 
+test('llms.txt carries the v7.3 offer, receipt and lock lines', () => {
+  const t = llmsTxt('https://earnkit.com');
+  for (const w of [
+    "Make an offer to anyone on X, even if they aren't on EarnKit yet. They have 7 days to answer.",
+    'Once a creator is paid, the booking page shows a public receipt: who, what and the Basescan link. Never the brief.',
+    'If the creator has a saved wallet, the founder can sign ahead; the money moves only when they say yes.',
+  ]) assert.ok(t.includes(w), w);
+});
+
 test('each section says its facts', () => {
   const facts: Record<string, string[]> = {
-    'how-it-works': ['Base Account or your own wallet', 'Request a creator. Pay only after they say yes.', 'Your money sits in an audited escrow on Base.', 'The creator is paid 24h after the post goes live. If the post is gone, you get it back.', 'No answer in 72h, or no payment in 48h after a yes: the request closes, nothing is charged.', 'picks a post date, 3 to 30 days out', 'counters once with another date'],
+    'how-it-works': ['Base Account or your own wallet', 'Request a creator. Pay only after they say yes.', 'Your money sits in an audited escrow on Base.', 'The creator is paid 24h after the post goes live. If the post is gone, you get it back.', 'No answer in 72h, or no payment in 48h after a yes: the request closes, nothing is charged.', 'picks a post date, 3 to 30 days out', 'counters once with another date', "Make an offer to anyone on X, even if they aren't on EarnKit yet. They have 7 days to answer.", 'Once a creator is paid, the booking page shows a public receipt: who, what and the Basescan link. Never the brief.'],
     fees: ['Creators pay nothing', '10% on top', 'every refund is 100%', 'Your first paid booking has no fee.'],
     'your-money': ['never holds your money', 'AuthCaptureEscrow', '0xf96815976523E00e65Be8f34cA5e64b4f41EB19c', 'basescan.org/address/0xf96815976523E00e65Be8f34cA5e64b4f41EB19c', 'Basescan'],
     'prices-and-reach': ['last 20 original posts', 'past 90 days', 'fewer than 5 posts', '$4.70', 'never go below $20', '3 times a post', '1.67 times a post', '7 days'],

@@ -3718,31 +3718,41 @@ preferred date and must-haves (an https link, a tag, stays up). The creator answ
 - **Refund words.** A refund with no flag after the re-read saw the post gone says "The post was gone at payout." (`copy.goneAtPayout`), never "reviewed". Counter prices are capped at $100,000 like offers (`MAX_PRICE_CENTS`). `/admin` also lists an `accepted` row with a built payment a day past its pay time (its lapse void kept failing).
 - **Removed:** `create.ts` and the `pending` and `abandoned` states, `change_requested`, `change.ts`, `reauth`, `stale_payment_info`, `ownerVoidOld`, `/go/<code>`, `link-preview`, `booked.tsx` (replaced by `locked.tsx`), click counting. Columns stay in place, unused (migrations are additive: `012_request_first.sql`, `013_request_rules.sql`). `lib/booking/no-v71-states.test.ts` fails if any of these words returns to the booking code.
 
-## v7.3: offers to anyone on X (Task 2, data and logic)
+### v7.3 offers
+
+Branch `v7.3-offers`. A founder can offer to any public X account, the creator gets paid the same way, and the paid booking is a public receipt. Migrations `014_offers.sql` (`creators.placeholder`, `bookings.unclaimed`, partial index) and `015_lock_on_yes.sql` (`bookings.lock jsonb`) are additive with defaults, so existing rows read `unclaimed = false`, `lock = null`. Every new `kit.bookings` query is chain-scoped. PR number and deploy id: filled in after merge.
+
+- **Why `bookings.unclaimed` and not `creators.live`.** The reply window and the 5-offer cap must not change under a booking when the person later signs in (their row flips `live` or `placeholder`). The flag is fixed at request time, so the 7-day clock and the cap count stay what the founder was told.
+- **Placeholder ownership.** A placeholder creators row is keyed on `x_user_id`. The real person's sign-in (`upsertCreatorFromX`, conflict on `x_user_id`) is the same row, with its bookings, and clears `placeholder`. An offer only ever parks another placeholder's handle, never a signed-in row's.
+- **Never settle.** `publicViewFor` and `receiptFor` read the stored row only. A stranger's page view makes no chain read, no chain write and no X read.
+
+**Offers to anyone on X (data and logic).**
 
 - A founder may request any public X account. No live creators row: `offerTarget` checks the handle with the worth lookup (cache first, public lane of the $20 X cap); protected, unknown, invalid, busy and paused are refused in plain words before any write. Sending makes a placeholder creators row (`ensurePlaceholder`, `live = false`, keyed on `x_user_id`), so the real person's later sign-in (`upsertCreatorFromX`, on conflict x_user_id) is the same row with its bookings and clears `placeholder`. An offer only ever parks another placeholder's handle; a row that ever signed in never loses its handle to an offer. A cold X read from `requestAction` spends the IP's daily cold lookups, like /api/worth.
 - `kit.bookings.unclaimed` is fixed at request time (`014_offers.sql`): 7 days to reply (`UNCLAIMED_REPLY_MS`) and the 5-open-offers cap (`MAX_OPEN_UNCLAIMED`, chain-scoped, counted on the booking flag, not the creator's current live flag). The 3-per-creator cap still applies. No creator rule, "I don't do" or formats-on check; post or video only.
 - The unclaimed creator gets no bell, email or reply reminder (the founder's own post is the delivery). Accept or counter by them saves the wallet (`setPayoutFor` `anyRow`) and never makes them live.
 
-## v7.3: the founder's front door (Task 3)
+**The founder's front door.**
 
 - `/creators` opens with "Who do you want posting about you?" (`OfferBox` -> `findOfferAction` -> `findOffer`). A live creator and any public X account go to `/@handle`; a private, unknown or invalid handle is worded under the box and the founder stays on `/creators`. The home page is unchanged (it talks only to creators).
 - `/@handle` for a public account not on EarnKit is the offer page: the founder writes their own offer (post or video, 7-day window, the Task 2 rules). The page resolves through `offerTarget` with the same per-IP cold lookup allowance as the box, so a box lookup followed by the page view costs one X read in total (cache). Signed out: Continue with X (`next=/@handle?book=<format>`); the person themselves sees "This is you." and Claim it with X.
 
-## v7.3: the offer page for strangers (Task 4)
+**The offer page for strangers.**
 
 - `/b/<code>` for an offer to someone not on EarnKit is reachable by its link alone: a signed-out visitor or a signed-in stranger gets a teaser (founder, "offers @handle $X for a post", the date, "Paid in USDC on Base once it's live", Sign in with X as @handle). It is built by `publicViewFor` from the stored row: no settle, so a stranger never causes a chain read, a chain write or an X read, and the brief, must-haves, counter and decline reason are never in it. Once the offer is no longer open it reads "This offer has ended". Parties and owners still get `viewFor` first. Noindex.
 - The placeholder creator, once signed in, is the booking's creator and sees the normal creator view; Accept asks for a wallet (none saved) and never makes them live. Under their answer: "Set your prices and get more offers." to `/claim`.
 - `/admin` lists open offers to people not on EarnKit (running chain only) with a link to copy, so the owner can pass offers on. There is no public list.
 
-## v7.3: share moments (Task 5)
+**Share moments.**
 
+- Share texts (`lib/share.ts`): offer `Offering @handle $150 for a post on X. Paid in USDC on Base once it's live. earnkit.com/b/CODE` (or "for a video"); payout `Got paid $150 for one post on X. Paid in USDC on Base: <basescan tx> earnkit.com/b/CODE`.
 - EarnKit never posts. The founder's sent request shows "Post the offer on X" and the creator's Paid view shows "Share your payout" (only once the capture is on Basescan); both are x.com intent links the person clicks, with fixed copy from `lib/share.ts` and the same `money()` the pages use.
 - A released booking's `/b/<code>` is a public receipt for anyone who isn't a party (signed out or not): creator, founder, format, what the creator got, the post and Basescan. It is built from the stored row by an allowlist (no settle, never the brief), with an OG card "Paid $X". Other states keep a generic card (the site card), so a preview never carries offer details. Every `/b` page stays noindex.
 - `/home` shows "Add this to your X bio" with the creator's page link and Copy.
 
-## v7.3: lock it on yes (Task 6)
+**Lock it on yes.**
 
 - When the creator is live with a saved payout wallet, the request sheet offers "Lock it the moment they say yes. No money moves until then." With the tick the request is sent first, then the founder signs the same USDC ReceiveWithAuthorization as pay after yes, built at request time: receiver = the saved wallet, total = offer + fee (the free first booking decided at signing), preApprovalExpiry = the reply deadline, authorizationExpiry = 45 days from signing. It is kept in `kit.bookings.lock` (`015_lock_on_yes.sql`); nothing goes on chain before the yes. A cancelled or refused sign still opens the request ("Not locked. You pay after the yes."). Never for an unclaimed request.
 - At the yes, `acceptRequest` runs `fundFromLock` (`lib/booking/lock.ts`). It falls back to pay after yes (the row stays `accepted` with its 48h clock and the founder gets the usual `accepted` notice) on a counter, a new price, a receiver that differs from the signed one, a signature inside 2 minutes of its pre-approval expiry, a free first booking used meanwhile, a short USDC balance, or any error. Otherwise it copies the lock into the payment columns under the row lock (`payment_built_at` = signing time) and calls `authorizeAndFund` with window `'lock'`: the same outbox, fee assert, free-first advisory lock and state reads; only the expiry check is `lockWindowOk` in place of `paymentWindowOk`. The founder hears `locked_on_yes`, the creator `locked`.
 - Exactly one authorize per booking: the copy only happens on an `accepted` row with no other payment and nothing pending, `authorizeAndFund` serializes on the row lock and reads the chain before sending, and a failed fund clears the copied payment only when the outbox has no authorize for its salt. A recorded fallback (`lock_fallback` event) makes the lock one-shot.
+- Test coverage: `e2e/journey.spec.ts` has the offer leg: devtom offers new_voice $150 from `/creators`, new_voice signs in and accepts with a wallet, devtom pays $165, new_voice posts, the sweep pays, signed out sees the receipt (shots `shots/v73-task7-*`). Fixture post `FIXTURE_POSTS.newVoiceLive` in `lib/x/fixture.ts`. The copy lives in `lib/docs-copy.ts` (how-it-works) and `lib/llms.ts`.

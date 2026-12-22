@@ -598,7 +598,11 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `e2e/journey.spec.ts`: request, counter, take it, pay $495, live, 24h, sweep, paid at 1280 and 390, plus the no-pay close
 
 
-## v7.3 offers (Task 2: offers to anyone on X)
+## v7.3 offers
+
+New and changed files per task. Migrations `db/migrations/014_offers.sql` and `015_lock_on_yes.sql`.
+
+### Task 2: offers to anyone on X
 
 - `db/migrations/014_offers.sql`: `kit.creators.placeholder boolean not null default false` (a row an offer made; `upsertCreatorFromX` sets it false), `kit.bookings.unclaimed boolean not null default false`, partial index `bookings_unclaimed_open_idx (chain_id, founder_id)` on open unclaimed rows
 - `lib/offer-target.ts`: `offerTarget(handle, { allowCold, provider })` (live row: no X call; else `lookup` public lane; answers `live`, `unclaimed` from the newest `x_profiles` row, or `refused` with `REFUSAL[reason]`); `ensurePlaceholder(tx, xUserId)` makes the `live = false` creators row from `x_profiles` (placeholder true; parks a handle holder only when it is a placeholder, any other holder is refused as busy; keeps an existing row); for a `member`/`claimable` lookup the creators row holding the handle wins over a stale `x_profiles` row; `app/b/[code]/actions.ts` `requestAction` passes `allowCold: () => allowColdLookup(clientIp(headers()))`
@@ -607,7 +611,7 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `lib/notify/index.ts`: no `requested` notice and no reply reminder for an unclaimed `requested` row
 - `lib/x/fixture.ts` `new_voice` (public, 20 posts, never seeded in e2e), `public/fixtures/new_voice.png`
 
-## v7.3 offers (Task 3: the founder's front door)
+### Task 3: the founder's front door
 
 - `lib/offer-target.ts` `findOffer(handle, ip, { provider })`: 20/min per IP plus `allowColdLookup(ip)`; `live`/`unclaimed` answer `{ href: '/@' + handle }`, refused answers `{ error: REFUSAL line }`. `app/creators/actions.ts` `findOfferAction(handle)` wraps it with `clientIp(headers())`
 - `app/ui/OfferBox.tsx` (client): "Who do you want posting about you?", the HandleBox look (`.hwrap .handle .hfield .hbtn`), Make an offer; routes on `href`, shows the error line under the field (`.fofr`, `.fofrnote` in globals.css). Sits above `CreatorSearch` on `app/creators/page.tsx`
@@ -615,7 +619,7 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `app/ui/BookSheet.tsx` offer mode (`prices: null`): inline `section.sheet.bk.bkinl` (no dim, no Close, no head), no "I don't do" or rule line, own page says "This is you." with Claim it with X. `app/ui/RequestForm.tsx` `price: number | null`: null starts the offer empty, label "Your offer"
 - e2e `e2e/offer.spec.ts`; shots `shots/v73-task3-*`
 
-## v7.3 offers (Task 4: the offer page for strangers, /admin open offers)
+### Task 4: the offer page for strangers, /admin open offers
 
 - `lib/booking/public.ts` `publicViewFor(code, now?)`: the stored row only (`getBooking`, never `settle`, no chain or X read). Unclaimed and requested/countered before `reply_by` → `{ kind: 'teaser', code, founder: { handle, name, avatarUrl }, creatorHandle, format, priceCents, preferredAt }` (never brief, must-haves, counter or decline reason); unclaimed in any other non-released state → `{ kind: 'ended' }`; else null. Tests `lib/booking/public.test.ts`
 - `app/b/[code]/page.tsx`: parties and owners first (`viewFor`, signed in only); anyone else gets `PublicPage` (`OfferTeaser` / `OfferEnded` in `app/b/[code]/teaser.tsx`); no public view → signed out redirects to sign-in, signed in 404s. Metadata stays noindex
@@ -623,7 +627,7 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `lib/booking/admin.ts` `openOffersToUnclaimed(now?)` (chain-scoped, unclaimed, requested, `reply_by > now`, newest first, 50); `/admin` "Open offers" with a Copy link (`${siteUrl()}/b/<code>`) per row
 - e2e `e2e/teaser.spec.ts`; shots `shots/v73-task4-*`
 
-## v7.3 offers (Task 5: share moments, public receipt, bio link)
+### Task 5: share moments, public receipt, bio link
 
 - `lib/share.ts`: `siteHost(site)`, `basescanTx(tx, chain)` (moved from `app/b/[code]/page.tsx`), `offerIntent({ handle, priceCents, format, code, site })` and `payoutIntent({ priceCents, format, code, site, basescan })` (`https://x.com/intent/post?text=`; exact copy in the tests). Tests `lib/share.test.ts`
 - `lib/money.ts` `money(cents)`: the one dollar formatter (`app/ui/booking/format.ts` re-exports it), used by pages, cards and share posts
@@ -634,7 +638,7 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `lib/booking/status.ts` `noAnswerLine(unclaimed, who)`: an expired request says 7 days (unclaimed) or 72 hours, in both booking views
 - e2e `e2e/share.spec.ts`; shots `shots/v73-task5-*`
 
-## v7.3 offers (Task 6: lock it on yes)
+### Task 6: lock it on yes
 
 - `db/migrations/015_lock_on_yes.sql`: `kit.bookings.lock jsonb` (`{ paymentInfo (bigints as strings, payer 0x0), salt, priceCents, feeWaived, feeCents, totalCents, receiver, replyBy, signedAt, signature, payer }`)
 - `lib/booking/lock.ts`: `prepareLock(code, founderXId, now?)` (returns pay.ts `Prepared`), `submitLock(code, founderXId, payer, signature, now?)` (chain-checked with `verifyTypedData` unless the fake escrow is on), `fundFromLock(code, now?)` -> `{ funded: true } | { fallback: LockFallback }`; events `lock_built`, `lock_signed`, `lock_applied`, `lock_fallback`, `lock_cleared`. Tests `lib/booking/lock.test.ts`, the two anvil "lock on yes" cases (both forks)
@@ -646,3 +650,6 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `app/b/[code]/actions.ts` `prepareLockAction`, `lockAction`; `app/ui/RequestForm.tsx` `lockable` tick and sign step (`getSigner`, so `window.__kitTestSigner` in e2e); `app/u/[handle]/page.tsx` `viewer.lockable`; `BookSheet` passes it; `FounderView` `requested` shows "Locks on yes: $594" or, with `?lock=no`, "Not locked. You pay after the yes."
 - `lib/chain/real-escrow.anvil.test.ts`: `KIT_ANVIL_CHAIN=base` forks Base mainnet (`KIT_BASE_RPC`), `KIT_CHAIN=base`, clears the payer's 7702 code with `anvil_setCode`
 - e2e `e2e/request.spec.ts` (lock, cancelled sign, no tick without a wallet); shots `shots/v73-task6-*`
+
+### Task 7: docs, llms, the journey
+- `lib/docs-copy.ts` (how-it-works: offers to anyone, public receipt), `lib/llms.ts` (the same two lines and the lock-on-yes line), `lib/docs-copy.test.ts`; `lib/x/fixture.ts` `FIXTURE_POSTS.newVoiceLive`; `e2e/journey.spec.ts` offer leg; shots `shots/v73-task7-*`
