@@ -5,6 +5,7 @@ import { now as clockNow } from '../clock'
 import { chainConfig, currentChainId, fakeEscrowOn } from '../chain/config'
 import { getEscrow } from '../chain/escrow'
 import { redactedMessage } from '../chain/errors'
+import { IN_FLIGHT } from '../chain/outbox'
 import { buildPaymentInfo, MAX_FEE_BPS, receiveAuthTypedData, withZeroPayer, type PaymentInfo } from '../chain/payment-info'
 import { authorizeAndFund, freeFirstUsed, getBooking, lockRow, storeLock } from './store'
 import { feeCents, nextOnClock, SIGN_MARGIN_MS, type Booking, type BookingLock } from './machine'
@@ -96,7 +97,7 @@ export async function prepareLock(code: string, founderXId: string, now: Date = 
         signature: null,
         payer: null,
       }
-      await tx`update bookings set lock = ${tx.json(storeLock(lock) as never)}, updated_at = now() where id = ${b.id}`
+      await tx`update bookings set lock = ${tx.json(storeLock(lock) as never)}, updated_at = now() where id = ${b.id} and chain_id = ${currentChainId()}`
       await tx`insert into booking_events (booking_id, kind, at, data) values (${b.id}, 'lock_built', ${now}, ${tx.json({ feeWaived: waived, totalCents: total } as never)})`
       return { lock }
     })
@@ -166,7 +167,12 @@ export async function submitLock(code: string, founderXId: string, payer: Addres
   return { ok: true }
 }
 
-export type LockFallback = 'none' | 'countered' | 'price' | 'wallet' | 'expired' | 'waiver' | 'balance' | 'failed'
+/**
+ * in_flight: the authorize was sent and has no receipt yet (or landed after the error). It is not a fallback to
+ * pay after yes: the copied payment stays, the booking waits on the tx, and the founder hears `locked_on_yes`
+ * from the landing (store.ts fundLanded), or the lapse voids whatever is held.
+ */
+export type LockFallback = 'none' | 'countered' | 'price' | 'wallet' | 'expired' | 'waiver' | 'balance' | 'failed' | 'in_flight'
 
 async function fellBack(bookingId: number, reason: LockFallback, now: Date): Promise<{ fallback: LockFallback }> {
   await sql`insert into booking_events (booking_id, kind, at, data) values (${bookingId}, 'lock_fallback', ${now}, ${sql.json({ reason } as never)})`
@@ -187,7 +193,7 @@ function rowFallback(b: Booking, lock: BookingLock, now: Date): LockFallback | n
  * Checks (in order): a counter, the price, the receiver fixed at the yes against the signed one, the
  * pre-approval margin, the waiver, the payer's USDC. Then, under the row lock, the lock is copied into the
  * payment columns (payment_built_at = signedAt) and authorizeAndFund(window 'lock') runs: the only path to
- * funded. Any error from it is 'failed'; when nothing of it is in flight or landed, the copied payment is cleared
+ * funded. An authorize that may still land is 'in_flight' (nothing cleared). Any other error is 'failed'; when nothing of it is in flight or landed, the copied payment is cleared
  * so preparePayment builds a fresh one. One lock is used once: a recorded fallback is returned as is.
  */
 export async function fundFromLock(code: string, now: Date = clockNow()): Promise<{ funded: true } | { fallback: LockFallback }> {
@@ -195,8 +201,11 @@ export async function fundFromLock(code: string, now: Date = clockNow()): Promis
     return await fundFromLockInner(code, now)
   } catch (e) {
     console.error(`booking: lock fund failed ${redactedMessage(e)}`)
-    await clearCopied(code, now).catch(() => {})
-    return { fallback: 'failed' }
+    const left = await clearCopied(code, now).catch(() => 'kept' as const)
+    const reason: LockFallback = left === 'in_flight' ? 'in_flight' : 'failed'
+    const b = await getBooking(code).catch(() => null)
+    if (b) await fellBack(b.id, reason, now).catch(() => {})
+    return { fallback: reason }
   }
 }
 
@@ -242,7 +251,7 @@ async function fundFromLockInner(code: string, now: Date): Promise<{ funded: tru
         await tx`
           update bookings set payment_info = ${tx.json(row as never)}, salt = ${lock.salt}, fee_cents = ${lock.feeCents}, total_cents = ${lock.totalCents},
             fee_waived = ${lock.feeWaived}, payment_built_at = ${new Date(lock.signedAt)}, payer = ${payer}, updated_at = now()
-          where id = ${r.id}`
+          where id = ${r.id} and chain_id = ${currentChainId()}`
         await tx`insert into booking_events (booking_id, kind, at, data) values (${r.id}, 'lock_applied', ${now}, ${tx.json({ feeWaived: lock.feeWaived, totalCents: lock.totalCents } as never)})`
       }
       return null
@@ -255,8 +264,8 @@ async function fundFromLockInner(code: string, now: Date): Promise<{ funded: tru
 
   const r = await authorizeAndFund(code, String(f.x_user_id), lock.signature, payer, now, { window: 'lock' })
   if (!('error' in r)) return { funded: true }
-  await clearCopied(code, now)
-  return fellBack(b.id, 'failed', now)
+  const left = await clearCopied(code, now)
+  return fellBack(b.id, left === 'in_flight' ? 'in_flight' : 'failed', now)
 }
 
 /**
@@ -264,17 +273,23 @@ async function fundFromLockInner(code: string, now: Date): Promise<{ funded: tru
  * builds a fresh one, but only while the row is accepted with the lock's salt, nothing is pending, and the outbox
  * has no authorize for that salt (any status: one that may land or did land is never cleared under).
  */
-async function clearCopied(code: string, now: Date): Promise<void> {
-  await sql.begin(async (tx) => {
+async function clearCopied(code: string, now: Date): Promise<'cleared' | 'in_flight' | 'kept'> {
+  return sql.begin(async (tx) => {
     await tx`set local lock_timeout = '5s'`
     const r = await lockRow(tx, code)
-    if (!r || r.state !== 'accepted' || !r.lock || r.salt !== r.lock.salt || r.pendingTx || r.fundedAt) return
-    const [any] = await operatorSql`
-      select 1 from operator_txs
-      where chain_id = ${currentChainId()} and booking_id = ${r.id} and op = 'authorize' and call->'args'->0->'salt'->>'$n' = ${r.lock.salt}
-      limit 1`
-    if (any) return
-    await tx`update bookings set payment_info = null, salt = null, payer = null, updated_at = now() where id = ${r.id}`
+    if (!r || !r.lock || r.salt !== r.lock.salt) return 'kept' as const
+    // Funded meanwhile, or an authorize of this salt that may still land (or did): the booking waits on it.
+    if (r.fundedAt || r.pendingTx) return 'in_flight' as const
+    if (r.state !== 'accepted') return 'kept' as const
+    const rows = await operatorSql`
+      select status from operator_txs
+      where chain_id = ${currentChainId()} and booking_id = ${r.id} and op = 'authorize' and call->'args'->0->'salt'->>'$n' = ${r.lock.salt}`
+    if (rows.some((x) => [...IN_FLIGHT, 'needs_owner', 'landed'].includes(String(x.status)))) return 'in_flight' as const
+    // A reverted or dropped one: nothing was collected, but the payment is not cleared under any recorded authorize
+    // (preparePayment rebuilds it anyway: a payer set by a failed try is never kept).
+    if (rows.length) return 'kept' as const
+    await tx`update bookings set payment_info = null, salt = null, payer = null, updated_at = now() where id = ${r.id} and chain_id = ${currentChainId()}`
     await tx`insert into booking_events (booking_id, kind, at, data) values (${r.id}, 'lock_cleared', ${now}, ${tx.json({} as never)})`
-  })
+    return 'cleared' as const
+  }) as Promise<'cleared' | 'in_flight' | 'kept'>
 }

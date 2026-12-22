@@ -295,8 +295,10 @@ export async function acceptRequest(
   if ('error' in r || !locked) return r
   const out = await fundFromLock(code, now)
   const b = (await getBooking(code)) ?? r
-  // The creator's `locked` notice comes from authorizeAndFund; the founder hears once, here.
-  await notify('funded' in out ? 'locked_on_yes' : 'accepted', b)
+  // The creator's `locked` notice comes from authorizeAndFund; the founder hears once, here. An authorize still in
+  // flight says nothing now: its landing sends `locked_on_yes` (store.ts fundLanded), or the lapse closes it.
+  if ('funded' in out) await notify('locked_on_yes', b)
+  else if (out.fallback !== 'in_flight') await notify('accepted', b)
   return b
 }
 

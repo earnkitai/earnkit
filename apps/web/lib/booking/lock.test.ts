@@ -216,6 +216,29 @@ test('authorize error falls back and clears payment_info so preparePayment build
   assert.equal(p.totalCents, 59400)
 })
 
+test('an authorize still in flight at the yes: payment kept, no pay notice; the landing funds it and tells the founder', db, async () => {
+  const t = clockNow()
+  const code = await lockedRequest(t)
+  fakeEscrowControl.slowNext('authorize')
+  await yes(code, t)
+  assert.equal(await fallbackOf(code), 'in_flight')
+  const b = (await getBooking(code))!
+  assert.equal(b.state, 'accepted')
+  assert.ok(b.paymentInfo, 'the copied payment is kept')
+  assert.equal(b.salt, b.lock!.salt)
+  assert.ok(b.pendingTx)
+  assert.deepEqual(await preparePayment(code, TOM, t), { error: 'A payment is still confirming. Try again in a moment.' })
+  assert.ok(!(await bells(code)).some(([who, k]) => who === TOM && k === 'accepted'))
+  fakeEscrowControl.mineNext()
+  const s = await settle(code, new Date(t.getTime() + M))
+  assert.equal(s.state, 'funded')
+  assert.equal(fakeEscrowControl.sent.filter((x) => x.op === 'authorize').length, 1)
+  assert.equal(ops('authorize'), 1)
+  const n = (await bells(code)).filter(([, k]) => k !== 'requested')
+  assert.deepEqual(n.filter(([who]) => who === TOM), [[TOM, 'locked_on_yes']])
+  assert.deepEqual(n.filter(([who]) => who === MAYA), [[MAYA, 'locked']])
+})
+
 test('fallback row is accepted with reply_by = now + 48h and the founder gets the accepted email', db, async () => {
   const t = clockNow()
   const code = await lockedRequest(t)

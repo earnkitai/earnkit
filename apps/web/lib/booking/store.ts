@@ -667,7 +667,11 @@ export async function fundLanded(tx: Tx, b: Booking, now: Date, by: string): Pro
   }
   const a = apply(b, 'authorized', at, { authTx: authTx ?? undefined })
   if ('error' in a) return 'no'
-  await persist(tx, b, a.state, { ...a.patch, fundedAt: now, pendingTx: null, pendingNonce: null }, 'authorized', now, { by, authTx, ...(at !== now ? { sentAt: at.toISOString() } : {}) })
+  const patch = { ...a.patch, fundedAt: now, pendingTx: null, pendingNonce: null }
+  await persist(tx, b, a.state, patch, 'authorized', now, { by, authTx, ...(at !== now ? { sentAt: at.toISOString() } : {}) })
+  // Lock it on yes (v7.3): the authorize from the founder's pre-signed lock landed late, so acceptRequest said
+  // nothing to the founder; they hear it now, once this transaction commits.
+  if (b.lock && b.lock.salt === b.salt) txLogs.get(tx)?.notices.push(['locked_on_yes', { ...b, ...patch, state: a.state }])
   return 'funded'
 }
 
