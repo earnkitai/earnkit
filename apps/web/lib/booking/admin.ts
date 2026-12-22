@@ -3,7 +3,7 @@ import { now as clockNow } from '../clock'
 import { currentChainId } from '../chain/config'
 import { dropEligible, markDropped } from '../chain/outbox'
 import { act, getBooking, ownerXIds } from './store'
-import { apply, type Booking, type BookingState } from './machine'
+import { apply, type Booking, type BookingState, type Format } from './machine'
 
 /**
  * The owner's desk (/admin, Task 5). Only KIT_OWNER_X_IDS may see or use any of it; the page answers 404
@@ -150,4 +150,27 @@ export async function markTxDropped(nonce: number, xUserId: string, _now: Date =
   if (!Number.isSafeInteger(nonce) || nonce < 0) return { error: DROP_ERRORS.not_waiting }
   const r = await markDropped(nonce)
   return 'error' in r ? { error: DROP_ERRORS[r.error] } : { ok: true }
+}
+
+export type OpenOffer = { code: string; founder: string; creator: string; priceCents: number; format: Format; replyBy: Date }
+
+/**
+ * Open offers to people not on EarnKit (v7.3), for the owner to copy the offer link and pass it on: the
+ * running chain only, still requested and inside the reply window, newest first, at most 50.
+ */
+export async function openOffersToUnclaimed(now: Date = clockNow()): Promise<OpenOffer[]> {
+  const rows = await sql`
+    select b.code, b.price_cents, b.format, b.reply_by, c.handle as creator, f.handle as founder
+    from bookings b join creators c on c.id = b.creator_id join creators f on f.id = b.founder_id
+    where b.chain_id = ${currentChainId()} and b.unclaimed and b.state = 'requested' and b.reply_by > ${now}
+    order by b.created_at desc, b.id desc
+    limit 50`
+  return rows.map((r) => ({
+    code: String(r.code),
+    founder: String(r.founder),
+    creator: String(r.creator),
+    priceCents: Number(r.price_cents),
+    format: r.format as Format,
+    replyBy: new Date(r.reply_by as Date),
+  }))
 }

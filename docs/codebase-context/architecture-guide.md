@@ -3728,3 +3728,9 @@ preferred date and must-haves (an https link, a tag, stays up). The creator answ
 
 - `/creators` opens with "Who do you want posting about you?" (`OfferBox` -> `findOfferAction` -> `findOffer`). A live creator and any public X account go to `/@handle`; a private, unknown or invalid handle is worded under the box and the founder stays on `/creators`. The home page is unchanged (it talks only to creators).
 - `/@handle` for a public account not on EarnKit is the offer page: the founder writes their own offer (post or video, 7-day window, the Task 2 rules). The page resolves through `offerTarget` with the same per-IP cold lookup allowance as the box, so a box lookup followed by the page view costs one X read in total (cache). Signed out: Continue with X (`next=/@handle?book=<format>`); the person themselves sees "This is you." and Claim it with X.
+
+## v7.3: the offer page for strangers (Task 4)
+
+- `/b/<code>` for an offer to someone not on EarnKit is reachable by its link alone: a signed-out visitor or a signed-in stranger gets a teaser (founder, "offers @handle $X for a post", the date, "Paid in USDC on Base once it's live", Sign in with X as @handle). It is built by `publicViewFor` from the stored row: no settle, so a stranger never causes a chain read, a chain write or an X read, and the brief, must-haves, counter and decline reason are never in it. Once the offer is no longer open it reads "This offer has ended". Parties and owners still get `viewFor` first. Noindex.
+- The placeholder creator, once signed in, is the booking's creator and sees the normal creator view; Accept asks for a wallet (none saved) and never makes them live. Under their answer: "Set your prices and get more offers." to `/claim`.
+- `/admin` lists open offers to people not on EarnKit (running chain only) with a link to copy, so the owner can pass offers on. There is no public list.

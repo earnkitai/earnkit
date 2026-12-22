@@ -614,3 +614,11 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `app/u/[handle]/page.tsx`: `resolve` uses `offerTarget` after the member check; `unclaimed` renders `Unclaimed` (head, "@handle isn't on EarnKit yet. Make an offer anyway.", `BookSheet` in offer mode with `?book=post|video` default post, "Is this you? Claim it with X"); protected/busy/paused show the `REFUSAL` line; invalid/not_found 404. Metadata for unclaimed: absolute title "Make an offer to @handle on EarnKit", noindex. The range and Invite them are gone from this page
 - `app/ui/BookSheet.tsx` offer mode (`prices: null`): inline `section.sheet.bk.bkinl` (no dim, no Close, no head), no "I don't do" or rule line, own page says "This is you." with Claim it with X. `app/ui/RequestForm.tsx` `price: number | null`: null starts the offer empty, label "Your offer"
 - e2e `e2e/offer.spec.ts`; shots `shots/v73-task3-*`
+
+## v7.3 offers (Task 4: the offer page for strangers, /admin open offers)
+
+- `lib/booking/public.ts` `publicViewFor(code, now?)`: the stored row only (`getBooking`, never `settle`, no chain or X read). Unclaimed and requested/countered before `reply_by` → `{ kind: 'teaser', code, founder: { handle, name, avatarUrl }, creatorHandle, format, priceCents, preferredAt }` (never brief, must-haves, counter or decline reason); unclaimed in any other non-released state → `{ kind: 'ended' }`; else null. Tests `lib/booking/public.test.ts`
+- `app/b/[code]/page.tsx`: parties and owners first (`viewFor`, signed in only); anyone else gets `PublicPage` (`OfferTeaser` / `OfferEnded` in `app/b/[code]/teaser.tsx`); no public view → signed out redirects to sign-in, signed in 404s. Metadata stays noindex
+- `app/ui/booking/CreatorBooking.tsx`: on an unclaimed booking, "Set your prices and get more offers." (link `/claim`) under the countered, accepted and declined results
+- `lib/booking/admin.ts` `openOffersToUnclaimed(now?)` (chain-scoped, unclaimed, requested, `reply_by > now`, newest first, 50); `/admin` "Open offers" with a Copy link (`${siteUrl()}/b/<code>`) per row
+- e2e `e2e/teaser.spec.ts`; shots `shots/v73-task4-*`
