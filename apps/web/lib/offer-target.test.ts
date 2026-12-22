@@ -211,3 +211,17 @@ test('findOffer: a live creator goes to their page with no X call; refusals come
   assert.deepEqual(await findOffer('nobody_here', 'find-ip-2'), { error: "There's no X account called @nobody_here." })
   assert.deepEqual(await findOffer('not a handle', 'find-ip-2'), { error: "That isn't an X handle." })
 })
+
+test('two first offers to the same new handle at once: both succeed, one creators row', db, async () => {
+  await offerTarget('new_voice')
+  // Several rounds: without the per-handle lock the second insert can trip the handle_lc unique index.
+  for (let round = 0; round < 8; round++) {
+    await sql`delete from creators where x_user_id = 'fx-new_voice'`
+    const [a, b] = await Promise.all([placeholder('fx-new_voice'), placeholder('fx-new_voice')])
+    assert.ok(!('error' in a), 'error' in a ? a.error : '')
+    assert.ok(!('error' in b), 'error' in b ? b.error : '')
+    assert.equal(a.id, b.id)
+    const [{ n }] = await sql`select count(*)::int as n from creators where handle_lc = 'new_voice' or x_user_id = 'fx-new_voice'`
+    assert.equal(n, 1)
+  }
+})

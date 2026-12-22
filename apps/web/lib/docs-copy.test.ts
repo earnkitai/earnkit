@@ -42,7 +42,7 @@ test('llms.txt carries the v7.3 offer, receipt and lock lines', () => {
   for (const w of [
     "Make an offer to anyone on X, even if they aren't on EarnKit yet. They have 7 days to answer.",
     'Once a creator is paid, the booking page shows a public receipt: who, what and the Basescan link. Never the brief.',
-    'If the creator has a saved wallet, the founder can sign ahead; the money moves only when they say yes.',
+    'If the creator is on EarnKit with a saved wallet, the founder can sign ahead; the money moves only when they say yes.',
   ]) assert.ok(t.includes(w), w);
 });
 

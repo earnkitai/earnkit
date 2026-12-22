@@ -454,3 +454,36 @@ test("requestAction's per-IP policy: a used-up allowance makes no placeholder an
   assert.ok('code' in (await createRequest(TOM, { ...good, handle: 'new_voice', format: 'post' } as never, NOW, { allowCold: () => allowColdLookup('fresh-ip') })))
   assert.ok('code' in (await createRequest(TOM, { ...good, handle: 'new_voice', format: 'post' } as never, NOW, { allowCold: () => allowColdLookup(ip) })))
 })
+
+// ---- final review fixes ----
+
+test('an offer to a signed-in person who is not live writes their bell row; a placeholder gets none', db, async () => {
+  await sql`
+    insert into creators (x_user_id, handle, handle_lc, name, email, live)
+    values ('fx-new_voice', 'new_voice', 'new_voice', 'New Voice', 'nv@example.com', false)`
+  const r = await offer('new_voice')
+  assert.ok('code' in r, err(r) ?? '')
+  assert.equal((await getBooking(r.code))!.unclaimed, true)
+  const bell = await sql`select kind, email_error from notifications where user_x_id = 'fx-new_voice' and booking_code = ${r.code}`
+  assert.equal(bell.length, 1)
+  assert.equal(bell[0].kind, 'requested')
+  assert.notEqual(bell[0].email_error, 'no email')
+  const p = await offer('ana_ships')
+  assert.ok('code' in p, err(p) ?? '')
+  const [c] = await sql`select placeholder from creators where x_user_id = 'fx-ana_ships'`
+  assert.equal(c.placeholder, true)
+  assert.equal((await sql`select 1 from notifications where booking_code = ${p.code}`).length, 0)
+})
+
+test('a founder at the 5-cap sending to a cold handle charges X nothing', db, async () => {
+  for (const h of ['new_voice', 'ana_ships', 'samokoro', 'leapark', 'ravi_ai']) assert.ok('code' in (await offer(h)))
+  const before = await spend()
+  assert.deepEqual(await offer('few_posts'), { error: CAP_LINE })
+  assert.equal(await spend(), before)
+})
+
+test('a podcast offer to a cold handle charges X nothing', db, async () => {
+  assert.deepEqual(await offer('new_voice', { format: 'podcast' }), { error: 'Offers to @new_voice are for a post or a video.' })
+  assert.equal(await spend(), 0)
+  assert.equal((await sql`select 1 from x_spend`).length, 0)
+})

@@ -80,13 +80,16 @@ export function parseDate(raw: unknown): Date {
   return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== raw ? new Date(NaN) : d
 }
 
+const UNCLAIMED_CAP = `You have ${MAX_OPEN_UNCLAIMED} open offers to people not on EarnKit yet. Wait for an answer.`
+const offersAreFor = (handle: string) => `Offers to @${handle} are for a post or a video.`
+
 /** Who the request goes to: a live creator's page, or an X account not on EarnKit (v7.3). */
 type Recipient = { kind: 'live'; page: CreatorPage } | { kind: 'unclaimed'; handle: string; xUserId: string }
 
 /**
  * A request to a live creator (their rules, formats and price page), or, since v7.3, an offer to any public X
  * account not on EarnKit: a placeholder creators row (live false), 7 days to reply, at most 5 such open offers
- * per founder, no creator rule, no "I don't do", post or video only, and no notice to the creator. deps.allowCold
+ * per founder, no creator rule, no "I don't do", post or video only, and no notice to a placeholder creator. deps.allowCold
  * is the caller's per-IP allowance for an X read (lookup).
  */
 export async function createRequest(
@@ -125,7 +128,14 @@ export async function createRequest(
   let to: Recipient
   if (page) to = { kind: 'live', page }
   else {
-    // Not live: anyone public on X. The handle check reads X (or its cache) before anything is written.
+    // Not live: anyone public on X. The cheap refusals come first, so a refused offer never pays for an X read:
+    // the format, then the founder's open offers (unlocked here; the transaction below re-checks under its lock).
+    if (h && format !== 'post' && format !== 'video') return { error: offersAreFor(h) }
+    const [{ open }] = await sql`
+      select count(*)::int as open from bookings
+      where chain_id = ${currentChainId()} and founder_id = ${founder.id} and unclaimed and state in ('requested', 'countered', 'accepted')`
+    if (open >= MAX_OPEN_UNCLAIMED) return { error: UNCLAIMED_CAP }
+    // The handle check reads X (or its cache) before anything is written.
     const t = await offerTarget(typeof i.handle === 'string' ? i.handle : '', { allowCold: deps.allowCold })
     if (t.kind === 'refused') return { error: t.message }
     if (t.kind === 'live') {
@@ -134,7 +144,7 @@ export async function createRequest(
       if (!livePage) return { error: `@${t.handle} isn't taking requests.` }
       return createRequest(founderXId, { ...(i as RequestInput), handle: livePage.handle }, now, deps)
     }
-    if (format !== 'post' && format !== 'video') return { error: `Offers to @${t.handle} are for a post or a video.` }
+    if (format !== 'post' && format !== 'video') return { error: offersAreFor(t.handle) }
     if (t.xUserId === founderXId) return { error: "You can't request yourself." }
     to = { kind: 'unclaimed', handle: t.handle, xUserId: t.xUserId }
   }
@@ -172,7 +182,7 @@ export async function createRequest(
       const [{ open }] = await tx`
         select count(*)::int as open from bookings
         where chain_id = ${chain} and founder_id = ${founder.id} and unclaimed and state in ('requested', 'countered', 'accepted')`
-      if (open >= MAX_OPEN_UNCLAIMED) return { error: `You have ${MAX_OPEN_UNCLAIMED} open offers to people not on EarnKit yet. Wait for an answer.` }
+      if (open >= MAX_OPEN_UNCLAIMED) return { error: UNCLAIMED_CAP }
       const p = await ensurePlaceholder(tx as unknown as TransactionSql, to.xUserId)
       if ('error' in p) return p
       creatorId = p.id
@@ -196,8 +206,8 @@ export async function createRequest(
   })
   if ('error' in made) return made
   const b = made
-  // A creator who isn't live has no bell or email: the founder's own post is the delivery.
-  if (!b.unclaimed) await notify('requested', b)
+  // A placeholder creator has no bell or email (notify skips it): the founder's own post is the delivery.
+  await notify('requested', b)
   if (mail) {
     const r = await setEmailFor(founderXId, mail)
     if ('error' in r) console.error('request: email not saved')

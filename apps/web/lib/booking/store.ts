@@ -749,7 +749,7 @@ export type NewRequest = {
   link: string | null
   /** The must-have tag (null when not ticked). */
   mustTag: string | null
-  /** To a creator who isn't live (v7.3): reply_by is UNCLAIMED_REPLY_MS out and the creator gets no notice. */
+  /** To a creator who isn't live (v7.3): reply_by is UNCLAIMED_REPLY_MS out (a placeholder creator gets no notice). */
   unclaimed?: boolean
   now?: Date
 }
@@ -778,8 +778,8 @@ export async function insertRequest(n: NewRequest, inTx?: Db): Promise<Booking> 
   if (inTx) return body(inTx)
   const made = (await sql.begin((tx) => body(tx as unknown as Db))) as unknown as Booking
   // After commit: the creator's bell row and email. (With a caller's transaction, the caller notifies once it commits.)
-  // A creator who isn't live has neither: the founder's own post is the delivery.
-  if (!unclaimed) await notify('requested', made)
+  // A placeholder creator has neither (notify skips it): the founder's own post is the delivery.
+  await notify('requested', made)
   return made
 }
 

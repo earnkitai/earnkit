@@ -58,4 +58,14 @@ test('one formatter for page and post: cents render as money() gives them', () =
   assert.ok(offer.includes(` ${money(15050)} for `), offer)
   const paid = text(payoutIntent({ priceCents: 15050, format: 'post', code: CODE, site: SITE, basescan: SCAN }))
   assert.ok(paid.startsWith(`Got paid ${money(15050)} for `), paid)
+  assert.ok(offer.includes(' $150.50 for '), offer)
+})
+
+test('money: whole dollars without decimals, cents always with two', () => {
+  assert.equal(money(15000), '$150')
+  assert.equal(money(15050), '$150.50')
+  assert.equal(money(15005), '$150.05')
+  assert.equal(money(120000), '$1,200')
+  assert.equal(money(123456), '$1,234.56')
+  assert.equal(money(100), '$1')
 })

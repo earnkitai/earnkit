@@ -158,8 +158,9 @@ test('insertRequest writes requested, reply_by, a created event, no payment_info
   assert.deepEqual(await events(b.id), [{ kind: 'created', data: { to: 'requested' } }])
 })
 
-test('insertRequest unclaimed: reply_by +7d, unclaimed stored, no creator notice', db, async () => {
+test('insertRequest unclaimed: reply_by +7d, unclaimed stored, no notice to a placeholder creator', db, async () => {
   const [creatorId, founderId] = [await person('fx-maya', 'maya'), await person('fx-tom', 'tom')]
+  await sql`update creators set placeholder = true where id = ${creatorId}`
   const t = clockNow()
   const b = await insertRequest({ code: newCode(), creatorId, founderId, format: 'post', brief: 'Show it', priceCents: 15000, preferredAt: new Date(t.getTime() + 9 * D), link: null, mustTag: null, now: t, unclaimed: true })
   assert.equal(b.unclaimed, true)

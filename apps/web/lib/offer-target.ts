@@ -72,7 +72,7 @@ export async function offerTarget(handle: string, opts: { allowCold?: () => bool
 
 /**
  * The placeholder creators row for an unclaimed X account, from its x_profiles row, inside the caller's
- * transaction (placeholder true, live false). An existing row for this X id keeps everything. A different row
+ * transaction (placeholder true, live false), serialized per handle. An existing row for this X id keeps everything. A different row
  * holding the same handle is parked (handle_lc = '~' || x_user_id, as sign-in does) only when it is itself a
  * placeholder; a row that ever signed in (live or not) never loses its handle to an offer (refused as busy).
  */
@@ -80,6 +80,9 @@ export async function ensurePlaceholder(tx: TransactionSql, xUserId: string): Pr
   const [p] = await tx<Profile[]>`
     select x_user_id, handle, handle_lc, name, avatar_url, bio, protected from x_profiles where x_user_id = ${xUserId}`
   if (p?.protected) return { error: REFUSAL.protected(p.handle || p.handle_lc) }
+  // One first offer per handle at a time (founders lock only their own counts): a second founder waits here, then
+  // finds the row the first one made instead of tripping the handle_lc unique index.
+  if (p) await tx`select pg_advisory_xact_lock(hashtext('kit.placeholder'), hashtext(${p.handle_lc}))`
   const [mine] = await tx`select id, handle from creators where x_user_id = ${xUserId}`
   if (mine) return { id: Number(mine.id), handle: mine.handle as string }
   if (!p) return { error: REFUSAL.busy('') }

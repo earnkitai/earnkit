@@ -218,19 +218,47 @@ test('a new request: one bell row and one email for the creator, deduped by <cod
   assert.deepEqual((await listNotifications('fx-maya')).map((i) => [i.title, i.body]), [['Draftbase wants a video', '$540']])
 })
 
-test('an unclaimed request: no bell row or email for the creator, and no reply reminder', db, async () => {
+test('an offer to a placeholder: no bell row or email for the creator, and no reply reminder', db, async () => {
   const t = clockNow()
   const { maya, tom } = await cast()
-  await sql`update creators set live = false where id = ${maya}`
+  await sql`update creators set live = false, placeholder = true where id = ${maya}`
   const b = await seedRequest({ creatorId: maya, founderId: tom, now: t, unclaimed: true })
   await notificationsIdle()
   assert.equal((await rows('fx-maya')).length, 0)
   assert.equal(sent.length, 0)
-  // 7 days to reply: the first sweep within 12h of it writes nothing for an unclaimed request.
+  // 7 days to reply: the first sweep within 12h of it writes nothing for a placeholder.
   await sweep(new Date(t.getTime() + 7 * D - 11 * H))
   await notificationsIdle()
   assert.equal((await sql`select 1 from notifications where booking_code = ${b.code}`).length, 0)
   assert.equal(sent.length, 0)
+})
+
+test('an offer to a signed-in person who is not live: the creator gets the bell, the email and the reminder', db, async () => {
+  const t = clockNow()
+  const { maya, tom } = await cast()
+  await sql`update creators set live = false, placeholder = false where id = ${maya}`
+  const b = await seedRequest({ creatorId: maya, founderId: tom, now: t, unclaimed: true })
+  await notificationsIdle()
+  assert.deepEqual((await rows('fx-maya')).map((r) => [r.kind, r.booking_code]), [['requested', b.code]])
+  assert.deepEqual(sent.map((m) => m.to), ['maya@example.com'])
+  await sweep(new Date(t.getTime() + 7 * D - 11 * H))
+  await notificationsIdle()
+  assert.deepEqual((await rows('fx-maya')).map((r) => r.kind), ['requested', 'reminder'])
+})
+
+test('a placeholder who signs in later gets the reply reminder', db, async () => {
+  const t = clockNow()
+  const { maya, tom } = await cast()
+  await sql`update creators set live = false, placeholder = true where id = ${maya}`
+  const b = await seedRequest({ creatorId: maya, founderId: tom, now: t, unclaimed: true })
+  await notificationsIdle()
+  assert.equal((await rows('fx-maya')).length, 0)
+  // Sign-in clears placeholder (auth/session.ts upsertCreatorFromX).
+  await sql`update creators set placeholder = false where id = ${maya}`
+  await sweep(new Date(t.getTime() + 7 * D - 11 * H))
+  await notificationsIdle()
+  assert.deepEqual((await rows('fx-maya')).map((r) => [r.kind, r.booking_code]), [['reminder', b.code]])
+  assert.deepEqual(sent.map((m) => m.to), ['maya@example.com'])
 })
 
 test('accept tells the founder to pay, and never says money is held or locked (M3); only locked does', db, async () => {
