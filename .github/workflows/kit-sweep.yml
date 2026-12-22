@@ -19,4 +19,5 @@ jobs:
       - name: POST https://earnkit.com/api/sweep
         env:
           KIT_CRON_SECRET: ${{ secrets.KIT_CRON_SECRET }}
-        run: curl -fsS --max-time 300 -X POST -H "Authorization: Bearer $KIT_CRON_SECRET" https://earnkit.com/api/sweep
+        run: |
+          curl -fsS --max-time 300 -X POST -H "Authorization: Bearer $KIT_CRON_SECRET" https://earnkit.com/api/sweep
