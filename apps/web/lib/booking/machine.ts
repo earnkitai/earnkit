@@ -93,6 +93,8 @@ export type Booking = {
   fundedAt: Date | null
   /** The current state's answer deadline (requested, countered, accepted). */
   replyBy: Date | null
+  /** Sent to a creator who wasn't live (v7.3): 7 days to reply, counts toward the 5-offer cap. Fixed at request time. */
+  unclaimed: boolean
   dueAt: Date | null
   acceptedAt: Date | null
   liveAt: Date | null
@@ -162,7 +164,7 @@ export type EventInput = {
 }
 
 export type Effect = 'void' | 'capture'
-export type Patch = Partial<Omit<Booking, 'id' | 'code' | 'creatorId' | 'founderId' | 'createdAt' | 'updatedAt'>>
+export type Patch = Partial<Omit<Booking, 'id' | 'code' | 'creatorId' | 'founderId' | 'unclaimed' | 'createdAt' | 'updatedAt'>>
 export type ClockStep = { state: BookingState; effect?: Effect; error?: 'escrow_expired' }
 export type Applied = { state: BookingState; patch: Patch; effect?: Effect }
 /** The payout re-read of a live post (Task 6), done outside the row lock. */
@@ -172,6 +174,8 @@ const H = 3600_000
 const D = 24 * H
 /** The creator answers a request within this. */
 export const REPLY_MS = 72 * H
+/** A creator who isn't live answers within this: they first have to find out (v7.3). */
+export const UNCLAIMED_REPLY_MS = 7 * D
 /** The founder answers a counter within this. */
 export const COUNTER_MS = 48 * H
 /** The founder pays within this of the yes. */
@@ -193,6 +197,8 @@ export const MAX_DUE_MS = 30 * D
 export const PAY_MIN_DUE_MS = 24 * H
 /** Open requests one founder may have at a time. */
 export const MAX_OPEN_REQUESTS = 3
+/** Open requests one founder may have at a time to creators who weren't live when asked (v7.3). */
+export const MAX_OPEN_UNCLAIMED = 5
 /** A late confirmed post must leave its payout at least this long before the authorization expires. */
 export const CONFIRM_MARGIN_MS = H
 /** The suggested default post date per format (days from now). */

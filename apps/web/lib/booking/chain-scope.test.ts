@@ -11,6 +11,7 @@ import { sweep } from './sweep'
 import { bookingsNeedingOwner } from './admin'
 import { newSalt } from './code'
 import { seedAccept, seedPayment, seedRequest } from './test-seed'
+import { createRequest } from './request'
 
 /**
  * C1 (final review): kit.bookings and kit.operator_txs are scoped to the running chain. Rows written on Base
@@ -123,4 +124,25 @@ test('rows on Base Sepolia never touch Base: nonces, settling, sweeps, admin and
   delete process.env.KIT_CHAIN
   assert.equal((await getBooking(sep.code))?.state, 'funded')
   assert.equal(await getBooking(main.code), null)
+})
+
+test('unclaimed open offers on Base Sepolia never count toward the 5-offer cap on Base', db, async () => {
+  process.env.KIT_X_MONTHLY_CAP_USD = '1000'
+  try {
+    const t = clockNow()
+    const founderId = await person('fx-tom', 'tom')
+    for (let i = 0; i < 5; i++) {
+      const creatorId = await person(`fx-other${i}`, `other${i}`)
+      await seedRequest({ creatorId, founderId, format: 'post', now: t, unclaimed: true })
+    }
+    const day = new Date(t.getTime() + 10 * D).toISOString().slice(0, 10)
+    const input = { handle: 'new_voice', format: 'post', brief: 'Show it', offerCents: 15000, preferredAt: day }
+    assert.deepEqual(await createRequest('fx-tom', input, t), { error: 'You have 5 open offers to people not on EarnKit yet. Wait for an answer.' })
+    process.env.KIT_CHAIN = 'base'
+    process.env.KIT_FEE_ADDRESS = FEE
+    const r = await createRequest('fx-tom', input, t)
+    assert.ok('code' in r, 'error' in r ? r.error : '')
+  } finally {
+    delete process.env.KIT_X_MONTHLY_CAP_USD
+  }
 })

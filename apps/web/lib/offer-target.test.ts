@@ -1,0 +1,138 @@
+import { test, beforeEach, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { migrate, sql } from './db'
+import { isTestDb, resetKitForTests } from './test-db'
+import { ensurePlaceholder, offerTarget, REFUSAL } from './offer-target'
+import { upsertCreatorFromX } from './auth/session'
+import { fixtureProvider } from './x/fixture'
+import { insertRequest } from './booking/store'
+import { newCode } from './booking/code'
+import type { XProvider, XUserProfile } from './x/provider'
+
+process.env.KIT_FIXTURE_X = '1'
+const run = isTestDb() && process.env.KIT_FAKE_ESCROW === '1'
+const db = { skip: run ? false : 'needs DATABASE_URL=earnkit_test and KIT_FAKE_ESCROW=1' }
+const D = 24 * 3600_000
+
+beforeEach(async () => {
+  delete process.env.KIT_X_MONTHLY_CAP_USD
+  if (!run) return
+  await migrate()
+  await resetKitForTests()
+})
+after(async () => {
+  if (run) {
+    await resetKitForTests()
+    await sql.end()
+  }
+})
+
+const spend = async () => Number((await sql`select coalesce(sum(usd), 0) as usd from x_spend`)[0].usd)
+type Tx = Parameters<typeof ensurePlaceholder>[0]
+const placeholder = (xUserId: string) => sql.begin((tx) => ensurePlaceholder(tx as unknown as Tx, xUserId)) as Promise<Awaited<ReturnType<typeof ensurePlaceholder>>>
+
+test('REFUSAL lines, word for word', () => {
+  assert.equal(REFUSAL.protected('locked_acct'), "@locked_acct's account is private. Offers go to public accounts.")
+  assert.equal(REFUSAL.not_found('nobody_here'), "There's no X account called @nobody_here.")
+  assert.equal(REFUSAL.invalid('a b'), "That isn't an X handle.")
+  assert.equal(REFUSAL.busy('x'), "X isn't answering right now. Try again in a minute.")
+  assert.equal(REFUSAL.paused('x'), 'Checking X is paused for now. Try again later.')
+})
+
+test('a live creator answers live with no X call', db, async () => {
+  await sql`insert into creators (x_user_id, handle, handle_lc, name, live) values ('fx-maya_builds', 'maya_builds', 'maya_builds', 'Maya', true)`
+  const before = await spend()
+  assert.deepEqual(await offerTarget('@Maya_Builds'), { kind: 'live', handle: 'maya_builds' })
+  assert.equal(await spend(), before)
+  assert.equal((await sql`select 1 from x_profiles`).length, 0)
+})
+
+test('a public account not on EarnKit answers unclaimed, cold or with too few posts', db, async () => {
+  assert.deepEqual(await offerTarget('new_voice'), {
+    kind: 'unclaimed',
+    handle: 'new_voice',
+    name: 'New Voice',
+    avatarUrl: '/fixtures/new_voice.png',
+    xUserId: 'fx-new_voice',
+  })
+  const few = await offerTarget('few_posts')
+  assert.equal(few.kind, 'unclaimed')
+  assert.equal(few.kind === 'unclaimed' && few.xUserId, 'fx-few_posts')
+})
+
+test('protected, unknown and invalid handles are refused in plain words', db, async () => {
+  assert.deepEqual(await offerTarget('locked_acct'), { kind: 'refused', reason: 'protected', message: "@locked_acct's account is private. Offers go to public accounts." })
+  assert.deepEqual(await offerTarget('nobody_here'), { kind: 'refused', reason: 'not_found', message: "There's no X account called @nobody_here." })
+  assert.deepEqual(await offerTarget('a b'), { kind: 'refused', reason: 'invalid', message: "That isn't an X handle." })
+})
+
+test('no X credentials is paused; the caller allowance used up is busy', db, async () => {
+  const off: XProvider = { ...fixtureProvider, ready: () => false }
+  assert.deepEqual(await offerTarget('new_voice', { provider: off }), { kind: 'refused', reason: 'paused', message: 'Checking X is paused for now. Try again later.' })
+  assert.deepEqual(await offerTarget('new_voice', { allowCold: () => false }), { kind: 'refused', reason: 'busy', message: "X isn't answering right now. Try again in a minute." })
+  assert.equal(await spend(), 0)
+})
+
+// ---- the placeholder ----
+
+const NEW_VOICE = async (): Promise<XUserProfile> => (await fixtureProvider.userByHandle('new_voice')) as XUserProfile
+
+test('placeholder then sign-in by the same x_user_id is one row with the booking', db, async () => {
+  assert.equal((await offerTarget('new_voice')).kind, 'unclaimed')
+  const p = await placeholder('fx-new_voice')
+  assert.ok(!('error' in p))
+  assert.equal(p.handle, 'new_voice')
+  const [row] = await sql`select live, name, avatar_url from creators where id = ${p.id}`
+  assert.equal(row.live, false)
+  assert.equal(row.name, 'New Voice')
+  const [f] = await sql`insert into creators (x_user_id, handle, handle_lc, name) values ('fx-tom', 'devtom', 'devtom', 'Tom') returning id`
+  const now = new Date()
+  const b = await insertRequest({
+    code: newCode(), creatorId: p.id, founderId: Number(f.id), format: 'post', brief: 'Show it', priceCents: 15000,
+    preferredAt: new Date(now.getTime() + 9 * D), link: null, mustTag: null, now, unclaimed: true,
+  })
+  // The same person signs in with X later.
+  const signed = await upsertCreatorFromX(await NEW_VOICE())
+  assert.equal(signed.id, p.id)
+  const [{ n }] = await sql`select count(*)::int as n from creators where x_user_id = 'fx-new_voice'`
+  assert.equal(n, 1)
+  const [bk] = await sql`select creator_id from bookings where id = ${b.id}`
+  assert.equal(Number(bk.creator_id), p.id)
+  const [after] = await sql`select live from creators where id = ${p.id}`
+  assert.equal(after.live, false)
+})
+
+test('an existing row keeps everything', db, async () => {
+  await offerTarget('new_voice')
+  await sql`insert into creators (x_user_id, handle, handle_lc, name, price_post) values ('fx-new_voice', 'new_voice', 'new_voice', 'My Name', 250)`
+  const p = await placeholder('fx-new_voice')
+  assert.ok(!('error' in p))
+  const [row] = await sql`select name, price_post, live from creators where x_user_id = 'fx-new_voice'`
+  assert.deepEqual({ name: row.name, price: row.price_post, live: row.live }, { name: 'My Name', price: 250, live: false })
+})
+
+test('a non-live row holding the handle is parked', db, async () => {
+  await offerTarget('new_voice')
+  await sql`insert into creators (x_user_id, handle, handle_lc, name) values ('old-id', 'new_voice', 'new_voice', 'Old holder')`
+  const p = await placeholder('fx-new_voice')
+  assert.ok(!('error' in p))
+  const [old] = await sql`select handle_lc from creators where x_user_id = 'old-id'`
+  assert.equal(old.handle_lc, '~old-id')
+  const [mine] = await sql`select handle_lc from creators where x_user_id = 'fx-new_voice'`
+  assert.equal(mine.handle_lc, 'new_voice')
+})
+
+test('a live row holding the handle is never parked (refused as busy)', db, async () => {
+  await offerTarget('new_voice')
+  await sql`insert into creators (x_user_id, handle, handle_lc, name, live) values ('old-id', 'new_voice', 'new_voice', 'Live holder', true)`
+  assert.deepEqual(await placeholder('fx-new_voice'), { error: "X isn't answering right now. Try again in a minute." })
+  const [old] = await sql`select handle_lc from creators where x_user_id = 'old-id'`
+  assert.equal(old.handle_lc, 'new_voice')
+  assert.equal((await sql`select 1 from creators where x_user_id = 'fx-new_voice'`).length, 0)
+})
+
+test('protected profile makes no placeholder', db, async () => {
+  await offerTarget('locked_acct')
+  assert.deepEqual(await placeholder('fx-locked_acct'), { error: "@locked_acct's account is private. Offers go to public accounts." })
+  assert.equal((await sql`select 1 from creators`).length, 0)
+})

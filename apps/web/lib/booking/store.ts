@@ -19,6 +19,7 @@ import {
   paymentWindowOk,
   transitionPatch,
   REPLY_MS,
+  UNCLAIMED_REPLY_MS,
   type Booking,
   type BookingState,
   type Counter,
@@ -105,6 +106,7 @@ function toBooking(r: Row): Booking {
     postGoneAt: r.post_gone_at ?? null,
     fundedAt: r.funded_at,
     replyBy: r.reply_by,
+    unclaimed: r.unclaimed === true,
     dueAt: r.due_at,
     acceptedAt: r.accepted_at,
     liveAt: r.live_at,
@@ -728,22 +730,27 @@ export type NewRequest = {
   link: string | null
   /** The must-have tag (null when not ticked). */
   mustTag: string | null
+  /** To a creator who isn't live (v7.3): reply_by is UNCLAIMED_REPLY_MS out and the creator gets no notice. */
+  unclaimed?: boolean
   now?: Date
 }
 
 /**
  * Inserts a `requested` booking and its `created` event. No money and no PaymentInfo: the salt, the payer
- * and the payment are made at pay time, after the yes. The creator answers by reply_by (REPLY_MS).
+ * and the payment are made at pay time, after the yes. The creator answers by reply_by (REPLY_MS, or
+ * UNCLAIMED_REPLY_MS for a creator who isn't live, fixed now).
  */
 export async function insertRequest(n: NewRequest, inTx?: Db): Promise<Booking> {
   const now = n.now ?? clockNow()
   const fee = feeCents(n.priceCents)
+  const unclaimed = n.unclaimed === true
+  const replyBy = new Date(now.getTime() + (unclaimed ? UNCLAIMED_REPLY_MS : REPLY_MS))
   const body = async (tx: Db) => {
     const [r] = await tx`
       insert into bookings (chain_id, code, creator_id, founder_id, format, brief, link, must_tag, preferred_at, price_cents, fee_cents,
-        total_cents, state, reply_by, created_at, updated_at)
+        total_cents, state, reply_by, unclaimed, created_at, updated_at)
       values (${currentChainId()}, ${n.code}, ${n.creatorId}, ${n.founderId}, ${n.format}, ${n.brief}, ${n.link}, ${n.mustTag}, ${n.preferredAt},
-        ${n.priceCents}, ${fee}, ${n.priceCents + fee}, 'requested', ${new Date(now.getTime() + REPLY_MS)}, ${now}, ${now})
+        ${n.priceCents}, ${fee}, ${n.priceCents + fee}, 'requested', ${replyBy}, ${unclaimed}, ${now}, ${now})
       returning *`
     const b = toBooking(r)
     await writeEvent(tx, b.id, 'created', now, { to: 'requested' })
@@ -752,7 +759,8 @@ export async function insertRequest(n: NewRequest, inTx?: Db): Promise<Booking> 
   if (inTx) return body(inTx)
   const made = (await sql.begin((tx) => body(tx as unknown as Db))) as unknown as Booking
   // After commit: the creator's bell row and email. (With a caller's transaction, the caller notifies once it commits.)
-  await notify('requested', made)
+  // A creator who isn't live has neither: the founder's own post is the delivery.
+  if (!unclaimed) await notify('requested', made)
   return made
 }
 

@@ -16,6 +16,8 @@ const FIXTURES: Record<string, Fx> = {
   small_founder: { name: 'Small Founder', bio: 'Just starting.', reach: 2000 },
   few_posts: { name: 'Few Posts', bio: 'New here.', reach: 5000, posts: 3 },
   locked_acct: { name: 'Locked Account', bio: 'Private.', reach: 5000, protected: true },
+  // Public, 20 posts, never seeded (not on EarnKit): the founder's offer to someone who isn't live (v7.3).
+  new_voice: { name: 'New Voice', bio: 'Writing about tools I use.', reach: 8400 },
 }
 
 /** 20 deterministic posts whose median impressions equal `reach` (even count, symmetric around it). */

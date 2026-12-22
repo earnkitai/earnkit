@@ -150,13 +150,22 @@ export async function setEmailBookingsFor(xUserId: string, on: boolean): Promise
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }
 
-/** Applies to new bookings. The address is checked again here; the name is display only. */
-export async function setPayoutFor(xUserId: string, address: string, name: string | null, via: PayoutVia = 'wallet'): Promise<Result> {
+/**
+ * Applies to new bookings. The address is checked again here; the name is display only. anyRow: any creators
+ * row, live or not (a creator who isn't live answering an offer, v7.3); live is never touched either way.
+ */
+export async function setPayoutFor(
+  xUserId: string,
+  address: string,
+  name: string | null,
+  via: PayoutVia = 'wallet',
+  opts: { anyRow?: boolean } = {},
+): Promise<Result> {
   const addr = normalisePayout(typeof address === 'string' ? address : '')
   if (!addr) return { error: BAD_ADDRESS }
   const rows = await sql`
     update creators set payout_address = ${addr}, payout_name = ${name || null}, payout_via = ${payoutVia(via)}, updated_at = now()
-    where x_user_id = ${xUserId} and live = true returning id`
+    where x_user_id = ${xUserId} and (live = true or ${opts.anyRow === true}) returning id`
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }
 

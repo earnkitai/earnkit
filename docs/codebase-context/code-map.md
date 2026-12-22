@@ -597,3 +597,12 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `lib/notify/copy.ts`: the founder's lapsed notice shows the price actually due (an unanswered counter shows the counter total)
 - `e2e/journey.spec.ts`: request, counter, take it, pay $495, live, 24h, sweep, paid at 1280 and 390, plus the no-pay close
 
+
+## v7.3 offers (Task 2: offers to anyone on X)
+
+- `db/migrations/014_offers.sql`: `kit.bookings.unclaimed boolean not null default false`, partial index `bookings_unclaimed_open_idx (chain_id, founder_id)` on open unclaimed rows
+- `lib/offer-target.ts`: `offerTarget(handle, { allowCold, provider })` (live row: no X call; else `lookup` public lane; answers `live`, `unclaimed` from the newest `x_profiles` row, or `refused` with `REFUSAL[reason]`); `ensurePlaceholder(tx, xUserId)` makes the `live = false` creators row from `x_profiles` (parks a non-live handle holder, refuses a live one as busy, keeps an existing row)
+- `lib/booking/machine.ts`: `UNCLAIMED_REPLY_MS` (7 days), `MAX_OPEN_UNCLAIMED` (5), `Booking.unclaimed`
+- `lib/booking/store.ts` `insertRequest({ unclaimed })`: reply_by +7d, no `requested` notice; `lib/booking/request.ts` `createRequest(..., deps: { allowCold })` takes any public handle (post or video only, no rule or "I don't do", 3 per creator, 5 unclaimed per founder per chain); `answer()` saves the wallet with `setPayoutFor(..., { anyRow: true })` (never sets live)
+- `lib/notify/index.ts`: no `requested` notice and no reply reminder for an unclaimed `requested` row
+- `lib/x/fixture.ts` `new_voice` (public, 20 posts, never seeded in e2e), `public/fixtures/new_voice.png`

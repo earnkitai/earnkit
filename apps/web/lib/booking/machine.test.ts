@@ -71,6 +71,7 @@ function requested(over: Partial<Booking> = {}): Booking {
     postGoneAt: null,
     fundedAt: null,
     replyBy: at(72 * H),
+    unclaimed: false,
     dueAt: null,
     acceptedAt: null,
     liveAt: null,

@@ -72,8 +72,11 @@ function ownerIds(): string[] {
     .filter(Boolean)
 }
 
-/** What a notice needs from a booking (a Booking fits). */
-export type NoticeSource = NoticeBooking & { creatorId: number; founderId: number }
+/**
+ * What a notice needs from a booking (a Booking fits). unclaimed: sent to a creator who wasn't live (v7.3);
+ * that creator gets no request notice or reply reminder (we have no email or bell for them).
+ */
+export type NoticeSource = NoticeBooking & { creatorId: number; founderId: number; unclaimed?: boolean }
 
 type Row = Record<string, any>
 function sourceFromRow(r: Row): NoticeSource {
@@ -94,6 +97,7 @@ function sourceFromRow(r: Row): NoticeSource {
     postGoneAt: r.post_gone_at ?? null,
     creatorId: Number(r.creator_id),
     founderId: Number(r.founder_id),
+    unclaimed: r.unclaimed === true,
   }
 }
 
@@ -158,6 +162,8 @@ async function withPayTotal(kind: NoticeKind, src: NoticeSource): Promise<Notice
 
 /** Writes the bell rows for one event, then sends their emails in the background. Returns the new row ids. */
 async function record(kind: NoticeKind, src: NoticeSource, key: string): Promise<number[]> {
+  // The request and its reply reminder go to the creator only: an unclaimed one has no one to tell yet.
+  if (src.unclaimed && src.state === 'requested' && (kind === 'requested' || kind === 'reminder')) return []
   const people = await sql`select id, x_user_id, handle, name, email, email_bookings from creators where id in (${src.creatorId}, ${src.founderId})`
   const byId = new Map(people.map((p) => [Number(p.id), p]))
   const c = byId.get(src.creatorId)
@@ -259,14 +265,15 @@ export async function alertOwner(bookingId: number): Promise<number> {
  * Reminders before a deadline: requested (the creator replies by reply_by), countered and accepted (the
  * founder answers or pays by reply_by), funded with no waiting link (the creator posts by due_at). One per
  * person per deadline; the first sweep within REMIND_WITHIN_MS of it sends it, so with the hourly sweep it
- * lands 11 to 12h ahead. A counter that is taken moves reply_by, so the pay deadline gets its own. Returns
- * how many were written.
+ * lands 11 to 12h ahead. A counter that is taken moves reply_by, so the pay deadline gets its own. An
+ * unclaimed request (v7.3) gets none: its creator has no bell or email. Returns how many were written.
  */
 export async function remindDue(now: Date): Promise<number> {
   const until = new Date(now.getTime() + REMIND_WITHIN_MS)
   const due = await sql`
     select * from bookings
-    where chain_id = ${currentChainId()} and ((state in ('requested', 'countered', 'accepted') and reply_by > ${now} and reply_by <= ${until})
+    where chain_id = ${currentChainId()} and not (state = 'requested' and unclaimed)
+      and ((state in ('requested', 'countered', 'accepted') and reply_by > ${now} and reply_by <= ${until})
        or (state = 'funded' and post_submitted_url is null and due_at > ${now} and due_at <= ${until}))
     order by id`
   let n = 0

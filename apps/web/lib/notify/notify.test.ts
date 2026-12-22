@@ -218,6 +218,21 @@ test('a new request: one bell row and one email for the creator, deduped by <cod
   assert.deepEqual((await listNotifications('fx-maya')).map((i) => [i.title, i.body]), [['Draftbase wants a video', '$540']])
 })
 
+test('an unclaimed request: no bell row or email for the creator, and no reply reminder', db, async () => {
+  const t = clockNow()
+  const { maya, tom } = await cast()
+  await sql`update creators set live = false where id = ${maya}`
+  const b = await seedRequest({ creatorId: maya, founderId: tom, now: t, unclaimed: true })
+  await notificationsIdle()
+  assert.equal((await rows('fx-maya')).length, 0)
+  assert.equal(sent.length, 0)
+  // 7 days to reply: the first sweep within 12h of it writes nothing for an unclaimed request.
+  await sweep(new Date(t.getTime() + 7 * D - 11 * H))
+  await notificationsIdle()
+  assert.equal((await sql`select 1 from notifications where booking_code = ${b.code}`).length, 0)
+  assert.equal(sent.length, 0)
+})
+
 test('accept tells the founder to pay, and never says money is held or locked (M3); only locked does', db, async () => {
   const t = clockNow()
   const a = await requested(t)
