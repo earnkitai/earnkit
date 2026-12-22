@@ -111,15 +111,47 @@ test('an existing row keeps everything', db, async () => {
   assert.deepEqual({ name: row.name, price: row.price_post, live: row.live }, { name: 'My Name', price: 250, live: false })
 })
 
-test('a non-live row holding the handle is parked', db, async () => {
+test('a placeholder row holding the handle is parked', db, async () => {
   await offerTarget('new_voice')
-  await sql`insert into creators (x_user_id, handle, handle_lc, name) values ('old-id', 'new_voice', 'new_voice', 'Old holder')`
+  await sql`insert into creators (x_user_id, handle, handle_lc, name, placeholder) values ('old-id', 'new_voice', 'new_voice', 'Old placeholder', true)`
   const p = await placeholder('fx-new_voice')
   assert.ok(!('error' in p))
   const [old] = await sql`select handle_lc from creators where x_user_id = 'old-id'`
   assert.equal(old.handle_lc, '~old-id')
-  const [mine] = await sql`select handle_lc from creators where x_user_id = 'fx-new_voice'`
-  assert.equal(mine.handle_lc, 'new_voice')
+  const [mine] = await sql`select handle_lc, placeholder, live from creators where x_user_id = 'fx-new_voice'`
+  assert.deepEqual({ lc: mine.handle_lc, placeholder: mine.placeholder, live: mine.live }, { lc: 'new_voice', placeholder: true, live: false })
+})
+
+test('a signed-in non-live row holding the handle is never parked (refused as busy)', db, async () => {
+  await offerTarget('new_voice')
+  // Signed in once (placeholder false), never went live.
+  await upsertCreatorFromX({ ...(await NEW_VOICE()), id: 'old-id' })
+  assert.deepEqual(await placeholder('fx-new_voice'), { error: "X isn't answering right now. Try again in a minute." })
+  const [old] = await sql`select handle_lc from creators where x_user_id = 'old-id'`
+  assert.equal(old.handle_lc, 'new_voice')
+  assert.equal((await sql`select 1 from creators where x_user_id = 'fx-new_voice'`).length, 0)
+})
+
+test('sign-in clears placeholder', db, async () => {
+  await offerTarget('new_voice')
+  const p = await placeholder('fx-new_voice')
+  assert.ok(!('error' in p))
+  assert.equal((await sql`select placeholder from creators where id = ${p.id}`)[0].placeholder, true)
+  await upsertCreatorFromX(await NEW_VOICE())
+  const [row] = await sql`select placeholder, live from creators where id = ${p.id}`
+  assert.deepEqual({ placeholder: row.placeholder, live: row.live }, { placeholder: false, live: false })
+})
+
+test('a stale cache tying the handle to a member: the creators row holding the handle wins', db, async () => {
+  // The newest X read says new_voice is fx-member (live under another handle now); a signed-in row holds new_voice.
+  await sql`insert into creators (x_user_id, handle, handle_lc, name, live) values ('fx-member', 'renamed', 'renamed', 'Member', true)`
+  await sql`insert into creators (x_user_id, handle, handle_lc, name) values ('fx-holder', 'new_voice', 'new_voice', 'Holder')`
+  await sql`insert into x_profiles (x_user_id, handle, handle_lc, name, typical_reach, fetched_at) values ('fx-member', 'new_voice', 'new_voice', 'Member', 9000, now())`
+  const before = await spend()
+  const t = await offerTarget('new_voice')
+  assert.equal(t.kind, 'unclaimed')
+  assert.equal(t.kind === 'unclaimed' && t.xUserId, 'fx-holder')
+  assert.equal(await spend(), before)
 })
 
 test('a live row holding the handle is never parked (refused as busy)', db, async () => {

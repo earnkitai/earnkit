@@ -6,6 +6,7 @@ import { fakeEscrowControl } from '../chain/fake-escrow'
 import { act, getBooking, settle } from './store'
 import { acceptRequest, bookPerMinute, cleanTag, counterRequest, createRequest, declineRequest, MAX_BRIEF, refuseCounter, takeCounter, withdrawRequest } from './request'
 import { creatorNeedsYou } from '../home'
+import { allowColdLookup } from '../rate-limit'
 import { COUNTER_DUE_LEAD_MS, dueDayBounds, MIN_DUE_LEAD_MS } from './machine'
 
 const run = isTestDb() && process.env.KIT_FAKE_ESCROW === '1'
@@ -436,4 +437,20 @@ test('accept by the placeholder does not set live', db, async () => {
   assert.equal((await getBooking(r.code))!.state, 'accepted')
   const [c] = await sql`select payout_address, live from creators where x_user_id = 'fx-new_voice'`
   assert.deepEqual({ payout: c.payout_address, live: c.live }, { payout: WALLET, live: false })
+})
+
+test("requestAction's per-IP policy: a used-up allowance makes no placeholder and no booking", db, async () => {
+  // requestAction passes { allowCold: () => allowColdLookup(clientIp(headers())) }; it needs a session and
+  // request headers, so the same policy is driven here at the lib level.
+  const ip = 'test-ip-used-up'
+  for (let n = 0; n < 1000 && allowColdLookup(ip); n++);
+  assert.deepEqual(await createRequest(TOM, { ...good, handle: 'new_voice', format: 'post' } as never, NOW, { allowCold: () => allowColdLookup(ip) }), {
+    error: "X isn't answering right now. Try again in a minute.",
+  })
+  assert.equal((await sql`select 1 from creators where x_user_id = 'fx-new_voice'`).length, 0)
+  assert.equal((await sql`select 1 from bookings`).length, 0)
+  assert.equal((await sql`select 1 from x_spend`).length, 0)
+  // A cached handle is free: a fresh IP pays for the read once, then the used-up IP can still send to it.
+  assert.ok('code' in (await createRequest(TOM, { ...good, handle: 'new_voice', format: 'post' } as never, NOW, { allowCold: () => allowColdLookup('fresh-ip') })))
+  assert.ok('code' in (await createRequest(TOM, { ...good, handle: 'new_voice', format: 'post' } as never, NOW, { allowCold: () => allowColdLookup(ip) })))
 })

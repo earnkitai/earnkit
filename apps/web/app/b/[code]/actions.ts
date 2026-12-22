@@ -1,5 +1,6 @@
 'use server'
 
+import { headers } from 'next/headers'
 import { isAddress, type Address, type Hex } from 'viem'
 import { getSession } from '../../../lib/auth/session'
 import { preparePayment, submitSignature, usdcBalance, type Prepared } from '../../../lib/booking/pay'
@@ -7,7 +8,7 @@ import { flagBooking } from '../../../lib/booking/flag'
 import type { FlagReason } from '../../../lib/booking/machine'
 import { viewFor } from '../../../lib/booking/view'
 import { pastePost } from '../../../lib/booking/post-check'
-import { makeLimiter } from '../../../lib/rate-limit'
+import { allowColdLookup, clientIp, makeLimiter } from '../../../lib/rate-limit'
 import { acceptRequest, bookPerMinute, counterRequest, createRequest, declineRequest, refuseCounter, takeCounter, withdrawRequest, type RequestInput } from '../../../lib/booking/request'
 import { TOO_MANY as PAYOUT_TOO_MANY, payoutAllowed } from '../../../lib/payout'
 
@@ -170,14 +171,16 @@ const requestLimit = makeLimiter(bookPerMinute(), 60_000)
 
 /**
  * The founder's request. createRequest checks the format, the creator's rule and the open-request cap again on
- * the server. Errors are logged by name only: never the session, the brief or the link.
+ * the server. An offer to a handle not on EarnKit may read X: a cold read spends one of the IP's daily lookups,
+ * the same policy as /api/worth. Errors are logged by name only: never the session, the brief or the link.
  */
 export async function requestAction(input: RequestInput): Promise<{ code: string } | { error: string }> {
   const s = await getSession()
   if (!s) return { error: SIGN_IN }
   if (!requestLimit(s.xUserId)) return { error: TOO_MANY }
   try {
-    return await createRequest(s.xUserId, input)
+    const ip = clientIp(await headers())
+    return await createRequest(s.xUserId, input, undefined, { allowCold: () => allowColdLookup(ip) })
   } catch (e) {
     logged('request', e)
     return { error: WRONG }

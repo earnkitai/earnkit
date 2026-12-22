@@ -47,7 +47,17 @@ export async function offerTarget(handle: string, opts: { allowCold?: () => bool
   const r = await lookup(h, { scope: 'public', allowCold: opts.allowCold, provider: opts.provider })
   if (r.kind === 'protected' || r.kind === 'not_found' || r.kind === 'invalid' || r.kind === 'busy' || r.kind === 'paused') return refused(r.kind, h)
 
-  // other, too_few_posts (public, not live), or member/claimable: the DB says who holds the account now.
+  if (r.kind === 'member' || r.kind === 'claimable') {
+    // The cache ties the handle to someone on EarnKit, maybe stale: the creators row holding the handle wins.
+    const [c] = await sql`select x_user_id, handle, handle_lc, name, avatar_url, live from creators where handle_lc = ${h}`
+    if (c) {
+      if (c.live === true) return { kind: 'live', handle: (c.handle as string) || h }
+      const shown = (c.handle as string) || h
+      return { kind: 'unclaimed', handle: shown, name: (c.name as string | null) || shown, avatarUrl: (c.avatar_url as string | null) ?? null, xUserId: c.x_user_id as string }
+    }
+  }
+
+  // other, too_few_posts (public, not live), or a member/claimable no row holds by handle: the newest X read says who.
   const [p] = await sql<Profile[]>`
     select x_user_id, handle, handle_lc, name, avatar_url, bio, protected from x_profiles
     where handle_lc = ${h} order by fetched_at desc limit 1`
@@ -61,28 +71,27 @@ export async function offerTarget(handle: string, opts: { allowCold?: () => bool
 
 /**
  * The placeholder creators row for an unclaimed X account, from its x_profiles row, inside the caller's
- * transaction. A different non-live row holding the same handle is parked (handle_lc = '~' || x_user_id, as
- * sign-in does); a live one never is (refused as busy). An existing row for this X id keeps everything; live
- * stays false on a new one.
+ * transaction (placeholder true, live false). An existing row for this X id keeps everything. A different row
+ * holding the same handle is parked (handle_lc = '~' || x_user_id, as sign-in does) only when it is itself a
+ * placeholder; a row that ever signed in (live or not) never loses its handle to an offer (refused as busy).
  */
 export async function ensurePlaceholder(tx: TransactionSql, xUserId: string): Promise<{ id: number; handle: string } | { error: string }> {
   const [p] = await tx<Profile[]>`
     select x_user_id, handle, handle_lc, name, avatar_url, bio, protected from x_profiles where x_user_id = ${xUserId}`
-  if (!p) return { error: REFUSAL.busy('') }
-  const shown = p.handle || p.handle_lc
-  if (p.protected) return { error: REFUSAL.protected(shown) }
-
+  if (p?.protected) return { error: REFUSAL.protected(p.handle || p.handle_lc) }
   const [mine] = await tx`select id, handle from creators where x_user_id = ${xUserId}`
   if (mine) return { id: Number(mine.id), handle: mine.handle as string }
+  if (!p) return { error: REFUSAL.busy('') }
+  const shown = p.handle || p.handle_lc
 
   const lc = p.handle_lc
-  const [holder] = await tx`select live from creators where handle_lc = ${lc} and x_user_id <> ${xUserId} for update`
-  if (holder?.live === true) return { error: REFUSAL.busy(shown) }
-  if (holder) await tx`update creators set handle_lc = '~' || x_user_id where handle_lc = ${lc} and x_user_id <> ${xUserId} and live = false`
+  const [holder] = await tx`select placeholder from creators where handle_lc = ${lc} and x_user_id <> ${xUserId} for update`
+  if (holder && holder.placeholder !== true) return { error: REFUSAL.busy(shown) }
+  if (holder) await tx`update creators set handle_lc = '~' || x_user_id where handle_lc = ${lc} and x_user_id <> ${xUserId} and placeholder`
 
   const [row] = await tx`
-    insert into creators (x_user_id, handle, handle_lc, name, avatar_url, bio)
-    values (${xUserId}, ${shown}, ${lc}, ${p.name}, ${p.avatar_url}, ${p.bio})
+    insert into creators (x_user_id, handle, handle_lc, name, avatar_url, bio, placeholder)
+    values (${xUserId}, ${shown}, ${lc}, ${p.name}, ${p.avatar_url}, ${p.bio}, true)
     on conflict (x_user_id) do update set updated_at = creators.updated_at
     returning id, handle`
   return { id: Number(row.id), handle: row.handle as string }
