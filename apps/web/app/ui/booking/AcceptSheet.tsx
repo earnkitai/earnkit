@@ -67,7 +67,7 @@ export function AcceptSheet({
     <>
       <Sheet title="Accept" onClose={onClose} busy={busy}>
         <p className="mut cbshs">
-          {founder} pays {price} after you say yes. You are paid after you post.
+          {founder} pays {price} after you say yes. You are paid 24 hours after it&apos;s live.
         </p>
         <label className="cbrow">
           <span className="fnt">Post by</span>

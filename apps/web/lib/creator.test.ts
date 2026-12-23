@@ -37,6 +37,22 @@ test('goLiveFor sets clamped prices, checksummed payout, live, and copies topics
   assert.equal(s?.pricePost, 181)
 })
 
+test('goLiveFor keeps the stored price of a format that is not sent, and an unset one stays unset', db, async () => {
+  await sql`update creators set price_post = 180, price_video = 540, price_quote = 45, price_reply = 7 where x_user_id = 'u1'`
+  assert.deepEqual(await goLiveFor('u1', { post: 200 }), { ok: true })
+  const [c] = await sql`select price_post, price_video, price_podcast, price_quote, price_reply from creators where x_user_id = 'u1'`
+  assert.deepEqual({ ...c }, { price_post: 200, price_video: 540, price_podcast: null, price_quote: 45, price_reply: 7 })
+})
+
+test('creatorByXUserId: an unset post price is the default from reach, not a flat $20', db, async () => {
+  assert.equal((await creatorByXUserId('u1'))?.pricePost, 180)
+  await sql`update creators set price_post = 250 where x_user_id = 'u1'`
+  assert.equal((await creatorByXUserId('u1'))?.pricePost, 250)
+  await sql`update creators set price_post = null where x_user_id = 'u1'`
+  await sql`delete from x_profiles where x_user_id = 'u1'`
+  assert.equal((await creatorByXUserId('u1'))?.pricePost, 20)
+})
+
 test('goLiveFor keeps topics the creator already has', db, async () => {
   await sql`update creators set topics = ${['Design']} where x_user_id = 'u1'`
   await goLiveFor('u1', { post: 180, video: 540, podcast: 300, quote: 90 }, DEAD)

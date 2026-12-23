@@ -21,7 +21,7 @@ export default async function LivePage() {
   const site = siteUrl();
   const pageUrl = `${site}/@${creator.handle}`;
   const shown = `${new URL(site).host}/@${creator.handle}`;
-  const post = (creator.pricePost ?? 20).toLocaleString('en-US');
+  const post = creator.pricePost.toLocaleString('en-US');
   const intent = `https://x.com/intent/post?text=${encodeURIComponent(`A post from me is worth $${post}, apparently.\n${pageUrl}`)}`;
 
   return (

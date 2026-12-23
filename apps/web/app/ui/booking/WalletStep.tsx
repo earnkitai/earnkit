@@ -19,7 +19,7 @@ export function WalletStep({
 }) {
   return createPortal(
     <div style={{ position: 'relative', zIndex: 40 }}>
-      <PayoutSheet open onClose={onClose} onConfirm={onConfirm} confirmLabel={label} note="USDC on Base. You are paid after you post." />
+      <PayoutSheet open onClose={onClose} onConfirm={onConfirm} confirmLabel={label} note="USDC on Base. You are paid 24 hours after it's live." />
     </div>,
     document.body,
   );

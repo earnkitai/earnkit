@@ -51,7 +51,7 @@ test('no page says the creator is paid on posting: it is 24 hours after', () => 
   for (const f of [...walk(join(root, 'app')), ...walk(join(root, 'lib'))]) {
     if (f.endsWith('.test.ts')) continue
     readFileSync(f, 'utf8').split('\n').forEach((l, i) => {
-      if (/the moment it(&apos;|')s live|once it(&apos;|')s live|until the post is live/i.test(l)) hits.push(`${f}:${i + 1}`)
+      if (/the moment it(&apos;|')s live|once it(&apos;|')s live|until the post is live|paid after you post/i.test(l)) hits.push(`${f}:${i + 1}`)
     })
   }
   assert.deepEqual(hits, [])

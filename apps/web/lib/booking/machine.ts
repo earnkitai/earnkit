@@ -140,8 +140,10 @@ export type Booking = {
    */
   postSubmittedUrl: string | null
   postSubmittedAt: Date | null
-  /** Why X refused the last waiting link (shown to the creator); cleared by the next submission. */
-  /** Funded: why the last pasted post was refused. Live: why the payout re-read won't pay (wrong format), for /admin. */
+  /**
+   * Funded: why the last pasted post was refused (shown to the creator; cleared by the next submission). Live: why
+   * the payout re-read won't pay (wrong format), for /admin.
+   */
   postRejectReason: string | null
   /** The due date before the one rejection grace moved it (null: the grace is unused). */
   dueBeforeGrace: Date | null

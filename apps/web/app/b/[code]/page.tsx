@@ -7,6 +7,7 @@ import { now as clockNow } from '../../../lib/clock';
 import { chainConfig } from '../../../lib/chain/config';
 import { CreatorBooking } from '../../ui/booking/CreatorBooking';
 import { FounderView, type PayProps } from '../../ui/booking/FounderView';
+import { TargetPost } from '../../ui/booking/TargetPost';
 import { payQuote } from '../../../lib/booking/quote';
 import { sql } from '../../../lib/db';
 import { Locked } from './locked';
@@ -79,7 +80,9 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
         ) : v.role !== 'founder' ? (
           <CreatorBooking v={v} now={now} readOnly={v.role === 'owner'} />
         ) : b.state === 'funded' && !v.confirming && b.dueAt ? (
-          <Locked totalCents={b.totalCents} creatorHandle={v.creator.handle} dueAt={b.dueAt} basescan={basescan(b.authTx)} />
+          <Locked totalCents={b.totalCents} creatorHandle={v.creator.handle} dueAt={b.dueAt} basescan={basescan(b.authTx)}>
+            <TargetPost b={b} />
+          </Locked>
         ) : (
           <FounderView v={v} now={now} pay={pay} lockMissed={sp.lock === 'no'} />
         )}

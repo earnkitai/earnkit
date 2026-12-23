@@ -8,6 +8,7 @@ import { AutoRefresh } from './AutoRefresh';
 import { FlagButton } from './FlagButton';
 import { FLAG_LABELS } from '../../../lib/booking/flag';
 import { BookingTrack } from './track';
+import { TargetPost } from './TargetPost';
 import { FounderCounter, WithdrawButton } from './FounderCounter';
 import { FORMAT, day, firstName, money } from './format';
 import { PayOnBase } from '../PayOnBase';
@@ -111,6 +112,7 @@ export function FounderView({ v, now, pay, lockMissed = false }: { v: BookingVie
             </a>
           </div>
           <BookingTrack state={b.state} b={b} />
+          <TargetPost b={b} />
           <WithdrawButton code={b.code} />
         </div>
       );
@@ -130,6 +132,7 @@ export function FounderView({ v, now, pay, lockMissed = false }: { v: BookingVie
           </p>
           {c?.note && <blockquote className="fvq mut">{c.note}</blockquote>}
           <BookingTrack state={b.state} b={b} />
+          <TargetPost b={b} />
           <FounderCounter code={b.code} />
         </div>
       );
@@ -144,6 +147,7 @@ export function FounderView({ v, now, pay, lockMissed = false }: { v: BookingVie
           ) : (
             <p className="mut bkdn">{money(b.priceCents)} for the {f.label.toLowerCase()}. Pay shows the total.</p>
           )}
+          <TargetPost b={b} />
           <p className="mut fpby">
             {b.replyBy ? `Pay by ${day(b.replyBy)} or the request closes.` : 'Pay soon or the request closes.'}
           </p>
@@ -182,6 +186,7 @@ export function FounderView({ v, now, pay, lockMissed = false }: { v: BookingVie
         <div className="ext fvtot">{total}</div>
       </div>
       <BookingTrack state={b.state} b={b} />
+      <TargetPost b={b} />
 
       {isLive && (b.postText !== null || b.liveUrl) && (
         <article className="fvpost" aria-label={`${f.label} by ${name}`}>

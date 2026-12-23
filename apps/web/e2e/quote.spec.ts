@@ -50,10 +50,15 @@ test('quote post: book with a target, accept, pay, paste the quote, live', async
   const code = new URL(page.url()).pathname.split('/').pop()!;
   expect(await row(code)).toMatchObject({ state: 'requested', format: 'quote', price_cents: 9000, target_url: TARGET, target_post_id: '1870000000000000002' });
 
+  // The founder sees the post it is for.
+  const link = page.getByRole('link', { name: 'x.com/devtom/status/1870000000000000002' });
+  await expect(page.getByRole('heading', { name: 'Request sent' })).toBeVisible();
+  await expect(link).toHaveAttribute('href', TARGET);
+  await shot('founder-requested');
+
   // 2. Maya sees the post with the brief, and accepts.
   await signIn(page, 'maya_builds', `/b/${code}`);
   await expect(page.getByText(/^Quote post · by /)).toBeVisible();
-  const link = page.getByRole('link', { name: 'x.com/devtom/status/1870000000000000002' });
   await expect(link).toHaveAttribute('href', TARGET);
   await shot('creator-booking');
   await page.getByRole('button', { name: 'Accept' }).click();
@@ -62,8 +67,10 @@ test('quote post: book with a target, accept, pay, paste the quote, live', async
 
   // 3. Tom pays $99 ($90 plus the $9 fee).
   await signIn(page, 'devtom', `/b/${code}`);
+  await expect(link).toBeVisible();
   await page.getByRole('button', { name: 'Pay on Base' }).click();
   await expect(page.getByRole('heading', { name: '$99 locked on Base' })).toBeVisible();
+  await expect(link).toBeVisible();
 
   // 4. Her quote of that post goes live. (Refusals are in post-check.test.ts: pastes are limited to 10 an hour here.)
   await signIn(page, 'maya_builds', `/b/${code}`);
@@ -73,6 +80,21 @@ test('quote post: book with a target, accept, pay, paste the quote, live', async
   await page.getByRole('button', { name: "Done, it's live" }).click();
   await expect(page.getByRole('heading', { name: "It's live" })).toBeVisible();
   expect((await row(code)).state).toBe('live');
+  await expect(link).toBeVisible();
+  await shot('creator-live');
+
+  // 5. Tom sees it too, and flags; both still see it.
+  await signIn(page, 'devtom', `/b/${code}`);
+  await expect(page.getByRole('heading', { name: 'Quote post by Maya Chen' })).toBeVisible();
+  await expect(link).toBeVisible();
+  await shot('founder-live');
+  await db((sql) => sql`update kit.bookings set state = 'flagged' where code = ${code}`);
+  await page.reload();
+  await expect(page.getByText('You flagged a problem.')).toBeVisible();
+  await expect(link).toBeVisible();
+  await signIn(page, 'maya_builds', `/b/${code}`);
+  await expect(page.getByText(/flagged a problem/)).toBeVisible();
+  await expect(link).toBeVisible();
 });
 
 test('the creator page lists Quote post with its price and no Reply; ?book=reply opens nothing', async ({ page }) => {

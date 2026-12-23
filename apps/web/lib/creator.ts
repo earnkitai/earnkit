@@ -13,12 +13,15 @@ export type CreatorState = {
   name: string | null
   avatarUrl: string | null
   live: boolean
-  pricePost: number | null
+  /** Unset, it is the default from reach. */
+  pricePost: number
 }
 
 export async function creatorByXUserId(xUserId: string): Promise<CreatorState | null> {
   const [c] = await sql`
-    select handle, name, avatar_url, live, price_post from creators where x_user_id = ${xUserId}`
+    select c.handle, c.name, c.avatar_url, c.live, c.price_post, x.typical_reach
+    from creators c left join x_profiles x on x.x_user_id = c.x_user_id
+    where c.x_user_id = ${xUserId}`
   if (!c) return null
   return {
     // As X writes it; handle_lc is only for matching.
@@ -26,7 +29,7 @@ export async function creatorByXUserId(xUserId: string): Promise<CreatorState | 
     name: (c.name as string | null) ?? null,
     avatarUrl: (c.avatar_url as string | null) ?? null,
     live: c.live === true,
-    pricePost: (c.price_post as number | null) ?? null,
+    pricePost: pricesFromRow(c, defaultPrices((c.typical_reach as number | null) ?? 0)).post,
   }
 }
 
