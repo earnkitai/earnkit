@@ -14,9 +14,8 @@ test.beforeEach(async () => {
 });
 
 async function find(page: Page, handle: string) {
-  const box = page.getByRole('search', { name: 'Who do you want posting about you?' });
-  await box.getByRole('textbox', { name: 'X handle' }).fill(handle);
-  await box.getByRole('button', { name: 'Make an offer' }).click();
+  await page.getByRole('searchbox', { name: 'Search creators or type an @handle' }).fill(handle);
+  await page.getByRole('button', { name: `Make an offer to @${handle.replace(/^@/, '')}` }).click();
 }
 
 for (const [name, size] of SIZES) {
@@ -25,21 +24,36 @@ for (const [name, size] of SIZES) {
     await page.goto('/creators');
     await expect(page.getByRole('heading', { name: 'Who do you want posting about you?' })).toBeVisible();
     await page.screenshot({ path: join(SHOTS, `v73-task3-creators-${name}.png`) });
-    await find(page, 'maya_builds');
-    await expect(page).toHaveURL('/@maya_builds');
-
-    await page.goto('/creators');
-    await find(page, '@new_voice');
+    await find(page, 'new_voice');
     await expect(page).toHaveURL('/@new_voice');
     await expect(page.getByText(LINE)).toBeVisible();
     await page.screenshot({ path: join(SHOTS, `v73-task3-unclaimed-${name}.png`) });
   });
 }
 
+test('typing a live creator puts their card first with no offer row, Enter does nothing without a row', async ({ page }) => {
+  await page.goto('/creators');
+  const search = page.getByRole('searchbox', { name: 'Search creators or type an @handle' });
+  await expect(search).toHaveAttribute('data-ready', '1');
+  await search.fill('@Maya_Builds');
+  await expect(page.getByRole('button', { name: /Make an offer to/ })).toHaveCount(0);
+  await expect(page.locator('.fcard').first()).toContainText('@maya_builds');
+  await search.fill('dev tools');
+  await search.press('Enter');
+  await expect(page).toHaveURL('/creators');
+  await expect(page.getByRole('button', { name: /Make an offer to/ })).toHaveCount(0);
+});
+
+test('a pasted x.com link shows the row for that handle', async ({ page }) => {
+  await page.goto('/creators');
+  await page.getByRole('searchbox', { name: 'Search creators or type an @handle' }).fill('https://x.com/new_voice?s=20');
+  await expect(page.getByRole('button', { name: 'Make an offer to @new_voice' })).toBeVisible();
+});
+
 test('the box words a private or unknown account and stays on /creators', async ({ page }) => {
   await page.goto('/creators');
   await find(page, 'locked_acct');
-  await expect(page.getByText("@locked_acct's account is private. Offers go to public accounts.")).toBeVisible();
+  await expect(page.locator('.foffer-err[role=alert]')).toHaveText("@locked_acct's account is private. Offers go to public accounts.");
   await expect(page).toHaveURL('/creators');
   await find(page, 'nobody_here');
   await expect(page.getByText("There's no X account called @nobody_here.")).toBeVisible();

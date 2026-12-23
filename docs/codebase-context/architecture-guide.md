@@ -3734,7 +3734,7 @@ Branch `v7.3-offers`. A founder can offer to any public X account, the creator g
 
 **The founder's front door.**
 
-- `/creators` opens with "Who do you want posting about you?" (`OfferBox` -> `findOfferAction` -> `findOffer`). A live creator and any public X account go to `/@handle`; a private, unknown or invalid handle is worded under the box and the founder stays on `/creators`. The home page is unchanged (it talks only to creators).
+- `/creators` is one box (v7.3.1): the `h1` "Who do you want posting about you?", one search box ("Search creators or type an @handle") that filters creators as before. When the text is a handle (`lib/handle-query.ts`: starts with `@`, an x.com/twitter.com link, or a bare valid handle) with no exact match in the list, a "Make an offer to @handle" row appears; tap or Enter calls `findOfferAction` (never on keystrokes). A live creator and any public X account go to `/@handle`; a private, unknown or invalid handle is worded in the row (`role=alert`, clears on the next keystroke). An exact handle match moves that card first and shows no row. The home page is unchanged.
 - `/@handle` for a public account not on EarnKit is the offer page: the founder writes their own offer (post or video, 7-day window, the Task 2 rules). The page resolves through `offerTarget` with the same per-IP cold lookup allowance as the box, so a box lookup followed by the page view costs one X read in total (cache). Signed out: Continue with X (`next=/@handle?book=<format>`); the person themselves sees "This is you." and Claim it with X.
 
 **The offer page for strangers.**

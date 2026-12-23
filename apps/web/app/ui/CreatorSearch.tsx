@@ -1,11 +1,14 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { MagnifyingGlass } from '@phosphor-icons/react';
 import { Avatar } from './Avatar';
 import { formatReach } from '../../lib/worth/worth';
 import type { CreatorCard } from '../../lib/search';
+import { offerHandle } from '../../lib/handle-query';
+import { findOfferAction } from '../creators/actions';
 
 const CHIPS = ['All', 'AI', 'Crypto', 'Dev tools', 'Design', 'Startups'] as const;
 
@@ -14,6 +17,11 @@ export function CreatorSearch({ initial }: { initial: CreatorCard[] }) {
   const [topic, setTopic] = useState<string>('All');
   const [list, setList] = useState<CreatorCard[]>(initial);
   const input = useRef<HTMLInputElement>(null);
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Stale-response guard: a newer tap or keystroke makes an older lookup's answer moot.
+  const seq = useRef(0);
   const first = useRef(true);
   // Set once the "/" shortcut is listening (after hydration); tests wait for it.
   const [ready, setReady] = useState(false);
@@ -55,22 +63,59 @@ export function CreatorSearch({ initial }: { initial: CreatorCard[] }) {
   }, []);
 
   const filtered = q.trim() !== '' || topic !== 'All';
+  const oh = offerHandle(q, list);
+  const row = oh && !oh.exact ? oh.handle : null;
+  // An exact handle match goes first.
+  const shown = oh?.exact ? [...list].sort((a, b) => Number(b.handle === oh.handle) - Number(a.handle === oh.handle)) : list;
+
+  // The paid X lookup runs only here: on a tap or Enter, never on keystrokes.
+  async function makeOffer() {
+    if (!row || busy) return;
+    const mine = ++seq.current;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await findOfferAction(row);
+      if (mine !== seq.current) return;
+      if ('href' in r) {
+        router.push(r.href);
+        return;
+      }
+      setError(r.error);
+      setBusy(false);
+    } catch {
+      if (mine !== seq.current) return;
+      setError('Something went wrong. Try again.');
+      setBusy(false);
+    }
+  }
 
   return (
     <>
       <div className="fblock">
-        <h1 className="ext ftitle">Find creators</h1>
+        <h1 className="ext ftitle">Who do you want posting about you?</h1>
         <label className="fsearch g">
           <MagnifyingGlass size={19} aria-hidden="true" />
           <input
             ref={input}
             type="search"
             className="fin"
-            placeholder="What are you promoting?"
-            aria-label="What are you promoting?"
+            placeholder="Search creators or type an @handle"
+            aria-label="Search creators or type an @handle"
             value={q}
-            maxLength={60}
-            onChange={(e) => setQ(e.target.value)}
+            maxLength={200}
+            onChange={(e) => {
+              setQ(e.target.value);
+              seq.current++;
+              setBusy(false);
+              if (error) setError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && row) {
+                e.preventDefault();
+                void makeOffer();
+              }
+            }}
             autoComplete="off"
             data-ready={ready ? '1' : undefined}
           />
@@ -90,6 +135,19 @@ export function CreatorSearch({ initial }: { initial: CreatorCard[] }) {
           ))}
         </div>
       </div>
+      {row && (
+        <div className="foffer">
+          <button type="button" className="fcard g foffbtn" onClick={() => void makeOffer()} disabled={busy} aria-busy={busy}>
+            <span className="foffmain">Make an offer to @{row}</span>
+            <span className="foffsub">You pay only if they say yes.</span>
+          </button>
+          {error && (
+            <p className="foffer-err" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
 
       {list.length === 0 ? (
         <p className="fempty">
@@ -103,7 +161,7 @@ export function CreatorSearch({ initial }: { initial: CreatorCard[] }) {
         </p>
       ) : (
         <div className="fgrid">
-          {list.map((c) => (
+          {shown.map((c) => (
             <Link key={c.handle} href={`/@${c.handle}`} className="fcard g">
               <div className="fwho">
                 <Avatar url={c.avatarUrl} label={c.name} size={44} className="fav" fallbackClassName="fav ffall" />

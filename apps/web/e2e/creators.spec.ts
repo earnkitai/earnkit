@@ -18,7 +18,7 @@ test.describe('with creators', () => {
 
   test('"/" focuses search, typing filters, chips filter, cards link', async ({ page }) => {
     await page.goto('/creators');
-    const search = page.getByRole('searchbox', { name: 'What are you promoting?' });
+    const search = page.getByRole('searchbox', { name: 'Search creators or type an @handle' });
     await expect(page.getByRole('link', { name: /Tom Reyes/ })).toBeVisible();
     await expect(page.getByText('Not Live')).toHaveCount(0);
 
@@ -57,12 +57,11 @@ test.describe('with creators', () => {
     expect((await request.get('/api/creators?q=' + 'a'.repeat(61))).status()).toBe(400);
   });
 
-  test('the offer box sits above the search, both centred', async ({ page }) => {
+  test('one h1 with the headline, no Find creators heading', async ({ page }) => {
     await page.goto('/creators');
-    const offer = (await page.getByRole('search', { name: 'Who do you want posting about you?' }).boundingBox())!;
-    const search = (await page.locator('.fsearch').boundingBox())!;
-    expect(offer.y + offer.height).toBeLessThan(search.y);
-    expect(Math.abs(offer.x + offer.width / 2 - (search.x + search.width / 2))).toBeLessThan(1.5);
+    await expect(page.locator('h1')).toHaveCount(1);
+    await expect(page.locator('h1')).toHaveText('Who do you want posting about you?');
+    await expect(page.getByRole('heading', { name: 'Find creators' })).toHaveCount(0);
   });
 
   test('title, search and chips share one centred column', async ({ page }) => {
@@ -70,7 +69,7 @@ test.describe('with creators', () => {
     const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
     const search = await box('.fsearch');
     const chips = await box('.fchips');
-    const title = await box('.fblock:not(.fofr) .ftitle');
+    const title = await box('.ftitle');
     const centre = (b: { x: number; width: number }) => b.x + b.width / 2;
     expect(search.width).toBe(640);
     expect(Math.abs(centre(search) - centre(chips))).toBeLessThan(1.5);
