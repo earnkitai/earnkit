@@ -7,7 +7,7 @@ import { MagnifyingGlass } from '@phosphor-icons/react';
 import { Avatar } from './Avatar';
 import { formatReach } from '../../lib/worth/worth';
 import type { CreatorCard } from '../../lib/search';
-import { offerHandle } from '../../lib/handle-query';
+import { handleFromQuery, offerHandle } from '../../lib/handle-query';
 import { findOfferAction } from '../creators/actions';
 
 const CHIPS = ['All', 'AI', 'Crypto', 'Dev tools', 'Design', 'Startups'] as const;
@@ -34,8 +34,12 @@ export function CreatorSearch({ initial }: { initial: CreatorCard[] }) {
     const ctl = new AbortController();
     const t = setTimeout(async () => {
       const p = new URLSearchParams();
-      if (q.trim()) p.set('q', q.trim().slice(0, 60));
-      if (topic !== 'All') p.set('topic', topic);
+      const t = q.trim();
+      // An @handle or x.com link searches by the bare handle; it also ignores the topic chip so the exact match is found.
+      const h = handleFromQuery(t);
+      const isHandleForm = h !== null && h !== t;
+      if (t) p.set('q', (h ?? t).slice(0, 60));
+      if (topic !== 'All' && !isHandleForm) p.set('topic', topic);
       try {
         const res = await fetch(`/api/creators?${p}`, { signal: ctl.signal, cache: 'no-store' });
         if (res.ok) setList(await res.json());

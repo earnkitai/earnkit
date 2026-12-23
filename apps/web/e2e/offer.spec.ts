@@ -35,9 +35,13 @@ test('typing a live creator puts their card first with no offer row, Enter does 
   await page.goto('/creators');
   const search = page.getByRole('searchbox', { name: 'Search creators or type an @handle' });
   await expect(search).toHaveAttribute('data-ready', '1');
-  await search.fill('@Maya_Builds');
-  await expect(page.getByRole('button', { name: /Make an offer to/ })).toHaveCount(0);
-  await expect(page.locator('.fcard').first()).toContainText('@maya_builds');
+  for (const text of ['@Maya_Builds', 'https://x.com/maya_builds?s=20']) {
+    const settled = page.waitForResponse((r) => r.url().toLowerCase().includes('/api/creators?q=maya_builds'));
+    await search.fill(text);
+    await settled;
+    await expect(page.getByRole('button', { name: /Make an offer to/ })).toHaveCount(0);
+    await expect(page.locator('.fcard').first()).toContainText('@maya_builds');
+  }
   await search.fill('dev tools');
   await search.press('Enter');
   await expect(page).toHaveURL('/creators');
