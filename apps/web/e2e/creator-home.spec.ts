@@ -200,6 +200,7 @@ test('Formats: Podcast turns on and survives reload; the last format cannot be t
   await expect(page.getByRole('button', { name: 'Podcast', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Post', exact: true }).click();
   await page.getByRole('button', { name: 'Video', exact: true }).click();
+  await page.getByRole('button', { name: 'Quote post', exact: true }).click();
   await page.getByRole('button', { name: 'Podcast', exact: true }).click();
   await expect(page.getByText('Keep at least one format on.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Podcast', exact: true })).toHaveAttribute('aria-pressed', 'true');

@@ -5,6 +5,8 @@
  * No em dash, no emoji. Only what needs the person or moves money (owner ruling 2026-12-21).
  */
 
+import { LIVE_OVERDUE_MS, type Format } from '../booking/machine'
+
 /** The kinds a booking transition sends (store.ts noticeKind). */
 export const NOTIFY_KINDS = ['requested', 'countered', 'accepted', 'declined', 'expired', 'lapsed', 'cancelled', 'locked', 'live', 'paid', 'refunded', 'flagged_owner', 'locked_on_yes'] as const
 export type NotifyKind = (typeof NOTIFY_KINDS)[number]
@@ -16,7 +18,7 @@ export type Audience = 'creator' | 'founder' | 'owner'
 /** What the copy reads from a booking (a Booking fits). */
 export type NoticeBooking = {
   code: string
-  format: 'post' | 'video' | 'podcast'
+  format: Format
   state: string
   brief: string
   priceCents: number
@@ -36,6 +38,8 @@ export type NoticeBooking = {
   /** Refunded: no flag and the post seen gone means the automatic refund at the payout re-read, not a review. */
   flagReason?: string | null
   postGoneAt?: Date | null
+  /** Owner alert: why the payout re-read won't pay (post-check.ts). Without it, the alert is a stuck chain write. */
+  payoutBlocked?: string | null
 }
 export type Person = { name: string; handle: string }
 export type NoticeContext = { booking: NoticeBooking; founder: Person; creator: Person }
@@ -61,7 +65,7 @@ export type Notice = {
 
 export const money = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`
 export const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-const LABEL = { post: 'Post', video: 'Video', podcast: 'Podcast' } as const
+const LABEL: Record<Format, string> = { post: 'Post', video: 'Video', podcast: 'Podcast', quote: 'Quote post', reply: 'Reply' }
 const BRIEF_MAX = 200
 
 /** The brief, cut to 200 characters with "..." when longer. */
@@ -101,7 +105,7 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
   const F = c.founder.name
   const C = `@${c.creator.handle}`
   const CN = c.creator.name
-  const f = b.format
+  const f = LABEL[b.format].toLowerCase()
   const P = money(b.priceCents)
   const T = money(b.totalCents)
   const due = b.dueAt ? day(b.dueAt) : null
@@ -109,7 +113,7 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
   const brief: [string, string] = ['Brief', shortBrief(b.brief)]
   const row = (who: Audience, dueAt: string | null = due): [string, string][] => {
     const out: [string, string][] = who === 'creator' ? [['Founder', F]] : who === 'founder' ? [['Creator', C]] : [['Founder', F], ['Creator', C]]
-    out.push(['Format', LABEL[f]])
+    out.push(['Format', LABEL[b.format]])
     if (dueAt) out.push(['Due', dueAt])
     out.push(brief)
     return out
@@ -167,6 +171,8 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
     case 'flagged_owner':
       return { ...owner, subject: `Flagged: ${T} ${f}, ${F} and ${C}`, amount: T, money: `${T} on hold`, headline: `${F} flagged a ${f}`, note: 'Release or refund it on the admin page.' }
     case 'owner_alert':
+      if (b.payoutBlocked)
+        return { ...owner, subject: `${T} booking ${b.code} needs you`, amount: T, money: `${T} on hold`, headline: 'A payout is waiting on the post', note: `${b.payoutBlocked} It pays by itself if the post is right again. If not, settle it on the admin page from ${LIVE_OVERDUE_MS / 3600_000}h after the payout time.` }
       return { ...owner, subject: `${T} booking ${b.code} needs you`, amount: T, money: `${T} on hold`, headline: 'A payment needs you', note: 'A chain write is stuck. Settle it on the admin page.' }
     case 'reminder':
       if (b.state === 'countered')

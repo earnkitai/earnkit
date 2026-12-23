@@ -9,7 +9,7 @@ import type { XProvider } from './x/provider'
 const run = isTestDb()
 const db = { skip: !run }
 const DEAD = '0x000000000000000000000000000000000000dEaD'
-const PRICES = { post: 180, video: 540, podcast: 300 }
+const PRICES = { post: 180, video: 540, podcast: 300, quote: 90 }
 
 async function creator(handle: string) {
   await sql`insert into creators (x_user_id, handle, handle_lc, name) values (${`fx-${handle}`}, ${handle}, ${handle}, ${handle})`
@@ -56,7 +56,7 @@ test('go live: claimable and too_few_posts go live; a live member may update', d
   assert.equal(await live('fx-maya_builds'), true)
   assert.deepEqual(await goLiveChecked('fx-maya_builds', PRICES, DEAD, null, { provider: fixtureProvider }), { ok: true })
   await creator('few_posts')
-  assert.deepEqual(await goLiveChecked('fx-few_posts', { post: 20, video: 60, podcast: 35 }, DEAD, null, { provider: fixtureProvider }), { ok: true })
+  assert.deepEqual(await goLiveChecked('fx-few_posts', { post: 20, video: 60, podcast: 35, quote: 10 }, DEAD, null, { provider: fixtureProvider }), { ok: true })
   assert.equal(await live('fx-few_posts'), true)
 })
 

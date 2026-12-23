@@ -408,7 +408,7 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 
 ## v7 web app (apps/web), Claim, go live, share card
 
-- `apps/web/lib/prices.ts`: `clampPrice` (whole dollars, $20 to $100,000, unreadable becomes $20), `stepUp`/`stepDown` (niceRound step of the current value, snapped to the grid), `clampPrices`
+- `apps/web/lib/prices.ts`: `FORMAT_FLOOR`, `clampPrice(format, n)` (whole dollars, the format's floor to $100,000, unreadable becomes the floor), `pricesFromRow`, `stepUp`/`stepDown` (niceRound step of the current value, snapped to the grid), `clampPrices`
 - `apps/web/lib/creator.ts`: `creatorByXUserId`, `normalisePayout` (viem `isAddress` strict + `getAddress`, zero address refused), `goLiveFor(xUserId, prices, address)` (clamped prices, checksummed payout, live, updated_at, topics copied from x_profiles when empty; returns `{ok}` or `{error}`)
 - `apps/web/lib/lookup.ts` `lookupSelf(xUserId)`: the signed-in creator's own worth, keyed on x_user_id, member budget; `claimable` (prices from reach) or `member` (stored prices); stale cache answers when X is busy
 - `apps/web/app/claim/page.tsx` + `ClaimForm.tsx` + `actions.ts` (`goLive` server action, redirects to /live): the reveal; signed out to /x/start, live to /home; busy, too few posts (20/60/35) and private states
@@ -421,9 +421,9 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 
 - `apps/web/proxy.ts` (Next 16 proxy, not middleware): `/@handle` and anything under it (also `%40`) is rewritten to `/u/handle`; a bare `/u/handle` is a 308 to `/@handle`; `/u/handle/opengraph-image` is left alone. Rule lives in `lib/creator-page.ts` `creatorRoute` v7.0.4: every page view also sends one first-party hit to jenil.ai through `sendHit` (after the response, `event.waitUntil`); a third matcher entry covers page paths (not /api, /_next or files) with `missing` header conditions (`next-action`, `next-router-prefetch`, `purpose`), so the proxy now runs on page GETs only; the hit is sent only on plain next and creator rewrites, never on redirects or /x/callback; ref is the origin only, UA cut to 200, body kept under 1000 bytes
 - `apps/web/lib/hit.ts` (+ `hit.test.ts`): v7.0.4 first-party visit hit. `sendHit(req, wait, env, now, fetch)` POSTs `{site:'earnkit', path, ref?, ua, hash}` to `HIT_URL` with `Bearer HIT_KEY`; `hash` = sha256(daySalt + ip + ua), daySalt = HMAC(`HIT_SALT_SECRET`, IST date); the IP never leaves; GET html page loads only (no /api, /_next, files, prefetch); 1.5s timeout, never throws; no-op unless all three env vars are set
-- `apps/web/lib/creator-page.ts`: `FORMATS` (post, video, podcast labels and descriptions), `creatorRoute`, `formatEngagement` (1 decimal %), `bioLine`, `bookFormat` (the `?book=` param), `inviteHref` (X post intent tagging the handle, linking `/@handle`), `creatorJsonLd` (ProfilePage > Person, 3 USD Offers)
+- `apps/web/lib/creator-page.ts`: `FORMATS` (labels and descriptions of the formats on sale, from `lib/formats.ts`), `creatorRoute`, `formatEngagement` (1 decimal %), `bioLine`, `bookFormat` (the `?book=` param), `inviteHref` (X post intent tagging the handle, linking `/@handle`), `creatorJsonLd` (ProfilePage > Person, a USD Offer per format on sale)
 - `apps/web/lib/creator.ts` `liveCreatorByHandle(handle)`: a live creator from the DB only (never X), any case, stored handle case kept; unset video/podcast prices from reach
-- `apps/web/app/u/[handle]/page.tsx`: member view (head, stats, 3 `OfferRow`s, `?book=<format>` opens `BookSheet`), non-members are the v7.3 offer page via `offerTarget` (see v7.3 Task 3 below; the old range/Invite claim view is gone) rate-limited 20/min per IP like /api/worth; busy, private and paused show the `REFUSAL` line; invalid, reserved or unknown handles are `notFound()`. `generateMetadata` sets the absolute title, canonical `/@handle`, og/twitter image `/@handle/opengraph-image`. One `resolve` per request via React `cache`
+- `apps/web/app/u/[handle]/page.tsx`: member view (head, stats, an `OfferRow` per format, `?book=<format>` opens `BookSheet`), non-members are the v7.3 offer page via `offerTarget` (see v7.3 Task 3 below; the old range/Invite claim view is gone) rate-limited 20/min per IP like /api/worth; busy, private and paused show the `REFUSAL` line; invalid, reserved or unknown handles are `notFound()`. `generateMetadata` sets the absolute title, canonical `/@handle`, og/twitter image `/@handle/opengraph-image`. One `resolve` per request via React `cache`
 - `apps/web/app/ui/OfferRow.tsx`, `BookSheet.tsx` (v7.1: signed out shows Continue with X first with `next=/@handle?book=<format>`, then price, 10% fee, total; signed in renders `PayOnBase`; on your own page a note instead), `CreatorAvatar.tsx`; styles in `app/ui/creator.css`, scoped under `.cp`
 - `apps/web/e2e/creator-page.spec.ts`
 
@@ -653,3 +653,13 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 
 ### Task 7: docs, llms, the journey
 - `lib/docs-copy.ts` (how-it-works: offers to anyone, public receipt), `lib/llms.ts` (the same two lines and the lock-on-yes line), `lib/docs-copy.test.ts`; `lib/x/fixture.ts` `FIXTURE_POSTS.newVoiceLive`; `e2e/journey.spec.ts` offer leg; shots `shots/v73-task7-*`
+
+## v7.4 quote posts
+
+- `lib/formats.ts`: `Format`, `FORMATS_ON_SALE` (the one list; reply is off), `SaleFormat`, `UNCLAIMED_FORMATS`, `NOUN`, `orList`, `SOLD_WORDS`, `TARGET` (field label and missing-link line). `lib/booking/machine.ts` re-exports the `Format` type
+- `lib/worth/worth.ts` `priceFor(format, reach)` (all five) and `prices(reach)` (on sale); `lib/prices.ts` `PriceSet`, `PriceInput`, `clampPrices` (absent stays absent), `pricesFromRow` (an unset quote price is half the post price), `niceRound`
+- `app/ui/PriceStepper.tsx` `PriceRows` (claim and home); `app/ui/booking/format.ts` `FORMAT` (short label and icon, used by every list)
+- `app/ui/RequestForm.tsx` "Post to quote" above the brief; `BookSheet` passes `Prefill` (`requestAgain`, target included); `app/ui/booking/TargetPost.tsx` (creator, founder and Locked views)
+- `lib/booking/post-check.ts` `formatError`, `rereadPost`, `recordReread` (one `needs_owner` event per refused payout; `lib/notify/index.ts` `alertsDue` sends the one owner alert); `lib/booking/admin.ts` the waiting reason
+- `lib/docs-copy.ts` `EXAMPLE`, shared with `lib/llms.ts`
+- `db/migrations/016_reply_quote.sql`; `e2e/quote.spec.ts`; shots `shots/v74-*`

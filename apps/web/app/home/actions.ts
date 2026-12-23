@@ -7,7 +7,7 @@ import { checkEmail, refreshFor, savePricesFor, setEmailBookingsFor, setEmailFor
 import { TOO_MANY, payoutAllowed, resolvePayout } from '../../lib/payout'
 import type { RequestRule } from '../../lib/request-rules'
 import type { Format } from '../../lib/booking/machine'
-import type { PriceSet } from '../../lib/prices'
+import type { PriceInput } from '../../lib/prices'
 
 type Out = { ok: true } | { error: string }
 const EMAIL_AFTER_PAYOUT = "Payout saved. Email didn't save, try again."
@@ -27,9 +27,8 @@ async function run(what: string, f: (xUserId: string) => Promise<Out>): Promise<
   }
 }
 
-export async function savePrices(p: PriceSet): Promise<Out> {
-  const x = p ?? ({} as PriceSet)
-  return run('prices', (id) => savePricesFor(id, { post: num(x.post), video: num(x.video), podcast: num(x.podcast) }))
+export async function savePrices(p: PriceInput): Promise<Out> {
+  return run('prices', (id) => savePricesFor(id, p))
 }
 
 export async function saveTopics(topics: string[]): Promise<Out> {

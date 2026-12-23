@@ -1,13 +1,14 @@
 import { sql } from './db'
 import { syncCreatorFromX } from './creator'
 import { normaliseHandle } from './handle'
+import { pricesFromRow, type PriceSet } from './prices'
 import { WORTH } from './worth/config'
 import { engagement, inferTopics, p90, priceRange, prices, selectRecent, typicalReach } from './worth/worth'
 import { X_COSTS } from './x/costs'
 import { getProvider, type XProvider } from './x/provider'
 import { chargeX, hasHeadroom, type SpendScope } from './x/spend'
 
-type Prices = { post: number; video: number; podcast: number }
+type Prices = PriceSet
 type Who = { handle: string; name: string; avatarUrl: string | null }
 
 export type LookupResult =
@@ -55,20 +56,15 @@ async function fromProfile(p: Profile): Promise<LookupResult> {
   const reach = p.typical_reach
   const eng = p.engagement == null ? null : Number(p.engagement)
   const [c] = await sql`
-    select price_post, price_video, price_podcast from creators
+    select price_post, price_video, price_podcast, price_quote, price_reply from creators
     where x_user_id = ${p.x_user_id} and live = true`
   if (c) {
-    const d = prices(reach)
     return {
       kind: 'member',
       ...who,
       reach,
       engagement: eng,
-      prices: {
-        post: c.price_post ?? d.post,
-        video: c.price_video ?? d.video,
-        podcast: c.price_podcast ?? d.podcast,
-      },
+      prices: pricesFromRow(c, prices(reach)),
     }
   }
   return { kind: 'other', ...who, reach, range: priceRange(prices(reach).post) }
@@ -181,7 +177,7 @@ async function cachedById(xUserId: string): Promise<Profile | undefined> {
   return row
 }
 
-type SelfCreator = { handle: string; handle_lc: string; live: boolean; price_post: number | null; price_video: number | null; price_podcast: number | null }
+type SelfCreator = { handle: string; handle_lc: string; live: boolean; price_post: number | null; price_video: number | null; price_podcast: number | null; price_quote: number | null; price_reply: number | null }
 
 function selfFromProfile(p: Profile, c: SelfCreator): LookupResult {
   if (p.protected) return { kind: 'protected' }
@@ -196,7 +192,7 @@ function selfFromProfile(p: Profile, c: SelfCreator): LookupResult {
       ...who,
       reach,
       engagement: eng,
-      prices: { post: c.price_post ?? d.post, video: c.price_video ?? d.video, podcast: c.price_podcast ?? d.podcast },
+      prices: pricesFromRow(c, d),
     }
   }
   return { kind: 'claimable', ...who, reach, engagement: eng, prices: d }
@@ -215,7 +211,7 @@ export async function lookupSelf(
   let creator: SelfCreator | undefined
   try {
     ;[creator] = await sql<SelfCreator[]>`
-      select handle, handle_lc, live, price_post, price_video, price_podcast from creators where x_user_id = ${xUserId}`
+      select handle, handle_lc, live, price_post, price_video, price_podcast, price_quote, price_reply from creators where x_user_id = ${xUserId}`
     if (!creator) return { kind: 'not_found' }
     cached = await cachedById(xUserId)
     const fresh = cached && Date.now() - cached.fetched_at.getTime() < WORTH.cacheDays * DAY_MS

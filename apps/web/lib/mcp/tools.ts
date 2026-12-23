@@ -1,13 +1,14 @@
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { PriceSet } from '../prices'
 import { searchCreators } from '../search'
 import { lookup, type LookupResult } from '../lookup'
 import { allowColdLookup } from '../rate-limit'
 import { siteUrl } from '../site'
 import { TOPICS } from '../worth/topics'
-import { prices as defaultPrices, rangeWords } from '../worth/worth'
+import { rangeWords } from '../worth/worth'
 
-type Prices = { post: number; video: number; podcast: number }
+type Prices = PriceSet
 
 export type FoundCreator = { handle: string; name: string; reach: number | null; prices: Prices; url: string }
 
@@ -22,20 +23,7 @@ async function findCreators(args: { query?: string; topic?: string; max_price?: 
 }> {
   const found = await searchCreators({ q: args.query, topic: args.topic, maxPrice: args.max_price })
   if (found.length === 0) return { creators: [], text: 'No creators match yet.' }
-  const creators = found.map((c) => {
-    const d = defaultPrices(c.reach)
-    return {
-      handle: c.handle,
-      name: c.name,
-      reach: c.reach,
-      prices: {
-        post: c.pricePost,
-        video: c.priceVideo ?? d.video,
-        podcast: c.pricePodcast ?? d.podcast,
-      },
-      url: pageUrl(c.handle),
-    }
-  })
+  const creators = found.map((c) => ({ handle: c.handle, name: c.name, reach: c.reach, prices: c.prices, url: pageUrl(c.handle) }))
   return { creators, text: creators.map((c) => line(c.handle, c.prices.post, c.reach ?? 0)).join('\n') }
 }
 
@@ -138,7 +126,7 @@ export function registerTools(server: McpServer, ip: string) {
     'worth',
     {
       description:
-        'Check what an X account is worth. A member returns reach and prices (USD per post, video, podcast). Anyone else returns a rough "about $X" a post, "not on EarnKit yet", and the claim URL.',
+        'Check what an X account is worth. A member returns reach and prices (USD per post, video, quote post, podcast mention). Anyone else returns a rough "about $X" a post, "not on EarnKit yet", and the claim URL.',
       inputSchema: { handle: z.string().max(200).describe('X handle, with or without @') },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },

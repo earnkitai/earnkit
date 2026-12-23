@@ -14,13 +14,13 @@ export default function TermsPage() {
         {
           title: 'What EarnKit is',
           p: [
-            'EarnKit shows creators on X what a post from them is worth and lets founders book them for posts, videos and podcast mentions. EarnKit is a marketplace. It is not a party to the deal between a founder and a creator.',
+            'EarnKit shows creators on X what a post from them is worth and lets founders book them for posts, videos, quote posts and podcast mentions. EarnKit is a marketplace. It is not a party to the deal between a founder and a creator.',
           ],
         },
         {
           title: 'Money',
           p: [
-            `EarnKit never holds funds. Payments are made in USDC on Base and run through an audited escrow contract ([${ESCROW_ADDRESS}](${ESCROW_BASESCAN})). The money goes to the creator after the post is live, or back to the founder by the rules in the [Docs](/docs#changes-and-refunds).`,
+            `EarnKit never holds funds. Payments are made in USDC on Base and run through an audited escrow contract ([${ESCROW_ADDRESS}](${ESCROW_BASESCAN})). The money goes to the creator 24 hours after the post goes live, or back to the founder by the rules in the [Docs](/docs#changes-and-refunds).`,
             'Creators pay no fees. Founders pay 10% on top of the creator\'s price, taken only when the money is released. Network costs on Base are paid by EarnKit.',
             'Payments on a blockchain cannot be reversed by EarnKit outside the escrow rules. Check your wallet address before you save it.',
           ],

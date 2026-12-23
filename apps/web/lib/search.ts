@@ -1,5 +1,7 @@
 import { sql } from './db'
+import { pricesFromRow, type PriceSet } from './prices'
 import { TOPICS } from './worth/topics'
+import { prices as defaultPrices } from './worth/worth'
 
 export type CreatorCard = {
   handle: string
@@ -7,8 +9,8 @@ export type CreatorCard = {
   avatarUrl: string | null
   reach: number
   pricePost: number
-  priceVideo: number | null
-  pricePodcast: number | null
+  /** Every format on sale; an unset one is its default (pricesFromRow). */
+  prices: PriceSet
   topics: string[]
 }
 
@@ -30,7 +32,7 @@ export async function searchCreators(p: SearchParams = {}): Promise<CreatorCard[
   const maxPrice = p.maxPrice !== undefined && Number.isFinite(p.maxPrice) ? p.maxPrice : null
 
   const rows = await sql`
-    select c.handle, c.name, c.avatar_url, c.topics, c.price_post, c.price_video, c.price_podcast, x.typical_reach
+    select c.handle, c.name, c.avatar_url, c.topics, c.price_post, c.price_video, c.price_podcast, c.price_quote, c.price_reply, x.typical_reach
     from kit.creators c
     join kit.x_profiles x on x.x_user_id = c.x_user_id
     where c.live
@@ -51,8 +53,7 @@ export async function searchCreators(p: SearchParams = {}): Promise<CreatorCard[
     avatarUrl: (r.avatar_url as string | null) ?? null,
     reach: Number(r.typical_reach),
     pricePost: Number(r.price_post),
-    priceVideo: r.price_video == null ? null : Number(r.price_video),
-    pricePodcast: r.price_podcast == null ? null : Number(r.price_podcast),
+    prices: pricesFromRow(r, defaultPrices(Number(r.typical_reach))),
     topics: (r.topics as string[]) ?? [],
   }))
 }

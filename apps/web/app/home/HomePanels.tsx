@@ -4,14 +4,13 @@ import { useCallback, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowsClockwise,
-  ChatCenteredText,
   Check,
   LinkSimple,
-  Microphone,
   PencilSimple,
-  VideoCamera,
 } from '@phosphor-icons/react';
-import { PriceStepper } from '../ui/PriceStepper';
+import { PriceRows } from '../ui/PriceStepper';
+import { FORMAT } from '../ui/booking/format';
+import { FORMATS_ON_SALE } from '../../lib/formats';
 import { CopyButton } from '../ui/CopyButton';
 import { PaidTo, PayoutSheet } from '../ui/PayoutSheet';
 import type { PriceSet } from '../../lib/prices';
@@ -63,7 +62,6 @@ export function PricesPanel({ initial }: { initial: PriceSet }) {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
-  const set = (k: keyof PriceSet) => (n: number) => setDraft((p) => ({ ...p, [k]: n }));
 
   const save = () =>
     start(async () => {
@@ -81,9 +79,7 @@ export function PricesPanel({ initial }: { initial: PriceSet }) {
       {editing ? (
         <>
           <div className="g offers hcard">
-            <PriceStepper label="Post" icon={<ChatCenteredText size={20} />} value={draft.post} onChange={set('post')} />
-            <PriceStepper label="Video" icon={<VideoCamera size={20} />} value={draft.video} onChange={set('video')} />
-            <PriceStepper label="Podcast or Space" icon={<Microphone size={20} />} value={draft.podcast} onChange={set('podcast')} />
+            <PriceRows prices={draft} onChange={setDraft} />
           </div>
           <div className="hrow">
             <button type="button" className="btn sm" aria-label="Save prices" disabled={pending} onClick={save}>
@@ -105,9 +101,14 @@ export function PricesPanel({ initial }: { initial: PriceSet }) {
         </>
       ) : (
         <div className="hchips">
-          <span className="hchip"><ChatCenteredText size={16} /> Post {usd(saved.post)}</span>
-          <span className="hchip"><VideoCamera size={16} /> Video {usd(saved.video)}</span>
-          <span className="hchip"><Microphone size={16} /> Podcast {usd(saved.podcast)}</span>
+          {FORMATS_ON_SALE.map((f) => {
+            const { Icon, label } = FORMAT[f];
+            return (
+              <span key={f} className="hchip">
+                <Icon size={16} /> {label} {usd(saved[f])}
+              </span>
+            );
+          })}
           <button type="button" className="hchip hedit" aria-label="Edit prices" onClick={() => setEditing(true)}>
             <PencilSimple size={16} /> Edit
           </button>

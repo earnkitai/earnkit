@@ -1,3 +1,5 @@
+import { FORMATS_ON_SALE, type Format } from "../formats";
+import { FORMAT_FLOOR, niceRound, type PriceSet } from "../prices";
 import { WORTH } from "./config";
 import { TOPICS, TOPIC_KEYWORDS } from "./topics";
 
@@ -55,20 +57,24 @@ export function p90(impressions: number[]): number | null {
   return Math.round(s[lo] + (s[hi] - s[lo]) * (pos - lo))
 }
 
-export function niceRound(n: number): number {
-  const step = n < 100 ? 5 : n < 1000 ? 10 : 50;
-  return Math.round(n / step) * step;
-}
+const MULTIPLIER: Record<Format, number> = {
+  post: 1,
+  video: WORTH.videoMultiplier,
+  podcast: WORTH.podcastMultiplier,
+  quote: WORTH.quoteMultiplier,
+  reply: WORTH.replyMultiplier,
+};
 
-export function prices(reach: number): { post: number; video: number; podcast: number } {
+/** One format's price from reach: a multiple of the post's raw value, rounded, never under the format's floor. */
+export function priceFor(format: Format, reach: number): number {
   const safe = Number.isFinite(reach) && reach > 0 ? reach : 0;
   const raw = Math.max((safe / 1000) * WORTH.cpm, WORTH.minPostPrice);
-  const clamp = (n: number) => Math.max(niceRound(n), WORTH.minPostPrice);
-  return {
-    post: clamp(raw),
-    video: clamp(raw * WORTH.videoMultiplier),
-    podcast: clamp(raw * WORTH.podcastMultiplier),
-  };
+  return Math.max(niceRound(raw * MULTIPLIER[format]), FORMAT_FLOOR[format]);
+}
+
+/** The price of every format on sale, from reach. */
+export function prices(reach: number): PriceSet {
+  return Object.fromEntries(FORMATS_ON_SALE.map((f) => [f, priceFor(f, reach)])) as PriceSet;
 }
 
 export function priceRange(post: number): { low: number; high: number } {

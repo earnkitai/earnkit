@@ -1,5 +1,8 @@
 import type { Address, Hex } from 'viem'
 import { usdcUnits, type PaymentInfo } from '../chain/payment-info'
+import type { Format } from '../formats'
+
+export type { Format }
 
 /**
  * The booking state machine. Pure: no DB, no chain, no clock reads. The store (store.ts) locks the row,
@@ -20,8 +23,6 @@ export type BookingState =
   | 'cancelled'
   | 'missed'
   | 'refunded'
-
-export type Format = 'post' | 'video' | 'podcast'
 
 /** States that never move again. */
 export const FINAL_STATES: readonly BookingState[] = ['released', 'declined', 'expired', 'lapsed', 'cancelled', 'missed', 'refunded']
@@ -95,6 +96,9 @@ export type Booking = {
   link: string | null
   /** The must-have tag, like @devtom (null when not ticked). */
   mustTag: string | null
+  /** The founder's post a reply or a quote is for (null for other formats). Never public. */
+  targetPostId: string | null
+  targetUrl: string | null
   /** The founder's preferred post date. */
   preferredAt: Date | null
   /** The offer, then the agreed price. Fee and total are provisional until pay. */
@@ -136,7 +140,10 @@ export type Booking = {
    */
   postSubmittedUrl: string | null
   postSubmittedAt: Date | null
-  /** Why X refused the last waiting link (shown to the creator); cleared by the next submission. */
+  /**
+   * Funded: why the last pasted post was refused (shown to the creator; cleared by the next submission). Live: why
+   * the payout re-read won't pay (wrong format), for /admin.
+   */
   postRejectReason: string | null
   /** The due date before the one rejection grace moved it (null: the grace is unused). */
   dueBeforeGrace: Date | null
@@ -188,7 +195,7 @@ export type EventInput = {
 }
 
 export type Effect = 'void' | 'capture'
-export type Patch = Partial<Omit<Booking, 'id' | 'code' | 'creatorId' | 'founderId' | 'unclaimed' | 'lock' | 'createdAt' | 'updatedAt'>>
+export type Patch = Partial<Omit<Booking, 'id' | 'code' | 'creatorId' | 'founderId' | 'targetPostId' | 'targetUrl' | 'unclaimed' | 'lock' | 'createdAt' | 'updatedAt'>>
 export type ClockStep = { state: BookingState; effect?: Effect; error?: 'escrow_expired' }
 export type Applied = { state: BookingState; patch: Patch; effect?: Effect }
 /** The payout re-read of a live post (Task 6), done outside the row lock. */
@@ -226,7 +233,7 @@ export const MAX_OPEN_UNCLAIMED = 5
 /** A late confirmed post must leave its payout at least this long before the authorization expires. */
 export const CONFIRM_MARGIN_MS = H
 /** The suggested default post date per format (days from now). */
-export const DUE_DAYS: Record<Format, number> = { post: 7, video: 10, podcast: 21 }
+export const DUE_DAYS: Record<Format, number> = { post: 7, video: 10, podcast: 21, reply: 3, quote: 3 }
 const NOTE_MAX = 500
 
 /** The last millisecond of `d`'s day in UTC (23:59:59.999Z): a picked day means the end of that day. */

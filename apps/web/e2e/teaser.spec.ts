@@ -30,7 +30,7 @@ async function sendOffer(page: Page): Promise<string> {
 
 async function expectTeaser(page: Page, code: string) {
   await expect(page.getByText(LINE)).toBeVisible();
-  await expect(page.getByText("Paid in USDC on Base once it's live")).toBeVisible();
+  await expect(page.getByText("Paid in USDC on Base 24h after it's live")).toBeVisible();
   await expect(page.getByText(/^By [A-Z][a-z]{2} \d{1,2}$/)).toBeVisible();
   await expect(page.getByRole('link', { name: SIGN_IN })).toHaveAttribute('href', `/x/start?next=${encodeURIComponent(`/b/${code}`)}`);
   const html = await page.content();

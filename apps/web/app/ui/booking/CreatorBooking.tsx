@@ -8,6 +8,7 @@ import { AutoRefresh } from './AutoRefresh';
 import { CreatorActions } from './CreatorActions';
 import { PasteLink } from './PasteLink';
 import { Steps } from './Steps';
+import { TargetPost } from './TargetPost';
 import { BookingTrack } from './track';
 import { FORMAT, day, isoDay, money } from './format';
 
@@ -167,7 +168,11 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
     case 'released':
       return <Closed tick title={`${price} is yours`} line="Paid in USDC on Base." />;
     case 'flagged':
-      return <Closed title={statusOf('flagged').label} line={`${who} flagged a problem. EarnKit reviews it within 2 days.`} />;
+      return (
+        <Closed title={statusOf('flagged').label} line={`${who} flagged a problem. EarnKit reviews it within 2 days.`}>
+          <TargetPost b={b} />
+        </Closed>
+      );
 
     case 'requested': {
       const due = b.preferredAt ?? new Date(now.getTime() + 7 * D);
@@ -180,6 +185,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
               {f.label} · by {day(due)}
             </span>
           </div>
+          <TargetPost b={b} />
           <p className="cbbrief">{b.brief}</p>
           <MustHaves v={v} />
           {readOnly ? null : (
@@ -223,6 +229,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
               Turn on <b>Paid partnership</b> when you post on X.
             </span>
           </p>
+          <TargetPost b={b} />
           <details className="cbdet">
             <summary className="mut">The brief</summary>
             <p>{b.brief}</p>
@@ -262,6 +269,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
           <p className="mut bkdn">
             {price} comes to you {at ? `on ${day(at)}` : 'soon'}. Keep the post up until then.
           </p>
+          <TargetPost b={b} />
           {b.liveUrl && /^https:\/\/x\.com\//.test(b.liveUrl) && (
             <div className="bkda">
               <a className="btn ghost sm" href={b.liveUrl} target="_blank" rel="noopener noreferrer">

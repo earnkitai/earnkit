@@ -35,12 +35,14 @@ test('basescanTx: mainnet and Sepolia hosts, only a full tx hash', () => {
 
 test('offerIntent is the exact offer post', () => {
   const post = text(offerIntent({ handle: 'maya_builds', priceCents: 15000, format: 'post', code: CODE, site: SITE }))
-  assert.equal(post, "Offering @maya_builds $150 for a post on X. Paid in USDC on Base once it's live. earnkit.com/b/abcdefghij")
+  assert.equal(post, "Offering @maya_builds $150 for a post on X. Paid in USDC on Base 24h after it's live. earnkit.com/b/abcdefghij")
   const video = text(offerIntent({ handle: 'maya_builds', priceCents: 15000, format: 'video', code: CODE, site: SITE }))
-  assert.equal(video, "Offering @maya_builds $150 for a video. Paid in USDC on Base once it's live. earnkit.com/b/abcdefghij")
+  assert.equal(video, "Offering @maya_builds $150 for a video. Paid in USDC on Base 24h after it's live. earnkit.com/b/abcdefghij")
   const pod = text(offerIntent({ handle: 'maya_builds', priceCents: 15000, format: 'podcast', code: CODE, site: SITE }))
-  assert.equal(pod, "Offering @maya_builds $150 for a podcast mention. Paid in USDC on Base once it's live. earnkit.com/b/abcdefghij")
-  for (const s of [post, video, pod]) clean(s)
+  assert.equal(pod, "Offering @maya_builds $150 for a podcast mention. Paid in USDC on Base 24h after it's live. earnkit.com/b/abcdefghij")
+  const quote = text(offerIntent({ handle: 'maya_builds', priceCents: 9000, format: 'quote', code: CODE, site: SITE }))
+  assert.equal(quote, "Offering @maya_builds $90 for a quote post on X. Paid in USDC on Base 24h after it's live. earnkit.com/b/abcdefghij")
+  for (const s of [post, video, pod, quote]) clean(s)
 })
 
 test('payoutIntent is the exact payout post', () => {

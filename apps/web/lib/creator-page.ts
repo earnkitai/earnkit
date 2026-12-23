@@ -1,14 +1,17 @@
 import { rangeWords } from './worth/worth'
+import { FORMATS_ON_SALE, type Format, type SaleFormat } from './formats'
 import type { PriceSet } from './prices'
 
-export type FormatKey = 'post' | 'video' | 'podcast'
+const INFO: Record<Format, { label: string; description: string }> = {
+  post: { label: 'Post', description: 'A post on their timeline' },
+  video: { label: 'Video', description: 'Records and posts a video' },
+  quote: { label: 'Quote post', description: 'A quote of your post, with their take' },
+  reply: { label: 'Reply', description: 'A reply under your post' },
+  podcast: { label: 'Podcast or Space', description: 'A mention on their show' },
+}
 
-/** The three formats, in page order. Icons live in app/ui/OfferRow.tsx. */
-export const FORMATS: { key: FormatKey; label: string; description: string }[] = [
-  { key: 'post', label: 'Post', description: 'A post or quote post' },
-  { key: 'video', label: 'Video', description: 'Records and posts a video' },
-  { key: 'podcast', label: 'Podcast or Space', description: 'A mention on their show' },
-]
+/** The formats on sale, in page order, as the pages show them. Icons live in app/ui/booking/format.ts. */
+export const FORMATS: { key: SaleFormat; label: string; description: string }[] = FORMATS_ON_SALE.map((key) => ({ key, ...INFO[key] }))
 
 export type CreatorRoute = { rewrite: string } | { redirect: string } | null
 
@@ -38,9 +41,9 @@ export function bioLine(bio: string | null | undefined): string | null {
   return line ?? null
 }
 
-/** The `book` search param, when it names a format. */
-export function bookFormat(v: unknown): FormatKey | null {
-  return v === 'post' || v === 'video' || v === 'podcast' ? v : null
+/** The `book` search param, when it names a format on sale. */
+export function bookFormat(v: unknown): SaleFormat | null {
+  return FORMATS.some((f) => f.key === v) ? (v as SaleFormat) : null
 }
 
 /** One-tap X post that tags the creator and links their page. EarnKit never posts. */
@@ -49,9 +52,9 @@ export function inviteHref(handle: string, low: number, high: number, site: stri
   return `https://x.com/intent/post?text=${encodeURIComponent(text)}`
 }
 
-/** schema.org ProfilePage > Person with the three offers. */
+/** schema.org ProfilePage > Person with an offer per format. */
 export function creatorJsonLd(
-  c: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet; formats?: FormatKey[] },
+  c: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet; formats?: Format[] },
   site: string,
 ): object {
   const url = `${site}/@${c.handle}`

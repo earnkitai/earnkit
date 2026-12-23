@@ -5,8 +5,8 @@ import { BAD_ADDRESS, normalisePayout, payoutVia, type PayoutVia } from './creat
 import { lookupSelf } from './lookup'
 import { orderedFormats } from './creator'
 import { ruleFromRow, MAX_MIN_FOLLOWERS, MAX_WONT_DO, type RequestRule } from './request-rules'
-import type { Format } from './booking/machine'
-import { clampPrices, type PriceSet } from './prices'
+import type { Format, SaleFormat } from './formats'
+import { clampPrices, pricesFromRow, type PriceInput, type PriceSet } from './prices'
 import { TOPICS } from './worth/topics'
 import { prices as defaultPrices } from './worth/worth'
 import type { XProvider } from './x/provider'
@@ -31,29 +31,24 @@ export type CreatorHome = {
   payout: { address: string; name: string | null } | null
   rule: RequestRule
   wontDo: string | null
-  formats: Format[]
+  formats: SaleFormat[]
   fetchedAt: Date | null
 }
 
 /** Everything the creator home shows, keyed on x_user_id. Unset prices come from reach. */
 export async function creatorHome(xUserId: string): Promise<CreatorHome | null> {
   const [c] = await sql`
-    select c.handle, c.name, c.avatar_url, c.live, c.price_post, c.price_video, c.price_podcast,
+    select c.handle, c.name, c.avatar_url, c.live, c.price_post, c.price_video, c.price_podcast, c.price_quote, c.price_reply,
       c.topics, c.email, c.email_bookings, c.payout_address, c.payout_name, c.request_rule, c.request_min_followers, c.wont_do, c.formats_on, x.typical_reach, x.fetched_at
     from creators c left join x_profiles x on x.x_user_id = c.x_user_id
     where c.x_user_id = ${xUserId}`
   if (!c) return null
-  const d = defaultPrices((c.typical_reach as number | null) ?? 0)
   return {
     handle: c.handle as string,
     name: (c.name as string | null) || (c.handle as string),
     avatarUrl: (c.avatar_url as string | null) ?? null,
     live: c.live === true,
-    prices: {
-      post: (c.price_post as number | null) ?? d.post,
-      video: (c.price_video as number | null) ?? d.video,
-      podcast: (c.price_podcast as number | null) ?? d.podcast,
-    },
+    prices: pricesFromRow(c, defaultPrices((c.typical_reach as number | null) ?? 0)),
     topics: (c.topics as string[] | null) ?? [],
     email: (c.email as string | null) ?? null,
     emailBookings: c.email_bookings !== false,
@@ -65,11 +60,15 @@ export async function creatorHome(xUserId: string): Promise<CreatorHome | null> 
   }
 }
 
-/** Clamped to $20..$100,000 whole dollars. Live creators only. */
-export async function savePricesFor(xUserId: string, prices: PriceSet): Promise<Result> {
+/** Each clamped to its format's floor (lib/prices.ts) up to $100,000, whole dollars; a missing one keeps the stored one. Live creators only. */
+export async function savePricesFor(xUserId: string, prices: PriceInput): Promise<Result> {
   const p = clampPrices(prices)
   const rows = await sql`
-    update creators set price_post = ${p.post}, price_video = ${p.video}, price_podcast = ${p.podcast}, updated_at = now()
+    update creators set
+      price_post = coalesce(${p.post ?? null}::int, price_post), price_video = coalesce(${p.video ?? null}::int, price_video),
+      price_podcast = coalesce(${p.podcast ?? null}::int, price_podcast), price_quote = coalesce(${p.quote ?? null}::int, price_quote),
+      price_reply = coalesce(${p.reply ?? null}::int, price_reply),
+      updated_at = now()
     where x_user_id = ${xUserId} and live = true returning id`
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }
@@ -109,7 +108,7 @@ export async function setWontDoFor(xUserId: string, text: string): Promise<Resul
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }
 
-/** Which formats are offered. At least one; unknown values and repeats are dropped. */
+/** Which formats are offered. At least one; unknown values, repeats and formats not on sale are dropped. */
 export async function setFormatsFor(xUserId: string, formats: Format[]): Promise<Result> {
   const list = orderedFormats(Array.isArray(formats) ? formats : [])
   if (list.length === 0) return { error: 'Keep at least one format on.' }
@@ -206,7 +205,7 @@ export type NeedsYouItem = {
   /** reply: a request to answer by reply_by. post: paid (funded), post by due_at. */
   what: 'reply' | 'post'
   by: Date
-  format: 'post' | 'video' | 'podcast'
+  format: Format
   priceCents: number
   /** The founder's name (or handle). */
   founder: string

@@ -86,7 +86,7 @@ for (const [name, size] of SIZES) {
     const offer = page.getByRole('spinbutton', { name: 'Your offer' });
     await expect(offer).toHaveValue('');
     const tabs = page.getByRole('tablist', { name: 'Format' });
-    await expect(tabs.getByRole('tab')).toHaveText(['Post', 'Video']);
+    await expect(tabs.getByRole('tab')).toHaveText(['Post', 'Video', 'Quote post']);
     await expect(page.getByText('Podcast')).toHaveCount(0);
     await expect(page.getByText("I don't do")).toHaveCount(0);
     await expect(page.getByText(/You pay \$/)).toHaveCount(0);

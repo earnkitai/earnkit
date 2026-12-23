@@ -1,9 +1,9 @@
 import { getAddress, isAddress, zeroAddress } from 'viem'
 import { sql } from './db'
-import { clampPrices, type PriceSet } from './prices'
+import { clampPrices, pricesFromRow, type PriceInput, type PriceSet } from './prices'
 import { prices as defaultPrices } from './worth/worth'
 import { ruleFromRow, type RequestRule } from './request-rules'
-import type { Format } from './booking/machine'
+import { FORMATS_ON_SALE, type SaleFormat } from './formats'
 import type { XUserProfile } from './x/provider'
 
 export const BAD_ADDRESS = "That isn't a Base address."
@@ -13,12 +13,15 @@ export type CreatorState = {
   name: string | null
   avatarUrl: string | null
   live: boolean
-  pricePost: number | null
+  /** Unset, it is the default from reach. */
+  pricePost: number
 }
 
 export async function creatorByXUserId(xUserId: string): Promise<CreatorState | null> {
   const [c] = await sql`
-    select handle, name, avatar_url, live, price_post from creators where x_user_id = ${xUserId}`
+    select c.handle, c.name, c.avatar_url, c.live, c.price_post, x.typical_reach
+    from creators c left join x_profiles x on x.x_user_id = c.x_user_id
+    where c.x_user_id = ${xUserId}`
   if (!c) return null
   return {
     // As X writes it; handle_lc is only for matching.
@@ -26,7 +29,7 @@ export async function creatorByXUserId(xUserId: string): Promise<CreatorState | 
     name: (c.name as string | null) ?? null,
     avatarUrl: (c.avatar_url as string | null) ?? null,
     live: c.live === true,
-    pricePost: (c.price_post as number | null) ?? null,
+    pricePost: pricesFromRow(c, defaultPrices((c.typical_reach as number | null) ?? 0)).post,
   }
 }
 
@@ -44,12 +47,12 @@ export type PayoutVia = 'base' | 'wallet'
 export const payoutVia = (v: unknown): PayoutVia => (v === 'base' ? 'base' : 'wallet')
 
 /**
- * Sets prices (clamped), the payout address (and the name it was picked by) and live = true. Fills topics from the X profile
+ * Sets the prices given (clamped; a missing one keeps the stored one), the payout address (and the name it was picked by) and live = true. Fills topics from the X profile
  * when the creator has none yet. Returns an error message instead of throwing.
  */
 export async function goLiveFor(
   xUserId: string,
-  prices: PriceSet,
+  prices: PriceInput,
   payoutAddress?: string,
   payoutName: string | null = null,
   via: PayoutVia | null = null,
@@ -61,7 +64,9 @@ export async function goLiveFor(
   const p = clampPrices(prices)
   const rows = await sql`
     update creators c set
-      price_post = ${p.post}, price_video = ${p.video}, price_podcast = ${p.podcast},
+      price_post = coalesce(${p.post ?? null}::int, price_post), price_video = coalesce(${p.video ?? null}::int, price_video),
+      price_podcast = coalesce(${p.podcast ?? null}::int, price_podcast), price_quote = coalesce(${p.quote ?? null}::int, price_quote),
+      price_reply = coalesce(${p.reply ?? null}::int, price_reply),
       payout_address = coalesce(${addr}, c.payout_address),
       payout_name = case when ${addr}::text is null then c.payout_name else ${payoutName || null} end,
       payout_via = case when ${addr}::text is null then c.payout_via else ${payoutVia(via)} end,
@@ -89,7 +94,7 @@ export type CreatorPage = {
   topics: string[]
   prices: PriceSet
   /** The formats the creator offers, in page order. */
-  formats: Format[]
+  formats: SaleFormat[]
   /** What they won't do, in their words. */
   wontDo: string | null
   rule: RequestRule
@@ -97,7 +102,7 @@ export type CreatorPage = {
 
 /**
  * A live creator's public page, from the DB only (never X). Matches the handle in any case.
- * Unset prices come from reach, the same defaults the claim page offers.
+ * Unset prices are the defaults of pricesFromRow.
  */
 export async function liveCreatorByHandle(handle: string): Promise<CreatorPage | null> {
   const h = handle.trim().replace(/^@/, '').toLowerCase()
@@ -106,12 +111,12 @@ export async function liveCreatorByHandle(handle: string): Promise<CreatorPage |
     select c.handle, c.handle_lc, coalesce(c.name, x.name) as name,
       coalesce(c.avatar_url, x.avatar_url) as avatar_url, coalesce(c.bio, x.bio) as bio,
       x.typical_reach, x.engagement, x.followers, x.reach_p90, c.topics, c.price_post, c.price_video, c.price_podcast,
+      c.price_quote, c.price_reply,
       c.formats_on, c.wont_do, c.request_rule, c.request_min_followers
     from creators c left join x_profiles x on x.x_user_id = c.x_user_id
     where c.handle_lc = ${h} and c.live = true`
   if (!c) return null
   const reach = (c.typical_reach as number | null) ?? null
-  const d = defaultPrices(reach ?? 0)
   return {
     handle: (c.handle as string) || (c.handle_lc as string),
     name: (c.name as string | null) || (c.handle as string),
@@ -122,22 +127,17 @@ export async function liveCreatorByHandle(handle: string): Promise<CreatorPage |
     followers: c.followers == null ? null : Number(c.followers),
     reachP90: c.reach_p90 == null ? null : Number(c.reach_p90),
     topics: (c.topics as string[] | null) ?? [],
-    prices: {
-      post: (c.price_post as number | null) ?? d.post,
-      video: (c.price_video as number | null) ?? d.video,
-      podcast: (c.price_podcast as number | null) ?? d.podcast,
-    },
+    prices: pricesFromRow(c, defaultPrices(reach ?? 0)),
     formats: orderedFormats(c.formats_on),
     wontDo: (c.wont_do as string | null) ?? null,
     rule: ruleFromRow(c.request_rule, c.request_min_followers),
   }
 }
 
-const FORMAT_ORDER: Format[] = ['post', 'video', 'podcast']
-/** Stored formats in page order; unknown values are dropped. */
-export function orderedFormats(stored: unknown): Format[] {
+/** Stored formats in page order; unknown values, and formats not on sale, are dropped. */
+export function orderedFormats(stored: unknown): SaleFormat[] {
   const have = Array.isArray(stored) ? stored : []
-  return FORMAT_ORDER.filter((f) => have.includes(f))
+  return FORMATS_ON_SALE.filter((f) => have.includes(f))
 }
 
 /**

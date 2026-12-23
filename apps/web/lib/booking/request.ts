@@ -2,6 +2,8 @@ import { sql } from '../db'
 import { now as clockNow } from '../clock'
 import type { TransactionSql } from 'postgres'
 import { liveCreatorByHandle, type CreatorPage } from '../creator'
+import { bookFormat } from '../creator-page'
+import { NOUN, orList, TARGET, UNCLAIMED_FORMATS } from '../formats'
 import { ensurePlaceholder, offerTarget } from '../offer-target'
 import { normaliseHandle } from '../handle'
 import { BAD_EMAIL, checkEmail, setEmailFor, setPayoutFor } from '../home'
@@ -13,6 +15,7 @@ import { act, getBooking, insertRequest } from './store'
 import { fundFromLock } from './lock'
 import { apply, COUNTER_DUE_LEAD_MS, dueDateError, MAX_OPEN_REQUESTS, MAX_OPEN_UNCLAIMED, MAX_PRICE_CENTS, MIN_PRICE_CENTS, type Booking, type Event, type EventInput, type Format } from './machine'
 import { newCode } from './code'
+import { parsePostUrl } from './post-check'
 import { notify } from '../notify'
 
 /**
@@ -26,7 +29,7 @@ const MAX_LINK = 500
 const BAD_LINK = 'Use an https link.'
 const BAD_TAG = 'Use an X handle, like @draftbase.'
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
-const FORMAT_WORD: Record<Format, string> = { post: 'posts', video: 'videos', podcast: 'podcasts' }
+const FORMAT_WORD: Record<Format, string> = { post: 'posts', video: 'videos', podcast: 'podcasts', quote: 'quote posts', reply: 'replies' }
 
 export type RequestInput = {
   handle: string
@@ -37,6 +40,8 @@ export type RequestInput = {
   preferredAt: string
   mustLink?: string
   mustTag?: string
+  /** A reply or a quote: the founder's post on X it is for. */
+  targetUrl?: string
   email?: string
 }
 
@@ -71,6 +76,14 @@ export function cleanTag(raw: unknown): string | null | { error: string } {
   return /^[A-Za-z0-9_]{1,15}$/.test(s) ? s : { error: BAD_TAG }
 }
 
+/** The post a reply or a quote is for (required, kept as its x.com link). Any other format takes none. */
+function cleanTarget(format: Format, raw: unknown): { postId: string; url: string } | null | { error: string } {
+  const s = typeof raw === 'string' ? raw.trim() : ''
+  const t = TARGET[format]
+  if (t) return parsePostUrl(s) ?? { error: t.missing }
+  return s ? { error: 'Only a quote post is for another post.' } : null
+}
+
 /** A picked day (YYYY-MM-DD) is the end of that day in UTC, 23:59:59.999Z ("Post by Dec 29" ends Dec 29). A full ISO time is taken as is. */
 export function parseDate(raw: unknown): Date {
   if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}(T[\d:.]+Z?)?$/.test(raw)) return new Date(NaN)
@@ -81,7 +94,7 @@ export function parseDate(raw: unknown): Date {
 }
 
 const UNCLAIMED_CAP = `You have ${MAX_OPEN_UNCLAIMED} open offers to people not on EarnKit yet. Wait for an answer.`
-const offersAreFor = (handle: string) => `Offers to @${handle} are for a post or a video.`
+const offersAreFor = (handle: string) => `Offers to @${handle} are for ${orList(UNCLAIMED_FORMATS.map((f) => `a ${NOUN[f]}`))}.`
 
 /** Who the request goes to: a live creator's page, or an X account not on EarnKit (v7.3). */
 type Recipient = { kind: 'live'; page: CreatorPage } | { kind: 'unclaimed'; handle: string; xUserId: string }
@@ -89,7 +102,7 @@ type Recipient = { kind: 'live'; page: CreatorPage } | { kind: 'unclaimed'; hand
 /**
  * A request to a live creator (their rules, formats and price page), or, since v7.3, an offer to any public X
  * account not on EarnKit: a placeholder creators row (live false), 7 days to reply, at most 5 such open offers
- * per founder, no creator rule, no "I don't do", post or video only, and no notice to a placeholder creator. deps.allowCold
+ * per founder, no creator rule, no "I don't do", no podcasts, and no notice to a placeholder creator. deps.allowCold
  * is the caller's per-IP allowance for an X read (lookup).
  */
 export async function createRequest(
@@ -102,10 +115,12 @@ export async function createRequest(
   const h = normaliseHandle(typeof i.handle === 'string' ? i.handle : '')
   const page = h ? await liveCreatorByHandle(h) : null
   const who = `@${page?.handle ?? h ?? 'they'}`
-  const format = i.format
-  if (format !== 'post' && format !== 'video' && format !== 'podcast') return { error: `${who} doesn't take that.` }
+  const format = bookFormat(i.format)
+  if (!format) return { error: `${who} doesn't take that.` }
   if (page && !page.formats.includes(format)) return { error: `${who} doesn't take ${FORMAT_WORD[format]}.` }
 
+  const target = cleanTarget(format, i.targetUrl)
+  if (target && 'error' in target) return target
   const text = typeof i.brief === 'string' ? i.brief.trim() : ''
   if (!text) return { error: 'Add a brief.' }
   if (text.length > MAX_BRIEF) return { error: 'Keep the brief under 1,000 characters.' }
@@ -130,7 +145,7 @@ export async function createRequest(
   else {
     // Not live: anyone public on X. The cheap refusals come first, so a refused offer never pays for an X read:
     // the format, then the founder's open offers (unlocked here; the transaction below re-checks under its lock).
-    if (h && format !== 'post' && format !== 'video') return { error: offersAreFor(h) }
+    if (h && !UNCLAIMED_FORMATS.includes(format)) return { error: offersAreFor(h) }
     const [{ open }] = await sql`
       select count(*)::int as open from bookings
       where chain_id = ${currentChainId()} and founder_id = ${founder.id} and unclaimed and state in ('requested', 'countered', 'accepted')`
@@ -144,7 +159,7 @@ export async function createRequest(
       if (!livePage) return { error: `@${t.handle} isn't taking requests.` }
       return createRequest(founderXId, { ...(i as RequestInput), handle: livePage.handle }, now, deps)
     }
-    if (format !== 'post' && format !== 'video') return { error: offersAreFor(t.handle) }
+    if (!UNCLAIMED_FORMATS.includes(format)) return { error: offersAreFor(t.handle) }
     if (t.xUserId === founderXId) return { error: "You can't request yourself." }
     to = { kind: 'unclaimed', handle: t.handle, xUserId: t.xUserId }
   }
@@ -198,6 +213,7 @@ export async function createRequest(
         preferredAt: when,
         link,
         mustTag: tag,
+        target,
         unclaimed: to.kind === 'unclaimed',
         now,
       },
@@ -213,6 +229,20 @@ export async function createRequest(
     if ('error' in r) console.error('request: email not saved')
   }
   return { code: b.code }
+}
+
+/** What "Request again" puts back in the sheet. */
+export type Prefill = { brief: string; link: string | null; tag: string | null; targetUrl: string | null }
+
+/** The founder's own released booking with this creator and format, to request again. Null for anything else. */
+export async function requestAgain(code: string, founderXId: string, creatorHandle: string, format: Format): Promise<Prefill | null> {
+  if (!/^[a-z2-7]{10}$/.test(code)) return null
+  const [b] = await sql`
+    select b.brief, b.link, b.must_tag, b.target_url from bookings b
+    join creators f on f.id = b.founder_id join creators c on c.id = b.creator_id
+    where b.code = ${code} and b.chain_id = ${currentChainId()} and b.state = 'released' and b.format = ${format}
+      and f.x_user_id = ${founderXId} and c.handle_lc = ${creatorHandle.toLowerCase()} limit 1`
+  return b ? { brief: b.brief, link: b.link ?? null, tag: b.must_tag ?? null, targetUrl: b.target_url ?? null } : null
 }
 
 // ---- the creator's answers and the founder's (v7.2 Task 4) ----

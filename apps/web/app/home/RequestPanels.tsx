@@ -2,7 +2,8 @@
 
 import { useState, useTransition } from 'react';
 import type { RequestRule } from '../../lib/request-rules';
-import type { Format } from '../../lib/booking/machine';
+import { FORMATS_ON_SALE, type SaleFormat } from '../../lib/formats';
+import { FORMAT } from '../ui/booking/format';
 import { saveFormats, saveRequestRule, saveWontDo } from './actions';
 
 type Kind = RequestRule['kind'];
@@ -128,17 +129,15 @@ export function WontDoPanel({ initial }: { initial: string }) {
   );
 }
 
-const FORMAT_LABEL: Record<Format, string> = { post: 'Post', video: 'Video', podcast: 'Podcast' };
-
 /** Which formats people can request. Each tap saves; one always stays on. */
-export function FormatsPanel({ initial }: { initial: Format[] }) {
-  const [on, setOn] = useState<Format[]>(initial);
+export function FormatsPanel({ initial }: { initial: SaleFormat[] }) {
+  const [on, setOn] = useState<SaleFormat[]>(initial);
   const [error, setError] = useState<string | null>(null);
   const [, start] = useTransition();
 
-  const toggle = (f: Format) => {
+  const toggle = (f: SaleFormat) => {
     const prev = on;
-    const next = (['post', 'video', 'podcast'] as Format[]).filter((x) => (x === f ? !on.includes(f) : on.includes(x)));
+    const next = FORMATS_ON_SALE.filter((x) => (x === f ? !on.includes(f) : on.includes(x)));
     if (next.length === 0) return setError('Keep at least one format on.');
     setOn(next);
     setError(null);
@@ -155,11 +154,11 @@ export function FormatsPanel({ initial }: { initial: Format[] }) {
     <section aria-labelledby="h-formats">
       <h2 id="h-formats" className="hh">Formats</h2>
       <div className="hchips">
-        {(Object.keys(FORMAT_LABEL) as Format[]).map((f) => {
+        {FORMATS_ON_SALE.map((f) => {
           const pressed = on.includes(f);
           return (
             <button key={f} type="button" className={`fchip hchipt ${pressed ? 'on' : ''}`} aria-pressed={pressed} onClick={() => toggle(f)}>
-              {FORMAT_LABEL[f]}
+              {FORMAT[f].label}
             </button>
           );
         })}

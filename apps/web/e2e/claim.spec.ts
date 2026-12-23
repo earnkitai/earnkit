@@ -31,15 +31,16 @@ test('signed out /claim goes to X sign-in', async ({ page }) => {
   expect(res.headers()['location']).toContain('/x/start?next=/claim');
 });
 
-test('the reveal shows $180, the reach line and 180/540/300; plus on Post shows 190', async ({ page }) => {
+test('the reveal shows $180, the reach line and 180/540/90/300; plus on Post shows 190', async ({ page }) => {
   await signIn(page);
   await expect(page).toHaveURL(/\/claim$/);
   await expect(page.getByText('A post from you is worth')).toBeVisible();
   await expect(page.locator('.cworth')).toHaveText('$180');
   await expect(page.getByText('38,200 people see a typical post of yours')).toBeVisible();
-  const post = page.getByRole('textbox', { name: 'Post price' });
+  const post = page.getByRole('textbox', { name: 'Post price', exact: true });
   await expect(post).toHaveValue('180');
   await expect(page.getByRole('textbox', { name: 'Video price' })).toHaveValue('540');
+  await expect(page.getByRole('textbox', { name: 'Quote post price' })).toHaveValue('90');
   await expect(page.getByRole('textbox', { name: 'Podcast or Space price' })).toHaveValue('300');
   await page.getByRole('button', { name: 'Raise Post price' }).click();
   await expect(post).toHaveValue('190');
@@ -69,7 +70,7 @@ test('go live needs no wallet: prices then Go live lands on You\'re live, with t
   await expect(page.getByRole('link', { name: 'Later' })).toHaveAttribute('href', '/home');
 
   const row = await db(async (sql) => (await sql`select live, payout_address, price_post, formats_on, request_rule from kit.creators where handle_lc = 'maya_builds'`)[0]);
-  expect(row).toEqual({ live: true, payout_address: null, price_post: 190, formats_on: ['post', 'video'], request_rule: 'anyone' });
+  expect(row).toEqual({ live: true, payout_address: null, price_post: 190, formats_on: ['post', 'video', 'quote'], request_rule: 'anyone' });
 
   // Live now: /claim goes home.
   const again = await page.request.get('/claim', { maxRedirects: 0 });
@@ -84,8 +85,9 @@ test('signed in but not live, /live goes back to /claim', async ({ page }) => {
 test('too few posts: set your prices for now, go live allowed', async ({ page }) => {
   await signIn(page, 'few_posts');
   await expect(page.getByText('We need 5 recent posts to price you. Set your prices for now.')).toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Post price' })).toHaveValue('20');
+  await expect(page.getByRole('textbox', { name: 'Post price', exact: true })).toHaveValue('20');
   await expect(page.getByRole('textbox', { name: 'Video price' })).toHaveValue('60');
+  await expect(page.getByRole('textbox', { name: 'Quote post price' })).toHaveValue('10');
   await expect(page.getByRole('textbox', { name: 'Podcast or Space price' })).toHaveValue('35');
   await expect(page.getByRole('button', { name: 'Go live' })).toBeVisible();
 });
