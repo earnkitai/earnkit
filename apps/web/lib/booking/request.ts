@@ -26,7 +26,7 @@ const MAX_LINK = 500
 const BAD_LINK = 'Use an https link.'
 const BAD_TAG = 'Use an X handle, like @draftbase.'
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
-const FORMAT_WORD: Record<Format, string> = { post: 'posts', video: 'videos', podcast: 'podcasts' }
+const FORMAT_WORD: Record<Format, string> = { post: 'posts', video: 'videos', podcast: 'podcasts', quote: 'quote posts', reply: 'replies' }
 
 export type RequestInput = {
   handle: string

@@ -19,8 +19,8 @@ export function basescanTx(tx: string | null, chain: 'base' | 'base-sepolia'): s
   return `${chain === 'base' ? 'https://basescan.org' : 'https://sepolia.basescan.org'}/tx/${tx}`
 }
 
-const OFFER_WORDS: Record<Format, string> = { post: 'a post on X', video: 'a video', podcast: 'a podcast mention' }
-const PAYOUT_WORDS: Record<Format, string> = { post: 'one post on X', video: 'one video', podcast: 'one podcast mention' }
+const OFFER_WORDS: Record<Format, string> = { post: 'a post on X', video: 'a video', podcast: 'a podcast mention', quote: 'a quote post on X', reply: 'a reply on X' }
+const PAYOUT_WORDS: Record<Format, string> = { post: 'one post on X', video: 'one video', podcast: 'one podcast mention', quote: 'one quote post on X', reply: 'one reply on X' }
 
 const link = (site: string, code: string) => `${siteHost(site)}/b/${code}`
 

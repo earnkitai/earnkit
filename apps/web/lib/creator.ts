@@ -62,6 +62,7 @@ export async function goLiveFor(
   const rows = await sql`
     update creators c set
       price_post = ${p.post}, price_video = ${p.video}, price_podcast = ${p.podcast},
+      price_quote = ${p.quote}, price_reply = ${p.reply},
       payout_address = coalesce(${addr}, c.payout_address),
       payout_name = case when ${addr}::text is null then c.payout_name else ${payoutName || null} end,
       payout_via = case when ${addr}::text is null then c.payout_via else ${payoutVia(via)} end,
@@ -106,6 +107,7 @@ export async function liveCreatorByHandle(handle: string): Promise<CreatorPage |
     select c.handle, c.handle_lc, coalesce(c.name, x.name) as name,
       coalesce(c.avatar_url, x.avatar_url) as avatar_url, coalesce(c.bio, x.bio) as bio,
       x.typical_reach, x.engagement, x.followers, x.reach_p90, c.topics, c.price_post, c.price_video, c.price_podcast,
+      c.price_quote, c.price_reply,
       c.formats_on, c.wont_do, c.request_rule, c.request_min_followers
     from creators c left join x_profiles x on x.x_user_id = c.x_user_id
     where c.handle_lc = ${h} and c.live = true`
@@ -126,6 +128,8 @@ export async function liveCreatorByHandle(handle: string): Promise<CreatorPage |
       post: (c.price_post as number | null) ?? d.post,
       video: (c.price_video as number | null) ?? d.video,
       podcast: (c.price_podcast as number | null) ?? d.podcast,
+      quote: (c.price_quote as number | null) ?? d.quote,
+      reply: (c.price_reply as number | null) ?? d.reply,
     },
     formats: orderedFormats(c.formats_on),
     wontDo: (c.wont_do as string | null) ?? null,
@@ -133,7 +137,7 @@ export async function liveCreatorByHandle(handle: string): Promise<CreatorPage |
   }
 }
 
-const FORMAT_ORDER: Format[] = ['post', 'video', 'podcast']
+const FORMAT_ORDER: Format[] = ['post', 'video', 'quote', 'reply', 'podcast']
 /** Stored formats in page order; unknown values are dropped. */
 export function orderedFormats(stored: unknown): Format[] {
   const have = Array.isArray(stored) ? stored : []

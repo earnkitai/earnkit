@@ -21,7 +21,8 @@ export type BookingState =
   | 'missed'
   | 'refunded'
 
-export type Format = 'post' | 'video' | 'podcast'
+/** The five things a creator sells. A reply and a quote post are under a founder's post on X (v7.4). */
+export type Format = 'post' | 'video' | 'podcast' | 'reply' | 'quote'
 
 /** States that never move again. */
 export const FINAL_STATES: readonly BookingState[] = ['released', 'declined', 'expired', 'lapsed', 'cancelled', 'missed', 'refunded']
@@ -226,7 +227,7 @@ export const MAX_OPEN_UNCLAIMED = 5
 /** A late confirmed post must leave its payout at least this long before the authorization expires. */
 export const CONFIRM_MARGIN_MS = H
 /** The suggested default post date per format (days from now). */
-export const DUE_DAYS: Record<Format, number> = { post: 7, video: 10, podcast: 21 }
+export const DUE_DAYS: Record<Format, number> = { post: 7, video: 10, podcast: 21, reply: 3, quote: 3 }
 const NOTE_MAX = 500
 
 /** The last millisecond of `d`'s day in UTC (23:59:59.999Z): a picked day means the end of that day. */

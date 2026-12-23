@@ -2,15 +2,18 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { MinusCircle, PlusCircle } from '@phosphor-icons/react';
-import { clampPrice, stepDown, stepUp } from '../../lib/prices';
+import type { Format } from '../../lib/booking/machine';
+import { clampPrice, FORMAT_FLOOR, MAX_PRICE, stepDown, stepUp } from '../../lib/prices';
 
 /** One price row: icon, label, minus, the number (tap to type), plus. */
 export function PriceStepper({
+  format,
   label,
   icon,
   value,
   onChange,
 }: {
+  format: Format;
   label: string;
   icon: ReactNode;
   value: number;
@@ -20,7 +23,7 @@ export function PriceStepper({
   useEffect(() => setText(String(value)), [value]);
 
   const commit = () => {
-    const n = clampPrice(Number(text.replace(/[^0-9.]/g, '')));
+    const n = clampPrice(format, Number(text.replace(/[^0-9.]/g, '')));
     setText(String(n));
     if (n !== value) onChange(n);
   };
@@ -32,7 +35,7 @@ export function PriceStepper({
         <div className="ofn">{label}</div>
       </div>
       <div className="stp">
-        <button type="button" className="stpb" aria-label={`Lower ${label} price`} disabled={value <= 20} onClick={() => onChange(stepDown(value))}>
+        <button type="button" className="stpb" aria-label={`Lower ${label} price`} disabled={value <= FORMAT_FLOOR[format]} onClick={() => onChange(stepDown(format, value))}>
           <MinusCircle size={26} />
         </button>
         <label className="stpv ext">
@@ -51,7 +54,7 @@ export function PriceStepper({
             }}
           />
         </label>
-        <button type="button" className="stpb" aria-label={`Raise ${label} price`} disabled={value >= 100_000} onClick={() => onChange(stepUp(value))}>
+        <button type="button" className="stpb" aria-label={`Raise ${label} price`} disabled={value >= MAX_PRICE} onClick={() => onChange(stepUp(format, value))}>
           <PlusCircle size={26} />
         </button>
       </div>

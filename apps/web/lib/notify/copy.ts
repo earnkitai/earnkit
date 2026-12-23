@@ -5,6 +5,8 @@
  * No em dash, no emoji. Only what needs the person or moves money (owner ruling 2026-12-21).
  */
 
+import type { Format } from '../booking/machine'
+
 /** The kinds a booking transition sends (store.ts noticeKind). */
 export const NOTIFY_KINDS = ['requested', 'countered', 'accepted', 'declined', 'expired', 'lapsed', 'cancelled', 'locked', 'live', 'paid', 'refunded', 'flagged_owner', 'locked_on_yes'] as const
 export type NotifyKind = (typeof NOTIFY_KINDS)[number]
@@ -16,7 +18,7 @@ export type Audience = 'creator' | 'founder' | 'owner'
 /** What the copy reads from a booking (a Booking fits). */
 export type NoticeBooking = {
   code: string
-  format: 'post' | 'video' | 'podcast'
+  format: Format
   state: string
   brief: string
   priceCents: number
@@ -61,7 +63,7 @@ export type Notice = {
 
 export const money = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`
 export const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-const LABEL = { post: 'Post', video: 'Video', podcast: 'Podcast' } as const
+const LABEL: Record<Format, string> = { post: 'Post', video: 'Video', podcast: 'Podcast', quote: 'Quote post', reply: 'Reply' }
 const BRIEF_MAX = 200
 
 /** The brief, cut to 200 characters with "..." when longer. */

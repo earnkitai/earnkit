@@ -25,10 +25,10 @@ test('guard accepts only a local earnkit_test or earnkit_test_<suffix> database'
 
 test('migrate is idempotent', { skip: !runDb }, async () => {
   await dropKitForTests()
-  assert.deepEqual(await migrate(), ['001_kit.sql', '002_x_misses.sql', '003_x_profiles_handle.sql', '004_payout_name.sql', '005_refresh_attempted_at.sql', '006_x_spend_day.sql', '007_bookings.sql', '008_operator_txs.sql', '009_payout_via.sql', '010_audience.sql', '011_notifications.sql', '012_request_first.sql', '013_request_rules.sql', '014_offers.sql', '015_lock_on_yes.sql'])
+  assert.deepEqual(await migrate(), ['001_kit.sql', '002_x_misses.sql', '003_x_profiles_handle.sql', '004_payout_name.sql', '005_refresh_attempted_at.sql', '006_x_spend_day.sql', '007_bookings.sql', '008_operator_txs.sql', '009_payout_via.sql', '010_audience.sql', '011_notifications.sql', '012_request_first.sql', '013_request_rules.sql', '014_offers.sql', '015_lock_on_yes.sql', '016_reply_quote.sql'])
   assert.deepEqual(await migrate(), [])
   // Each file is idempotent on its own too (re-running 007 or 008 changes nothing).
-  for (const f of ['007_bookings.sql', '008_operator_txs.sql', '009_payout_via.sql', '010_audience.sql', '011_notifications.sql', '012_request_first.sql', '013_request_rules.sql', '014_offers.sql', '015_lock_on_yes.sql']) await sql.unsafe(readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'))
+  for (const f of ['007_bookings.sql', '008_operator_txs.sql', '009_payout_via.sql', '010_audience.sql', '011_notifications.sql', '012_request_first.sql', '013_request_rules.sql', '014_offers.sql', '015_lock_on_yes.sql', '016_reply_quote.sql']) await sql.unsafe(readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'))
   for (const t of ['creators', 'x_profiles', 'x_spend', 'x_spend_day', 'x_misses', 'events', 'migrations', 'bookings', 'booking_events', 'go_clicks', 'operator_txs', 'notifications']) {
     const [r] = await sql`select to_regclass(${'kit.' + t}) as t`
     assert.equal(r.t, t)
@@ -39,7 +39,36 @@ test('migrate is idempotent', { skip: !runDb }, async () => {
 test('concurrent migrate calls do not race', { skip: !runDb }, async () => {
   await dropKitForTests()
   const out = await Promise.all([migrate(), migrate(), migrate()])
-  assert.equal(out.flat().length, 15)
+  assert.equal(out.flat().length, 16)
+})
+
+test('016 turns reply and quote on for creators from before it, once, and allows the two formats on bookings', { skip: !runDb }, async () => {
+  await migrate()
+  await resetKitForTests()
+  // A row as it stood before 016: the old default, and one with podcast too.
+  await sql`insert into kit.creators (x_user_id, handle, handle_lc, formats_on) values ('m1', 'old', 'old', '{post,video}'), ('m2', 'pod', 'pod', '{post,podcast}'), ('m3', 'has', 'has', '{reply,post}')`
+  const body = readFileSync(new URL('../db/migrations/016_reply_quote.sql', import.meta.url), 'utf8')
+  await sql.unsafe(body)
+  const rows = await sql`select handle, formats_on from kit.creators order by handle`
+  assert.deepEqual(rows.map((r) => [r.handle, r.formats_on]), [
+    ['has', ['reply', 'post', 'quote']],
+    ['old', ['post', 'video', 'reply', 'quote']],
+    ['pod', ['post', 'podcast', 'reply', 'quote']],
+  ])
+  // Re-running adds nothing twice.
+  await sql.unsafe(body)
+  const [old] = await sql`select formats_on from kit.creators where handle = 'old'`
+  assert.deepEqual(old.formats_on, ['post', 'video', 'reply', 'quote'])
+  const [d] = await sql`select column_default from information_schema.columns where table_schema = 'kit' and table_name = 'creators' and column_name = 'formats_on'`
+  assert.match(d.column_default, /\{post,video,reply,quote\}/)
+  const cols = await sql`select table_name, column_name from information_schema.columns where table_schema = 'kit'
+    and ((table_name = 'creators' and column_name in ('price_reply', 'price_quote')) or (table_name = 'bookings' and column_name in ('target_post_id', 'target_url')))
+    order by table_name, column_name`
+  assert.deepEqual(cols.map((c) => `${c.table_name}.${c.column_name}`), ['bookings.target_post_id', 'bookings.target_url', 'creators.price_quote', 'creators.price_reply'])
+  const checks = await sql`select pg_get_constraintdef(oid) as def from pg_constraint where conrelid = 'kit.bookings'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%format%'`
+  assert.equal(checks.length, 1)
+  for (const f of ['post', 'video', 'podcast', 'reply', 'quote']) assert.match(checks[0].def, new RegExp(`'${f}'`))
+  await resetKitForTests()
 })
 
 after(async () => {

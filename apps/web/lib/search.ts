@@ -9,6 +9,8 @@ export type CreatorCard = {
   pricePost: number
   priceVideo: number | null
   pricePodcast: number | null
+  priceQuote: number | null
+  priceReply: number | null
   topics: string[]
 }
 
@@ -30,7 +32,7 @@ export async function searchCreators(p: SearchParams = {}): Promise<CreatorCard[
   const maxPrice = p.maxPrice !== undefined && Number.isFinite(p.maxPrice) ? p.maxPrice : null
 
   const rows = await sql`
-    select c.handle, c.name, c.avatar_url, c.topics, c.price_post, c.price_video, c.price_podcast, x.typical_reach
+    select c.handle, c.name, c.avatar_url, c.topics, c.price_post, c.price_video, c.price_podcast, c.price_quote, c.price_reply, x.typical_reach
     from kit.creators c
     join kit.x_profiles x on x.x_user_id = c.x_user_id
     where c.live
@@ -53,6 +55,8 @@ export async function searchCreators(p: SearchParams = {}): Promise<CreatorCard[
     pricePost: Number(r.price_post),
     priceVideo: r.price_video == null ? null : Number(r.price_video),
     pricePodcast: r.price_podcast == null ? null : Number(r.price_podcast),
+    priceQuote: r.price_quote == null ? null : Number(r.price_quote),
+    priceReply: r.price_reply == null ? null : Number(r.price_reply),
     topics: (r.topics as string[]) ?? [],
   }))
 }

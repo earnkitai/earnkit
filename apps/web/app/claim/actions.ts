@@ -12,7 +12,7 @@ const EMAIL_AFTER_LIVE = "You're live. Email didn't save, add it on Home."
 const num = (v: unknown) => (typeof v === 'number' ? v : Number(v))
 
 /**
- * Sets the three prices (clamped) and live = true. A payout address is optional (checksummed; a basename or ENS name is resolved
+ * Sets the prices (clamped) and live = true. A payout address is optional (checksummed; a basename or ENS name is resolved
  * here again, never trusted from the client), then goes to /live.
  * Refused unless X says the account can go live (never protected, unknown, busy or paused).
  * An optional email (the email ask) is saved to creators.email once live.
@@ -35,7 +35,7 @@ export async function goLive(prices: PriceSet, payout?: string, via?: string, em
       if ('error' in res) return res
       w = res
     }
-    const r = await goLiveChecked(session.xUserId, { post: num(p.post), video: num(p.video), podcast: num(p.podcast) }, w?.address, w?.name ?? null, { via: payoutVia(via) })
+    const r = await goLiveChecked(session.xUserId, { post: num(p.post), video: num(p.video), podcast: num(p.podcast), quote: num(p.quote), reply: num(p.reply) }, w?.address, w?.name ?? null, { via: payoutVia(via) })
     if ('error' in r) return r
   } catch (e) {
     console.error(`claim: go live failed ${e instanceof Error ? e.message : 'unknown'}`)

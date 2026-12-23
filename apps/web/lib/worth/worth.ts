@@ -60,14 +60,16 @@ export function niceRound(n: number): number {
   return Math.round(n / step) * step;
 }
 
-export function prices(reach: number): { post: number; video: number; podcast: number } {
+export function prices(reach: number): { post: number; video: number; podcast: number; quote: number; reply: number } {
   const safe = Number.isFinite(reach) && reach > 0 ? reach : 0;
   const raw = Math.max((safe / 1000) * WORTH.cpm, WORTH.minPostPrice);
-  const clamp = (n: number) => Math.max(niceRound(n), WORTH.minPostPrice);
+  const clamp = (n: number, min: number = WORTH.minPostPrice) => Math.max(niceRound(n), min);
   return {
     post: clamp(raw),
     video: clamp(raw * WORTH.videoMultiplier),
     podcast: clamp(raw * WORTH.podcastMultiplier),
+    quote: clamp(raw * WORTH.quoteMultiplier, WORTH.minQuotePrice),
+    reply: clamp(raw * WORTH.replyMultiplier, WORTH.minReplyPrice),
   };
 }
 

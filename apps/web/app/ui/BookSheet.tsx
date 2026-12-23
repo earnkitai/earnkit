@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { X } from '@phosphor-icons/react/dist/ssr';
-import { FORMATS, type FormatKey } from '../../lib/creator-page';
+import type { Format } from '../../lib/booking/machine';
+import { FORMATS } from '../../lib/creator-page';
 import type { PriceSet } from '../../lib/prices';
 import { CreatorAvatar } from './CreatorAvatar';
 import { XGlyph } from './XGlyph';
@@ -24,8 +25,8 @@ export function BookSheet({
   viewer,
   briefCode,
 }: {
-  creator: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet | null; formats: FormatKey[]; wontDo: string | null };
-  format: FormatKey;
+  creator: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet | null; formats: Format[]; wontDo: string | null };
+  format: Format;
   /** Kept on the format links. */
   briefCode?: string | null;
   /**

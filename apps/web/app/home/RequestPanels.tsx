@@ -128,7 +128,7 @@ export function WontDoPanel({ initial }: { initial: string }) {
   );
 }
 
-const FORMAT_LABEL: Record<Format, string> = { post: 'Post', video: 'Video', podcast: 'Podcast' };
+const FORMAT_LABEL: Record<Format, string> = { post: 'Post', video: 'Video', podcast: 'Podcast', quote: 'Quote post', reply: 'Reply' };
 
 /** Which formats people can request. Each tap saves; one always stays on. */
 export function FormatsPanel({ initial }: { initial: Format[] }) {
@@ -138,7 +138,7 @@ export function FormatsPanel({ initial }: { initial: Format[] }) {
 
   const toggle = (f: Format) => {
     const prev = on;
-    const next = (['post', 'video', 'podcast'] as Format[]).filter((x) => (x === f ? !on.includes(f) : on.includes(x)));
+    const next = (['post', 'video', 'quote', 'reply', 'podcast'] as Format[]).filter((x) => (x === f ? !on.includes(f) : on.includes(x)));
     if (next.length === 0) return setError('Keep at least one format on.');
     setOn(next);
     setError(null);

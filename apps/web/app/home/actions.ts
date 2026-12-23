@@ -29,7 +29,7 @@ async function run(what: string, f: (xUserId: string) => Promise<Out>): Promise<
 
 export async function savePrices(p: PriceSet): Promise<Out> {
   const x = p ?? ({} as PriceSet)
-  return run('prices', (id) => savePricesFor(id, { post: num(x.post), video: num(x.video), podcast: num(x.podcast) }))
+  return run('prices', (id) => savePricesFor(id, { post: num(x.post), video: num(x.video), podcast: num(x.podcast), quote: num(x.quote), reply: num(x.reply) }))
 }
 
 export async function saveTopics(topics: string[]): Promise<Out> {

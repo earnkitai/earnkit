@@ -32,7 +32,7 @@ test('creatorHome reads prices, topics, email, payout and when numbers were fetc
   assert.ok(h)
   assert.equal(h.handle, 'Maya_Builds')
   assert.equal(h.live, true)
-  assert.deepEqual(h.prices, { post: 180, video: 540, podcast: 300 })
+  assert.deepEqual(h.prices, { post: 180, video: 540, podcast: 300, quote: 90, reply: 45 })
   assert.deepEqual(h.topics, ['AI'])
   assert.equal(h.email, null)
   assert.deepEqual(h.payout, { address: DEAD, name: null })
@@ -43,15 +43,18 @@ test('creatorHome reads prices, topics, email, payout and when numbers were fetc
 test('creatorHome fills unset prices from reach', db, async () => {
   await sql`update creators set price_video = null, price_podcast = null where x_user_id = ${ID}`
   const h = await creatorHome(ID)
-  assert.deepEqual(h?.prices, { post: 180, video: 540, podcast: 300 })
+  assert.deepEqual(h?.prices, { post: 180, video: 540, podcast: 300, quote: 90, reply: 45 })
 })
 
 test('savePricesFor clamps and saves; not live changes nothing', db, async () => {
-  assert.deepEqual(await savePricesFor(ID, { post: 5, video: 600.4, podcast: 1e9 }), { ok: true })
-  const [c] = await sql`select price_post, price_video, price_podcast from creators where x_user_id = ${ID}`
-  assert.deepEqual([c.price_post, c.price_video, c.price_podcast], [20, 600, 100000])
+  assert.deepEqual(await savePricesFor(ID, { post: 5, video: 600.4, podcast: 1e9, quote: 4, reply: 3 }), { ok: true })
+  const [c] = await sql`select price_post, price_video, price_podcast, price_quote, price_reply from creators where x_user_id = ${ID}`
+  assert.deepEqual([c.price_post, c.price_video, c.price_podcast, c.price_quote, c.price_reply], [20, 600, 100000, 10, 5])
+  await savePricesFor(ID, { post: 180, video: 540, podcast: 300, quote: 12.4, reply: 7 })
+  const [r] = await sql`select price_quote, price_reply from creators where x_user_id = ${ID}`
+  assert.deepEqual([r.price_quote, r.price_reply], [12, 7])
   await sql`update creators set live = false where x_user_id = ${ID}`
-  assert.ok('error' in (await savePricesFor(ID, { post: 99, video: 99, podcast: 99 })))
+  assert.ok('error' in (await savePricesFor(ID, { post: 99, video: 99, podcast: 99, quote: 99, reply: 99 })))
 })
 
 test('setTopicsFor keeps known topics only, no repeats, at most 3', db, async () => {
@@ -111,7 +114,7 @@ test('setPayoutFor stores a checksummed address and its name; bad addresses chan
 
 test('goLiveFor stores the payout name too', db, async () => {
   await sql`update creators set live = false where x_user_id = ${ID}`
-  await goLiveFor(ID, { post: 180, video: 540, podcast: 300 }, DEAD, 'dead.eth')
+  await goLiveFor(ID, { post: 180, video: 540, podcast: 300, quote: 90, reply: 45 }, DEAD, 'dead.eth')
   assert.deepEqual((await creatorHome(ID))?.payout, { address: DEAD, name: 'dead.eth' })
 })
 
@@ -159,9 +162,9 @@ test('numbers fetched within 24h (e.g. at claim) count as today\'s refresh', db,
   assert.equal(calls, 0)
 })
 
-test('a new creator row has post and video on, anyone may request', db, async () => {
+test('a new creator row has post, video, reply and quote on, anyone may request', db, async () => {
   const [c] = await sql`select formats_on, request_rule, request_min_followers, wont_do from creators where x_user_id = ${ID}`
-  assert.deepEqual(c.formats_on, ['post', 'video'])
+  assert.deepEqual(c.formats_on, ['post', 'video', 'reply', 'quote'])
   assert.equal(c.request_rule, 'anyone')
   assert.equal(c.request_min_followers, null)
   assert.equal(c.wont_do, null)
@@ -206,5 +209,5 @@ test('creatorHome returns the rule, the note and the formats', db, async () => {
   const h = await creatorHome(ID)
   assert.deepEqual(h?.rule, { kind: 'min_followers', min: 1000 })
   assert.equal(h?.wontDo, 'no casinos')
-  assert.deepEqual(h?.formats, ['post', 'video'])
+  assert.deepEqual(h?.formats, ['post', 'video', 'quote', 'reply'])
 })

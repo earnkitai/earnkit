@@ -38,7 +38,7 @@ export type CreatorHome = {
 /** Everything the creator home shows, keyed on x_user_id. Unset prices come from reach. */
 export async function creatorHome(xUserId: string): Promise<CreatorHome | null> {
   const [c] = await sql`
-    select c.handle, c.name, c.avatar_url, c.live, c.price_post, c.price_video, c.price_podcast,
+    select c.handle, c.name, c.avatar_url, c.live, c.price_post, c.price_video, c.price_podcast, c.price_quote, c.price_reply,
       c.topics, c.email, c.email_bookings, c.payout_address, c.payout_name, c.request_rule, c.request_min_followers, c.wont_do, c.formats_on, x.typical_reach, x.fetched_at
     from creators c left join x_profiles x on x.x_user_id = c.x_user_id
     where c.x_user_id = ${xUserId}`
@@ -53,6 +53,8 @@ export async function creatorHome(xUserId: string): Promise<CreatorHome | null> 
       post: (c.price_post as number | null) ?? d.post,
       video: (c.price_video as number | null) ?? d.video,
       podcast: (c.price_podcast as number | null) ?? d.podcast,
+      quote: (c.price_quote as number | null) ?? d.quote,
+      reply: (c.price_reply as number | null) ?? d.reply,
     },
     topics: (c.topics as string[] | null) ?? [],
     email: (c.email as string | null) ?? null,
@@ -65,11 +67,12 @@ export async function creatorHome(xUserId: string): Promise<CreatorHome | null> 
   }
 }
 
-/** Clamped to $20..$100,000 whole dollars. Live creators only. */
+/** Each clamped to its format's floor ($20, a quote post $10, a reply $5) up to $100,000, whole dollars. Live creators only. */
 export async function savePricesFor(xUserId: string, prices: PriceSet): Promise<Result> {
   const p = clampPrices(prices)
   const rows = await sql`
-    update creators set price_post = ${p.post}, price_video = ${p.video}, price_podcast = ${p.podcast}, updated_at = now()
+    update creators set price_post = ${p.post}, price_video = ${p.video}, price_podcast = ${p.podcast},
+      price_quote = ${p.quote}, price_reply = ${p.reply}, updated_at = now()
     where x_user_id = ${xUserId} and live = true returning id`
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }
@@ -206,7 +209,7 @@ export type NeedsYouItem = {
   /** reply: a request to answer by reply_by. post: paid (funded), post by due_at. */
   what: 'reply' | 'post'
   by: Date
-  format: 'post' | 'video' | 'podcast'
+  format: Format
   priceCents: number
   /** The founder's name (or handle). */
   founder: string

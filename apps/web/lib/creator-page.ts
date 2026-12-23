@@ -1,12 +1,13 @@
 import { rangeWords } from './worth/worth'
+import type { Format } from './booking/machine'
 import type { PriceSet } from './prices'
 
-export type FormatKey = 'post' | 'video' | 'podcast'
-
-/** The three formats, in page order. Icons live in app/ui/OfferRow.tsx. */
-export const FORMATS: { key: FormatKey; label: string; description: string }[] = [
+/** The five formats, in page order. Icons live in app/ui/OfferRow.tsx. */
+export const FORMATS: { key: Format; label: string; description: string }[] = [
   { key: 'post', label: 'Post', description: 'A post or quote post' },
   { key: 'video', label: 'Video', description: 'Records and posts a video' },
+  { key: 'quote', label: 'Quote post', description: 'A quote of your post, with their take' },
+  { key: 'reply', label: 'Reply', description: 'A reply under your post' },
   { key: 'podcast', label: 'Podcast or Space', description: 'A mention on their show' },
 ]
 
@@ -39,8 +40,8 @@ export function bioLine(bio: string | null | undefined): string | null {
 }
 
 /** The `book` search param, when it names a format. */
-export function bookFormat(v: unknown): FormatKey | null {
-  return v === 'post' || v === 'video' || v === 'podcast' ? v : null
+export function bookFormat(v: unknown): Format | null {
+  return FORMATS.some((f) => f.key === v) ? (v as Format) : null
 }
 
 /** One-tap X post that tags the creator and links their page. EarnKit never posts. */
@@ -49,9 +50,9 @@ export function inviteHref(handle: string, low: number, high: number, site: stri
   return `https://x.com/intent/post?text=${encodeURIComponent(text)}`
 }
 
-/** schema.org ProfilePage > Person with the three offers. */
+/** schema.org ProfilePage > Person with an offer per format. */
 export function creatorJsonLd(
-  c: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet; formats?: FormatKey[] },
+  c: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet; formats?: Format[] },
   site: string,
 ): object {
   const url = `${site}/@${c.handle}`

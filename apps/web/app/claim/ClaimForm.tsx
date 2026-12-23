@@ -16,9 +16,9 @@ export function ClaimForm({ initial }: { initial: PriceSet }) {
   return (
     <>
       <div className="offers g">
-        <PriceStepper label="Post" icon={<ChatCenteredText size={20} />} value={prices.post} onChange={set('post')} />
-        <PriceStepper label="Video" icon={<VideoCamera size={20} />} value={prices.video} onChange={set('video')} />
-        <PriceStepper label="Podcast or Space" icon={<Microphone size={20} />} value={prices.podcast} onChange={set('podcast')} />
+        <PriceStepper format="post" label="Post" icon={<ChatCenteredText size={20} />} value={prices.post} onChange={set('post')} />
+        <PriceStepper format="video" label="Video" icon={<VideoCamera size={20} />} value={prices.video} onChange={set('video')} />
+        <PriceStepper format="podcast" label="Podcast or Space" icon={<Microphone size={20} />} value={prices.podcast} onChange={set('podcast')} />
       </div>
       <div className="cgrow" />
       <button

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import type { PriceSet } from '../prices'
 import { searchCreators } from '../search'
 import { lookup, type LookupResult } from '../lookup'
 import { allowColdLookup } from '../rate-limit'
@@ -7,7 +8,7 @@ import { siteUrl } from '../site'
 import { TOPICS } from '../worth/topics'
 import { prices as defaultPrices, rangeWords } from '../worth/worth'
 
-type Prices = { post: number; video: number; podcast: number }
+type Prices = PriceSet
 
 export type FoundCreator = { handle: string; name: string; reach: number | null; prices: Prices; url: string }
 
@@ -32,6 +33,8 @@ async function findCreators(args: { query?: string; topic?: string; max_price?: 
         post: c.pricePost,
         video: c.priceVideo ?? d.video,
         podcast: c.pricePodcast ?? d.podcast,
+        quote: c.priceQuote ?? d.quote,
+        reply: c.priceReply ?? d.reply,
       },
       url: pageUrl(c.handle),
     }

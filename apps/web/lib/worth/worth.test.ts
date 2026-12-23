@@ -12,8 +12,8 @@ const post = (impressions: number, daysAgo = 1, likes = 0): PostMetrics => ({
 });
 
 test("prices", () => {
-  assert.deepEqual(prices(38200), { post: 180, video: 540, podcast: 300 });
-  assert.deepEqual(prices(1000), { post: 20, video: 60, podcast: 35 });
+  assert.deepEqual(prices(38200), { post: 180, video: 540, podcast: 300, quote: 90, reply: 45 });
+  assert.deepEqual(prices(1000), { post: 20, video: 60, podcast: 35, quote: 10, reply: 5 });
 });
 
 test("niceRound", () => {
@@ -57,7 +57,7 @@ test("inferTopics", () => {
 });
 
 test("non-finite and negative reach give minimum prices", () => {
-  const min = { post: 20, video: 60, podcast: 35 };
+  const min = { post: 20, video: 60, podcast: 35, quote: 10, reply: 5 };
   for (const r of [NaN, Infinity, -Infinity, -5, 0]) assert.deepEqual(prices(r), min);
 });
 

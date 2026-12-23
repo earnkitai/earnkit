@@ -36,7 +36,7 @@ test('find_creators by topic returns only live members with that topic', db, asy
   const c = r.creators[0]
   assert.equal(c.name, 'Tom Reyes')
   assert.equal(c.reach, 42000)
-  assert.deepEqual(c.prices, { post: 210, video: 630, podcast: 351 })
+  assert.deepEqual(c.prices, { post: 210, video: 630, podcast: 351, quote: 100, reply: 50 })
   assert.equal(c.url, 'http://localhost:3107/@devtom')
   assert.match(r.text, /@devtom: \$210 a post, 42,000 see a typical one\. Book: http:\/\/localhost:3107\/@devtom/)
 })

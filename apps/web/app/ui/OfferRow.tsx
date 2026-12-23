@@ -1,18 +1,21 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { ChatCenteredText, Microphone, VideoCamera } from '@phosphor-icons/react/dist/ssr';
-import { FORMATS, type FormatKey } from '../../lib/creator-page';
+import { ArrowBendUpLeft, ChatCenteredText, Microphone, Quotes, VideoCamera } from '@phosphor-icons/react/dist/ssr';
+import type { Format } from '../../lib/booking/machine';
+import { FORMATS } from '../../lib/creator-page';
 
-export const FORMAT_ICONS: Record<FormatKey, ReactNode> = {
+export const FORMAT_ICONS: Record<Format, ReactNode> = {
   post: <ChatCenteredText size={20} />,
   video: <VideoCamera size={20} />,
   podcast: <Microphone size={20} />,
+  quote: <Quotes size={20} />,
+  reply: <ArrowBendUpLeft size={20} />,
 };
 
-const SHORT: Record<FormatKey, string> = { post: 'Post', video: 'Video', podcast: 'Podcast' };
+const SHORT: Record<Format, string> = { post: 'Post', video: 'Video', podcast: 'Podcast', quote: 'Quote post', reply: 'Reply' };
 
 /** One bookable format on a creator page: icon, label, what it is, price, Book. */
-export function OfferRow({ format, price, href }: { format: FormatKey; price: number; href: string }) {
+export function OfferRow({ format, price, href }: { format: Format; price: number; href: string }) {
   const f = FORMATS.find((x) => x.key === format)!;
   return (
     <div className="of">
