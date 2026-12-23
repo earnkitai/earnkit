@@ -59,6 +59,8 @@ function requested(over: Partial<Booking> = {}): Booking {
     brief: 'Show the app',
     link: null,
     mustTag: null,
+    targetPostId: null,
+    targetUrl: null,
     preferredAt: at(10 * D),
     priceCents: 54000,
     feeCents: 5400,

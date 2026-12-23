@@ -103,6 +103,8 @@ function toBooking(r: Row): Booking {
     brief: r.brief,
     link: r.link,
     mustTag: r.must_tag ?? null,
+    targetPostId: r.target_post_id ?? null,
+    targetUrl: r.target_url ?? null,
     preferredAt: r.preferred_at ?? null,
     priceCents: r.price_cents,
     feeCents: r.fee_cents,
@@ -749,6 +751,8 @@ export type NewRequest = {
   link: string | null
   /** The must-have tag (null when not ticked). */
   mustTag: string | null
+  /** The founder's post a reply or a quote is for (parsePostUrl's answer); left out for other formats. */
+  target?: { postId: string; url: string } | null
   /** To a creator who isn't live (v7.3): reply_by is UNCLAIMED_REPLY_MS out (a placeholder creator gets no notice). */
   unclaimed?: boolean
   now?: Date
@@ -766,9 +770,9 @@ export async function insertRequest(n: NewRequest, inTx?: Db): Promise<Booking> 
   const replyBy = new Date(now.getTime() + (unclaimed ? UNCLAIMED_REPLY_MS : REPLY_MS))
   const body = async (tx: Db) => {
     const [r] = await tx`
-      insert into bookings (chain_id, code, creator_id, founder_id, format, brief, link, must_tag, preferred_at, price_cents, fee_cents,
+      insert into bookings (chain_id, code, creator_id, founder_id, format, brief, link, must_tag, target_post_id, target_url, preferred_at, price_cents, fee_cents,
         total_cents, state, reply_by, unclaimed, created_at, updated_at)
-      values (${currentChainId()}, ${n.code}, ${n.creatorId}, ${n.founderId}, ${n.format}, ${n.brief}, ${n.link}, ${n.mustTag}, ${n.preferredAt},
+      values (${currentChainId()}, ${n.code}, ${n.creatorId}, ${n.founderId}, ${n.format}, ${n.brief}, ${n.link}, ${n.mustTag}, ${n.target?.postId ?? null}, ${n.target?.url ?? null}, ${n.preferredAt},
         ${n.priceCents}, ${fee}, ${n.priceCents + fee}, 'requested', ${replyBy}, ${unclaimed}, ${now}, ${now})
       returning *`
     const b = toBooking(r)

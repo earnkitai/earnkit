@@ -1,4 +1,4 @@
-import type { XProvider, XUserProfile, XPost, XTweet, XTweetKind } from './provider'
+import type { XProvider, XUserProfile, XPost, XTweet, XTweetKind, XTweetRef } from './provider'
 import { largerAvatar } from './avatar'
 
 const BASE = 'https://api.x.com/2'
@@ -72,9 +72,14 @@ export function parseTweet(json: any): XTweet | 'not_found' {
   const text = long ? expand(note.text, note.entities) : expand(String(d.text ?? ''), d.entities)
   const urls = entityUrls(long ? note.entities : d.entities)
   const imp = d.public_metrics?.impression_count
-  const refs: string[] = Array.isArray(d.referenced_tweets) ? d.referenced_tweets.map((r: any) => String(r?.type ?? '')) : []
-  const kind: XTweetKind = refs.includes('retweeted') ? 'repost' : refs.includes('replied_to') ? 'reply' : refs.includes('quoted') ? 'quote' : 'post'
-  return { authorId: String(d.author_id), createdAt, text, impressions: typeof imp === 'number' ? imp : null, kind, ...(urls.length ? { urls } : {}) }
+  const referenced: any[] = Array.isArray(d.referenced_tweets) ? d.referenced_tweets : []
+  const has = (type: XTweetRef['type']) => referenced.some((r) => r?.type === type)
+  const kind: XTweetKind = has('retweeted') ? 'repost' : has('replied_to') ? 'reply' : has('quoted') ? 'quote' : 'post'
+  const refs: XTweetRef[] = referenced
+    .filter((r) => r?.id && (r.type === 'replied_to' || r.type === 'quoted' || r.type === 'retweeted'))
+    .map((r) => ({ type: r.type, id: String(r.id) }))
+  const conversationId = d.conversation_id ? String(d.conversation_id) : null
+  return { authorId: String(d.author_id), createdAt, text, impressions: typeof imp === 'number' ? imp : null, kind, refs, conversationId, ...(urls.length ? { urls } : {}) }
 }
 
 /** True when X_BEARER_TOKEN is set. Without it every X call is a 401, so lookups pause instead. */
@@ -113,7 +118,7 @@ export const realProvider: XProvider = {
   },
   async tweetById(id) {
     if (!/^[1-9]\d{0,18}$/.test(id) || BigInt(id) > 9223372036854775807n) return 'not_found'
-    const json = await get(`/tweets/${id}?tweet.fields=author_id,created_at,public_metrics,entities,note_tweet,referenced_tweets`, true)
+    const json = await get(`/tweets/${id}?tweet.fields=author_id,created_at,public_metrics,entities,note_tweet,referenced_tweets,conversation_id`, true)
     return parseTweet(json)
   },
 }

@@ -18,13 +18,19 @@ export type XPost = { text: string; metrics: PostMetrics }
 
 /** What a post is: its own post, a quote of another, a reply, or a repost (retweet). */
 export type XTweetKind = 'post' | 'quote' | 'reply' | 'repost'
+/** Another post this one points at: the one it answers, quotes or reposts. */
+export type XTweetRef = { type: 'replied_to' | 'quoted' | 'retweeted'; id: string }
 /** One post read by id (the post check). Links in `text` are expanded (no t.co). Impressions null when X hides them. */
 export type XTweet = {
   authorId: string
   createdAt: Date
   text: string
   impressions: number | null
+  /** One word for the post. A reply that also quotes is 'reply': read `refs` when it matters which post it points at. */
   kind: XTweetKind
+  refs: XTweetRef[]
+  /** The id of the post that started the conversation (its own id when it started one). */
+  conversationId: string | null
   /** X's expanded URLs for the links in the post (entities.urls[].expanded_url), when the read gave them. */
   urls?: string[]
 }

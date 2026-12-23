@@ -24,6 +24,9 @@ export type BookingState =
 /** The five things a creator sells. A reply and a quote post are under a founder's post on X (v7.4). */
 export type Format = 'post' | 'video' | 'podcast' | 'reply' | 'quote'
 
+/** What a founder may offer someone not on EarnKit (v7.3): everything but a podcast. */
+export const UNCLAIMED_FORMATS: readonly Format[] = ['post', 'video', 'quote', 'reply']
+
 /** States that never move again. */
 export const FINAL_STATES: readonly BookingState[] = ['released', 'declined', 'expired', 'lapsed', 'cancelled', 'missed', 'refunded']
 /** States with no money in escrow (the payment is built and authorized only from accepted). */
@@ -96,6 +99,9 @@ export type Booking = {
   link: string | null
   /** The must-have tag, like @devtom (null when not ticked). */
   mustTag: string | null
+  /** The founder's post a reply or a quote is for (null for other formats). Never public. */
+  targetPostId: string | null
+  targetUrl: string | null
   /** The founder's preferred post date. */
   preferredAt: Date | null
   /** The offer, then the agreed price. Fee and total are provisional until pay. */
@@ -189,7 +195,7 @@ export type EventInput = {
 }
 
 export type Effect = 'void' | 'capture'
-export type Patch = Partial<Omit<Booking, 'id' | 'code' | 'creatorId' | 'founderId' | 'unclaimed' | 'lock' | 'createdAt' | 'updatedAt'>>
+export type Patch = Partial<Omit<Booking, 'id' | 'code' | 'creatorId' | 'founderId' | 'targetPostId' | 'targetUrl' | 'unclaimed' | 'lock' | 'createdAt' | 'updatedAt'>>
 export type ClockStep = { state: BookingState; effect?: Effect; error?: 'escrow_expired' }
 export type Applied = { state: BookingState; patch: Patch; effect?: Effect }
 /** The payout re-read of a live post (Task 6), done outside the row lock. */

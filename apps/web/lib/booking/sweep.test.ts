@@ -113,7 +113,7 @@ after(async () => {
 test('sweep releases a live booking 24h after live when the post is present (capture total and fee); a second run is idempotent', db, async () => {
   const t = clockNow()
   const b = await live(t) // live at t + 2d: payout at t + 3d
-  const post = { authorId: 'fx-maya', createdAt: new Date(t.getTime() + 2 * D), text: 'x', impressions: 100, kind: 'post' as const }
+  const post = { authorId: 'fx-maya', createdAt: new Date(t.getTime() + 2 * D), text: 'x', impressions: 100, kind: 'post' as const, refs: [], conversationId: null }
   const p = provider(post)
   // Not yet: no read, no move.
   assert.equal((await sweep(new Date(t.getTime() + 3 * D - 1000), { provider: p })).moved, 0)
@@ -153,7 +153,7 @@ test('sweep never selects accepted for capture', db, async () => {
   const a = await accepted(t)
   await seedPayment(a.code, t, { payer: PAYER })
   await sql`update bookings set flag_by = ${new Date(t.getTime() + H)}, live_at = ${t}, post_id = '1870000000000000999' where id = ${a.id}`
-  const p = provider({ authorId: 'fx-maya', createdAt: t, text: 'x', impressions: 1, kind: 'post' as const })
+  const p = provider({ authorId: 'fx-maya', createdAt: t, text: 'x', impressions: 1, kind: 'post' as const, refs: [], conversationId: null })
   // Before reply_by: not selected at all.
   assert.equal((await sweep(new Date(t.getTime() + 2 * H), { provider: p })).settled, 0)
   assert.equal((await getBooking(a.code))!.state, 'accepted')
@@ -175,7 +175,7 @@ test('sweep: a waiting (unverified) link holds missed until due + 24h, then the 
   assert.equal((await getBooking(b.code))!.state, 'funded')
   assert.equal(ops('void'), 0)
   // At due + 24h X answers and refuses it (another author): rejected with no grace left, then missed and voided.
-  const other = { authorId: 'fx-other', createdAt: new Date(t.getTime() + 2 * H), text: 'x', impressions: 1, kind: 'post' as const }
+  const other = { authorId: 'fx-other', createdAt: new Date(t.getTime() + 2 * H), text: 'x', impressions: 1, kind: 'post' as const, refs: [], conversationId: null }
   const c = await sweep(new Date(due + 24 * H), { provider: provider(other) })
   assert.equal(c.rejected, 1)
   const s = (await getBooking(b.code))!
@@ -255,7 +255,7 @@ test('sweep checks a waiting post before settling: X confirms after due + 24h, s
   const late = new Date(b.dueAt!.getTime() + 80 * H)
   // A page view past the hold does not expire it: only the sweep does, after checking X.
   assert.equal((await settle(b.code, late)).state, 'funded')
-  const post = { authorId: 'fx-maya', createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase in one minute', impressions: 700, kind: 'post' as const }
+  const post = { authorId: 'fx-maya', createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase in one minute', impressions: 700, kind: 'post' as const, refs: [], conversationId: null }
   const c = await sweep(late, { provider: provider(post) })
   const s = (await getBooking(b.code))!
   assert.equal(s.state, 'live')
@@ -304,7 +304,7 @@ test('sweep reads impressions at day 7 through the post lane, once', db, async (
   const liveAt = (await getBooking(b.code))!.liveAt!
   // Paid out at its payout time, so only the day-7 read is counted here.
   assert.equal((await settle(b.code, new Date(liveAt.getTime() + D), PRESENT)).state, 'released')
-  const post = { authorId: 'fx-maya', createdAt: liveAt, text: 'x', impressions: 24600, kind: 'post' as const }
+  const post = { authorId: 'fx-maya', createdAt: liveAt, text: 'x', impressions: 24600, kind: 'post' as const, refs: [], conversationId: null }
   const p = provider(post)
   await sweep(new Date(liveAt.getTime() + 6 * D), { provider: p })
   assert.equal(p.reads, 0) // not day 7 yet
@@ -476,7 +476,7 @@ test('r1 I-1: a confirm whose payout would land past the capture limit is refuse
   // A due date pushed late (the grace): the link waits into day 44 of a 45-day authorization.
   const due = t.getTime() + 43 * D + 12 * H
   await sql`update bookings set due_at = ${new Date(due)} where id = ${b.id}`
-  const post = { authorId: 'fx-maya', createdAt: new Date(t.getTime() + 2 * H), text: 'x', impressions: 1, kind: 'post' as const }
+  const post = { authorId: 'fx-maya', createdAt: new Date(t.getTime() + 2 * H), text: 'x', impressions: 1, kind: 'post' as const, refs: [], conversationId: null }
   const day44 = new Date(t.getTime() + 44 * D)
   const c = await sweep(day44, { provider: provider(post) })
   assert.equal(c.live, 0)
@@ -540,7 +540,7 @@ test('r1 M-3: two sweeps at once read a waiting link from X once', db, async () 
   const t = clockNow()
   const b = await funded(t)
   await pastePost(b, MAYA, 'https://x.com/maya/status/1870000000000000006', { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
-  const p = provider({ authorId: 'fx-maya', createdAt: new Date(t.getTime() + 2 * H), text: 'x', impressions: 1, kind: 'post' as const })
+  const p = provider({ authorId: 'fx-maya', createdAt: new Date(t.getTime() + 2 * H), text: 'x', impressions: 1, kind: 'post' as const, refs: [], conversationId: null })
   const at = new Date(t.getTime() + 5 * H)
   await Promise.all([sweep(at, { provider: p }), sweep(at, { provider: p })])
   assert.equal(p.reads, 1)
@@ -558,7 +558,7 @@ test('r1 M-5: impressions are tried at most once a day, and each try is recorded
   await sweep(new Date(day7.getTime() + 2 * H), { provider: down })
   assert.equal(down.reads, 1)
   assert.equal((await kinds(b.id)).filter((k) => k === 'impressions_attempt').length, 1)
-  const up = provider({ authorId: 'fx-maya', createdAt: liveAt, text: 'x', impressions: 900, kind: 'post' as const })
+  const up = provider({ authorId: 'fx-maya', createdAt: liveAt, text: 'x', impressions: 900, kind: 'post' as const, refs: [], conversationId: null })
   await sweep(new Date(day7.getTime() + D), { provider: up })
   assert.equal(up.reads, 1)
   assert.equal((await getBooking(b.code))!.impressionsD7, 900)

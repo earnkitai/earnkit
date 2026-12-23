@@ -15,8 +15,8 @@ import { sql } from '../../../lib/db';
 import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
 import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement } from '../../../lib/creator-page';
 import { canRequest, ruleLine } from '../../../lib/request-rules';
-import { DUE_DAYS, dueDayBounds, type Format } from '../../../lib/booking/machine';
-import { currentChainId } from '../../../lib/chain/config';
+import { DUE_DAYS, dueDayBounds, UNCLAIMED_FORMATS, type Format } from '../../../lib/booking/machine';
+import { requestAgain, type Prefill } from '../../../lib/booking/request';
 import { now as clockNow } from '../../../lib/clock';
 import { normaliseHandle } from '../../../lib/handle';
 import { firstBookingFree } from '../../../lib/booking/pay';
@@ -124,9 +124,9 @@ export default async function CreatorPageView({ params, searchParams }: Props) {
   const signedIn = await getSignedInNav();
   const site = siteUrl();
   const asked = r.kind === 'message' ? null : bookFormat(sp.book);
-  // Only formats the creator has on are offered; an offer to someone not on EarnKit is a post (default) or a video.
+  // Only formats the creator has on are offered; an offer to someone not on EarnKit is a post by default, and never a podcast.
   const book =
-    r.kind === 'member' ? (asked && r.creator.formats.includes(asked) ? asked : null) : r.kind === 'unclaimed' ? (asked === 'video' ? 'video' : 'post') : null;
+    r.kind === 'member' ? (asked && r.creator.formats.includes(asked) ? asked : null) : r.kind === 'unclaimed' ? (asked && UNCLAIMED_FORMATS.includes(asked) ? asked : 'post') : null;
   const briefCode = typeof sp.brief === 'string' ? sp.brief : null;
   const viewer =
     book && r.kind === 'member'
@@ -167,8 +167,8 @@ type Viewer = {
   ruleError: string | null;
   mustTag: string;
   dates: { start: string; min: string; max: string };
-  /** Request again: the brief and must-haves of the founder's own released booking (else null). */
-  prefill: { brief: string; link: string | null; tag: string | null } | null;
+  /** Request again: the brief, must-haves and target post of the founder's own released booking (else null). */
+  prefill: Prefill | null;
 };
 
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
@@ -204,15 +204,7 @@ async function bookViewer(
             creator.handle,
           );
     // Only the founder's own released booking with this creator and format prefills; anything else is an empty sheet.
-    let prefill: Viewer['prefill'] = null;
-    if (!self && briefCode && /^[a-z2-7]{10}$/.test(briefCode)) {
-      const [pb] = await sql`
-        select b.brief, b.link, b.must_tag from kit.bookings b
-        join kit.creators f on f.id = b.founder_id join kit.creators c on c.id = b.creator_id
-        where b.code = ${briefCode} and b.chain_id = ${currentChainId()} and b.state = 'released' and b.format = ${format}
-          and f.x_user_id = ${s.xUserId} and c.handle_lc = ${creator.handle.toLowerCase()} limit 1`;
-      if (pb) prefill = { brief: String(pb.brief), link: (pb.link as string | null) ?? null, tag: (pb.must_tag as string | null) ?? null };
-    }
+    const prefill = !self && briefCode ? await requestAgain(briefCode, s.xUserId, creator.handle, format) : null;
     // Never for someone not on EarnKit (rule null): an offer to them can't be locked (lock.ts prepareLock decides again).
     const [lk] =
       creator.rule === null || self
@@ -307,7 +299,7 @@ function Member({
   );
 }
 
-/** Someone not on EarnKit (v7.3): the founder makes their own offer, a post or a video. */
+/** Someone not on EarnKit (v7.3): the founder makes their own offer, anything but a podcast. */
 function Unclaimed({ target: t, book, viewer, briefCode }: { target: Unclaimed; book: Format; viewer: Viewer | null; briefCode: string | null }) {
   return (
     <>
@@ -320,7 +312,7 @@ function Unclaimed({ target: t, book, viewer, briefCode }: { target: Unclaimed; 
       </div>
       <p className="cpofr">@{t.handle} isn&apos;t on EarnKit yet. Make an offer anyway.</p>
       <BookSheet
-        creator={{ handle: t.handle, name: t.name, avatarUrl: t.avatarUrl, prices: null, formats: ['post', 'video'], wontDo: null }}
+        creator={{ handle: t.handle, name: t.name, avatarUrl: t.avatarUrl, prices: null, formats: [...UNCLAIMED_FORMATS], wontDo: null }}
         format={book}
         viewer={viewer}
         briefCode={briefCode}

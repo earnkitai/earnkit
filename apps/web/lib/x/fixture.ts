@@ -1,4 +1,4 @@
-import type { XProvider, XUserProfile, XPost, XTweet } from './provider'
+import type { XProvider, XUserProfile, XPost, XTweet, XTweetRef } from './provider'
 import { now as clockNow } from '../clock'
 
 type Fx = { name: string; bio: string; reach: number; posts?: number; protected?: boolean; verified?: boolean }
@@ -48,7 +48,7 @@ export const FIXTURE_POSTS = {
   tomPost: '1870000000000000002',
   /** By maya_builds, 60 days old: before any accept. */
   mayaOld: '1870000000000000003',
-  /** By maya_builds, made at read time: a repost, a reply and a quote. */
+  /** By maya_builds, made at read time: a repost, a reply and a quote, each of tomPost. */
   mayaRepost: '1870000000000000004',
   mayaReply: '1870000000000000005',
   mayaQuote: '1870000000000000006',
@@ -60,15 +60,16 @@ export const FIXTURE_POSTS = {
 
 function fixtureTweet(id: string): XTweet | 'not_found' {
   const at = clockNow()
-  const maya = (text: string, impressions: number, kind: XTweet['kind'] = 'post', createdAt = at): XTweet => ({ authorId: 'fx-maya_builds', createdAt, text, impressions, kind })
+  const maya = (text: string, impressions: number, kind: XTweet['kind'] = 'post', createdAt = at): XTweet => ({ authorId: 'fx-maya_builds', createdAt, text, impressions, kind, refs: [], conversationId: id })
+  const ofTom = (type: XTweetRef['type']): XTweetRef[] => [{ type, id: FIXTURE_POSTS.tomPost }]
   if (id === FIXTURE_POSTS.mayaLive) return maya('Shipping with Draftbase this week.', 1200)
-  if (id === FIXTURE_POSTS.tomPost) return { authorId: 'fx-devtom', createdAt: at, text: 'Draftbase is live.', impressions: 900, kind: 'post' }
+  if (id === FIXTURE_POSTS.tomPost) return { authorId: 'fx-devtom', createdAt: at, text: 'Draftbase is live.', impressions: 900, kind: 'post', refs: [], conversationId: id }
   if (id === FIXTURE_POSTS.mayaOld) return maya('An old post.', 3000, 'post', new Date(at.getTime() - 60 * 86_400_000))
-  if (id === FIXTURE_POSTS.mayaRepost) return maya('RT @devtom: Draftbase is live.', 50, 'repost')
-  if (id === FIXTURE_POSTS.mayaReply) return maya('@devtom Draftbase looks great.', 80, 'reply')
-  if (id === FIXTURE_POSTS.mayaQuote) return maya('This is how I launch now.', 700, 'quote')
+  if (id === FIXTURE_POSTS.mayaRepost) return { ...maya('RT @devtom: Draftbase is live.', 50, 'repost'), refs: ofTom('retweeted') }
+  if (id === FIXTURE_POSTS.mayaReply) return { ...maya('@devtom Draftbase looks great.', 80, 'reply'), refs: ofTom('replied_to'), conversationId: FIXTURE_POSTS.tomPost }
+  if (id === FIXTURE_POSTS.mayaQuote) return { ...maya('This is how I launch now.', 700, 'quote'), refs: ofTom('quoted') }
   if (id === FIXTURE_POSTS.mayaMustHaves) return { ...maya('Launch posts in one minute with Draftbase. Try it: https://draftbase.dev Built by @devtom', 1500), urls: ['https://draftbase.dev'] }
-  if (id === FIXTURE_POSTS.newVoiceLive) return { authorId: 'fx-new_voice', createdAt: at, text: 'Tried Draftbase this week. It turns a messy idea into a launch post.', impressions: 800, kind: 'post' }
+  if (id === FIXTURE_POSTS.newVoiceLive) return { authorId: 'fx-new_voice', createdAt: at, text: 'Tried Draftbase this week. It turns a messy idea into a launch post.', impressions: 800, kind: 'post', refs: [], conversationId: id }
   return 'not_found'
 }
 

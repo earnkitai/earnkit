@@ -1,12 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseTweet } from './real'
+import { parseTweet, realProvider } from './real'
 import { fixtureProvider, FIXTURE_POSTS } from './fixture'
 
 test('parseTweet: author, time, impressions, and t.co links expanded in the text', () => {
   const r = parseTweet({
     data: {
       id: '1',
+      conversation_id: '1',
       author_id: '42',
       created_at: '2026-12-20T10:00:00.000Z',
       text: 'Try it https://t.co/abc and https://t.co/xyz',
@@ -25,6 +26,8 @@ test('parseTweet: author, time, impressions, and t.co links expanded in the text
     text: 'Try it https://earnkit.com/go/abcdefgh23 and https://draftbase.app',
     impressions: 1234,
     kind: 'post',
+    refs: [],
+    conversationId: '1',
     urls: ['https://earnkit.com/go/abcdefgh23', 'https://draftbase.app'],
   })
 })
@@ -39,6 +42,43 @@ test('parseTweet: kind from referenced_tweets (repost wins, then reply, then quo
   assert.equal(k(['replied_to']), 'reply')
   assert.equal(k(['replied_to', 'quoted']), 'reply')
   assert.equal(k(['retweeted']), 'repost')
+})
+
+test('parseTweet: keeps every referenced post with its id, and the conversation', () => {
+  const r = parseTweet({
+    data: {
+      author_id: '1',
+      created_at: '2026-12-20T10:00:00Z',
+      text: '',
+      conversation_id: '1860000000000000001',
+      referenced_tweets: [{ type: 'replied_to', id: '1860000000000000002' }, { type: 'quoted', id: '1860000000000000003' }, { type: 'new_kind', id: '4' }, { type: 'quoted' }],
+    },
+  })
+  assert.ok(r !== 'not_found')
+  assert.deepEqual(r.refs, [{ type: 'replied_to', id: '1860000000000000002' }, { type: 'quoted', id: '1860000000000000003' }])
+  assert.equal(r.conversationId, '1860000000000000001')
+  const bare = parseTweet({ data: { author_id: '1', created_at: '2026-12-20T10:00:00Z', text: '' } })
+  assert.ok(bare !== 'not_found')
+  assert.deepEqual({ refs: bare.refs, conversationId: bare.conversationId }, { refs: [], conversationId: null })
+})
+
+test('tweetById asks X for the references and the conversation in its one read', async (t) => {
+  const saved = process.env.X_BEARER_TOKEN
+  process.env.X_BEARER_TOKEN = 'test'
+  const urls: string[] = []
+  t.mock.method(globalThis, 'fetch', async (u: string) => {
+    urls.push(u)
+    return new Response('{}')
+  })
+  try {
+    await realProvider.tweetById('123')
+  } finally {
+    if (saved === undefined) delete process.env.X_BEARER_TOKEN
+    else process.env.X_BEARER_TOKEN = saved
+  }
+  assert.equal(urls.length, 1)
+  const fields = (new URL(urls[0]).searchParams.get('tweet.fields') ?? '').split(',')
+  assert.ok(fields.includes('referenced_tweets') && fields.includes('conversation_id'))
 })
 
 test('parseTweet: a long post reads its note_tweet text and links', () => {

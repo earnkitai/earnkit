@@ -7,7 +7,7 @@ import { fakeEscrowControl } from '../chain/fake-escrow'
 import { act, authorizeAndFund, getBooking, settle } from './store'
 import { newCode } from './code'
 import { seedAccept, seedPayment, seedRequest } from './test-seed'
-import type { Booking } from './machine'
+import type { Booking, Format } from './machine'
 import type { XTweet } from '../x/provider'
 import { checkPost, hasMustLink, hasMustTag, parsePostUrl, pastePost, rereadPost, verifySubmitted, MAX_POST_CHECKS } from './post-check'
 import { FIXTURE_POSTS, fixtureProvider } from '../x/fixture'
@@ -27,7 +27,7 @@ async function person(xId: string, handle: string, payout: string | null = null)
   return Number(r.id)
 }
 
-type FundOpts = { link?: string | null; tag?: string | null; creatorX?: string; payAt?: Date; dueAt?: Date }
+type FundOpts = { link?: string | null; tag?: string | null; creatorX?: string; payAt?: Date; dueAt?: Date; format?: Format; target?: { postId: string; url: string } }
 
 /**
  * A funded (Locked) Video booking, through the real path: request at t, the creator's yes at t + 1h (due
@@ -39,7 +39,7 @@ async function funded(t: Date, ids?: { creatorId: number; founderId: number }, l
   const founderId = ids?.founderId ?? (await person('fx-tom', 'devtom'))
   const yes = new Date(t.getTime() + H)
   const payAt = o.payAt ?? yes
-  const b = await seedRequest({ creatorId, founderId, link: o.link !== undefined ? o.link : link, mustTag: o.tag ?? null, now: t })
+  const b = await seedRequest({ creatorId, founderId, link: o.link !== undefined ? o.link : link, mustTag: o.tag ?? null, format: o.format, target: o.target, now: t })
   await seedAccept(b.code, creatorX, WALLET, yes, o.dueAt ?? new Date(t.getTime() + 10 * 24 * H))
   await seedPayment(b.code, payAt, { payer: PAYER })
   const f = await authorizeAndFund(b.code, 'fx-tom', '0x1234', PAYER, payAt)
@@ -112,7 +112,7 @@ test('checkPost accepts mayaMustHaves on a funded booking with link and tag (the
 test('checkPost: a booking without must-haves needs no link and no tag', db, async () => {
   const t = clockNow()
   const b = await funded(t)
-  const p = provider({ authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase is great', impressions: 10, kind: 'post' as const })
+  const p = provider({ authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase is great', impressions: 10, kind: 'post' as const, refs: [], conversationId: null })
   const r = await checkPost(b, URL_OF(), { provider: p, now: new Date(t.getTime() + 3 * H) })
   assert.ok(!('error' in r))
 })
@@ -121,7 +121,7 @@ test('checkPost rejects each case with one line', db, async () => {
   const t = clockNow()
   const b = await funded(t, undefined, null, { link: 'https://draftbase.dev', tag: 'devtom' })
   const at = new Date(t.getTime() + 3 * H)
-  const ok = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Try https://draftbase.dev with @devtom', impressions: 5, kind: 'post' as const }
+  const ok = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Try https://draftbase.dev with @devtom', impressions: 5, kind: 'post' as const, refs: [], conversationId: null }
   const check = (post: XTweet | 'not_found' | null, url = URL_OF()) => checkPost(b, url, { provider: provider(post), now: at })
 
   assert.ok(!('error' in (await check(ok))))
@@ -148,7 +148,7 @@ test('I-1: due "Dec 29" is the end of Dec 29 UTC: a post at 18:00 UTC that day p
   assert.equal(due.toISOString(), `${dayIso}T23:59:59.999Z`)
   const b = await funded(t, undefined, null, { dueAt: due })
   assert.equal(b.dueAt!.toISOString(), `${dayIso}T23:59:59.999Z`)
-  const post = (iso: string) => ({ authorId: MAYA, createdAt: new Date(iso), text: 'Draftbase', impressions: 5, kind: 'post' as const })
+  const post = (iso: string) => ({ authorId: MAYA, createdAt: new Date(iso), text: 'Draftbase', impressions: 5, kind: 'post' as const, refs: [], conversationId: null })
   const at = new Date(t.getTime() + 3 * H)
   assert.ok(!('error' in (await checkPost(b, URL_OF(), { provider: provider(post(`${dayIso}T18:00:00Z`)), now: at }))))
   assert.ok(!('error' in (await checkPost(b, URL_OF(), { provider: provider(post(`${dayIso}T23:59:59Z`)), now: at }))))
@@ -159,7 +159,7 @@ test('I-1: due "Dec 29" is the end of Dec 29 UTC: a post at 18:00 UTC that day p
 test('checkPost: the must-have link shows without its scheme, www or trailing slash', db, async () => {
   const t = clockNow()
   const b = await funded(t, undefined, null, { link: 'https://www.draftbase.com/launch/' })
-  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'no link', impressions: 5, kind: 'post' as const }
+  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'no link', impressions: 5, kind: 'post' as const, refs: [], conversationId: null }
   assert.deepEqual(await checkPost(b, URL_OF(), { provider: provider(post), now: new Date(t.getTime() + 3 * H) }), { error: 'Add your link: draftbase.com/launch' })
 })
 
@@ -169,7 +169,7 @@ test('M5: checkPost counts from funded_at, not the yes: a post between the yes a
   const b = await funded(t, undefined, null, { payAt: new Date(t.getTime() + 5 * H) })
   assert.ok(b.acceptedAt!.getTime() < b.fundedAt!.getTime())
   const at = new Date(t.getTime() + 6 * H)
-  const post = (createdAt: Date) => ({ authorId: MAYA, createdAt, text: '', impressions: 1, kind: 'post' as const })
+  const post = (createdAt: Date) => ({ authorId: MAYA, createdAt, text: '', impressions: 1, kind: 'post' as const, refs: [], conversationId: null })
   assert.deepEqual(await checkPost(b, URL_OF(), { provider: provider(post(new Date(t.getTime() + 2 * H))), now: at }), { error: 'That post is from before the payment.' })
   // X gives created_at to the second: a post in the same second as the payment counts.
   const sec = new Date(Math.floor(b.fundedAt!.getTime() / 1000) * 1000)
@@ -184,7 +184,7 @@ test('checkPost refuses an accepted (unpaid) request, with no X read', db, async
   const r = await seedRequest({ creatorId, founderId, now: t })
   const yes = await seedAccept(r.code, MAYA, WALLET, new Date(t.getTime() + H))
   assert.equal(yes.state, 'accepted')
-  const p = provider({ authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 0, kind: 'post' as const })
+  const p = provider({ authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 0, kind: 'post' as const, refs: [], conversationId: null })
   assert.deepEqual(await checkPost(yes, URL_OF(), { provider: p, now: new Date(t.getTime() + 3 * H) }), { error: "This booking can't do that now." })
   assert.deepEqual(await pastePost(yes, { xUserId: MAYA }, URL_OF(), { provider: p, now: new Date(t.getTime() + 3 * H) }), { error: "This booking can't do that now." })
   assert.equal(p.reads, 0)
@@ -194,7 +194,7 @@ test('checkPost refuses an accepted (unpaid) request, with no X read', db, async
 test('checkPost: a non-X link, a booking not funded (an unpaid yes), or a post used elsewhere costs no X read', db, async () => {
   const t = clockNow()
   const b = await funded(t)
-  const p = provider({ authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 0, kind: 'post' as const })
+  const p = provider({ authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 0, kind: 'post' as const, refs: [], conversationId: null })
   assert.deepEqual(await checkPost(b, 'nope', { provider: p, now: new Date(t.getTime() + 3 * H) }), { error: 'Paste a link to your post on X.' })
   assert.deepEqual(await checkPost({ ...b, state: 'accepted' }, URL_OF(), { provider: p, now: new Date(t.getTime() + 3 * H) }), { error: "This booking can't do that now." })
   const [other] = await sql`insert into bookings (chain_id, code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, state, salt, post_id, created_at, updated_at)
@@ -208,17 +208,81 @@ test('checkPost: reposts and replies are refused, quotes count', db, async () =>
   const t = clockNow()
   const b = await funded(t)
   const at = new Date(t.getTime() + 3 * H)
-  const post = (kind: XTweet['kind']) => ({ authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase', impressions: 9, kind })
+  const post = (kind: XTweet['kind']) => ({ authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase', impressions: 9, kind, refs: [], conversationId: null })
   assert.deepEqual(await checkPost(b, URL_OF(), { provider: provider(post('repost')), now: at }), { error: "Post it yourself. Reposts don't count." })
   assert.deepEqual(await checkPost(b, URL_OF(), { provider: provider(post('reply')), now: at }), { error: 'Post it on your timeline, not as a reply.' })
   assert.ok(!('error' in (await checkPost(b, URL_OF(), { provider: provider(post('quote')), now: at }))))
+})
+
+// ---- v7.4: a reply or a quote post is checked against the founder's post ----
+
+const TARGET = { postId: '1860000000000000001', url: 'https://x.com/devtom/status/1860000000000000001' }
+const OTHER_ID = '1860000000000000099'
+const NOT_REPLY = "That isn't a reply to the post they asked for."
+const NOT_QUOTE = "That isn't a quote of the post they asked for."
+const repliedTo = (id: string) => ({ type: 'replied_to' as const, id })
+const quoted = (id: string) => ({ type: 'quoted' as const, id })
+const tweet = (t: Date, kind: XTweet['kind'], refs: XTweet['refs'], conversationId: string | null = '1870000000000000001'): XTweet => ({
+  authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase', impressions: 9, kind, refs, conversationId,
+})
+/** One line per post: null when it counts, else the refusal. */
+async function verdicts(b: Booking, t: Date, posts: XTweet[]): Promise<(string | null)[]> {
+  const out: (string | null)[] = []
+  for (const p of posts) {
+    const r = await checkPost(b, URL_OF(), { provider: provider(p), now: new Date(t.getTime() + 3 * H) })
+    out.push('error' in r ? r.error : null)
+  }
+  return out
+}
+
+test('checkPost, reply: a reply to the target or deeper in its conversation counts, anything else is refused', db, async () => {
+  const t = clockNow()
+  const b = await funded(t, undefined, null, { format: 'reply', target: TARGET })
+  const got = await verdicts(b, t, [
+    tweet(t, 'reply', [repliedTo(TARGET.postId)], OTHER_ID),
+    tweet(t, 'reply', [repliedTo(OTHER_ID)], TARGET.postId),
+    tweet(t, 'reply', [repliedTo(TARGET.postId), quoted(OTHER_ID)], TARGET.postId),
+    tweet(t, 'post', []),
+    tweet(t, 'reply', [repliedTo(OTHER_ID)], OTHER_ID),
+    tweet(t, 'quote', [quoted(TARGET.postId)]),
+    tweet(t, 'repost', [{ type: 'retweeted', id: TARGET.postId }]),
+  ])
+  assert.deepEqual(got, [null, null, null, NOT_REPLY, NOT_REPLY, NOT_REPLY, NOT_REPLY])
+})
+
+test('checkPost, quote: a quote of the target counts, even inside a reply; anything else is refused', db, async () => {
+  const t = clockNow()
+  const b = await funded(t, undefined, null, { format: 'quote', target: TARGET })
+  const got = await verdicts(b, t, [
+    tweet(t, 'quote', [quoted(TARGET.postId)]),
+    tweet(t, 'reply', [repliedTo(OTHER_ID), quoted(TARGET.postId)], OTHER_ID),
+    tweet(t, 'reply', [repliedTo(TARGET.postId)], TARGET.postId),
+    tweet(t, 'quote', [quoted(OTHER_ID)]),
+    tweet(t, 'post', []),
+    tweet(t, 'repost', [{ type: 'retweeted', id: TARGET.postId }]),
+  ])
+  assert.deepEqual(got, [null, null, NOT_QUOTE, NOT_QUOTE, NOT_QUOTE, NOT_QUOTE])
+})
+
+test('checkPost: a reply booking with no target stored never passes', db, async () => {
+  const t = clockNow()
+  const b = await funded(t, undefined, null, { format: 'reply' })
+  assert.deepEqual(await verdicts(b, t, [tweet(t, 'post', [], null)]), [NOT_REPLY])
+})
+
+test('verifySubmitted (the sweep) refuses a waiting link that is not a reply to the target', db, async () => {
+  const t = clockNow()
+  const b = await funded(t, undefined, null, { format: 'reply', target: TARGET })
+  await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
+  assert.equal(await verifySubmitted(b.code, { provider: provider(tweet(t, 'post', [])), now: new Date(t.getTime() + 4 * H) }), 'rejected')
+  assert.equal((await getBooking(b.code))!.postRejectReason, NOT_REPLY)
 })
 
 test('checkPost: an /i/web/status link is checked by author_id alone', db, async () => {
   const t = clockNow()
   const b = await funded(t)
   const at = new Date(t.getTime() + 3 * H)
-  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 3, kind: 'post' as const }
+  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 3, kind: 'post' as const, refs: [], conversationId: null }
   const r = await checkPost(b, 'https://x.com/i/web/status/1870000000000000001', { provider: provider(post), now: at })
   assert.ok(!('error' in r) && !('unverified' in r))
   assert.deepEqual({ postId: r.postId, impressions: r.impressions, url: r.url }, { postId: '1870000000000000001', impressions: 3, url: 'https://x.com/i/web/status/1870000000000000001' })
@@ -246,7 +310,7 @@ test('two pastes of the same post on two bookings at once: exactly one goes live
   // A second funded booking for the same creator and founder.
   const second = await funded(t, { creatorId: first.creatorId, founderId: first.founderId })
   const at = new Date(t.getTime() + 3 * H)
-  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 1, kind: 'post' as const }
+  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 1, kind: 'post' as const, refs: [], conversationId: null }
   // Both checks pass before either goes live (the read-time check can't see the other).
   const paste = async (b: Booking) => {
     const r = await checkPost(b, URL_OF(), { provider: provider(post), now: at })
@@ -289,7 +353,7 @@ test('6a: post checks have a reserved lane: with members and public at their lim
   const t = clockNow()
   const b = await funded(t)
   const at = new Date(t.getTime() + 3 * H)
-  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 5, kind: 'post' as const }
+  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 5, kind: 'post' as const, refs: [], conversationId: null }
   await sql`insert into x_spend (month, usd) values (${currentMonth(at)}, 18)` // $20 cap: $2 left, all of it reserved
   assert.equal(await chargeX(0.01, 'public', at), false)
   assert.equal(await chargeX(0.01, 'member', at), false)
@@ -301,7 +365,7 @@ test('6a: post checks have a reserved lane: with members and public at their lim
 
 test('6a: the cap refuses, X is down, or X is not set up: the link is kept as submitted, no refusal, each submission counted', db, async () => {
   const t = clockNow()
-  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 0, kind: 'post' as const }
+  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 0, kind: 'post' as const, refs: [], conversationId: null }
   const at = new Date(t.getTime() + 3 * H)
   const b = await funded(t)
   // Cap refused: nothing read, but every submission counts toward the 30 (round 1).
@@ -346,7 +410,7 @@ test('6a: verifySubmitted takes a waiting submission live with the post', db, as
   const b = await funded(t)
   await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
   const late = new Date(b.dueAt!.getTime() + D) // the sweep runs after the due date
-  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase in one minute', impressions: 900, kind: 'post' as const }
+  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase in one minute', impressions: 900, kind: 'post' as const, refs: [], conversationId: null }
   assert.equal(await verifySubmitted(b.code, { provider: provider(null), now: late }), 'waiting') // still down: left as is
   assert.equal(await verifySubmitted(b.code, { provider: provider(post), now: late }), 'live')
   const s = (await getBooking(b.code))!
@@ -373,7 +437,7 @@ test('6a: verifySubmitted on a definite rejection clears the submission, keeps t
   // Past the due date: 24h from the rejection, never past the original due + 24h (round 1); then the clock runs again.
   await pastePost(s, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: early })
   const late = new Date(b.dueAt!.getTime() - 2 * H + 3 * H) // 1h past due
-  const other = { authorId: 'fx-other', createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 1, kind: 'post' as const }
+  const other = { authorId: 'fx-other', createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 1, kind: 'post' as const, refs: [], conversationId: null }
   assert.equal(await verifySubmitted(b.code, { provider: provider(other), now: late }), 'rejected')
   s = (await getBooking(b.code))!
   assert.equal(s.postRejectReason, "That post isn't from @maya_builds.")
@@ -429,7 +493,7 @@ test('6a r1: the 24h rejection grace is given once, never past the original due 
   const t = clockNow()
   const b = await funded(t)
   const due = b.dueAt!.getTime()
-  const other = { authorId: 'fx-other', createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 1, kind: 'post' as const }
+  const other = { authorId: 'fx-other', createdAt: new Date(t.getTime() + 2 * H), text: '', impressions: 1, kind: 'post' as const, refs: [], conversationId: null }
   await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: provider(null), now: new Date(t.getTime() + 3 * H) })
   // Rejected 2h past due: min(rejection + 24h, original due + 24h) = original due + 24h.
   const r1 = new Date(due + 2 * H)
@@ -564,7 +628,7 @@ const M = 60_000
 /** Funded, then live at t + 3h with the post: payout (flag_by) at t + 27h. A second one in a test passes `other`. */
 async function liveBooking(t: Date, other?: Booking): Promise<Booking> {
   const b = await funded(t, other ? { creatorId: other.creatorId, founderId: other.founderId } : undefined)
-  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase', impressions: 10, kind: 'post' as const }
+  const post = { authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase', impressions: 10, kind: 'post' as const, refs: [], conversationId: null }
   const r = await pastePost(b, { xUserId: MAYA }, URL_OF(other ? '1870000000000000002' : undefined), { provider: provider(post), now: new Date(t.getTime() + 3 * H) })
   assert.deepEqual(r, { ok: true })
   const l = (await getBooking(b.code))!
@@ -572,7 +636,7 @@ async function liveBooking(t: Date, other?: Booking): Promise<Booking> {
   assert.equal(l.flagBy!.getTime(), t.getTime() + 27 * H)
   return l
 }
-const PRESENT_POST = (t: Date) => ({ authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase', impressions: 10, kind: 'post' as const })
+const PRESENT_POST = (t: Date) => ({ authorId: MAYA, createdAt: new Date(t.getTime() + 2 * H), text: 'Draftbase', impressions: 10, kind: 'post' as const, refs: [], conversationId: null })
 const escrowOps = (op: string) => fakeEscrowControl.calls.filter((c) => c.op === op).length
 const spent = async () => Number((await sql`select coalesce(sum(usd), 0) as usd from x_spend`)[0].usd)
 
@@ -718,4 +782,23 @@ test('r1 M-2: a present read clears post_gone_at itself, even when the settle af
   const s = (await getBooking(b.code))!
   assert.equal(s.postGoneAt, null)
   assert.equal(s.state, 'live')
+})
+
+test('re-read (v7.4): a quote or reply that still matches pays; one that no longer does moves no money', db, async () => {
+  const t = clockNow()
+  const good = { reply: tweet(t, 'reply', [repliedTo(OTHER_ID)], TARGET.postId), quote: tweet(t, 'reply', [repliedTo(OTHER_ID), quoted(TARGET.postId)], OTHER_ID) }
+  let ids: { creatorId: number; founderId: number } | undefined
+  let n = 0
+  for (const format of ['reply', 'quote'] as const) {
+    const b = await funded(t, ids, null, { format, target: TARGET })
+    ids = { creatorId: b.creatorId, founderId: b.founderId }
+    assert.deepEqual(await pastePost(b, { xUserId: MAYA }, URL_OF(`187000000000000001${n++}`), { provider: provider(good[format]), now: new Date(t.getTime() + 3 * H) }), { ok: true })
+    const pay = (await getBooking(b.code))!.flagBy!
+    const plain = await settle(b.code, pay, { provider: provider(tweet(t, 'post', [])) })
+    assert.equal(plain.state, 'live')
+    assert.equal(plain.postGoneAt, null)
+    assert.equal(escrowOps('capture'), n - 1)
+    assert.equal((await settle(b.code, new Date(pay.getTime() + 10 * M), { provider: provider(good[format]) })).state, 'released')
+  }
+  assert.equal(escrowOps('void'), 0)
 })

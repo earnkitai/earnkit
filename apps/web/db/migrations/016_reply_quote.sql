@@ -19,7 +19,7 @@ end $$;
 alter table kit.bookings drop constraint if exists bookings_format_check;
 alter table kit.bookings add constraint bookings_format_check check (format in ('post', 'video', 'podcast', 'reply', 'quote'));
 
--- The founder's post a reply or a quote is for: its id (from parsePostUrl) and the link as pasted.
+-- The founder's post a reply or a quote is for: its id (from parsePostUrl) and its x.com link.
 alter table kit.bookings add column if not exists target_post_id text;
 alter table kit.bookings add column if not exists target_url text;
 

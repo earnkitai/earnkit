@@ -176,3 +176,16 @@ test('receipt has no brief and appears only for released', db, async () => {
   assert.equal(await receiptFor(open.code), null)
   assert.equal(await receiptFor('nope'), null)
 })
+
+test('the teaser and the receipt never carry the target post (v7.4)', db, async () => {
+  const target = { postId: '1860000000000000001', url: 'https://x.com/devtom/status/1860000000000000001' }
+  const b = await seedRequest({ creatorId: voiceId, founderId, format: 'reply', target, unclaimed: true, now: NOW })
+  assert.equal(b.targetPostId, target.postId)
+  const teaser = await publicViewFor(b.code, NOW)
+  assert.equal(teaser?.kind, 'teaser')
+  assert.ok(!JSON.stringify(teaser).includes(target.postId))
+  await moveTo(b.id, 'released')
+  const receipt = await publicViewFor(b.code, NOW)
+  assert.equal(receipt?.kind, 'receipt')
+  assert.ok(!JSON.stringify(receipt).includes(target.postId))
+})
