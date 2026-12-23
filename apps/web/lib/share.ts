@@ -24,9 +24,9 @@ const PAYOUT_WORDS: Record<Format, string> = { post: 'one post on X', video: 'on
 
 const link = (site: string, code: string) => `${siteHost(site)}/b/${code}`
 
-/** The founder's offer post: "Offering @maya_builds $150 for a post on X. Paid in USDC on Base once it's live. earnkit.com/b/CODE". */
+/** The founder's offer post: "Offering @maya_builds $150 for a post on X. Paid in USDC on Base 24h after it's live. earnkit.com/b/CODE". */
 export function offerIntent(p: { handle: string; priceCents: number; format: Format; code: string; site: string }): string {
-  const text = `Offering @${p.handle} ${money(p.priceCents)} for ${OFFER_WORDS[p.format]}. Paid in USDC on Base once it's live. ${link(p.site, p.code)}`
+  const text = `Offering @${p.handle} ${money(p.priceCents)} for ${OFFER_WORDS[p.format]}. Paid in USDC on Base 24h after it's live. ${link(p.site, p.code)}`
   return INTENT + encodeURIComponent(text)
 }
 

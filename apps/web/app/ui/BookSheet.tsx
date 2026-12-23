@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { X } from '@phosphor-icons/react/dist/ssr';
-import type { Format } from '../../lib/booking/machine';
+import type { Prefill } from '../../lib/booking/request';
+import type { SaleFormat } from '../../lib/formats';
 import { FORMATS } from '../../lib/creator-page';
 import type { PriceSet } from '../../lib/prices';
 import { CreatorAvatar } from './CreatorAvatar';
@@ -25,8 +26,8 @@ export function BookSheet({
   viewer,
   briefCode,
 }: {
-  creator: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet | null; formats: Format[]; wontDo: string | null };
-  format: Format;
+  creator: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet | null; formats: SaleFormat[]; wontDo: string | null };
+  format: SaleFormat;
   /** Kept on the format links. */
   briefCode?: string | null;
   /**
@@ -42,7 +43,7 @@ export function BookSheet({
     ruleError?: string | null;
     mustTag?: string;
     dates?: { start: string; min: string; max: string };
-    prefill?: { brief: string; link: string | null; tag: string | null } | null;
+    prefill?: Prefill | null;
   } | null;
 }) {
   const page = `/@${creator.handle}`;

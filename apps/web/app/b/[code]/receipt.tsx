@@ -1,10 +1,8 @@
 import { ArrowUpRight } from '@phosphor-icons/react/dist/ssr';
 import { CreatorAvatar } from '../../ui/CreatorAvatar';
 import { money } from '../../ui/booking/format';
-import type { Format } from '../../../lib/booking/machine';
+import { NOUN } from '../../../lib/formats';
 import type { Receipt as ReceiptView } from '../../../lib/booking/public';
-
-const WHAT: Record<Format, string> = { post: 'a post', video: 'a video', podcast: 'a podcast', quote: 'a quote post', reply: 'a reply' };
 
 /**
  * /b/<code> for anyone who isn't a party to a released booking (v7.3): who got paid what, for what, from whom,
@@ -21,7 +19,7 @@ export function Receipt({ r }: { r: ReceiptView }) {
         </div>
       </div>
       <h1 className="bkdt">{`@${r.creator.handle} got paid ${money(r.paidCents)}`}</h1>
-      <p className="mut bkdn">{`for ${WHAT[r.format]} from @${r.founder.handle}`}</p>
+      <p className="mut bkdn">{`for a ${NOUN[r.format]} from @${r.founder.handle}`}</p>
       <p className="mut bkdn">Paid in USDC on Base</p>
       <div className="bkda">
         {r.postUrl && (

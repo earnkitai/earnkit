@@ -49,7 +49,7 @@ export function HowItWorks() {
           <div className="tcopy">
             <div className="tnum">03</div>
             <h3>Get paid</h3>
-            <p>The moment it&apos;s live. No fees for creators.</p>
+            <p>24 hours after it&apos;s live. No fees for creators.</p>
           </div>
         </div>
       </div>

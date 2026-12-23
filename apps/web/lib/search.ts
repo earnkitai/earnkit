@@ -1,5 +1,7 @@
 import { sql } from './db'
+import { pricesFromRow, type PriceSet } from './prices'
 import { TOPICS } from './worth/topics'
+import { prices as defaultPrices } from './worth/worth'
 
 export type CreatorCard = {
   handle: string
@@ -7,10 +9,8 @@ export type CreatorCard = {
   avatarUrl: string | null
   reach: number
   pricePost: number
-  priceVideo: number | null
-  pricePodcast: number | null
-  priceQuote: number | null
-  priceReply: number | null
+  /** Every format on sale; an unset one is its default from reach. */
+  prices: PriceSet
   topics: string[]
 }
 
@@ -53,10 +53,7 @@ export async function searchCreators(p: SearchParams = {}): Promise<CreatorCard[
     avatarUrl: (r.avatar_url as string | null) ?? null,
     reach: Number(r.typical_reach),
     pricePost: Number(r.price_post),
-    priceVideo: r.price_video == null ? null : Number(r.price_video),
-    pricePodcast: r.price_podcast == null ? null : Number(r.price_podcast),
-    priceQuote: r.price_quote == null ? null : Number(r.price_quote),
-    priceReply: r.price_reply == null ? null : Number(r.price_reply),
+    prices: pricesFromRow(r, defaultPrices(Number(r.typical_reach))),
     topics: (r.topics as string[]) ?? [],
   }))
 }

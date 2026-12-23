@@ -15,7 +15,8 @@ import { sql } from '../../../lib/db';
 import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
 import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement } from '../../../lib/creator-page';
 import { canRequest, ruleLine } from '../../../lib/request-rules';
-import { DUE_DAYS, dueDayBounds, UNCLAIMED_FORMATS, type Format } from '../../../lib/booking/machine';
+import { DUE_DAYS, dueDayBounds } from '../../../lib/booking/machine';
+import { SOLD_WORDS, UNCLAIMED_FORMATS, type SaleFormat } from '../../../lib/formats';
 import { requestAgain, type Prefill } from '../../../lib/booking/request';
 import { now as clockNow } from '../../../lib/clock';
 import { normaliseHandle } from '../../../lib/handle';
@@ -94,8 +95,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const title = `${c.name} (@${c.handle}) on EarnKit: ${usd(c.prices.post)} a post`;
     const description =
       c.reach != null
-        ? `${formatReach(c.reach)} people see a typical post. Book a post, video or podcast mention.`
-        : 'Book a post, video or podcast mention.';
+        ? `${formatReach(c.reach)} people see a typical post. Book a ${SOLD_WORDS}.`
+        : `Book a ${SOLD_WORDS}.`;
     const images = [{ url: `${path}/opengraph-image`, ...CARD, alt: `@${c.handle}: ${usd(c.prices.post)} a post` }];
     return {
       title: { absolute: title },
@@ -180,7 +181,7 @@ const ymd = (d: Date) => d.toISOString().slice(0, 10);
  */
 async function bookViewer(
   creator: { handle: string; rule: CreatorPage['rule'] | null; xUserId?: string },
-  format: Format,
+  format: SaleFormat,
   briefCode: string | null,
 ): Promise<Viewer | null> {
   const s = await getSession();
@@ -300,7 +301,7 @@ function Member({
 }
 
 /** Someone not on EarnKit (v7.3): the founder makes their own offer, anything but a podcast. */
-function Unclaimed({ target: t, book, viewer, briefCode }: { target: Unclaimed; book: Format; viewer: Viewer | null; briefCode: string | null }) {
+function Unclaimed({ target: t, book, viewer, briefCode }: { target: Unclaimed; book: SaleFormat; viewer: Viewer | null; briefCode: string | null }) {
   return (
     <>
       <div className="cphead">

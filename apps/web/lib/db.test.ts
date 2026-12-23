@@ -42,7 +42,7 @@ test('concurrent migrate calls do not race', { skip: !runDb }, async () => {
   assert.equal(out.flat().length, 16)
 })
 
-test('016 turns reply and quote on for creators from before it, once, and allows the two formats on bookings', { skip: !runDb }, async () => {
+test('016 turns quote on for creators from before it, once, and allows both new formats on bookings', { skip: !runDb }, async () => {
   await migrate()
   await resetKitForTests()
   // A row as it stood before 016: the old default, and one with podcast too.
@@ -52,15 +52,19 @@ test('016 turns reply and quote on for creators from before it, once, and allows
   const rows = await sql`select handle, formats_on from kit.creators order by handle`
   assert.deepEqual(rows.map((r) => [r.handle, r.formats_on]), [
     ['has', ['reply', 'post', 'quote']],
-    ['old', ['post', 'video', 'reply', 'quote']],
-    ['pod', ['post', 'podcast', 'reply', 'quote']],
+    ['old', ['post', 'video', 'quote']],
+    ['pod', ['post', 'podcast', 'quote']],
   ])
   // Re-running adds nothing twice.
   await sql.unsafe(body)
   const [old] = await sql`select formats_on from kit.creators where handle = 'old'`
-  assert.deepEqual(old.formats_on, ['post', 'video', 'reply', 'quote'])
+  assert.deepEqual(old.formats_on, ['post', 'video', 'quote'])
+  // Turned off later, it stays off: a deploy runs migrate() again and 016 is already recorded.
+  await sql`update kit.creators set formats_on = '{post}' where handle = 'old'`
+  assert.deepEqual(await migrate(), [])
+  assert.deepEqual((await sql`select formats_on from kit.creators where handle = 'old'`)[0].formats_on, ['post'])
   const [d] = await sql`select column_default from information_schema.columns where table_schema = 'kit' and table_name = 'creators' and column_name = 'formats_on'`
-  assert.match(d.column_default, /\{post,video,reply,quote\}/)
+  assert.match(d.column_default, /\{post,video,quote\}/)
   const cols = await sql`select table_name, column_name from information_schema.columns where table_schema = 'kit'
     and ((table_name = 'creators' and column_name in ('price_reply', 'price_quote')) or (table_name = 'bookings' and column_name in ('target_post_id', 'target_url')))
     order by table_name, column_name`

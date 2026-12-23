@@ -6,10 +6,9 @@ import { goLiveChecked } from '../../lib/go-live'
 import { payoutVia } from '../../lib/creator'
 import { checkEmail, setEmailFor } from '../../lib/home'
 import { TOO_MANY, payoutAllowed, resolvePayout } from '../../lib/payout'
-import type { PriceSet } from '../../lib/prices'
+import type { PriceInput } from '../../lib/prices'
 
 const EMAIL_AFTER_LIVE = "You're live. Email didn't save, add it on Home."
-const num = (v: unknown) => (typeof v === 'number' ? v : Number(v))
 
 /**
  * Sets the prices (clamped) and live = true. A payout address is optional (checksummed; a basename or ENS name is resolved
@@ -18,7 +17,7 @@ const num = (v: unknown) => (typeof v === 'number' ? v : Number(v))
  * An optional email (the email ask) is saved to creators.email once live.
  * Problems come back as a message; nothing is thrown to the client.
  */
-export async function goLive(prices: PriceSet, payout?: string, via?: string, email?: string): Promise<{ error: string }> {
+export async function goLive(prices: PriceInput, payout?: string, via?: string, email?: string): Promise<{ error: string }> {
   const session = await getSession()
   if (!session) return { error: 'Sign in again to go live.' }
   // The optional email ask (Task 9) is checked before anything is saved; Skip sends none.
@@ -26,7 +25,6 @@ export async function goLive(prices: PriceSet, payout?: string, via?: string, em
   const bad = checkEmail(mail)
   if (bad) return { error: bad }
   try {
-    const p = prices ?? ({} as PriceSet)
     // The payout is optional: a wallet given here is resolved and saved, none given leaves it for Accept to ask.
     let w: { address: string; name: string | null } | null = null
     if (typeof payout === 'string' && payout.trim() !== '') {
@@ -35,7 +33,7 @@ export async function goLive(prices: PriceSet, payout?: string, via?: string, em
       if ('error' in res) return res
       w = res
     }
-    const r = await goLiveChecked(session.xUserId, { post: num(p.post), video: num(p.video), podcast: num(p.podcast), quote: num(p.quote), reply: num(p.reply) }, w?.address, w?.name ?? null, { via: payoutVia(via) })
+    const r = await goLiveChecked(session.xUserId, prices, w?.address, w?.name ?? null, { via: payoutVia(via) })
     if ('error' in r) return r
   } catch (e) {
     console.error(`claim: go live failed ${e instanceof Error ? e.message : 'unknown'}`)

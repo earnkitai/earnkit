@@ -4,13 +4,15 @@ import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { PencilSimple } from '@phosphor-icons/react';
 import { lockAction, prepareLockAction, requestAction } from '../b/[code]/actions';
+import type { Prefill } from '../../lib/booking/request';
+import { TARGET, type Format } from '../../lib/formats';
 import { getSigner, typedDataJson, type Provider } from './base-signer';
 
 const money = (n: number) => `$${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 const MAX_BRIEF = 1000;
 
 /**
- * The request form inside the sheet: brief, offer, date, must-haves, and the money line. Nothing is charged:
+ * The request form inside the sheet: the post to quote (a quote post only), brief, offer, date, must-haves, and the money line. Nothing is charged:
  * "You pay ... only if they say yes". Send request posts to requestAction (which checks it all again) and then
  * opens /b/<code>.
  *
@@ -32,7 +34,7 @@ export function RequestForm({
   prefill = null,
 }: {
   handle: string;
-  format: string;
+  format: Format;
   /** The creator's price for this format, in dollars: the offer starts here. null: the founder writes their own offer (v7.3). */
   price: number | null;
   /** Their first booking: no fee (the server decides again at pay time). */
@@ -44,11 +46,12 @@ export function RequestForm({
   defaultDate: string;
   minDate: string;
   maxDate: string;
-  /** Request again: the old brief and must-haves. */
-  prefill?: { brief: string; link: string | null; tag: string | null } | null;
+  /** Request again: the old brief, must-haves and target post. */
+  prefill?: Prefill | null;
 }) {
   const router = useRouter();
   const [brief, setBrief] = useState(prefill?.brief ?? '');
+  const [targetUrl, setTargetUrl] = useState(prefill?.targetUrl ?? '');
   const [offer, setOffer] = useState(price === null ? '' : String(price));
   const [date, setDate] = useState(defaultDate);
   const [withLink, setWithLink] = useState(!!prefill?.link);
@@ -62,6 +65,9 @@ export function RequestForm({
   const sending = useRef(false);
   const provider = useRef<Provider | null>(null);
   const briefRef = useRef<HTMLTextAreaElement>(null);
+  const targetRef = useRef<HTMLInputElement>(null);
+  /** A quote post is for one of the founder's posts: the field above the brief (null for other formats). */
+  const target = TARGET[format] ?? null;
 
   const dollars = Number(offer);
   const okOffer = offer.trim() !== '' && Number.isFinite(dollars) && dollars > 0;
@@ -71,6 +77,11 @@ export function RequestForm({
   const send = async () => {
     if (busy || sending.current) return;
     setError(null);
+    if (target && !targetUrl.trim()) {
+      setError(target.missing);
+      targetRef.current?.focus();
+      return;
+    }
     if (!brief.trim()) {
       setError('Add a brief.');
       briefRef.current?.focus();
@@ -82,6 +93,7 @@ export function RequestForm({
       const r = await requestAction({
         handle,
         format,
+        targetUrl: target ? targetUrl.trim() : undefined,
         brief,
         offerCents: Math.round(dollars * 100),
         preferredAt: date,
@@ -130,6 +142,21 @@ export function RequestForm({
         send();
       }}
     >
+      {target && (
+        <label className="bkfield">
+          <span className="fnt bklab">{target.label}</span>
+          <input
+            ref={targetRef}
+            type="url"
+            inputMode="url"
+            className="bkin"
+            placeholder="https://x.com/you/status/..."
+            maxLength={500}
+            value={targetUrl}
+            onChange={(e) => setTargetUrl(e.target.value)}
+          />
+        </label>
+      )}
       <label className="brief bkbrief">
         <span className="fnt bklab bkbl">
           <span>Brief</span>

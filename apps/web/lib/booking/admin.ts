@@ -92,7 +92,7 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
   const txs = await operatorSql`select nonce, booking_id, op, note from operator_txs where chain_id = ${chainId} and status = 'needs_owner' order by nonce`
   const txIds = txs.map((t) => Number(t.booking_id))
   const rows = await sql`
-    select b.id, b.code, b.state, b.total_cents, b.flag_note, b.flag_reason, b.due_at, b.pending_tx,
+    select b.id, b.code, b.state, b.total_cents, b.flag_note, b.flag_reason, b.due_at, b.pending_tx, b.post_reject_reason,
       (b.pending_tx is not null and coalesce((b.pending_tx->>'since')::timestamptz, b.updated_at) < ${dayAgo}) as stuck_write,
       ${stuckReconcile} as stuck_reconcile,
       ${overdueAt} < ${now} as overdue,
@@ -118,7 +118,7 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
       const p = r.pending_tx as { effect?: string } | null
       out.push({ ...base, why: 'stuck', note: r.stuck_write ? `${p?.effect ?? 'write'} retrying` : 'reconciling a landed write' })
     }
-    if (r.overdue && state === 'live') out.push({ ...base, why: 'overdue', note: 'Payout waiting on X' })
+    if (r.overdue && state === 'live') out.push({ ...base, why: 'overdue', note: r.post_reject_reason ? `Payout waiting. ${r.post_reject_reason}` : 'Payout waiting on X' })
     else if (r.overdue && state === 'funded' && r.due_at)
       out.push({ ...base, why: 'overdue', note: `Close was due ${day(new Date((r.due_at as Date).getTime() + D))}, more than a day ago. The sweep has not moved it.` })
     else if (r.overdue && state === 'accepted')

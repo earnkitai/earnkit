@@ -45,7 +45,7 @@ test('devtom sends a request and gets "Post the offer on X"; the OG of a request
   await expect(post).toHaveAttribute('href', /^https:\/\/x\.com\/intent\/post\?text=Offering%20%40maya_builds/);
   await expect(post).toHaveAttribute('target', '_blank');
   const text = decodeURIComponent((await post.getAttribute('href'))!.split('?text=')[1]);
-  expect(text).toMatch(new RegExp(`^Offering @maya_builds \\$540 for a video\\. Paid in USDC on Base once it's live\\. [^ /]+/b/${code}$`));
+  expect(text).toMatch(new RegExp(`^Offering @maya_builds \\$540 for a video\\. Paid in USDC on Base 24h after it's live\\. [^ /]+/b/${code}$`));
   for (const [name, size] of SIZES) {
     await page.setViewportSize(size);
     await page.waitForTimeout(300);

@@ -38,7 +38,7 @@ test.describe('a live member', () => {
     await db((sql) => sql`update kit.x_profiles set reach_p90 = 39000 where handle_lc = 'maya_builds'`);
   });
 
-  test('shows prices, stats, three Book buttons, title, canonical and JSON-LD', async ({ page }) => {
+  test('shows prices, stats, a Book button per format, title, canonical and JSON-LD', async ({ page }) => {
     const res = await page.goto('/@maya_builds');
     expect(res?.status()).toBe(200);
     await expect(page).toHaveTitle('Maya Chen (@maya_builds) on EarnKit: $180 a post');
@@ -48,15 +48,17 @@ test.describe('a live member', () => {
     await expect(page.getByText('See a typical post', { exact: true })).toBeVisible();
     await expect(page.getByText('3.1%', { exact: true })).toBeVisible();
     await expect(page.getByText('Engage with it')).toBeVisible();
-    for (const p of ['$180', '$540']) await expect(page.getByText(p, { exact: true })).toBeVisible();
-    for (const d of ['A post or quote post', 'Records and posts a video']) {
+    for (const p of ['$180', '$540', '$90']) await expect(page.getByText(p, { exact: true })).toBeVisible();
+    for (const d of ['A post on their timeline', 'Records and posts a video', 'A quote of your post, with their take']) {
       await expect(page.getByText(d)).toBeVisible();
     }
+    // Reply is built but not on sale (v7.4).
+    await expect(page.locator('.offers .oft .long')).toHaveText(['Post', 'Video', 'Quote post']);
     // Podcast is off by default: no row, no price.
     await expect(page.getByText('A mention on their show')).toHaveCount(0);
     await expect(page.getByText('$300', { exact: true })).toHaveCount(0);
     const book = page.getByRole('link', { name: 'Book', exact: true });
-    await expect(book).toHaveCount(2);
+    await expect(book).toHaveCount(3);
     await expect(book.first()).toHaveAttribute('href', '/@maya_builds?book=post');
 
     const canonical = await page.locator('link[rel="canonical"]').getAttribute('href');
@@ -65,7 +67,7 @@ test.describe('a live member', () => {
     expect(new URL(og!).pathname).toBe('/@maya_builds/opengraph-image');
     await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
     const desc = await page.locator('meta[name="description"]').getAttribute('content');
-    expect(desc).toBe('38.2k people see a typical post. Book a post, video or podcast mention.');
+    expect(desc).toBe('38.2k people see a typical post. Book a post, video, quote post or podcast mention.');
 
     const blocks = await page.locator('script[type="application/ld+json"]').allTextContents();
     const ld = blocks.map((b) => JSON.parse(b)).find((j) => j['@type'] === 'ProfilePage');
@@ -73,7 +75,7 @@ test.describe('a live member', () => {
     expect(ld.mainEntity['@type']).toBe('Person');
     expect(ld.mainEntity.alternateName).toBe('@maya_builds');
     expect(ld.mainEntity.sameAs).toBe('https://x.com/maya_builds');
-    expect(ld.mainEntity.makesOffer.map((o: { price: number }) => o.price)).toEqual([180, 540]);
+    expect(ld.mainEntity.makesOffer.map((o: { price: number }) => o.price)).toEqual([180, 540, 90]);
     expect(ld.mainEntity.makesOffer.every((o: { priceCurrency: string }) => o.priceCurrency === 'USD')).toBe(true);
 
     const html = await page.content();
@@ -83,14 +85,14 @@ test.describe('a live member', () => {
   test('after Podcast is turned on it shows, and a book link for an off format opens no sheet', async ({ page }) => {
     await page.goto('/@maya_builds?book=podcast');
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await db((sql) => sql`update kit.creators set formats_on = '{post,video,podcast}', wont_do = 'No gambling', request_rule = 'min_followers', request_min_followers = 1000 where handle_lc = 'maya_builds'`);
+    await db((sql) => sql`update kit.creators set formats_on = '{post,video,quote,podcast}', wont_do = 'No gambling', request_rule = 'min_followers', request_min_followers = 1000 where handle_lc = 'maya_builds'`);
     await page.goto('/@maya_builds');
     await expect(page.getByText('A mention on their show')).toBeVisible();
     await expect(page.getByText('$300', { exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Book', exact: true })).toHaveCount(3);
+    await expect(page.getByRole('link', { name: 'Book', exact: true })).toHaveCount(4);
     await expect(page.getByText("1,000+ followers")).toBeVisible();
     await expect(page.getByText("I don't do: No gambling")).toBeVisible();
-    await db((sql) => sql`update kit.creators set formats_on = '{post,video}', wont_do = null, request_rule = 'anyone', request_min_followers = null where handle_lc = 'maya_builds'`);
+    await db((sql) => sql`update kit.creators set formats_on = '{post,video,quote}', wont_do = null, request_rule = 'anyone', request_min_followers = null where handle_lc = 'maya_builds'`);
   });
 
   test('matching is case-insensitive and the canonical uses the stored handle', async ({ page }) => {

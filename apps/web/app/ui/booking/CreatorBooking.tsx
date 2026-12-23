@@ -4,6 +4,7 @@ import { ArrowUpRight, Check, CircleNotch, Clock, Coins, LinkSimple, LockSimple,
 import { finishingLine, type BookingView } from '../../../lib/booking/view';
 import { noAnswerLine, statusOf } from '../../../lib/booking/status';
 import { COUNTER_DUE_LEAD_MS, dueDayBounds, MIN_DUE_LEAD_MS } from '../../../lib/booking/machine';
+import { TARGET } from '../../../lib/formats';
 import { AutoRefresh } from './AutoRefresh';
 import { CreatorActions } from './CreatorActions';
 import { PasteLink } from './PasteLink';
@@ -26,6 +27,27 @@ function Founder({ v }: { v: BookingView }) {
         <div className="mut cbsite">@{f.handle}</div>
       </div>
     </div>
+  );
+}
+
+/** A quote post: the founder's post it is for, to open and quote. Only the two of them see it. */
+function TargetPost({ v }: { v: BookingView }) {
+  const { targetUrl, format } = v.booking;
+  const t = TARGET[format];
+  const { Icon } = FORMAT[format];
+  if (!t || !targetUrl) return null;
+  return (
+    <ul className="cbmust">
+      <li>
+        <Icon size={16} aria-hidden="true" />
+        <span>
+          {t.label}
+          <a className="cbtarget" href={targetUrl} target="_blank" rel="noopener noreferrer">
+            {targetUrl.replace(/^https:\/\//, '')}
+          </a>
+        </span>
+      </li>
+    </ul>
   );
 }
 
@@ -180,6 +202,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
               {f.label} · by {day(due)}
             </span>
           </div>
+          <TargetPost v={v} />
           <p className="cbbrief">{b.brief}</p>
           <MustHaves v={v} />
           {readOnly ? null : (
@@ -223,6 +246,7 @@ export function CreatorBooking({ v, now, readOnly = false }: { v: BookingView; n
               Turn on <b>Paid partnership</b> when you post on X.
             </span>
           </p>
+          <TargetPost v={v} />
           <details className="cbdet">
             <summary className="mut">The brief</summary>
             <p>{b.brief}</p>

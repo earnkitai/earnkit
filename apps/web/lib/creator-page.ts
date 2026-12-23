@@ -1,15 +1,17 @@
 import { rangeWords } from './worth/worth'
-import type { Format } from './booking/machine'
+import { FORMATS_ON_SALE, type Format, type SaleFormat } from './formats'
 import type { PriceSet } from './prices'
 
-/** The five formats, in page order. Icons live in app/ui/OfferRow.tsx. */
-export const FORMATS: { key: Format; label: string; description: string }[] = [
-  { key: 'post', label: 'Post', description: 'A post or quote post' },
-  { key: 'video', label: 'Video', description: 'Records and posts a video' },
-  { key: 'quote', label: 'Quote post', description: 'A quote of your post, with their take' },
-  { key: 'reply', label: 'Reply', description: 'A reply under your post' },
-  { key: 'podcast', label: 'Podcast or Space', description: 'A mention on their show' },
-]
+const INFO: Record<Format, { label: string; description: string }> = {
+  post: { label: 'Post', description: 'A post on their timeline' },
+  video: { label: 'Video', description: 'Records and posts a video' },
+  quote: { label: 'Quote post', description: 'A quote of your post, with their take' },
+  reply: { label: 'Reply', description: 'A reply under your post' },
+  podcast: { label: 'Podcast or Space', description: 'A mention on their show' },
+}
+
+/** The formats on sale, in page order, as the pages show them. Icons live in app/ui/booking/format.ts. */
+export const FORMATS: { key: SaleFormat; label: string; description: string }[] = FORMATS_ON_SALE.map((key) => ({ key, ...INFO[key] }))
 
 export type CreatorRoute = { rewrite: string } | { redirect: string } | null
 
@@ -39,9 +41,9 @@ export function bioLine(bio: string | null | undefined): string | null {
   return line ?? null
 }
 
-/** The `book` search param, when it names a format. */
-export function bookFormat(v: unknown): Format | null {
-  return FORMATS.some((f) => f.key === v) ? (v as Format) : null
+/** The `book` search param, when it names a format on sale. */
+export function bookFormat(v: unknown): SaleFormat | null {
+  return FORMATS.some((f) => f.key === v) ? (v as SaleFormat) : null
 }
 
 /** One-tap X post that tags the creator and links their page. EarnKit never posts. */

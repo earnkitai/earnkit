@@ -23,8 +23,8 @@ alter table kit.bookings add constraint bookings_format_check check (format in (
 alter table kit.bookings add column if not exists target_post_id text;
 alter table kit.bookings add column if not exists target_url text;
 
--- On by default, for new creators and for every creator from before 016 (once: a creator who turns one off
--- later keeps it off, since a migration runs once).
-alter table kit.creators alter column formats_on set default '{post,video,reply,quote}';
-update kit.creators set formats_on = array_append(formats_on, 'reply') where not ('reply' = any(formats_on));
+-- Quote post on by default, for new creators and for every creator from before 016 (once: a creator who turns it
+-- off later keeps it off, since a migration runs once). Reply stays off: X has no Paid partnership label on
+-- replies (owner, 2026-12-23), so it is not in FORMATS_ON_SALE (lib/formats.ts).
+alter table kit.creators alter column formats_on set default '{post,video,quote}';
 update kit.creators set formats_on = array_append(formats_on, 'quote') where not ('quote' = any(formats_on));

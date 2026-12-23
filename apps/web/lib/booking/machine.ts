@@ -1,5 +1,8 @@
 import type { Address, Hex } from 'viem'
 import { usdcUnits, type PaymentInfo } from '../chain/payment-info'
+import type { Format } from '../formats'
+
+export type { Format }
 
 /**
  * The booking state machine. Pure: no DB, no chain, no clock reads. The store (store.ts) locks the row,
@@ -20,12 +23,6 @@ export type BookingState =
   | 'cancelled'
   | 'missed'
   | 'refunded'
-
-/** The five things a creator sells. A reply and a quote post are under a founder's post on X (v7.4). */
-export type Format = 'post' | 'video' | 'podcast' | 'reply' | 'quote'
-
-/** What a founder may offer someone not on EarnKit (v7.3): everything but a podcast. */
-export const UNCLAIMED_FORMATS: readonly Format[] = ['post', 'video', 'quote', 'reply']
 
 /** States that never move again. */
 export const FINAL_STATES: readonly BookingState[] = ['released', 'declined', 'expired', 'lapsed', 'cancelled', 'missed', 'refunded']
@@ -144,6 +141,7 @@ export type Booking = {
   postSubmittedUrl: string | null
   postSubmittedAt: Date | null
   /** Why X refused the last waiting link (shown to the creator); cleared by the next submission. */
+  /** Funded: why the last pasted post was refused. Live: why the payout re-read won't pay (wrong format), for /admin. */
   postRejectReason: string | null
   /** The due date before the one rejection grace moved it (null: the grace is unused). */
   dueBeforeGrace: Date | null

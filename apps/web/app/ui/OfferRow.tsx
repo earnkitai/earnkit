@@ -1,32 +1,22 @@
 import Link from 'next/link';
-import type { ReactNode } from 'react';
-import { ArrowBendUpLeft, ChatCenteredText, Microphone, Quotes, VideoCamera } from '@phosphor-icons/react/dist/ssr';
-import type { Format } from '../../lib/booking/machine';
+import type { SaleFormat } from '../../lib/formats';
 import { FORMATS } from '../../lib/creator-page';
-
-export const FORMAT_ICONS: Record<Format, ReactNode> = {
-  post: <ChatCenteredText size={20} />,
-  video: <VideoCamera size={20} />,
-  podcast: <Microphone size={20} />,
-  quote: <Quotes size={20} />,
-  reply: <ArrowBendUpLeft size={20} />,
-};
-
-const SHORT: Record<Format, string> = { post: 'Post', video: 'Video', podcast: 'Podcast', quote: 'Quote post', reply: 'Reply' };
+import { FORMAT } from './booking/format';
 
 /** One bookable format on a creator page: icon, label, what it is, price, Book. */
-export function OfferRow({ format, price, href }: { format: Format; price: number; href: string }) {
+export function OfferRow({ format, price, href }: { format: SaleFormat; price: number; href: string }) {
   const f = FORMATS.find((x) => x.key === format)!;
+  const { Icon, label: short } = FORMAT[format];
   return (
     <div className="of">
       <div className="ofl">
         <div className="ic" aria-hidden="true">
-          {FORMAT_ICONS[format]}
+          <Icon size={20} />
         </div>
         <div>
           <div className="oft">
             <span className="long">{f.label}</span>
-            <span className="short" aria-hidden="true">{SHORT[format]}</span>
+            <span className="short" aria-hidden="true">{short}</span>
           </div>
           <div className="mut ofd">{f.description}</div>
         </div>

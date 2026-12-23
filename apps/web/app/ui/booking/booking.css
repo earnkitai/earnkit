@@ -122,6 +122,7 @@
 .cbmust li{display:flex;align-items:flex-start;gap:8px;line-height:1.4}
 .cbmust svg{flex:none;margin-top:2px}
 .cbmust span{min-width:0;overflow-wrap:anywhere}
+.cbtarget{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .fvq{font-size:13.5px;line-height:1.5;margin-top:14px;font-style:normal;border-left:2px solid var(--hair);padding-left:12px;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left}
 .bkrows{width:640px;max-width:100%;margin:0 auto 26px}
 .bkrows h2{font-size:15px;font-weight:600;margin:0 0 10px}

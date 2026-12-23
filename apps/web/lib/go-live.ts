@@ -1,6 +1,6 @@
 import { goLiveFor, type PayoutVia } from './creator'
 import { lookupSelf } from './lookup'
-import type { PriceSet } from './prices'
+import type { PriceInput } from './prices'
 import type { XProvider } from './x/provider'
 
 const REFUSED: Record<string, string> = {
@@ -15,7 +15,7 @@ const REFUSED: Record<string, string> = {
  */
 export async function goLiveChecked(
   xUserId: string,
-  prices: PriceSet,
+  prices: PriceInput,
   payoutAddress: string | undefined,
   payoutName: string | null = null,
   opts: { provider?: XProvider; via?: PayoutVia } = {},

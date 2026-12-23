@@ -3,6 +3,7 @@ import { now as clockNow } from '../clock'
 import type { TransactionSql } from 'postgres'
 import { liveCreatorByHandle, type CreatorPage } from '../creator'
 import { bookFormat } from '../creator-page'
+import { NOUN, orList, TARGET, UNCLAIMED_FORMATS } from '../formats'
 import { ensurePlaceholder, offerTarget } from '../offer-target'
 import { normaliseHandle } from '../handle'
 import { BAD_EMAIL, checkEmail, setEmailFor, setPayoutFor } from '../home'
@@ -12,7 +13,7 @@ import { currentChainId } from '../chain/config'
 import { canRequest } from '../request-rules'
 import { act, getBooking, insertRequest } from './store'
 import { fundFromLock } from './lock'
-import { apply, COUNTER_DUE_LEAD_MS, dueDateError, MAX_OPEN_REQUESTS, MAX_OPEN_UNCLAIMED, MAX_PRICE_CENTS, MIN_PRICE_CENTS, UNCLAIMED_FORMATS, type Booking, type Event, type EventInput, type Format } from './machine'
+import { apply, COUNTER_DUE_LEAD_MS, dueDateError, MAX_OPEN_REQUESTS, MAX_OPEN_UNCLAIMED, MAX_PRICE_CENTS, MIN_PRICE_CENTS, type Booking, type Event, type EventInput, type Format } from './machine'
 import { newCode } from './code'
 import { parsePostUrl } from './post-check'
 import { notify } from '../notify'
@@ -75,13 +76,12 @@ export function cleanTag(raw: unknown): string | null | { error: string } {
   return /^[A-Za-z0-9_]{1,15}$/.test(s) ? s : { error: BAD_TAG }
 }
 
-const TARGET_LINE = { reply: 'Paste the link to the post you want them to reply to.', quote: 'Paste the link to the post you want them to quote.' }
-
 /** The post a reply or a quote is for (required, kept as its x.com link). Any other format takes none. */
 function cleanTarget(format: Format, raw: unknown): { postId: string; url: string } | null | { error: string } {
   const s = typeof raw === 'string' ? raw.trim() : ''
-  if (format === 'reply' || format === 'quote') return parsePostUrl(s) ?? { error: TARGET_LINE[format] }
-  return s ? { error: 'Only a reply or a quote post is for another post.' } : null
+  const t = TARGET[format]
+  if (t) return parsePostUrl(s) ?? { error: t.missing }
+  return s ? { error: 'Only a quote post is for another post.' } : null
 }
 
 /** A picked day (YYYY-MM-DD) is the end of that day in UTC, 23:59:59.999Z ("Post by Dec 29" ends Dec 29). A full ISO time is taken as is. */
@@ -94,7 +94,7 @@ export function parseDate(raw: unknown): Date {
 }
 
 const UNCLAIMED_CAP = `You have ${MAX_OPEN_UNCLAIMED} open offers to people not on EarnKit yet. Wait for an answer.`
-const offersAreFor = (handle: string) => `Offers to @${handle} are for a post, a video, a quote post or a reply.`
+const offersAreFor = (handle: string) => `Offers to @${handle} are for ${orList(UNCLAIMED_FORMATS.map((f) => `a ${NOUN[f]}`))}.`
 
 /** Who the request goes to: a live creator's page, or an X account not on EarnKit (v7.3). */
 type Recipient = { kind: 'live'; page: CreatorPage } | { kind: 'unclaimed'; handle: string; xUserId: string }

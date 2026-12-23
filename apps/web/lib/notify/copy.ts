@@ -103,7 +103,7 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
   const F = c.founder.name
   const C = `@${c.creator.handle}`
   const CN = c.creator.name
-  const f = b.format
+  const f = LABEL[b.format].toLowerCase()
   const P = money(b.priceCents)
   const T = money(b.totalCents)
   const due = b.dueAt ? day(b.dueAt) : null
@@ -111,7 +111,7 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
   const brief: [string, string] = ['Brief', shortBrief(b.brief)]
   const row = (who: Audience, dueAt: string | null = due): [string, string][] => {
     const out: [string, string][] = who === 'creator' ? [['Founder', F]] : who === 'founder' ? [['Creator', C]] : [['Founder', F], ['Creator', C]]
-    out.push(['Format', LABEL[f]])
+    out.push(['Format', LABEL[b.format]])
     if (dueAt) out.push(['Due', dueAt])
     out.push(brief)
     return out

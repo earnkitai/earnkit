@@ -1,9 +1,12 @@
-import type { Format } from './booking/machine'
+import { FORMATS_ON_SALE, type Format, type SaleFormat } from './formats'
 import { WORTH } from './worth/config'
 
 export const MAX_PRICE = 100_000
 
-export type PriceSet = Record<Format, number>
+/** A price for each format on sale. */
+export type PriceSet = Record<SaleFormat, number>
+/** Prices as a form sends them: any may be missing. */
+export type PriceInput = Partial<Record<Format, number | null>>
 
 /** The lowest price per format: post, video and podcast $20, a quote post $10, a reply $5. */
 export const FORMAT_FLOOR: Record<Format, number> = {
@@ -40,12 +43,17 @@ export function stepDown(format: Format, n: number): number {
   return clampPrice(format, (Math.ceil(v / s) - 1) * s)
 }
 
-export function clampPrices(p: PriceSet): PriceSet {
-  return {
-    post: clampPrice('post', p.post),
-    video: clampPrice('video', p.video),
-    podcast: clampPrice('podcast', p.podcast),
-    quote: clampPrice('quote', p.quote),
-    reply: clampPrice('reply', p.reply),
-  }
+/**
+ * Prices from a form, clamped. A price that isn't there is left out, so the caller keeps the stored one (never the
+ * floor); a format not on sale is dropped.
+ */
+export function clampPrices(p: PriceInput): Partial<Record<Format, number>> {
+  const out: Partial<Record<Format, number>> = {}
+  for (const f of FORMATS_ON_SALE) if (p?.[f] != null) out[f] = clampPrice(f, Number(p[f]))
+  return out
+}
+
+/** The prices on sale from a creators row (price_post, price_quote, ...); an unset one is its default from reach. */
+export function pricesFromRow(row: Record<string, unknown>, defaults: PriceSet): PriceSet {
+  return Object.fromEntries(FORMATS_ON_SALE.map((f) => [f, (row[`price_${f}`] as number | null | undefined) ?? defaults[f]])) as PriceSet
 }

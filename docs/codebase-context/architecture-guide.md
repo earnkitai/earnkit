@@ -3739,13 +3739,13 @@ Branch `v7.3-offers`. A founder can offer to any public X account, the creator g
 
 **The offer page for strangers.**
 
-- `/b/<code>` for an offer to someone not on EarnKit is reachable by its link alone: a signed-out visitor or a signed-in stranger gets a teaser (founder, "offers @handle $X for a post", the date, "Paid in USDC on Base once it's live", Sign in with X as @handle). It is built by `publicViewFor` from the stored row: no settle, so a stranger never causes a chain read, a chain write or an X read, and the brief, must-haves, counter and decline reason are never in it. Once the offer is no longer open it reads "This offer has ended". Parties and owners still get `viewFor` first. Noindex.
+- `/b/<code>` for an offer to someone not on EarnKit is reachable by its link alone: a signed-out visitor or a signed-in stranger gets a teaser (founder, "offers @handle $X for a post", the date, "Paid in USDC on Base 24h after it's live", Sign in with X as @handle). It is built by `publicViewFor` from the stored row: no settle, so a stranger never causes a chain read, a chain write or an X read, and the brief, must-haves, counter and decline reason are never in it. Once the offer is no longer open it reads "This offer has ended". Parties and owners still get `viewFor` first. Noindex.
 - The placeholder creator, once signed in, is the booking's creator and sees the normal creator view; Accept asks for a wallet (none saved) and never makes them live. Under their answer: "Set your prices and get more offers." to `/claim`.
 - `/admin` lists open offers to people not on EarnKit (running chain only) with a link to copy, so the owner can pass offers on. There is no public list.
 
 **Share moments.**
 
-- Share texts (`lib/share.ts`): offer `Offering @handle $150 for a post on X. Paid in USDC on Base once it's live. earnkit.com/b/CODE` (or "for a video"); payout `Got paid $150 for one post on X. Paid in USDC on Base: <basescan tx> earnkit.com/b/CODE`.
+- Share texts (`lib/share.ts`): offer `Offering @handle $150 for a post on X. Paid in USDC on Base 24h after it's live. earnkit.com/b/CODE` (or "for a video"); payout `Got paid $150 for one post on X. Paid in USDC on Base: <basescan tx> earnkit.com/b/CODE`.
 - EarnKit never posts. The founder's sent request shows "Post the offer on X" and the creator's Paid view shows "Share your payout" (only once the capture is on Basescan); both are x.com intent links the person clicks, with fixed copy from `lib/share.ts` and the same `money()` the pages use.
 - A released booking's `/b/<code>` is a public receipt for anyone who isn't a party (signed out or not): creator, founder, format, what the creator got, the post and Basescan. It is built from the stored row by an allowlist (no settle, never the brief), with an OG card "Paid $X". Other states keep a generic card (the site card), so a preview never carries offer details. Every `/b` page stays noindex.
 - `/home` shows "Add this to your X bio" with the creator's page link and Copy.
@@ -3758,3 +3758,13 @@ Branch `v7.3-offers`. A founder can offer to any public X account, the creator g
 - Test coverage: `e2e/journey.spec.ts` has the offer leg: devtom offers new_voice $150 from `/creators`, new_voice signs in and accepts with a wallet, devtom pays $165, new_voice posts, the sweep pays, signed out sees the receipt (shots `shots/v73-task7-*`). Fixture post `FIXTURE_POSTS.newVoiceLive` in `lib/x/fixture.ts`. The copy lives in `lib/docs-copy.ts` (how-it-works) and `lib/llms.ts`.
 
 Shipped 2026-12-22: PR #253 (squash d6ae56d6), deployed to Railway `web` (deploy b26c9fca) with `railway up` from a clean archive; migrations 014 and 015 applied in prod; `KIT_CHAIN=base`. Gates: anvil 17/17 on both forks, e2e share and teaser specs 6/6 on a fresh server (they run out the 20-a-minute pay-action limit late in long full runs). No live Sepolia smoke for v7.3: the operator holds 0.26 test USDC and the smoke needs 1.
+
+### v7.4 quote posts
+
+Branch `v7.4-reply-quote`. A creator can sell a quote of the founder's own post (0.5x the post price, floor $10). Migration `016_reply_quote.sql`: `creators.price_quote` and `price_reply`, `bookings.target_post_id` and `target_url`, five values in the bookings format check, `formats_on` default `{post,video,quote}`, and `quote` appended once for existing creators (turning it off later sticks).
+
+- **Reply is built but off.** X has no Paid partnership label on replies (owner, 2026-12-23). `lib/formats.ts` `FORMATS_ON_SALE` is the one list, in page order; pages, toggles, price rows, worth, lookup, search, MCP, JSON-LD and `createRequest` all read it. `PriceSet` holds only formats on sale. A request or offer for a reply is refused on the server and `formats_on` cannot store it. To turn it on: add `reply` to that list, write a `formats_on` migration, and update the prose in docs-copy, llms and Terms.
+- **The target post.** A quote post needs the link to the founder's post (`TARGET` in `lib/formats.ts`, `parsePostUrl` on the server); other formats refuse one. The creator sees it with the brief. The public teaser and receipt are allowlists and never carry it.
+- **Post check.** `formatError` in `lib/booking/post-check.ts` reads X's `referenced_tweets`: a quote must quote the target. It runs on the paste, in the sweep, and in the re-read before the payout. At the re-read, a visible post in the wrong format pays nobody, clears `post_gone_at` (so one later not_found is a first one again) and keeps the reason in `post_reject_reason`, which `/admin` shows as "Payout waiting. <reason>".
+- **Prices.** `clampPrices` leaves out a price that was not sent, and the save keeps the stored one (`coalesce`); a price never set stays null and reads as the default from reach (`pricesFromRow`).
+- **Copy.** The label is "Quote post", never a bare "Quote". Creators are paid 24 hours after the post goes live, so no page says "once it's live" (`lib/copy-guard.test.ts`).

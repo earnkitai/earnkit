@@ -31,9 +31,15 @@ test('each format has its own floor: post, video, podcast $20, quote $10, reply 
   assert.equal(clampPrice('quote', Number.NaN), 10)
 })
 
+test('clampPrices leaves an absent price out (never the floor); an unreadable one is the floor; reply is dropped', () => {
+  assert.deepEqual(clampPrices({ post: 180 }), { post: 180 })
+  assert.deepEqual(clampPrices({ post: undefined, quote: null, video: NaN }), { video: 20 })
+  assert.deepEqual(clampPrices({ reply: 45 }), {})
+})
+
 test('clampPrices clamps each format to its own floor', () => {
-  assert.deepEqual(clampPrices({ post: 3, video: 3, podcast: 3, quote: 3, reply: 3 }), { post: 20, video: 20, podcast: 20, quote: 10, reply: 5 })
-  assert.deepEqual(clampPrices({ post: 180.6, video: 540, podcast: 1e9, quote: 90, reply: 45.4 }), { post: 181, video: 540, podcast: 100_000, quote: 90, reply: 45 })
+  assert.deepEqual(clampPrices({ post: 3, video: 3, podcast: 3, quote: 3, reply: 3 }), { post: 20, video: 20, podcast: 20, quote: 10 })
+  assert.deepEqual(clampPrices({ post: 180.6, video: 540, podcast: 1e9, quote: 90.4 }), { post: 181, video: 540, podcast: 100_000, quote: 90 })
 })
 
 test('stepUp moves by the niceRound step of the current value', () => {

@@ -229,3 +229,14 @@ test('I-2: accepted and its reminder say the pay total when given (free first bo
   const paid = { state: 'accepted', acceptedAt: T, payTotalCents: 59400 }
   assert.equal(noticeCopy('accepted', ctx(paid)).subject, '@maya said yes. Pay $594 to lock it.')
 })
+
+test('v7.4: a quote post is named in full in every notice, never a bare quote', () => {
+  for (const kind of NOTICE_KINDS) {
+    for (const to of ['creator', 'founder'] as const) {
+      const n = noticeCopy(kind, ctx({ ...STATE[kind], format: 'quote' }), to)
+      const words = [n.subject, n.money, n.headline, n.note ?? '', ...n.details.flat()].join(' | ')
+      assert.doesNotMatch(words, /\bquote\b(?! post)/i, `${kind}: ${words}`)
+    }
+  }
+  assert.equal(noticeCopy('requested', ctx({ state: 'requested', format: 'quote', priceCents: 9000 })).subject, 'Request: $90 quote post from Draftbase')
+})

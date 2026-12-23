@@ -88,39 +88,42 @@ test('refusals, one line each', db, async () => {
 
 const TARGET_URL = 'https://x.com/devtom/status/123?s=20'
 
-test('a reply or a quote needs the post it is for; other formats take none (v7.4)', db, async () => {
+test('a quote post needs the post it is for; other formats take none (v7.4)', db, async () => {
   await sql`update creators set formats_on = '{post,video,podcast,reply,quote}' where handle_lc = 'maya_builds'`
-  const lines = { reply: 'Paste the link to the post you want them to reply to.', quote: 'Paste the link to the post you want them to quote.' }
-  for (const format of ['reply', 'quote'] as const) {
-    for (const targetUrl of [undefined, '', '  ', 'https://example.com/devtom/status/123', 'https://x.com/devtom', 123]) await refused({ format, targetUrl }, lines[format])
-  }
-  for (const format of ['post', 'video', 'podcast']) await refused({ format, targetUrl: TARGET_URL }, 'Only a reply or a quote post is for another post.')
+  for (const targetUrl of [undefined, '', '  ', 'https://example.com/devtom/status/123', 'https://x.com/devtom', 123]) await refused({ format: 'quote', targetUrl }, 'Paste the link to the post you want them to quote.')
+  for (const format of ['post', 'video', 'podcast']) await refused({ format, targetUrl: TARGET_URL }, 'Only a quote post is for another post.')
   assert.equal((await sql`select 1 from bookings`).length, 0)
 
-  for (const format of ['reply', 'quote'] as const) {
-    const r = await req({ format, targetUrl: TARGET_URL })
-    assert.ok('code' in r, err(r) ?? '')
-    const b = (await getBooking(r.code))!
-    assert.deepEqual([b.format, b.targetPostId, b.targetUrl], [format, '123', 'https://x.com/devtom/status/123'])
-  }
+  const r = await req({ format: 'quote', targetUrl: TARGET_URL })
+  assert.ok('code' in r, err(r) ?? '')
+  const b = (await getBooking(r.code))!
+  assert.deepEqual([b.format, b.targetPostId, b.targetUrl], ['quote', '123', 'https://x.com/devtom/status/123'])
   const plain = await req({ targetUrl: ' ' })
   assert.ok('code' in plain)
   const p = (await getBooking(plain.code))!
   assert.deepEqual([p.targetPostId, p.targetUrl], [null, null])
 })
 
-test("request again carries the brief, must-haves and target of the founder's own paid booking only", db, async () => {
+test('a reply is not on sale: refused for a live creator, even one with it stored, and for anyone else', db, async () => {
   await sql`update creators set formats_on = '{post,reply}' where handle_lc = 'maya_builds'`
-  const r = await req({ format: 'reply', targetUrl: TARGET_URL, mustTag: '@draftbase' })
+  await refused({ format: 'reply', targetUrl: TARGET_URL }, "@maya_builds doesn't take that.")
+  assert.deepEqual(await offer('new_voice', { format: 'reply', targetUrl: TARGET_URL }), { error: "@new_voice doesn't take that." })
+  assert.equal((await sql`select 1 from bookings`).length, 0)
+  assert.equal(await spend(), 0)
+})
+
+test("request again carries the brief, must-haves and target of the founder's own paid booking only", db, async () => {
+  await sql`update creators set formats_on = '{post,quote}' where handle_lc = 'maya_builds'`
+  const r = await req({ format: 'quote', targetUrl: TARGET_URL, mustTag: '@draftbase' })
   assert.ok('code' in r)
-  const again = (o: { x?: string; handle?: string; format?: 'reply' | 'post' } = {}) => requestAgain(r.code, o.x ?? TOM, o.handle ?? 'Maya_Builds', o.format ?? 'reply')
+  const again = (o: { x?: string; handle?: string; format?: 'quote' | 'post' } = {}) => requestAgain(r.code, o.x ?? TOM, o.handle ?? 'Maya_Builds', o.format ?? 'quote')
   assert.equal(await again(), null)
   await sql`update bookings set state = 'released' where code = ${r.code}`
   assert.deepEqual(await again(), { brief: 'Show Draftbase', link: null, tag: 'draftbase', targetUrl: 'https://x.com/devtom/status/123' })
   assert.equal(await again({ x: MAYA }), null)
   assert.equal(await again({ handle: 'devtom' }), null)
   assert.equal(await again({ format: 'post' }), null)
-  assert.equal(await requestAgain('bad code', TOM, 'maya_builds', 'reply'), null)
+  assert.equal(await requestAgain('bad code', TOM, 'maya_builds', 'quote'), null)
   await sql`update bookings set chain_id = 1 where code = ${r.code}`
   assert.equal(await again(), null)
 })
@@ -407,10 +410,9 @@ test("a live creator's request still gets 72h", db, async () => {
 })
 
 test('an offer to someone not on EarnKit: every format but a podcast', db, async () => {
-  assert.deepEqual(await offer('new_voice', { format: 'podcast' }), { error: 'Offers to @new_voice are for a post, a video, a quote post or a reply.' })
+  assert.deepEqual(await offer('new_voice', { format: 'podcast' }), { error: 'Offers to @new_voice are for a post, a video or a quote post.' })
   assert.equal((await sql`select 1 from creators where x_user_id = 'fx-new_voice'`).length, 0)
   assert.ok('code' in (await offer('new_voice', { format: 'video' })))
-  assert.ok('code' in (await offer('new_voice', { format: 'reply', targetUrl: TARGET_URL })))
   assert.ok('code' in (await offer('new_voice', { format: 'quote', targetUrl: TARGET_URL })))
 })
 
@@ -524,7 +526,7 @@ test('a founder at the 5-cap sending to a cold handle charges X nothing', db, as
 })
 
 test('a podcast offer to a cold handle charges X nothing', db, async () => {
-  assert.deepEqual(await offer('new_voice', { format: 'podcast' }), { error: 'Offers to @new_voice are for a post, a video, a quote post or a reply.' })
+  assert.deepEqual(await offer('new_voice', { format: 'podcast' }), { error: 'Offers to @new_voice are for a post, a video or a quote post.' })
   assert.equal(await spend(), 0)
   assert.equal((await sql`select 1 from x_spend`).length, 0)
 })

@@ -259,7 +259,7 @@ export async function rereadPost(b: Booking, deps: Deps = {}): Promise<'present'
     update bookings set post_rechecked_at = ${now}
     where id = ${b.id} and state = 'live' and post_id = ${b.postId}
       and (post_rechecked_at is null or post_rechecked_at <= ${new Date(now.getTime() - REREAD_GAP_MS)})
-    returning post_gone_at, (select x_user_id from creators where id = ${b.creatorId}) as creator_x`
+    returning post_gone_at, post_reject_reason, (select x_user_id from creators where id = ${b.creatorId}) as creator_x`
   if (!claim) return 'unknown'
   if (!(await chargeX(X_COSTS.postRead, 'post', now))) return 'unknown'
 
@@ -267,14 +267,18 @@ export async function rereadPost(b: Booking, deps: Deps = {}): Promise<'present'
   try {
     const post = await provider.tweetById(b.postId)
     if (post === 'not_found') gone = true
-    else if (post.authorId === String(claim.creator_x) && !formatError(b, post)) {
-      // M-2: a present read clears an earlier not_found even if the settle that follows finds the row busy.
-      if (claim.post_gone_at) await sql`update bookings set post_gone_at = null where id = ${b.id} and state = 'live'`
-      return 'present'
-    }
-    else {
+    else if (post.authorId === String(claim.creator_x)) {
+      // M-2: the post is there, so an earlier not_found is cleared even if the settle that follows finds the row
+      // busy. In the wrong format it still pays nobody: the reason is kept for the owner (/admin).
+      const wrong = formatError(b, post)
+      if (claim.post_gone_at || claim.post_reject_reason !== wrong)
+        await sql`update bookings set post_gone_at = null, post_reject_reason = ${wrong} where id = ${b.id} and state = 'live'`
+      if (!wrong) return 'present'
+      console.error('payout re-read: format changed')
+      return 'unknown'
+    } else {
       // Not expected for a post that passed the check; the owner sees it as waiting on X.
-      console.error('payout re-read: author or format changed')
+      console.error('payout re-read: author changed')
       return 'unknown'
     }
   } catch (e) {
@@ -285,6 +289,6 @@ export async function rereadPost(b: Booking, deps: Deps = {}): Promise<'present'
   if (!gone) return 'unknown'
   const first = claim.post_gone_at as Date | null
   if (first && now.getTime() - first.getTime() >= REREAD_GAP_MS) return 'gone'
-  if (!first) await sql`update bookings set post_gone_at = ${now} where id = ${b.id} and post_gone_at is null`
+  if (!first) await sql`update bookings set post_gone_at = ${now}, post_reject_reason = null where id = ${b.id} and post_gone_at is null`
   return 'unknown'
 }

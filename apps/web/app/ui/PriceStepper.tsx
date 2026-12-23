@@ -1,12 +1,22 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { MinusCircle, PlusCircle } from '@phosphor-icons/react';
-import type { Format } from '../../lib/booking/machine';
-import { clampPrice, FORMAT_FLOOR, MAX_PRICE, stepDown, stepUp } from '../../lib/prices';
+import { FORMATS } from '../../lib/creator-page';
+import type { Format } from '../../lib/formats';
+import { clampPrice, FORMAT_FLOOR, MAX_PRICE, stepDown, stepUp, type PriceSet } from '../../lib/prices';
+import { FORMAT } from './booking/format';
+
+/** A price row for every format on sale (the claim page and creator home). */
+export function PriceRows({ prices, onChange }: { prices: PriceSet; onChange: Dispatch<SetStateAction<PriceSet>> }) {
+  return FORMATS.map(({ key, label }) => {
+    const { Icon } = FORMAT[key];
+    return <PriceStepper key={key} format={key} label={label} icon={<Icon size={20} />} value={prices[key]} onChange={(n) => onChange((p) => ({ ...p, [key]: n }))} />;
+  });
+}
 
 /** One price row: icon, label, minus, the number (tap to type), plus. */
-export function PriceStepper({
+function PriceStepper({
   format,
   label,
   icon,

@@ -6,6 +6,7 @@ import { now as clockNow } from '../clock'
 import { fakeEscrowControl } from '../chain/fake-escrow'
 import { act, authorizeAndFund, getBooking, settle } from './store'
 import { newCode } from './code'
+import { bookingsNeedingOwner } from './admin'
 import { seedAccept, seedPayment, seedRequest } from './test-seed'
 import type { Booking, Format } from './machine'
 import type { XTweet } from '../x/provider'
@@ -262,6 +263,24 @@ test('checkPost, quote: a quote of the target counts, even inside a reply; anyth
     tweet(t, 'repost', [{ type: 'retweeted', id: TARGET.postId }]),
   ])
   assert.deepEqual(got, [null, null, NOT_QUOTE, NOT_QUOTE, NOT_QUOTE, NOT_QUOTE])
+})
+
+test('the fixture reply and quote of tomPost pass for a booking that asks for them, and not for each other', db, async () => {
+  const t = clockNow()
+  const target = { postId: FIXTURE_POSTS.tomPost, url: `https://x.com/devtom/status/${FIXTURE_POSTS.tomPost}` }
+  const reply = await funded(t, undefined, null, { format: 'reply', target, creatorX: 'fx-maya_builds' })
+  const quote = await funded(t, { creatorId: reply.creatorId, founderId: reply.founderId }, null, { format: 'quote', target, creatorX: 'fx-maya_builds' })
+  const check = async (b: Booking, id: string) => {
+    const r = await checkPost(b, URL_OF(id), { provider: fixtureProvider, now: new Date(t.getTime() + 3 * H) })
+    return 'error' in r ? r.error : 'postId' in r ? r.postId : null
+  }
+  // The fixture posts are made at read time: the booking was paid before that.
+  await sql`update bookings set funded_at = ${new Date(t.getTime() - H)}`
+  const at = async (code: string) => (await getBooking(code))!
+  assert.equal(await check(await at(reply.code), FIXTURE_POSTS.mayaReply), FIXTURE_POSTS.mayaReply)
+  assert.equal(await check(await at(quote.code), FIXTURE_POSTS.mayaQuote), FIXTURE_POSTS.mayaQuote)
+  assert.equal(await check(await at(reply.code), FIXTURE_POSTS.mayaQuote), NOT_REPLY)
+  assert.equal(await check(await at(quote.code), FIXTURE_POSTS.mayaReply), NOT_QUOTE)
 })
 
 test('checkPost: a reply booking with no target stored never passes', db, async () => {
@@ -801,4 +820,30 @@ test('re-read (v7.4): a quote or reply that still matches pays; one that no long
     assert.equal((await settle(b.code, new Date(pay.getTime() + 10 * M), { provider: provider(good[format]) })).state, 'released')
   }
   assert.equal(escrowOps('void'), 0)
+})
+
+test('re-read (v7.4): the wrong format clears an earlier not_found, so one later not_found never refunds; the owner sees why', db, async () => {
+  const t = clockNow()
+  const b = await funded(t, undefined, null, { format: 'quote', target: TARGET })
+  const good = tweet(t, 'quote', [quoted(TARGET.postId)])
+  assert.deepEqual(await pastePost(b, { xUserId: MAYA }, URL_OF(), { provider: provider(good), now: new Date(t.getTime() + 3 * H) }), { ok: true })
+  const pay = (await getBooking(b.code))!.flagBy!
+  const at = (m: number) => new Date(pay.getTime() + m * M)
+  const read = async (m: number, post: XTweet | 'not_found') => (await settle(b.code, at(m), { provider: provider(post) })).state
+  const note = async () => (await bookingsNeedingOwner(new Date(pay.getTime() + 7 * H))).map((i) => i.note)
+
+  assert.equal(await read(0, 'not_found'), 'live')
+  assert.ok((await getBooking(b.code))!.postGoneAt)
+  assert.deepEqual(await note(), ['Payout waiting on X'])
+  assert.equal(await read(10, tweet(t, 'post', [])), 'live')
+  assert.equal((await getBooking(b.code))!.postGoneAt, null)
+  assert.deepEqual(await note(), [`Payout waiting. ${NOT_QUOTE}`])
+  // The next not_found is a first one again: no refund, and the old reason is gone.
+  assert.equal(await read(20, 'not_found'), 'live')
+  assert.deepEqual(await note(), ['Payout waiting on X'])
+  assert.equal(escrowOps('void') + escrowOps('capture'), 0)
+  // Right again: paid.
+  assert.equal(await read(30, good), 'released')
+  const s = (await getBooking(b.code))!
+  assert.deepEqual([s.postGoneAt, s.postRejectReason], [null, null])
 })

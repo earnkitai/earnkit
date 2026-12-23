@@ -11,6 +11,9 @@ export type Faq = { q: string; a: string };
 
 const cpm = WORTH.cpm.toFixed(2);
 
+/** The pricing example, the same words on the docs and llms.txt (docs-copy.test.ts checks it against the engine). */
+export const EXAMPLE = '38,200 people see a typical post, so a post is $180, a video $540, a quote post $90 and a podcast mention $300.';
+
 export const DOCS_INTRO =
   'EarnKit shows creators on X what a post from them is worth, then lets founders request them for it. Know your worth.';
 
@@ -29,13 +32,14 @@ export const DOCS_SECTIONS: DocSection[] = [
       {
         h: 'For founders',
         p: [
-          'Request a creator. Pay only after they say yes. Pick a post or a video, write a short brief and send it. Nothing is charged until the creator accepts.',
+          'Request a creator. Pay only after they say yes. Pick a post, a video or a quote post, write a short brief and send it. Nothing is charged until the creator accepts.',
           'Your money sits in an audited escrow on Base. EarnKit never holds it. The creator is paid 24h after the post goes live. If the post is gone, you get it back.',
         ],
       },
       {
         h: 'How booking works',
         p: [
+          'A quote post is a quote of your own post on X, with the creator\'s take. Paste the link to your post when you send the request.',
           'Five steps. The founder sends a request. The creator accepts, counters once or declines. The founder pays on Base and the money is locked. The creator posts on X and pastes the link, and EarnKit reads the post. 24 hours later EarnKit reads it again and the creator is paid.',
           'No answer in 72h, or no payment in 48h after a yes: the request closes, nothing is charged.',
           "Make an offer to anyone on X, even if they aren't on EarnKit yet. They have 7 days to answer.",
@@ -82,8 +86,8 @@ export const DOCS_SECTIONS: DocSection[] = [
       {
         p: [
           `Your reach is how many people see a typical post of yours: the middle value of views across your last ${WORTH.postsConsidered} original posts from the past ${WORTH.windowDays} days. Replies and reposts don't count. With fewer than ${WORTH.minPosts} posts, we wait until you have more.`,
-          `A post is worth your reach divided by 1,000, times $${cpm}. So 38,200 people seeing a typical post means $180 a post. Prices round to $5 under $100, $10 under $1,000 and $50 above that, and never go below $${WORTH.minPostPrice}.`,
-          `A video is ${WORTH.videoMultiplier} times a post. A podcast or Space mention is ${WORTH.podcastMultiplier} times a post. You can set any price you like after that.`,
+          `A post is worth your reach divided by 1,000, times $${cpm}. For example: ${EXAMPLE} Prices round to $5 under $100, $10 under $1,000 and $50 above that, and never go below $${WORTH.minPostPrice}, or $${WORTH.minQuotePrice} for a quote post.`,
+          `A video is ${WORTH.videoMultiplier} times a post. A quote post is half a post. A podcast or Space mention is ${WORTH.podcastMultiplier} times a post. You can change any price after that.`,
           `Numbers refresh at most every ${WORTH.cacheDays} days. Creators who aren't on EarnKit yet show a rough range only, never a price you can book.`,
         ],
       },
@@ -134,7 +138,7 @@ export const DOCS_SECTIONS: DocSection[] = [
 export const FAQ: Faq[] = [
   {
     q: 'How much should I charge for a sponsored post on X?',
-    a: `Start from your reach. EarnKit takes how many people see a typical post of yours, divides by 1,000 and multiplies by $${cpm}. If 38,200 people see a typical post, that is about $180 a post, $540 a video and $300 a podcast mention. You can change it any time.`,
+    a: `Start from your reach. EarnKit takes how many people see a typical post of yours, divides by 1,000 and multiplies by $${cpm}. For example: ${EXAMPLE} You can change it any time.`,
   },
   {
     q: 'Is it safe to pay a creator on EarnKit?',
@@ -162,7 +166,7 @@ export const FAQ: Faq[] = [
   },
   {
     q: 'How is my worth worked out?',
-    a: `From the views on your last ${WORTH.postsConsidered} original posts in the past ${WORTH.windowDays} days. We take the middle value, divide by 1,000 and multiply by $${cpm}, then round. A video is ${WORTH.videoMultiplier} times a post, a podcast mention ${WORTH.podcastMultiplier} times.`,
+    a: `From the views on your last ${WORTH.postsConsidered} original posts in the past ${WORTH.windowDays} days. We take the middle value, divide by 1,000 and multiply by $${cpm}, then round. A video is ${WORTH.videoMultiplier} times a post, a quote post half a post and a podcast mention ${WORTH.podcastMultiplier} times.`,
   },
 ];
 

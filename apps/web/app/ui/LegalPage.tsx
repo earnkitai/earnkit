@@ -5,7 +5,7 @@ import { getSignedInNav } from '../../lib/auth/session';
 
 export type LegalSection = { title: string; p: string[] };
 
-export const LAST_UPDATED = 'Last updated 21 December 2026';
+export const LAST_UPDATED = 'Last updated 23 December 2026';
 
 /** Terms and Privacy: one short column, plain words. */
 export async function LegalPage({ title, lede, sections }: { title: string; lede: string; sections: LegalSection[] }) {

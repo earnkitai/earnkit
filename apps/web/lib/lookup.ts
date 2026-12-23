@@ -1,7 +1,7 @@
 import { sql } from './db'
 import { syncCreatorFromX } from './creator'
 import { normaliseHandle } from './handle'
-import type { PriceSet } from './prices'
+import { pricesFromRow, type PriceSet } from './prices'
 import { WORTH } from './worth/config'
 import { engagement, inferTopics, p90, priceRange, prices, selectRecent, typicalReach } from './worth/worth'
 import { X_COSTS } from './x/costs'
@@ -59,19 +59,12 @@ async function fromProfile(p: Profile): Promise<LookupResult> {
     select price_post, price_video, price_podcast, price_quote, price_reply from creators
     where x_user_id = ${p.x_user_id} and live = true`
   if (c) {
-    const d = prices(reach)
     return {
       kind: 'member',
       ...who,
       reach,
       engagement: eng,
-      prices: {
-        post: c.price_post ?? d.post,
-        video: c.price_video ?? d.video,
-        podcast: c.price_podcast ?? d.podcast,
-        quote: c.price_quote ?? d.quote,
-        reply: c.price_reply ?? d.reply,
-      },
+      prices: pricesFromRow(c, prices(reach)),
     }
   }
   return { kind: 'other', ...who, reach, range: priceRange(prices(reach).post) }
@@ -199,13 +192,7 @@ function selfFromProfile(p: Profile, c: SelfCreator): LookupResult {
       ...who,
       reach,
       engagement: eng,
-      prices: {
-        post: c.price_post ?? d.post,
-        video: c.price_video ?? d.video,
-        podcast: c.price_podcast ?? d.podcast,
-        quote: c.price_quote ?? d.quote,
-        reply: c.price_reply ?? d.reply,
-      },
+      prices: pricesFromRow(c, d),
     }
   }
   return { kind: 'claimable', ...who, reach, engagement: eng, prices: d }

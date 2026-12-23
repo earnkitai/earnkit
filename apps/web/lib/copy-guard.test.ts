@@ -45,3 +45,15 @@ test('no em dash in the changed copy files', () => {
     assert.ok(!readFileSync(join(root, f), 'utf8').includes('\u2014'), f)
   }
 })
+
+test('no page says the creator is paid on posting: it is 24 hours after', () => {
+  const hits: string[] = []
+  for (const f of [...walk(join(root, 'app')), ...walk(join(root, 'lib'))]) {
+    if (f.endsWith('.test.ts')) continue
+    readFileSync(f, 'utf8').split('\n').forEach((l, i) => {
+      if (/the moment it(&apos;|')s live|once it(&apos;|')s live|until the post is live/i.test(l)) hits.push(`${f}:${i + 1}`)
+    })
+  }
+  assert.deepEqual(hits, [])
+  assert.match(readFileSync(join(root, 'app/ui/HowItWorks.tsx'), 'utf8'), /24 hours after it&apos;s live\. No fees for creators\./)
+})
