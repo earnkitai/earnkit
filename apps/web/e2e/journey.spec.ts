@@ -170,9 +170,8 @@ test('offer to someone not on EarnKit: offer, sign in, accept with a wallet, pay
 
   // 1. devtom finds new_voice from /creators and offers $150 for a post. new_voice is not on EarnKit.
   await signIn(page, 'devtom', '/creators');
-  const box = page.getByRole('search', { name: 'Who do you want posting about you?' });
-  await box.getByRole('textbox', { name: 'X handle' }).fill('@new_voice');
-  await box.getByRole('button', { name: 'Make an offer' }).click();
+  await page.getByRole('searchbox', { name: 'Search creators or type an @handle' }).fill('@new_voice');
+  await page.getByRole('button', { name: 'Make an offer to @new_voice' }).click();
   await expect(page).toHaveURL('/@new_voice');
   await page.getByRole('spinbutton', { name: 'Your offer' }).fill('150');
   await page.getByRole('textbox', { name: 'Brief' }).fill(BRIEF);

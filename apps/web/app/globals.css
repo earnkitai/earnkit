@@ -159,11 +159,6 @@ button{font:inherit;border:0;cursor:pointer}
 
 /* Find creators */
 .finder{flex:1;padding:150px 24px 80px}
-.fblock.fofr{margin-bottom:96px}
-.fofr .ftitle{font-size:44px}
-.fofr .hwrap{margin-top:30px}
-.fofrnote{font-size:13.5px;text-align:center;margin-top:12px}
-.fofrnote[role=alert]{color:#B42318}
 .fblock{width:640px;max-width:100%;margin:0 auto;display:flex;flex-direction:column;align-items:center}
 .ftitle{font-size:52px;letter-spacing:-.05em;line-height:1;text-align:center}
 .fsearch{width:100%;height:60px;display:flex;align-items:center;gap:12px;padding:0 24px;border-radius:999px;margin-top:34px;box-shadow:0 10px 40px rgba(30,40,90,.07);color:var(--ink3)}
@@ -176,6 +171,12 @@ button{font:inherit;border:0;cursor:pointer}
 .fchips{display:flex;gap:8px;margin-top:16px;justify-content:center;max-width:100%}
 .fchip{height:36px;display:flex;align-items:center;padding:0 16px;border-radius:999px;font-size:13.5px;color:var(--ink2);white-space:nowrap;flex:none;font-family:inherit}
 .fchip.on{background:var(--ink);color:#fff;border:1px solid var(--ink)}
+.foffer{max-width:1000px;margin:20px auto 0}
+.fcard.foffbtn{width:100%;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:4px;text-align:left;font:inherit;color:var(--ink);cursor:pointer;padding:18px 22px;border-radius:26px}
+.fcard.foffbtn:disabled{opacity:.6;cursor:default}
+.foffmain{font-weight:600;font-size:16px}
+.foffsub{font-size:13px;color:var(--ink2)}
+.foffer-err{font-size:13.5px;color:#B42318;margin-top:10px;text-align:center}
 .fgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:56px auto 0;max-width:1000px}
 .fcard{border-radius:26px;padding:22px;display:block}
 .fwho{display:flex;align-items:center;gap:12px}
@@ -193,9 +194,6 @@ button{font:inherit;border:0;cursor:pointer}
 .fempty a{color:var(--ink);font-weight:500;text-decoration:underline;margin-left:4px}
 @media (max-width:760px){
   .finder{padding:110px 20px 60px}
-  .fblock.fofr{margin-bottom:56px}
-  .fofr .ftitle{font-size:30px}
-  .fofr .hwrap{margin-top:20px}
   .ftitle{font-size:32px}
   .fsearch{height:52px;margin-top:20px;padding:0 18px}
   .fsearch kbd{display:none}
@@ -205,6 +203,7 @@ button{font:inherit;border:0;cursor:pointer}
   .fchip{height:34px}
   .fgrid{grid-template-columns:1fr;gap:12px;margin-top:28px}
   .fcard{border-radius:22px;padding:14px 16px;display:flex;align-items:center;justify-content:space-between}
+  .fcard.foffbtn{padding:14px 18px;border-radius:22px;align-items:flex-start;justify-content:center}
   .fav{width:38px;height:38px}
   .fnums{margin-top:0;gap:18px}
   .fnums > div:first-child,.fnums .flbl,.fhandle{display:none}
