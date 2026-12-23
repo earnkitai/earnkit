@@ -136,6 +136,8 @@ function formatError(b: Booking, post: XTweet): string | null {
   return null
 }
 
+const notFrom = (handle: string) => `That post isn't from @${handle}.`
+
 type Deps = { provider?: Pick<XProvider, 'tweetById' | 'ready'>; now?: Date }
 
 const CANT = "This booking can't do that now."
@@ -182,7 +184,7 @@ export async function checkPost(b: Booking, url: string, deps: Deps & { count?: 
     return definiteXError(e) ? { error: CANT_SEE } : later('unreachable')
   }
   if (post === 'not_found') return { error: CANT_SEE }
-  if (post.authorId !== String(c.x_user_id)) return { error: `That post isn't from @${c.handle}.` }
+  if (post.authorId !== String(c.x_user_id)) return { error: notFrom(String(c.handle)) }
   const wrong = formatError(b, post)
   if (wrong) return { error: wrong }
   // X gives created_at to the second: a post in the same second as the payment counts (M5: funded_at, not the yes).
@@ -242,11 +244,28 @@ export async function verifySubmitted(code: string, deps: Deps = {}): Promise<'l
 export const REREAD_GAP_MS = 10 * 60_000
 
 /**
+ * X shows the post. M-2: an earlier not_found is cleared here, even if the settle that follows finds the row
+ * busy. `wrong`: it is no longer what they paid for, so it pays nobody. The reason is kept for /admin, and the
+ * first time a needs_owner event is written (one per booking), which the sweep turns into one owner alert
+ * (notify alertsDue). No state or money moves: a later read that matches pays as usual.
+ */
+async function recordReread(id: number, wrong: string | null, now: Date): Promise<void> {
+  await sql.begin(async (tx) => {
+    const [live] = await tx`update bookings set post_gone_at = null, post_reject_reason = ${wrong} where id = ${id} and state = 'live' returning id`
+    if (!live || !wrong) return
+    await tx`
+      insert into booking_events (booking_id, kind, at, data)
+      select ${id}, 'needs_owner', ${now}, ${tx.json({ payoutReread: true, reason: wrong })}
+      where not exists (select 1 from booking_events where booking_id = ${id} and kind = 'needs_owner' and data ? 'payoutReread')`
+  })
+}
+
+/**
  * The payout re-read of a live post at flag_by (store.settle calls it outside the row lock, then decides
  * under it). Charged to the post lane. present: X shows the creator's post. gone: X said not_found (or a
  * definite 400/404) now and at least 10 minutes before (post_gone_at). unknown: anything else (X not set up,
  * the cap refused, X unreachable, a first not_found, a read under 10 minutes old, not live, or a post that is
- * no longer the format they paid for, which the owner decides): no money moves.
+ * no longer the creator's or no longer the format they paid for, which the owner is told of once): no money moves.
  * At most one read per booking per 10 minutes, claimed in the DB before the charge (post_rechecked_at), so
  * two settles at once read once.
  */
@@ -259,7 +278,8 @@ export async function rereadPost(b: Booking, deps: Deps = {}): Promise<'present'
     update bookings set post_rechecked_at = ${now}
     where id = ${b.id} and state = 'live' and post_id = ${b.postId}
       and (post_rechecked_at is null or post_rechecked_at <= ${new Date(now.getTime() - REREAD_GAP_MS)})
-    returning post_gone_at, post_reject_reason, (select x_user_id from creators where id = ${b.creatorId}) as creator_x`
+    returning post_gone_at, (select x_user_id from creators where id = ${b.creatorId}) as creator_x,
+      (select handle from creators where id = ${b.creatorId}) as creator_handle`
   if (!claim) return 'unknown'
   if (!(await chargeX(X_COSTS.postRead, 'post', now))) return 'unknown'
 
@@ -267,18 +287,11 @@ export async function rereadPost(b: Booking, deps: Deps = {}): Promise<'present'
   try {
     const post = await provider.tweetById(b.postId)
     if (post === 'not_found') gone = true
-    else if (post.authorId === String(claim.creator_x)) {
-      // M-2: the post is there, so an earlier not_found is cleared even if the settle that follows finds the row
-      // busy. In the wrong format it still pays nobody: the reason is kept for the owner (/admin).
-      const wrong = formatError(b, post)
-      if (claim.post_gone_at || claim.post_reject_reason !== wrong)
-        await sql`update bookings set post_gone_at = null, post_reject_reason = ${wrong} where id = ${b.id} and state = 'live'`
+    else {
+      const wrong = post.authorId === String(claim.creator_x) ? formatError(b, post) : notFrom(String(claim.creator_handle))
+      await recordReread(b.id, wrong, now)
       if (!wrong) return 'present'
-      console.error('payout re-read: format changed')
-      return 'unknown'
-    } else {
-      // Not expected for a post that passed the check; the owner sees it as waiting on X.
-      console.error('payout re-read: author changed')
+      console.error('payout re-read: the post no longer matches')
       return 'unknown'
     }
   } catch (e) {

@@ -13,6 +13,7 @@ import type { XTweet } from '../x/provider'
 import { checkPost, hasMustLink, hasMustTag, parsePostUrl, pastePost, rereadPost, verifySubmitted, MAX_POST_CHECKS } from './post-check'
 import { FIXTURE_POSTS, fixtureProvider } from '../x/fixture'
 import { parseDate } from './request'
+import { sweep } from './sweep'
 import { chargeX, currentMonth } from '../x/spend'
 import { XApiError } from '../x/real'
 
@@ -846,4 +847,52 @@ test('re-read (v7.4): the wrong format clears an earlier not_found, so one later
   assert.equal(await read(30, good), 'released')
   const s = (await getBooking(b.code))!
   assert.deepEqual([s.postGoneAt, s.postRejectReason], [null, null])
+})
+
+test('re-read mismatch: one needs_owner event and one owner alert with the reason across hourly sweeps, no money moves, and a later match pays', db, async () => {
+  const saved = { owners: process.env.KIT_OWNER_X_IDS, email: process.env.KIT_OWNER_EMAIL }
+  process.env.KIT_OWNER_X_IDS = 'fx-owner'
+  process.env.KIT_OWNER_EMAIL = 'owner@example.com'
+  try {
+    const t = clockNow()
+    const good = tweet(t, 'quote', [quoted(TARGET.postId)])
+    const cases: [XTweet, string][] = [
+      [tweet(t, 'post', []), NOT_QUOTE],
+      [{ ...good, authorId: 'fx-other' }, "That post isn't from @maya_builds."],
+    ]
+    let ids: { creatorId: number; founderId: number } | undefined
+    for (const [i, [bad, reason]] of cases.entries()) {
+      const b = await funded(t, ids, null, { format: 'quote', target: TARGET })
+      ids = { creatorId: b.creatorId, founderId: b.founderId }
+      assert.deepEqual(await pastePost(b, { xUserId: MAYA }, URL_OF(`187000000000000002${i}`), { provider: provider(good), now: new Date(t.getTime() + 3 * H) }), { ok: true })
+      const pay = (await getBooking(b.code))!.flagBy!
+      const captures = escrowOps('capture')
+      for (let h = 0; h < 4; h++) await sweep(new Date(pay.getTime() + h * H), { provider: provider(bad) })
+      const s = (await getBooking(b.code))!
+      assert.deepEqual([s.state, s.postRejectReason, s.postGoneAt, s.pendingTx], ['live', reason, null, null])
+      assert.equal(escrowOps('capture'), captures)
+      const events = await sql`select data from booking_events where booking_id = ${b.id} and kind = 'needs_owner'`
+      assert.deepEqual(events.map((e) => e.data), [{ payoutReread: true, reason }])
+      const alerts = await sql`select user_x_id, email from notifications where booking_code = ${b.code} and kind = 'owner_alert' order by user_x_id`
+      assert.deepEqual(alerts.map((a) => a.user_x_id).sort(), ['fx-owner', '~owner'])
+
+      // A stuck chain write on the same booking is a different problem: it still gets its own alert, once.
+      await sql`insert into booking_events (booking_id, kind, at, data) values (${b.id}, 'needs_owner', ${pay}, '{}')`
+      await sweep(new Date(pay.getTime() + 4 * H), { provider: provider(bad) })
+      await sweep(new Date(pay.getTime() + 5 * H), { provider: provider(bad) })
+      assert.equal((await sql`select 1 from notifications where booking_code = ${b.code} and kind = 'owner_alert' and user_x_id = 'fx-owner'`).length, 2)
+
+      // Right again: the sweep pays by itself, and nothing more is sent to the owner.
+      await sweep(new Date(pay.getTime() + 6 * H), { provider: provider(good) })
+      assert.equal((await getBooking(b.code))!.state, 'released')
+      assert.equal(escrowOps('capture'), captures + 1)
+      assert.equal((await sql`select 1 from notifications where booking_code = ${b.code} and kind = 'owner_alert' and user_x_id = 'fx-owner'`).length, 2)
+    }
+    assert.equal(escrowOps('void'), 0)
+  } finally {
+    for (const [k, v] of [['KIT_OWNER_X_IDS', saved.owners], ['KIT_OWNER_EMAIL', saved.email]] as const) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
 })

@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  engagement, formatReach, inferTopics, niceRound, priceFor, priceRange, prices, typicalReach,
+  engagement, formatReach, inferTopics, priceFor, priceRange, prices, typicalReach,
   type PostMetrics,
 } from "./worth";
+import { niceRound } from "../prices";
 
 const now = new Date("2026-12-20T00:00:00Z");
 const post = (impressions: number, daysAgo = 1, likes = 0): PostMetrics => ({

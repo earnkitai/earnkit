@@ -240,3 +240,11 @@ test('v7.4: a quote post is named in full in every notice, never a bare quote', 
   }
   assert.equal(noticeCopy('requested', ctx({ state: 'requested', format: 'quote', priceCents: 9000 })).subject, 'Request: $90 quote post from Draftbase')
 })
+
+test('owner alert: a payout the re-read refused says why, and says no chain write is stuck', () => {
+  const n = noticeCopy('owner_alert', ctx({ state: 'live', payoutBlocked: "That isn't a quote of the post they asked for." }))
+  assert.equal(n.headline, 'A payout is waiting on the post')
+  assert.match(n.note!, /^That isn't a quote of the post they asked for\. It pays by itself if the post is right again\./)
+  assert.doesNotMatch(n.note!, /stuck/)
+  assert.match(noticeCopy('owner_alert', ctx({ state: 'live' })).note!, /A chain write is stuck/)
+})

@@ -139,3 +139,28 @@ test('home: the quote price goes down to $10 and refuses $9; the formats are on 
   await expect(page.getByText('Quote post $10')).toBeVisible();
   expect(await db((sql) => sql`select price_post, price_quote, price_reply from kit.creators where handle_lc = 'maya_builds'`)).toEqual([{ price_post: 180, price_quote: 10, price_reply: null }]);
 });
+
+test('no quote price set: half the post price on the page, at home and in the sheet, and that is what is charged', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await spendFreeBooking('devtom');
+  await signIn(page, 'maya_builds', '/');
+  await db((sql) => sql`update kit.creators set live = true, price_post = 100, price_quote = null, payout_address = ${MAYA_WALLET}, payout_via = 'base' where handle_lc = 'maya_builds'`);
+  await page.goto('/home');
+  await expect(page.getByText('Quote post $50')).toBeVisible();
+  await signIn(page, 'devtom', '/@maya_builds');
+  await expect(page.locator('.offers .of', { hasText: 'A quote of your post' }).locator('.ofp')).toHaveText('$50');
+  await page.goto('/@maya_builds?book=quote');
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByRole('spinbutton', { name: 'Offer' })).toHaveValue('50');
+  await sheet.getByRole('textbox', { name: 'Brief' }).fill(BRIEF);
+  await sheet.getByLabel('Post to quote').fill(TARGET);
+  await sheet.getByRole('button', { name: 'Send request' }).click();
+  await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/, { timeout: 20_000 });
+  const code = new URL(page.url()).pathname.split('/').pop()!;
+  await signIn(page, 'maya_builds', `/b/${code}`);
+  await page.getByRole('button', { name: 'Accept' }).click();
+  await page.getByRole('dialog', { name: 'Accept' }).getByRole('button', { name: 'Accept' }).click();
+  await expect(page.getByRole('heading', { name: /Waiting for .* to pay \$50/ })).toBeVisible();
+  await signIn(page, 'devtom', `/b/${code}`);
+  await expect(page.getByText('$55').first()).toBeVisible();
+});

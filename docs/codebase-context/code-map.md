@@ -657,9 +657,9 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 ## v7.4 quote posts
 
 - `lib/formats.ts`: `Format`, `FORMATS_ON_SALE` (the one list; reply is off), `SaleFormat`, `UNCLAIMED_FORMATS`, `NOUN`, `orList`, `SOLD_WORDS`, `TARGET` (field label and missing-link line). `lib/booking/machine.ts` re-exports the `Format` type
-- `lib/worth/worth.ts` `priceFor(format, reach)` (all five) and `prices(reach)` (on sale); `lib/prices.ts` `PriceSet`, `PriceInput`, `clampPrices` (absent stays absent), `pricesFromRow`
+- `lib/worth/worth.ts` `priceFor(format, reach)` (all five) and `prices(reach)` (on sale); `lib/prices.ts` `PriceSet`, `PriceInput`, `clampPrices` (absent stays absent), `pricesFromRow` (an unset quote price is half the post price), `niceRound`
 - `app/ui/PriceStepper.tsx` `PriceRows` (claim and home); `app/ui/booking/format.ts` `FORMAT` (short label and icon, used by every list)
 - `app/ui/RequestForm.tsx` "Post to quote" above the brief; `BookSheet` passes `Prefill` (`requestAgain`, target included); `app/ui/booking/TargetPost.tsx` (creator, founder and Locked views)
-- `lib/booking/post-check.ts` `formatError`, `rereadPost`; `lib/booking/admin.ts` the waiting reason
+- `lib/booking/post-check.ts` `formatError`, `rereadPost`, `recordReread` (one `needs_owner` event per refused payout; `lib/notify/index.ts` `alertsDue` sends the one owner alert); `lib/booking/admin.ts` the waiting reason
 - `lib/docs-copy.ts` `EXAMPLE`, shared with `lib/llms.ts`
 - `db/migrations/016_reply_quote.sql`; `e2e/quote.spec.ts`; shots `shots/v74-*`

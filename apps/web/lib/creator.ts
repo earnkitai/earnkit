@@ -102,7 +102,7 @@ export type CreatorPage = {
 
 /**
  * A live creator's public page, from the DB only (never X). Matches the handle in any case.
- * Unset prices come from reach, the same defaults the claim page offers.
+ * Unset prices are the defaults of pricesFromRow.
  */
 export async function liveCreatorByHandle(handle: string): Promise<CreatorPage | null> {
   const h = handle.trim().replace(/^@/, '').toLowerCase()

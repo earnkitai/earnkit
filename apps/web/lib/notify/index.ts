@@ -249,12 +249,15 @@ export async function notify(kind: NotifyKind, booking: NoticeSource): Promise<v
   }
 }
 
-/** The owner's alert for a booking that reached needs_owner: once per booking (bell for owners, one email). */
-export async function alertOwner(bookingId: number): Promise<number> {
+/**
+ * The owner's alert for a booking that reached needs_owner: once per booking (bell for owners, one email).
+ * payoutBlocked: the payout re-read refused the post. It has its own key, so neither alert hides the other.
+ */
+export async function alertOwner(bookingId: number, payoutBlocked: string | null = null): Promise<number> {
   try {
     const [r] = await sql`select * from bookings where chain_id = ${currentChainId()} and id = ${bookingId}`
     if (!r) return 0
-    return (await record('owner_alert', sourceFromRow(r), `${r.code}:owner_alert`)).length
+    return (await record('owner_alert', { ...sourceFromRow(r), payoutBlocked }, `${r.code}:owner_alert${payoutBlocked ? ':payout' : ''}`)).length
   } catch (e) {
     logged('owner_alert', e)
     return 0
@@ -291,17 +294,27 @@ export async function remindDue(now: Date): Promise<number> {
   return n
 }
 
-/** Owner alerts the transaction hook missed: every booking with a needs_owner outbox row or event. */
+/**
+ * Owner alerts not sent yet: every booking with a needs_owner outbox row or event (the backstop for the
+ * transaction hook), then every live one whose payout re-read refused the post (sent only from here).
+ */
 export async function alertsDue(): Promise<number> {
   const chainId = currentChainId()
   const rows = await sql`
     select b.id from bookings b
     where b.chain_id = ${chainId} and (exists (select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status = 'needs_owner')
-        or exists (select 1 from booking_events e where e.booking_id = b.id and e.kind = 'needs_owner'))
-      and not exists (select 1 from notifications n where n.booking_code = b.code and n.kind = 'owner_alert')
+        or exists (select 1 from booking_events e where e.booking_id = b.id and e.kind = 'needs_owner' and not e.data ? 'payoutReread'))
+      and not exists (select 1 from notifications n where n.dedupe_key = b.code || ':owner_alert')
     order by b.id`
   let n = 0
   for (const r of rows) n += await alertOwner(Number(r.id))
+  const blocked = await sql`
+    select b.id, e.data->>'reason' as reason from bookings b
+    join booking_events e on e.booking_id = b.id and e.kind = 'needs_owner' and e.data ? 'payoutReread'
+    where b.chain_id = ${chainId} and b.state = 'live'
+      and not exists (select 1 from notifications n where n.dedupe_key = b.code || ':owner_alert:payout')
+    order by b.id`
+  for (const r of blocked) n += await alertOwner(Number(r.id), String(r.reason))
   return n
 }
 

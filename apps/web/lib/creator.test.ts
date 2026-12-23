@@ -122,3 +122,41 @@ test('liveCreatorByHandle reads the stored quote price, and never shows a reply 
   const c = await liveCreatorByHandle('maya_builds')
   assert.deepEqual(c?.prices, { post: 180, video: 540, podcast: 300, quote: 12 })
 })
+
+test('an unset quote price is half the post price on every surface, and that is what a booking charges', db, async () => {
+  const { creatorHome } = await import('./home')
+  const { searchCreators } = await import('./search')
+  const { lookup, lookupSelf } = await import('./lookup')
+  const { findCreatorsTool, worthTool } = await import('./mcp/tools')
+  const { createRequest } = await import('./booking/request')
+  const { payQuote } = await import('./booking/quote')
+  const { getBooking } = await import('./booking/store')
+  await sql`insert into creators (x_user_id, handle, handle_lc, name) values ('u2', 'devtom', 'devtom', 'Tom')`
+  await sql`update x_profiles set typical_reach = 213, handle = 'Maya_Builds' where x_user_id = 'u1'`
+  // [post, stored quote, shown quote]
+  for (const [post, stored, want] of [[100, null, 50], [210, null, 110], [20, null, 10], [100, 45, 45]] as const) {
+    await sql`update creators set live = true, price_post = ${post}, price_quote = ${stored} where x_user_id = 'u1'`
+    const page = (await liveCreatorByHandle('maya_builds'))!.prices.quote
+    const home = (await creatorHome('u1'))!.prices.quote
+    const [found] = await searchCreators()
+    const pub = await lookup('maya_builds')
+    const self = await lookupSelf('u1')
+    const mcp = await worthTool({ handle: 'maya_builds' }, '1.1.1.1')
+    assert.ok(pub.kind === 'member' && self.kind === 'member' && 'prices' in mcp && mcp.prices)
+    const [tool] = (await findCreatorsTool({})).creators
+    assert.deepEqual([page, home, found.prices.quote, pub.prices.quote, self.prices.quote, tool.prices.quote, (mcp.prices as { quote: number }).quote], Array(7).fill(want), `post ${post}`)
+    // The sheet's Offer starts at the page price; the booking is charged exactly that.
+    const r = await createRequest('u2', {
+      handle: 'maya_builds', format: 'quote', brief: 'Say it', offerCents: page * 100, targetUrl: 'https://x.com/devtom/status/123',
+      preferredAt: new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10),
+    })
+    assert.ok('code' in r, JSON.stringify(r))
+    const q = await payQuote(sql, (await getBooking(r.code))!, new Date())
+    assert.equal(q.priceCents, want * 100)
+    await sql`delete from booking_events`
+    await sql`delete from bookings`
+    // Nothing was written back to the stored price.
+    const [c] = await sql`select price_quote from creators where x_user_id = 'u1'`
+    assert.equal(c.price_quote, stored)
+  }
+})

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { clampPrice, clampPrices, FORMAT_FLOOR, stepDown, stepUp } from './prices'
+import { clampPrice, clampPrices, FORMAT_FLOOR, pricesFromRow, stepDown, stepUp } from './prices'
 
 test('clampPrice: nonsense becomes a whole-dollar price between $20 and $100,000', () => {
   assert.equal(clampPrice('post', 0), 20)
@@ -68,4 +68,17 @@ test('stepDown mirrors stepUp and never goes under the format floor', () => {
   assert.equal(stepDown('reply', 7), 5)
   assert.equal(stepDown('quote', 15), 10)
   assert.equal(stepDown('quote', 10), 10)
+})
+
+test('pricesFromRow: an unset quote price is half the effective post price, rounded, at least $10', () => {
+  const d = { post: 20, video: 60, podcast: 35, quote: 10 }
+  const quote = (row: Record<string, unknown>, defaults = d) => pricesFromRow(row, defaults).quote
+  assert.equal(quote({ price_post: 100, price_quote: null }), 50)
+  assert.equal(quote({ price_post: 195 }), 100)
+  assert.equal(quote({ price_post: 20 }), 10)
+  assert.equal(quote({ price_post: 100, price_quote: 12 }), 12)
+  // No stored post price: the reach one.
+  assert.equal(quote({}, { ...d, post: 180, quote: 90 }), 90)
+  // The others still come from reach.
+  assert.deepEqual(pricesFromRow({ price_post: 100 }, d), { post: 100, video: 60, podcast: 35, quote: 50 })
 })

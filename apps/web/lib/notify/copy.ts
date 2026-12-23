@@ -5,7 +5,7 @@
  * No em dash, no emoji. Only what needs the person or moves money (owner ruling 2026-12-21).
  */
 
-import type { Format } from '../booking/machine'
+import { LIVE_OVERDUE_MS, type Format } from '../booking/machine'
 
 /** The kinds a booking transition sends (store.ts noticeKind). */
 export const NOTIFY_KINDS = ['requested', 'countered', 'accepted', 'declined', 'expired', 'lapsed', 'cancelled', 'locked', 'live', 'paid', 'refunded', 'flagged_owner', 'locked_on_yes'] as const
@@ -38,6 +38,8 @@ export type NoticeBooking = {
   /** Refunded: no flag and the post seen gone means the automatic refund at the payout re-read, not a review. */
   flagReason?: string | null
   postGoneAt?: Date | null
+  /** Owner alert: why the payout re-read won't pay (post-check.ts). Without it, the alert is a stuck chain write. */
+  payoutBlocked?: string | null
 }
 export type Person = { name: string; handle: string }
 export type NoticeContext = { booking: NoticeBooking; founder: Person; creator: Person }
@@ -169,6 +171,8 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
     case 'flagged_owner':
       return { ...owner, subject: `Flagged: ${T} ${f}, ${F} and ${C}`, amount: T, money: `${T} on hold`, headline: `${F} flagged a ${f}`, note: 'Release or refund it on the admin page.' }
     case 'owner_alert':
+      if (b.payoutBlocked)
+        return { ...owner, subject: `${T} booking ${b.code} needs you`, amount: T, money: `${T} on hold`, headline: 'A payout is waiting on the post', note: `${b.payoutBlocked} It pays by itself if the post is right again. If not, settle it on the admin page from ${LIVE_OVERDUE_MS / 3600_000}h after the payout time.` }
       return { ...owner, subject: `${T} booking ${b.code} needs you`, amount: T, money: `${T} on hold`, headline: 'A payment needs you', note: 'A chain write is stuck. Settle it on the admin page.' }
     case 'reminder':
       if (b.state === 'countered')

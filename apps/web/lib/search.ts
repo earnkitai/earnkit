@@ -9,7 +9,7 @@ export type CreatorCard = {
   avatarUrl: string | null
   reach: number
   pricePost: number
-  /** Every format on sale; an unset one is its default from reach. */
+  /** Every format on sale; an unset one is its default (pricesFromRow). */
   prices: PriceSet
   topics: string[]
 }

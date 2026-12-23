@@ -1,5 +1,5 @@
 import { FORMATS_ON_SALE, type Format } from "../formats";
-import { FORMAT_FLOOR, type PriceSet } from "../prices";
+import { FORMAT_FLOOR, niceRound, type PriceSet } from "../prices";
 import { WORTH } from "./config";
 import { TOPICS, TOPIC_KEYWORDS } from "./topics";
 
@@ -55,11 +55,6 @@ export function p90(impressions: number[]): number | null {
   const lo = Math.floor(pos)
   const hi = Math.ceil(pos)
   return Math.round(s[lo] + (s[hi] - s[lo]) * (pos - lo))
-}
-
-export function niceRound(n: number): number {
-  const step = n < 100 ? 5 : n < 1000 ? 10 : 50;
-  return Math.round(n / step) * step;
 }
 
 const MULTIPLIER: Record<Format, number> = {
