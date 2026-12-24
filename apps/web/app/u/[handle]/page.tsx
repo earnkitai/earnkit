@@ -83,7 +83,6 @@ const resolve = cache(async (raw: string): Promise<Resolved | null> => {
 
 type Props = { params: Promise<{ handle: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
 
-const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { handle } = await params;
@@ -92,12 +91,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (r.kind === 'member') {
     const c = r.creator;
     const path = `/@${c.handle}`;
-    const title = `${c.name} (@${c.handle}) on EarnKit: ${usd(c.prices.post)} a post`;
+    const title = `${c.name} (@${c.handle}) on EarnKit`;
     const description =
       c.reach != null
         ? `${formatReach(c.reach)} people see a typical post. Book a ${SOLD_WORDS}.`
         : `Book a ${SOLD_WORDS}.`;
-    const images = [{ url: `${path}/opengraph-image`, ...CARD, alt: `@${c.handle}: ${usd(c.prices.post)} a post` }];
+    const images = [{ url: `${path}/opengraph-image`, ...CARD, alt: `@${c.handle} is open for paid posts on EarnKit` }];
     return {
       title: { absolute: title },
       description,

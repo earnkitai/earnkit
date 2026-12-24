@@ -61,7 +61,6 @@
 .lh{font-weight:600;font-size:24px;letter-spacing:-.015em;margin-top:16px}
 .lurl{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:15px}
 .lurl .btn{padding:6px 12px;font-size:12.5px}
-.livecard{width:100%;height:auto;aspect-ratio:1200/630;border-radius:18px;margin-top:32px;box-shadow:0 24px 60px rgba(20,30,70,.18);background:#0B0C0F}
 .lshare{margin-top:32px;padding:16px 34px;min-width:240px}
 .llater{font-size:14.5px;margin-top:16px;padding:6px 12px}
 .llater:hover{color:var(--ink)}
@@ -93,7 +92,6 @@
   .tick svg{width:22px;height:22px}
   .lh{font-size:20px;margin-top:14px}
   .lurl{font-size:13.5px;margin-top:6px}
-  .livecard{margin-top:28px;border-radius:14px}
 }
 @keyframes pshup{from{transform:translateY(100%)}to{transform:none}}
 .paidch:focus-visible,.pshpaste:focus-visible{outline:2px solid var(--ink);outline-offset:2px}

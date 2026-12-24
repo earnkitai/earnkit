@@ -41,7 +41,7 @@ test.describe('a live member', () => {
   test('shows prices, stats, a Book button per format, title, canonical and JSON-LD', async ({ page }) => {
     const res = await page.goto('/@maya_builds');
     expect(res?.status()).toBe(200);
-    await expect(page).toHaveTitle('Maya Chen (@maya_builds) on EarnKit: $180 a post');
+    await expect(page).toHaveTitle('Maya Chen (@maya_builds) on EarnKit');
     await expect(page.getByRole('heading', { level: 1, name: 'Maya Chen' })).toBeVisible();
     await expect(page.getByText('@maya_builds · Building AI tools in public')).toBeVisible();
     await expect(page.getByText('38.2k')).toBeVisible();
@@ -141,7 +141,7 @@ test.describe('a live member', () => {
     await page.goto('/@maya_builds');
     await expect(page.locator('.cphead img.av')).toHaveAttribute('src', '/fixtures/maya_builds.png');
     await expect(page.getByText('@Maya_Builds · Building AI tools in public')).toBeVisible();
-    await expect(page).toHaveTitle('Maya Chen (@Maya_Builds) on EarnKit: $180 a post');
+    await expect(page).toHaveTitle('Maya Chen (@Maya_Builds) on EarnKit');
     const canonical = await page.locator('link[rel="canonical"]').getAttribute('href');
     expect(new URL(canonical!).pathname).toBe('/@Maya_Builds');
   });

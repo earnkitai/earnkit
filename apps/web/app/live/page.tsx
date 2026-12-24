@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
 import { Check } from '@phosphor-icons/react/dist/ssr';
 import { Nav } from '../ui/Nav';
-import { XGlyph } from '../ui/XGlyph';
 import { CopyButton } from '../ui/CopyButton';
 import { getSession } from '../../lib/auth/session';
 import { creatorByXUserId } from '../../lib/creator';
@@ -21,9 +20,6 @@ export default async function LivePage() {
   const site = siteUrl();
   const pageUrl = `${site}/@${creator.handle}`;
   const shown = `${new URL(site).host}/@${creator.handle}`;
-  const post = creator.pricePost.toLocaleString('en-US');
-  const intent = `https://x.com/intent/post?text=${encodeURIComponent(`A post from me is worth $${post}, apparently.\n${pageUrl}`)}`;
-
   return (
     <div className="sky page act">
       <Nav bare signedIn={{ handle: creator.handle, avatarUrl: creator.avatarUrl }} />
@@ -36,20 +32,12 @@ export default async function LivePage() {
           <span className="mut">{shown}</span>
           <CopyButton text={pageUrl} />
         </div>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          className="livecard"
-          src={`/u/${creator.handle}/opengraph-image`}
-          width={1200}
-          height={630}
-          alt={`@${creator.handle}: a post is worth $${post}`}
-        />
         <div className="cgrow" />
-        <a className="btn lshare" href={intent} target="_blank" rel="noopener noreferrer">
-          Share on <XGlyph />
+        <a className="btn lshare" href="/home">
+          Go to home
         </a>
-        <a className="llater mut" href="/home">
-          Later
+        <a className="llater mut" href={`/@${creator.handle}`}>
+          See your page
         </a>
       </main>
     </div>
