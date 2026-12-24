@@ -52,7 +52,7 @@ test('the reveal shows $180, the reach line and 180/540/90/300; plus on Post sho
   await expect(post).toHaveValue('20');
 });
 
-test('go live needs no wallet: prices then Go live lands on You\'re live, with the share and the card', async ({ page }) => {
+test('go live needs no wallet: prices then Go live lands on You\'re live, with no share step and no price', async ({ page }) => {
   await signIn(page);
   await page.getByRole('button', { name: 'Raise Post price' }).click();
   await page.getByRole('button', { name: 'Go live' }).click();
@@ -60,14 +60,12 @@ test('go live needs no wallet: prices then Go live lands on You\'re live, with t
   await expect(page).toHaveURL(/\/live$/);
   await expect(page.getByRole('heading', { name: "You're live" })).toBeVisible();
   await expect(page.getByText(/\/@maya_builds$/)).toBeVisible();
-  await expect(page.locator('img.livecard')).toHaveAttribute('src', '/u/maya_builds/opengraph-image');
-
-  const share = page.getByRole('link', { name: 'Share on' });
-  const href = await share.getAttribute('href');
-  expect(href).toMatch(/^https:\/\/x\.com\/intent\/post\?text=/);
-  const text = new URL(href!).searchParams.get('text');
-  expect(text).toMatch(/^A post from me is worth \$190, apparently\.\nhttps?:\/\/[^ ]+\/@maya_builds$/);
-  await expect(page.getByRole('link', { name: 'Later' })).toHaveAttribute('href', '/home');
+  // v7.4.1: nothing to share at go-live, and no price shown back as a card.
+  await expect(page.locator('img.livecard')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Share on' })).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText('$');
+  await expect(page.getByRole('link', { name: 'Go to home' })).toHaveAttribute('href', '/home');
+  await expect(page.getByRole('link', { name: 'See your page' })).toHaveAttribute('href', '/@maya_builds');
 
   const row = await db(async (sql) => (await sql`select live, payout_address, price_post, formats_on, request_rule from kit.creators where handle_lc = 'maya_builds'`)[0]);
   expect(row).toEqual({ live: true, payout_address: null, price_post: 190, formats_on: ['post', 'video', 'quote'], request_rule: 'anyone' });

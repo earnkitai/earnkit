@@ -9,18 +9,18 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
-export const alt = 'What a post from this creator is worth, on EarnKit';
+export const alt = 'A creator open for paid posts on EarnKit';
 
-type Card = { handle: string; post: number; avatar: string | null };
+type Card = { handle: string; avatar: string | null };
 
 async function liveCreator(raw: string): Promise<Card | null> {
   const handle = normaliseHandle(decodeURIComponent(raw));
   if (!handle) return null;
   const [c] = await sql`
-    select handle, price_post, avatar_url from creators
-    where handle_lc = ${handle} and live = true and price_post is not null`;
+    select handle, avatar_url from creators
+    where handle_lc = ${handle} and live = true`;
   if (!c) return null;
-  return { handle: c.handle as string, post: c.price_post as number, avatar: (c.avatar_url as string | null) ?? null };
+  return { handle: c.handle as string, avatar: (c.avatar_url as string | null) ?? null };
 }
 
 export default async function Image({ params }: { params: Promise<{ handle: string }> }) {
@@ -31,12 +31,10 @@ export default async function Image({ params }: { params: Promise<{ handle: stri
   } catch (e) {
     console.error(`og: creator card ${e instanceof Error ? e.message : 'failed'}`);
   }
-  // Not a live creator: the site card. Never a made-up price.
+  // Not a live creator: the site card. No price on a card: the price is on the page, for a buyer (v7.4.1).
   if (!card) return siteCard();
 
   const avatar = await avatarData(card.avatar);
-  const price = `$${card.post.toLocaleString('en-US')}`;
-  const numSize = price.length <= 5 ? 168 : price.length <= 7 ? 150 : 124;
 
   return new ImageResponse(
     (
@@ -90,20 +88,19 @@ export default async function Image({ params }: { params: Promise<{ handle: stri
         <div
           style={{
             display: 'flex',
+            flexDirection: 'column',
             position: 'absolute',
-            left: 78,
-            top: 218,
+            left: 80,
+            top: 232,
             fontFamily: 'Unbounded',
             fontWeight: 500,
-            fontSize: numSize,
+            fontSize: 104,
             letterSpacing: '-0.05em',
-            lineHeight: 1,
+            lineHeight: 1.08,
           }}
         >
-          {price}
-        </div>
-        <div style={{ display: 'flex', position: 'absolute', left: 84, bottom: 62, fontFamily: 'Inter', fontWeight: 400, fontSize: 36, color: 'rgba(255,255,255,0.65)' }}>
-          a post
+          <div style={{ display: 'flex' }}>Open for</div>
+          <div style={{ display: 'flex' }}>paid posts</div>
         </div>
         <div style={{ position: 'absolute', right: 84, bottom: 66, display: 'flex' }}>
           <OgWordmark width={190} color="white" />

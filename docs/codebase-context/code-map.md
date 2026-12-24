@@ -413,8 +413,8 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/lib/lookup.ts` `lookupSelf(xUserId)`: the signed-in creator's own worth, keyed on x_user_id, member budget; `claimable` (prices from reach) or `member` (stored prices); stale cache answers when X is busy
 - `apps/web/app/claim/page.tsx` + `ClaimForm.tsx` + `actions.ts` (`goLive` server action, redirects to /live): the reveal; signed out to /x/start, live to /home; busy, too few posts (20/60/35) and private states
 - `apps/web/app/ui/PriceStepper.tsx` (minus, tap-to-type number, plus), `app/ui/PayoutSheet.tsx` (bottom sheet on phones, centred card on desktop; Base Account `eth_requestAccounts` via dynamic import of `@base-org/account`, or "Use my own wallet"); styles in `app/ui/activate.css`
-- `apps/web/app/live/page.tsx`: You're live, copyable page URL, the card preview, X intent share, Later to /home
-- `apps/web/app/u/[handle]/opengraph-image.tsx`: the black share card (1200x630, nodejs); avatar fetched only from pbs.twimg.com as a data URI; not a live creator gives the site card. Also served at `/@handle/opengraph-image` through the proxy rewrite
+- `apps/web/app/live/page.tsx`: You're live, copyable page URL, Go to home, See your page. No share step and no price (v7.4.1)
+- `apps/web/app/u/[handle]/opengraph-image.tsx`: the black link preview card (1200x630, nodejs): avatar, handle, "Open for paid posts", no price (v7.4.1); avatar fetched only from pbs.twimg.com as a data URI; not a live creator gives the site card. Also served at `/@handle/opengraph-image` through the proxy rewrite
 - `apps/web/e2e/claim.spec.ts`
 
 ## v7 web app (apps/web), Creator page /@handle
