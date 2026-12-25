@@ -9,7 +9,9 @@ const globalForDb = globalThis as unknown as { earnkitSql?: postgres.Sql };
 function connect() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('DATABASE_URL is not set');
-  return postgres(url, { max: 5, onnotice: () => {} });
+  // idle_timeout: an idle pool holds open connections, and Railway only puts a service to sleep after
+  // minutes with no outbound traffic. Closing idle connections lets this service sleep between requests.
+  return postgres(url, { max: 5, idle_timeout: 30, onnotice: () => {} });
 }
 
 /** The pool or one transaction's connection: what read helpers that can run in a transaction take. */
