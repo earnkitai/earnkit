@@ -125,10 +125,18 @@ export function callWindowEnd(now: Date): Date {
 
 // ---- clocks ----
 
+/**
+ * The current time was entered less than 24h before it, which only the founder's first time can be (liveAt is when the
+ * current time was entered). A no-show on it can't refund on silence: they could have had the call already.
+ */
+export function rushed(b: Booking): boolean {
+  return !!b.callAt && !!b.liveAt && b.callAt.getTime() - b.liveAt.getTime() < CALL_NOTICE_MS
+}
+
 /** Where an unanswered report leads. Null: silence settles nothing, so the owner decides. */
 function onSilence(b: Booking, r: CallReport): 'released' | 'refunded' | null {
   if (r.reason !== 'no_show') return null
-  if (r.by === 'founder') return 'refunded'
+  if (r.by === 'founder') return rushed(b) ? null : 'refunded'
   return b.callAgreed ? 'released' : null
 }
 

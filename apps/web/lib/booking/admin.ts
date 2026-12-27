@@ -4,7 +4,7 @@ import { currentChainId } from '../chain/config'
 import { dropEligible, markDropped } from '../chain/outbox'
 import { act, getBooking, ownerXIds } from './store'
 import { apply, type Booking, type BookingState, type Format } from './machine'
-import { CALL_TRIES_ALERT, openDecision, ownerTurn } from './call-rules'
+import { CALL_TRIES_ALERT, openDecision, ownerTurn, rushed } from './call-rules'
 
 /**
  * The owner's desk (/admin, Task 5). Only KIT_OWNER_X_IDS may see or use any of it; the page answers 404
@@ -72,7 +72,7 @@ const REASON: Record<string, string> = {
   time_not_agreed: 'The payout is due, but the founder never agreed to the time',
 }
 
-/** What both sides of a call said, for the owner, and whether the founder ever agreed to the time. */
+/** What both sides of a call said, for the owner, and what makes the time itself doubtful. */
 function sidesOf(b: Booking): string[] {
   const r = b.callReport
   const out: string[] = []
@@ -85,6 +85,7 @@ function sidesOf(b: Booking): string[] {
     else if (r.answerBy) said(other, 'has not answered', null)
   }
   if (b.callAt && !b.callAgreed) out.push('The founder never agreed to the time.')
+  if (r?.by === 'founder' && r.reason === 'no_show' && rushed(b)) out.push('The founder entered the time less than 24 hours before the call.')
   return out
 }
 

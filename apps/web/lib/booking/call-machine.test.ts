@@ -295,6 +295,30 @@ test('silence only pays for a time the founder agreed to', () => {
   }
 })
 
+test('a rushed first time never refunds on silence: the founder takes the call, enters a time a minute away, reports a no-show', () => {
+  const NO = { by: 'founder', report: 'no_show' } as const
+  const enter = (ms: number) => go(funded(), 'set_time', at(H), { by: 'founder', callAt: at(H + ms) })
+  for (const ms of [M, D - 1]) {
+    const b = enter(ms)
+    const t = H + ms
+    const r = go(b, 'report', at(t), NO)
+    assert.deepEqual(apply(r, 'refund', at(t + D - 1)), WAIT)
+    assert.equal(nextOnClock(r, at(t + D)), null)
+    assert.ok(ownerTurn(r, at(t + D)))
+    assert.deepEqual(clocks(go(r, 'refund', at(t + D)), at(t + D)), ['refunded', 'void'])
+    // The person's word still counts at once, and a disagreement is still the owner's.
+    assert.deepEqual(clocks(go(r, 'answer_report', at(t + 1), { by: 'creator', answer: 'agree' }), at(t + 1)), ['refunded', 'void'])
+    assert.ok(ownerTurn(go(r, 'answer_report', at(t + 1), { by: 'creator', answer: 'disagree' }), at(t + 1)))
+    // Nothing else changes: silence still pays, and so does the person's own report.
+    assert.deepEqual(clocks(b, at(t + 15 * M + D)), ['released', 'capture'])
+    assert.deepEqual(clocks(go(b, 'report', at(t), { by: 'creator', report: 'no_show' }), at(t + D)), ['released', 'capture'])
+    // Moved with a day's notice, the normal rule is back.
+    const moved = go(b, 'set_time', at(t - 1), { by: 'creator', callAt: at(5 * D) })
+    assert.deepEqual(clocks(go(moved, 'report', at(5 * D), NO), at(6 * D)), ['refunded', 'void'])
+  }
+  assert.deepEqual(clocks(go(enter(D), 'report', at(H + D), NO), at(H + 2 * D)), ['refunded', 'void'])
+})
+
 test('agree_time: only the founder, only until it starts, only the time they were shown', () => {
   const b = go(live(), 'set_time', at(H), { by: 'creator', callAt: at(6 * D) })
   const agree = (now: Date, i: EventInput) => apply(b, 'agree_time', now, i)

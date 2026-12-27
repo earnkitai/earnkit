@@ -70,6 +70,8 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
   let call: number | null = null
   let callBy: Side = 'founder'
   let agreed = false
+  /** The founder entered the current time less than 24h before it. */
+  let rushed = false
   let flag: { by: Side; why: 'no_show' | 'other' | 'had_call' | 'unagreed'; at: number; answer: 'agree' | 'disagree' | null } | null = null
   // Where the money is going, once decided. A founder's cancel is not due for a day.
   let going: { to: End; due: number; cancel: boolean } | null = null
@@ -88,6 +90,7 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
     if (going) return
     if (flag) {
       if (flag.why !== 'no_show' || flag.answer !== null || now < flag.at + D) return
+      if (flag.by === 'founder' && rushed) return
       if (flag.by === 'founder') going = { to: 'refunded', due: now, cancel: false }
       else if (agreed) going = { to: 'released', due: now, cancel: false }
     } else if (call === null) {
@@ -104,7 +107,8 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
       assert.ok(due, say(`${got.state} with nothing due`))
       assert.equal(got.state, going!.to, say('the money went the other way'))
       if (got.state === 'released') assert.ok(agreed || founderSaidYes || ownerDecided, say('paid on silence for a time the founder never agreed to'))
-      else if (personSpokeUp) assert.ok(ownerDecided || personGaveUp, say('refunded over the word of a person who spoke up'))
+      else assert.ok(!rushed || personGaveUp || ownerDecided, say('refunded on silence after a rushed time'))
+      if (got.state !== 'released' && personSpokeUp) assert.ok(ownerDecided || personGaveUp, say('refunded over the word of a person who spoke up'))
     } else {
       if (!faulty) assert.ok(!due, say(`${got.state}, but the money was due`))
       assert.equal(got.callDecision?.to ?? null, going?.to ?? null, say('the saved decision is lost or wrong'))
@@ -115,7 +119,7 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
   /** A refund is coming that the person can still stop, and until when. */
   const risk = (): number | null => {
     if (going) return going.cancel && now < going.due ? going.due : null
-    if (flag) return flag.by === 'founder' && flag.why === 'no_show' && flag.answer === null ? flag.at + D : null
+    if (flag) return flag.by === 'founder' && flag.why === 'no_show' && flag.answer === null && !rushed ? flag.at + D : null
     return call === null ? 14 * D : null
   }
 
@@ -200,6 +204,7 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
       call = to
       callBy = who as Side
       agreed = who === 'founder'
+      rushed = who === 'founder' && to < now + D
     } else if (e === 'agree_time') agreed = true
     else if (e === 'call_off') {
       if (who === 'creator') personGaveUp = true
@@ -211,8 +216,10 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
     } else if (e === 'confirm' && who === 'founder') {
       founderSaidYes = true
       going = { to: 'released', due: now, cancel: false }
-    } else if (e === 'report') flag = { by: who as Side, why, at: now, answer: null }
-    else if (e === 'answer_report') {
+    } else if (e === 'report') {
+      flag = { by: who as Side, why, at: now, answer: null }
+      if (rushed && who === 'founder' && why === 'no_show') count('no-show after a rushed time')
+    } else if (e === 'answer_report') {
       flag!.answer = answer
       if (answer === 'agree') {
         if (who === 'founder') founderSaidYes = true
@@ -255,7 +262,7 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
 const PATHS = [
   'clock missed', 'clock released', 'clock refunded', 'clock flagged', 'creator set_time live', 'founder set_time live', 'creator set_time', 'founder set_time', 'founder agree_time',
   'creator call_off refunded', 'founder call_off refunded', 'creator had_call flagged', 'creator report flagged', 'founder report flagged', 'founder confirm released',
-  'creator answer_report', 'founder answer_report', 'creator answer_report refunded', 'founder answer_report released', 'owner release released', 'owner refund refunded', 'late', 'real call, refunded by the owner or the person',
+  'no-show after a rushed time', 'creator answer_report', 'founder answer_report', 'creator answer_report refunded', 'founder answer_report released', 'owner release released', 'owner refund refunded', 'late', 'real call, refunded by the owner or the person',
 ]
 
 test('60,000 random walks on the rules: the money moves at most once, and only the way the spec says', async () => {

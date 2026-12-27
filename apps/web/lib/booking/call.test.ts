@@ -615,6 +615,22 @@ test("a time only the person picked never pays on the founder's silence: the own
   }
 })
 
+test('a founder who enters a time a minute away and reports a no-show is not refunded on silence', db, async () => {
+  const t = clockNow()
+  const b = await funded(t)
+  good(await doAt(t, b.code, BEN, 'set_time', { callAt: plus(t, M) }))
+  good(await doAt(plus(t, M), b.code, BEN, 'report', { report: 'no_show' }))
+  const due = plus(t, M + D)
+  fakeEscrowControl.setClock(() => due)
+  await sweep(due, { provider: noX })
+  assert.equal((await getBooking(b.code))!.state, 'flagged')
+  assert.deepEqual(money(), HELD)
+  const [item] = await bookingsNeedingOwner(due)
+  assert.deepEqual(item.sides, ["The founder: the other side didn't show up", 'The person: has not answered', 'The founder entered the time less than 24 hours before the call.'])
+  assert.deepEqual(await ownerRelease(b.code, OWNER.xUserId, due), { ok: true })
+  assert.deepEqual(money(), PAID)
+})
+
 // ---- a cancel is never lost ----
 
 const RPC = () => new EscrowError('unknown', 'rpc down')
