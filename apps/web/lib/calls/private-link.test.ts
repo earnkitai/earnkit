@@ -22,6 +22,7 @@ import { listNotifications, notificationsIdle, unsentCallNotices } from '../noti
 import * as list from './list'
 import * as profile from './profile'
 import * as request from './request'
+import * as view from './view'
 import * as wants from './wants'
 
 /**
@@ -47,6 +48,8 @@ const NOT_READERS = new Set([
   'request.counterCall', 'request.declineCall', 'request.takeCallPrice', 'request.refuseCallPrice', 'request.withdrawCall', 'request.setCallTime', 'request.agreeCallTime',
   'request.callOff', 'request.hadCall', 'request.callWentFine', 'request.reportCall', 'request.answerCallReport', 'request.addCallNote',
   'wants.saveWant', 'wants.savedWants', 'wants.deleteWantEmail',
+  // What is left to do and whose turn it is, from a booking alone: every part of callView, which is called below.
+  'view.callScreen', 'view.callCan', 'view.yourTurn',
   // The owner's own view, which has the link on purpose. The file check below says who may use it.
   'profile.myCallProfile',
 ])
@@ -96,6 +99,11 @@ test('nothing the public or an unpaid founder reads has the booking link', { ski
     'profile.publicCall': { handle: 'linked', call: profile.publicCall(whole) },
     'mcp.findCreatorsTool': await mcp.findCreatorsTool({}),
     'bookingView.viewFor': await bookingView.viewFor(call.code, founder, now),
+    // What the page of a call hands to each side's screen.
+    'view.callView': [
+      view.callView((await bookingView.viewFor(call.code, founder, now))!, 'founder', now),
+      view.callView((await bookingView.viewFor(call.code, { xUserId: ID }, now))!, 'creator', now),
+    ],
     'bookingList.yourRequests': await bookingList.yourRequests('x-founder', now),
     'bookingList.requestsToYou': await bookingList.requestsToYou(ID, now),
     'bookingPublic.publicViewFor': await bookingPublic.publicViewFor(post.code, now),
@@ -108,7 +116,7 @@ test('nothing the public or an unpaid founder reads has the booking link', { ski
     sitemap: await sitemap(),
     creatorsApi: await (await creatorsApi(new Request('https://example.com/api/creators'))).json(),
   }
-  const modules = { creator, creatorPage, search, lookups, offers, list, wants, profile, request, mcp, bookingView, bookingList, bookingPublic }
+  const modules = { creator, creatorPage, search, lookups, offers, list, wants, profile, request, mcp, bookingView, bookingList, bookingPublic, view }
   for (const [m, exports] of Object.entries(modules))
     for (const [name, v] of Object.entries(exports)) {
       const key = `${m}.${name}`
@@ -157,6 +165,55 @@ test('paid: the founder reads the link in one place, and nobody else anywhere', 
   fakeEscrowControl.reset()
 })
 
+/** Every place a paid call can be, as the page hands it to each side: never the link, a wallet, an email or a note for EarnKit. */
+test('a call page gives each side only what is theirs', { skip: !run || process.env.KIT_FAKE_ESCROW !== '1' }, async () => {
+  const now = new Date()
+  const WALLET = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC'
+  const PAYER = '0x90F79bf6EB2c4f870365E785982E1f101E93b906'
+  await sql`update creators set email = 'linked-mail@example.com' where x_user_id = ${ID}`
+  await sql`update creators set email = 'asker-mail@example.com' where x_user_id = 'x-founder'`
+  const seen: string[] = []
+  const check = async (code: string, at: Date, place: string, secret: { founder?: string; creator?: string } = {}) => {
+    for (const [side, xUserId] of [['founder', 'x-founder'], ['creator', ID]] as const) {
+      const v = view.callView((await bookingView.viewFor(code, { xUserId }, at))!, side, at)
+      if (side === 'founder') seen.push(v.screen.is)
+      const s = JSON.stringify(v).toLowerCase()
+      const never = [MARK, WALLET, PAYER, 'linked-mail', 'asker-mail', secret[side === 'founder' ? 'creator' : 'founder']]
+      for (const x of never) if (x) assert.ok(!s.includes(x.toLowerCase()), `${place}: the ${side}'s page has ${x}`)
+      // The person is never shown what the founder pays on top.
+      if (side === 'creator') assert.ok(!s.includes('12500'), `${place}: the person's page has the founder's total`)
+    }
+  }
+  const ok = <T,>(r: T): T => {
+    assert.ok(!(r && typeof r === 'object' && 'error' in r), JSON.stringify(r, (_k, v) => (typeof v === 'bigint' ? String(v) : v)))
+    return r
+  }
+  const asked = await request.askForCall('x-founder', { handle: 'linked', topic: 'advice', note: 'Hi' }, now)
+  assert.ok('code' in asked)
+  const { code } = asked
+  await check(code, now, 'asked')
+  ok(await request.acceptCall(code, ID, { payout: WALLET }, now))
+  await check(code, now, 'said yes')
+  await seedPayment(code, now, { payer: PAYER })
+  fakeEscrowControl.setClock(() => now)
+  ok(await authorizeAndFund(code, 'x-founder', '0x1234', PAYER, now))
+  await check(code, now, 'paid')
+  const start = new Date(now.getTime() + 72 * 3600_000)
+  ok(await request.setCallTime(code, 'x-founder', start.toISOString(), now))
+  await check(code, now, 'booked')
+  const after = new Date(start.getTime() + 3600_000)
+  fakeEscrowControl.setClock(() => after)
+  await check(code, after, 'after')
+  ok(await request.reportCall(code, 'x-founder', { what: 'no_show', note: 'Nobody came' }, after))
+  await check(code, after, 'reported')
+  ok(await request.answerCallReport(code, ID, { answer: 'disagree', note: 'I was there' }, after))
+  ok(await request.addCallNote(code, ID, 'only-for-earnkit-1', after))
+  ok(await request.addCallNote(code, 'x-founder', 'only-for-earnkit-2', after))
+  await check(code, after, 'review', { creator: 'only-for-earnkit-1', founder: 'only-for-earnkit-2' })
+  assert.deepEqual(seen, ['asked', 'pay', 'pick', 'booked', 'after', 'waiting', 'review'])
+  fakeEscrowControl.reset()
+})
+
 function sources(dir: string, out: string[] = []): string[] {
   for (const n of readdirSync(dir)) {
     const p = join(dir, n)
@@ -187,8 +244,8 @@ test('only these files may name the link, and none selects a whole creators row'
   const using = (re: RegExp) => files.filter((x) => re.test(x.src)).map((x) => x.f).sort()
   // Adding a file here means it gives the link to its owner or to a founder who has paid, and nobody else.
   assert.deepEqual(using(/\bcall_link\b/), ['lib/calls/profile.ts'])
-  // The page of a paid booking joins it (Task 5): nothing else may.
-  assert.deepEqual(using(/\bpaidCallLink\b/), ['lib/calls/profile.ts'])
+  // The page of a booking asks for it, only for its founder: nothing else may.
+  assert.deepEqual(using(/\bpaidCallLink\b/), ['app/b/[code]/page.tsx', 'lib/calls/profile.ts'])
   assert.deepEqual(using(/\bmyCallProfile\b/), ['lib/calls/profile.ts', 'lib/home.ts'])
   // The shape with the link in it: only the owner's own panel on /home may be handed one.
   assert.deepEqual(using(/\bMyCallProfile\b/), ['app/home/CallsPanel.tsx', 'lib/calls/profile.ts', 'lib/home.ts'])

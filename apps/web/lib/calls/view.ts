@@ -13,6 +13,7 @@ import { outcome, reviewWhy } from '../notify/call-copy'
  * Times are ISO; the page shows them in the reader's own zone.
  */
 
+type OpenReport = { about: 'no_show' | 'had_call'; note: string | null; until: string; silence: 'released' | 'refunded' | null }
 export type CallScreen =
   /** The founder waits for the answer; the person has it to give. */
   | { is: 'asked'; until: string | null }
@@ -31,7 +32,8 @@ export type CallScreen =
   /** The founder called it off: when the refund goes. */
   | { is: 'off'; refunds: string }
   /** A report or a claim, open for an answer. silence: where the money goes with none (null: EarnKit decides). */
-  | { is: 'waiting' | 'answer'; about: 'no_show' | 'had_call'; note: string | null; until: string; silence: 'released' | 'refunded' | null }
+  | ({ is: 'waiting' } & OpenReport)
+  | ({ is: 'answer' } & OpenReport)
   /** said: what the other side told us, that they know we pass on. mine: the one note this side added. */
   | { is: 'review'; why: string; until: string | null; said: string | null; mine: string | null }
   | { is: 'moving'; to: 'paid' | 'back'; why: string }

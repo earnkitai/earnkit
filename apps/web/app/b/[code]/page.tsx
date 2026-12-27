@@ -18,6 +18,8 @@ import { money } from '../../../lib/money';
 import { siteUrl } from '../../../lib/site';
 import { OfferEnded, OfferTeaser } from './teaser';
 import { Receipt } from './receipt';
+import { CallPage } from './call';
+import { paidCallLink } from '../../../lib/calls/profile';
 import '../../ui/activate.css';
 import '../../ui/creator.css';
 import '../../ui/booking/booking.css';
@@ -58,7 +60,7 @@ async function payProps(b: BookingView, now: Date): Promise<PayProps> {
  * then mock 11; mock 8b for a counter to answer), or an owner (the creator's view, read-only). Anyone else, signed
  * in or not, gets the public view (publicViewFor: the stored row only, no settle, no brief): the receipt of a
  * released booking, or an offer to someone not on EarnKit; without one, signed out goes to sign-in and signed in gets a 404, whether or not the
- * booking exists.
+ * booking exists. A call (v8.0) has its own page (call.tsx), and this is the one place that asks for the booking link.
  */
 export default async function BookingPage({ params, searchParams }: { params: Promise<{ code: string }>; searchParams: Promise<{ lock?: string | string[] }> }) {
   const [{ code }, sp] = await Promise.all([params, searchParams]);
@@ -69,6 +71,7 @@ export default async function BookingPage({ params, searchParams }: { params: Pr
   if (!v) return <PublicPage code={code} signedInSession={!!session} now={now} />;
   const b = v.booking;
   const signedIn = await getSignedInNav();
+  if (b.format === 'call') return <CallPage v={v} me={session!.xUserId} now={now} signedIn={signedIn} calendar={v.role === 'founder' ? await paidCallLink(code, session!.xUserId, now) : null} />;
   const pay = v.role === 'founder' && b.state === 'accepted' && !v.confirming ? await payProps(v, now) : null;
 
   return (

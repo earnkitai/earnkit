@@ -258,3 +258,9 @@ export async function creatorNeedsYou(xUserId: string, now: Date = new Date()): 
     }))
     .sort((a, b) => a.by.getTime() - b.by.getTime())
 }
+
+/** Whether our emails reach this person: an address, and booking emails on. For the pages that would otherwise promise one. */
+export async function emailsReach(xUserId: string): Promise<boolean> {
+  const [c] = await sql`select 1 from creators where x_user_id = ${xUserId} and email is not null and email_bookings`
+  return !!c
+}
