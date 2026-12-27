@@ -2,10 +2,9 @@ import { test, expect, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import { seed } from './helpers/seed';
 import { db, signIn } from './helpers/booking';
+import { look, SHOTS } from './helpers/look';
 
 // v8.0 Task 4: joining for calls, /home, and /@handle in every state. Screenshots only when KIT_SHOTS names a folder.
-const SHOTS = process.env.KIT_SHOTS;
-const SIZES = { 1280: { width: 1280, height: 900 }, 390: { width: 390, height: 844 } } as const;
 const MARK = 'private-marker-4711';
 
 test.beforeEach(async () => {
@@ -15,17 +14,6 @@ test.beforeEach(async () => {
 const pill = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const heading = (page: Page, name: string | RegExp) => page.getByRole('heading', { level: 1, name });
 const creator = (handle = 'maya_builds') => db(async (sql) => (await sql`select * from kit.creators where handle_lc = ${handle}`)[0]);
-
-/** Both sizes, saved when asked for, and never a sideways scroll. */
-async function look(page: Page, name: string) {
-  for (const [w, size] of Object.entries(SIZES)) {
-    await page.setViewportSize(size);
-    await page.waitForTimeout(SHOTS ? 400 : 50);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${name} at ${w} scrolls sideways`).toBeLessThanOrEqual(0);
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}-${w}.png`), fullPage: true });
-  }
-  await page.setViewportSize(SIZES[1280]);
-}
 
 /** Signed in as `handle`, live for calls (and posts, when given), straight in the database. */
 async function withCalls(page: Page, o: { handle?: string; on?: boolean; posts?: boolean; next?: string } = {}) {
