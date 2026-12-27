@@ -667,5 +667,8 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 
 - `apps/web/db/migrations/017_calls.sql`: call profile columns, booking `call_*` columns, `kit.call_wants`
 - `apps/web/lib/formats.ts`: `feeRule(format)`, `CALL_TOPICS`, `CallTopic`, `MIN_CALL_PRICE`, `MAX_CALL_BRIEF`
-- `apps/web/lib/booking/machine.ts`: `feeCents(price, waived, format)`, `maxFeeBpsFor`, `payWindowEnd`, `CallReport`, the call events and the `CALL_*_MS` clocks
+- `apps/web/lib/booking/call-rules.ts`: every call rule. `applyCall`, `callClock`, `ownerTurn`, `openDecision`, `callPickBy`, `callWindowEnd`, `CallReport`, `CallDecision`, `CallEvent`, the `CALL_*_MS` clocks
+- `apps/web/lib/booking/rules.ts`: helpers posts and calls share: `feeCents(price, waived, format)`, `maxFeeBpsFor`, input checks, shared error texts
+- `apps/web/lib/booking/machine.ts`: the post machine; `apply` and `nextOnClock` hand a paid call to `call-rules.ts`; `payWindowEnd`
+- `apps/web/lib/booking/store.ts`: `countTry` (pauses between tries at a call's settlement); `admin.ts` `OwnerItem.sides` (what each side said)
 - `apps/web/lib/booking/quote.ts`: `feeWaivedNow(db, booking)` (never true for a call)
