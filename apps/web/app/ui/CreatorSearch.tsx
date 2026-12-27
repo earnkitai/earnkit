@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { MagnifyingGlass } from '@phosphor-icons/react';
 import { Avatar } from './Avatar';
+import { useEarlyText } from './use-ready';
 import { formatReach } from '../../lib/worth/worth';
 import type { CreatorCard } from '../../lib/search';
 import { handleFromQuery, offerHandle } from '../../lib/handle-query';
@@ -23,6 +24,8 @@ export function CreatorSearch({ initial }: { initial: CreatorCard[] }) {
   // Stale-response guard: a newer tap or keystroke makes an older lookup's answer moot.
   const seq = useRef(0);
   const first = useRef(true);
+  // Typed before the page was interactive: searched like anything else.
+  useEarlyText(input, '', setQ);
   // Set once the "/" shortcut is listening (after hydration); tests wait for it.
   const [ready, setReady] = useState(false);
 

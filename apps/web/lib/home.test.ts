@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { migrate, sql } from './db'
 import { isTestDb, resetKitForTests } from './test-db'
 import { goLiveFor } from './creator'
-import { BAD_EMAIL, UPDATED_TODAY, checkEmail, creatorHome, refreshFor, savePricesFor, setEmailBookingsFor, setEmailFor, setPayoutFor, setTopicsFor, setFormatsFor, setRequestRuleFor, setWontDoFor } from './home'
+import { BAD_EMAIL, UPDATED_TODAY, checkEmail, creatorHome, emailState, refreshFor, savePricesFor, setEmailBookingsFor, setEmailFor, setPayoutFor, setTopicsFor, setFormatsFor, setRequestRuleFor, setWontDoFor } from './home'
 import { fixtureProvider } from './x/fixture'
 
 const run = isTestDb()
@@ -103,6 +103,16 @@ test('Task 9: emailBookings shows on home; the first email turns booking emails 
   assert.deepEqual(await setEmailBookingsFor(ID, true), { ok: true })
   assert.deepEqual(await setEmailFor(ID, 'maya3@example.com'), { ok: true })
   assert.equal((await creatorHome(ID))?.emailBookings, true)
+  // A form that promises to write turns them on, also for the address already saved; clearing one there turns nothing on.
+  assert.deepEqual(await setEmailBookingsFor(ID, false), { ok: true })
+  assert.equal(await emailState(ID), 'off')
+  assert.deepEqual(await setEmailFor(ID, '', { turnOn: true }), { ok: true })
+  assert.deepEqual([(await creatorHome(ID))?.emailBookings, await emailState(ID)], [false, 'none'])
+  await sql`update creators set email = 'maya3@example.com' where x_user_id = ${ID}`
+  assert.deepEqual(await setEmailFor(ID, 'nope', { turnOn: true }), { error: BAD_EMAIL })
+  assert.equal(await emailState(ID), 'off')
+  assert.deepEqual(await setEmailFor(ID, 'maya3@example.com', { turnOn: true }), { ok: true })
+  assert.equal(await emailState(ID), 'on')
   assert.equal(checkEmail('nope'), BAD_EMAIL)
   assert.ok('ok' in (await setEmailFor(ID, " Ana.O'Brien@B\u00dcCHER.example ")))
   assert.equal((await creatorHome(ID))?.email, "Ana.O'Brien@xn--bcher-kva.example")

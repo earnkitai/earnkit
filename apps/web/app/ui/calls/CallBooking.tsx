@@ -7,10 +7,12 @@ import {
   acceptCallAction, addCallNoteAction, agreeCallTimeAction, answerCallReportAction, callOffAction, callWentFineAction, counterCallAction, declineCallAction, hadCallAction,
   refuseCallPriceAction, reportCallAction, setCallTimeAction, takeCallPriceAction, withdrawCallAction,
 } from '../../b/[code]/actions';
-import { saveEmail } from '../../home/actions';
+import { saveEmailBookings, saveEmailOn } from '../../home/actions';
 import { ALSO_TAKE, askPath, priceDigits, TOPIC_LABEL } from '../../../lib/calls/choices';
 import type { CallPerson } from '../../../lib/calls/list';
+import { afterLine, answerLine, closeTime, decidedLine, notAgreed, payPromise, waitingLine } from '../../../lib/calls/says';
 import type { CallView } from '../../../lib/calls/view';
+import type { EmailState } from '../../../lib/home';
 import { boxTime, boxValue, calendarFile } from '../../../lib/calls/when';
 import { money } from '../../../lib/money';
 import { baseAddress, PayoutSheet } from '../PayoutSheet';
@@ -18,7 +20,7 @@ import { PayOnBase } from '../PayOnBase';
 import { AutoRefresh } from '../booking/AutoRefresh';
 import { CreatorAvatar } from '../CreatorAvatar';
 import { useReady, wait } from '../use-ready';
-import { Day, RefreshAt, useAct, useMoment, When } from './bits';
+import { Day, RefreshAt, Says, useAct, useMoment, When } from './bits';
 import './calls.css';
 
 type Sent = { ok: true } | { error: string };
@@ -35,13 +37,13 @@ export type CallBookingProps = {
   /** The founder, once they may pay. */
   pay: { chainId: number; quote: { priceCents: number; feeCents: number; totalCents: number; feeWaived: boolean } } | null;
   /** Whether our emails reach this person. */
-  emails: boolean;
+  emails: EmailState;
   /** The person's first yes asks for what is missing. */
   needs: { link: boolean; payout: boolean };
   /** Other people who take calls, for the founder when this one ended. */
   others: CallPerson[];
-  /** The person, once paid: where the money went. */
-  paid: { via: 'base' | 'wallet' | null; tx: string | null } | null;
+    /** The person, once paid: the wallet this booking paid (short). */
+  paid: { via: 'base' | 'wallet'; to: string | null; tx: string | null } | null;
   /** The money is safe and EarnKit is finishing something. */
   finishing: string | null;
 };
@@ -142,18 +144,28 @@ function Quote({ who, children }: { who: string; children: string }) {
   );
 }
 
-/** A second screen on the same page (a reason, a new time, "are you sure"). Back or Escape returns to the first. */
+/** A second screen on the same page (a reason, a new time, "are you sure"). Back returns to the first, and so does Escape while nothing is typed. */
 function Panel({ title, lead, back = 'Back', onBack, children }: { title: string; lead?: ReactNode; back?: string; onBack: () => void; children: ReactNode }) {
   const h = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     h.current?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
+    // Closed: the screen behind is read out from its title, instead of the focus being lost.
+    return () => {
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body) document.querySelector<HTMLElement>('.kbk h1')?.focus({ preventScroll: true });
+      });
+    };
   }, []);
   return (
     <div
       className="kstep"
       onKeyDown={(e) => {
-        if (e.key === 'Escape') onBack();
+        if (e.key !== 'Escape') return;
+        // A sheet on top closes itself, and typed text is never thrown away by a key.
+        const box = e.currentTarget;
+        if (box.querySelector('[role=dialog]') || [...box.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')].some((i) => i.value.trim())) return;
+        onBack();
       }}
     >
       <h1 className="ext kbig" ref={h} tabIndex={-1}>
@@ -170,7 +182,8 @@ function Panel({ title, lead, back = 'Back', onBack, children }: { title: string
 
 /** One question with one yes. */
 function Sure({ title, lead, yes, back, onBack, act }: { title: string; lead: ReactNode; yes: string; back: string; onBack: () => void; act: () => Promise<Sent> }) {
-  const { run, pending, error } = useAct();
+  // Refused (the refund time changed): the page is read again, so the lead above says what is true now.
+  const { run, pending, error } = useAct({ again: true });
   return (
     <Panel title={title} lead={lead} back={back} onBack={onBack}>
       <Err>{error}</Err>
@@ -181,8 +194,8 @@ function Sure({ title, lead, yes, back, onBack, act }: { title: string; lead: Re
   );
 }
 
-/** A question with room for a few words. The box keeps its own value. */
-function Tell({ title, lead, label, yes, required, onBack, act }: { title: string; lead?: ReactNode; label: string; yes: string; required?: boolean; onBack: () => void; act: (note: string) => Promise<Sent> }) {
+/** A question with room for a few words, which the other person reads too. The box keeps its own value. */
+function Tell({ title, first, lead, label, yes, required, onBack, act }: { title: string; first: string; lead?: ReactNode; label: string; yes: string; required?: boolean; onBack: () => void; act: (note: string) => Promise<Sent> }) {
   const { run, pending, error, setError } = useAct();
   const note = useRef<HTMLTextAreaElement>(null);
   return (
@@ -201,8 +214,11 @@ function Tell({ title, lead, label, yes, required, onBack, act }: { title: strin
       >
         <label className="kfld">
           <span>{label}</span>
-          <textarea ref={note} className="kin karea" rows={4} maxLength={500} onChange={() => setError(null)} />
+          <textarea ref={note} className="kin karea" rows={4} maxLength={500} aria-describedby="kseen" onChange={() => setError(null)} />
         </label>
+        <p id="kseen" className="mut khint">
+          {first} sees this too.
+        </p>
         <Err>{error}</Err>
         <button type="submit" className="btn kwide" aria-busy={pending}>
           {yes}
@@ -212,11 +228,22 @@ function Tell({ title, lead, label, yes, required, onBack, act }: { title: strin
   );
 }
 
-/** For someone we can't email: where to write. */
-function EmailAsk({ label }: { label: string }) {
+/** For someone we can't email. what: "when Maya answers". Turned off: one tap turns them on. */
+function EmailAsk({ what, state }: { what: string; state: EmailState }) {
   const ready = useReady();
   const { run, pending, error, setError } = useAct();
   const input = useRef<HTMLInputElement>(null);
+  if (state === 'on') return null;
+  if (state === 'off')
+    return (
+      <div className="kglass kemail">
+        <p>Your booking emails are off, so we can&apos;t write {what}.</p>
+        <Err>{error}</Err>
+        <button type="button" className="btn ghost kwide" {...wait(ready)} aria-busy={pending} onClick={() => run(() => saveEmailBookings(true))}>
+          Turn them on
+        </button>
+      </div>
+    );
   return (
     <form
       noValidate
@@ -225,13 +252,16 @@ function EmailAsk({ label }: { label: string }) {
         e.preventDefault();
         const v = (input.current?.value ?? '').trim();
         if (!v) return setError('Add your email, so we can write.');
-        run(() => saveEmail(v));
+        run(() => saveEmailOn(v));
       }}
     >
       <label className="kfld">
-        <span>{label}</span>
-        <input ref={input} className="kin" type="email" inputMode="email" autoComplete="email" placeholder="you@company.com" maxLength={254} onChange={() => setError(null)} />
+        <span>Where should we write {what}?</span>
+        <input ref={input} className="kin" type="email" inputMode="email" autoComplete="email" placeholder="you@company.com" maxLength={254} aria-describedby="kmailh" onChange={() => setError(null)} />
       </label>
+      <p id="kmailh" className="mut khint">
+        This turns on emails about your bookings.
+      </p>
       <Err>{error}</Err>
       <button type="submit" className="btn ghost kwide" {...wait(ready)} aria-busy={pending}>
         Save
@@ -239,6 +269,9 @@ function EmailAsk({ label }: { label: string }) {
     </form>
   );
 }
+
+/** On a paid call, while things can still happen: only for someone with no address at all. */
+const Reach = ({ p }: { p: CallBookingProps }) => (p.emails === 'none' ? <EmailAsk state="none" what="about this call" /> : null);
 
 /** Name, what they do and their price, each a link to their page. */
 function People({ list }: { list: CallPerson[] }) {
@@ -277,12 +310,12 @@ function Asked({ v, emails }: CallBookingProps) {
   return (
     <>
       <Head v={v} title={`Sent to ${first}`} line="You haven't paid anything" />
-      {emails ? (
+      {emails === 'on' ? (
         <div className="kglass">
           <p>We&apos;ll email you when {first} answers.</p>
         </div>
       ) : (
-        <EmailAsk label={`Where should we write when ${first} answers?`} />
+        <EmailAsk state={emails} what={`when ${first} answers`} />
       )}
       <Link href="/people" className="btn ghost kwide">
         Ask someone else too
@@ -346,6 +379,9 @@ function SetUp({ needs, yes, send }: { needs: { link: boolean; payout: boolean }
   const { run, pending, error, setError } = useAct();
   const link = useRef<HTMLInputElement>(null);
   const [sheet, setSheet] = useState<{ base: string } | 'wallet' | null>(null);
+  // The address typed in the sheet outlives it, and closing it returns to the button that opened it.
+  const typed = useRef('');
+  const paste = useRef<HTMLButtonElement>(null);
   const [opening, setOpening] = useState(false);
   const read = () => (needs.link ? { link: (link.current?.value ?? '').trim() } : {});
   const ready = () => {
@@ -394,7 +430,7 @@ function SetUp({ needs, yes, send }: { needs: { link: boolean; payout: boolean }
           <button type="button" className="btn kwide kbase" aria-busy={opening || pending} onClick={() => void base()}>
             <i aria-hidden="true" /> Use Base Account
           </button>
-          <button type="button" className="btn ghost kwide" onClick={() => ready() && setSheet('wallet')}>
+          <button ref={paste} type="button" className="btn ghost kwide" onClick={() => ready() && setSheet('wallet')}>
             Paste a wallet address
           </button>
         </div>
@@ -409,9 +445,13 @@ function SetUp({ needs, yes, send }: { needs: { link: boolean; payout: boolean }
         <PayoutSheet
           open
           from={sheet}
+          typed={typed}
           confirmLabel={yes}
           note="USDC on Base, sent after the call."
-          onClose={() => setSheet(null)}
+          onClose={() => {
+            setSheet(null);
+            paste.current?.focus();
+          }}
           onConfirm={async (payout, via) => {
             // One place for what went wrong: the form behind.
             setSheet(null);
@@ -508,12 +548,12 @@ function Suggested({ v, emails }: CallBookingProps) {
     return (
       <>
         <Head v={v} title={`You suggested ${money(s.price)}`} line={`${first} asked at ${money(v.price)}`} />
-        {emails ? (
+        {emails === 'on' ? (
           <div className="kglass">
             <p>We&apos;ll email you when {first} answers.</p>
           </div>
         ) : (
-          <EmailAsk label={`Where should we write when ${first} answers?`} />
+          <EmailAsk state={emails} what={`when ${first} answers`} />
         )}
         <p className="mut kfoot">{open}</p>
       </>
@@ -552,14 +592,14 @@ function Pay({ v, pay }: CallBookingProps) {
   const s = on(v, 'pay');
   const { first } = v.them;
   const [back, setBack] = useState(false);
+  const promise = payPromise(first, pay?.quote.totalCents ?? v.total!);
   if (back) return <Sure title="Take your request back?" lead={`We'll tell ${first} it's no longer open. You haven't paid anything.`} yes="Take it back" back="Keep it" onBack={() => setBack(false)} act={() => withdrawCallAction(v.code)} />;
   return (
     <>
       <Head v={v} title={s.taken ? `Your call with ${first}` : `${first} said yes`} line="Pay, then pick a time" />
       {pay && <PayOnBase code={v.code} chainId={pay.chainId} quote={pay.quote} call={first} />}
-      <p className="mut kfoot">
-        If {first} doesn&apos;t show up, you get all {money(pay?.quote.totalCents ?? v.total!)} back.
-      </p>
+      <p className="mut kfoot">{promise.main}</p>
+      <p className="mut kfoot ksm">{promise.small}</p>
       <p className="mut kfoot">{s.until && <>Open until <When iso={s.until} />.</>}</p>
       <button type="button" className="klink kcenter" onClick={() => setBack(true)}>
         Take my request back
@@ -576,7 +616,7 @@ function SaidYes({ v, emails }: CallBookingProps) {
       <Big tick title={s.taken ? `${first} said yes to ${money(v.price)}` : 'You said yes'}>
         {first} pays, then picks a time from your calendar.
       </Big>
-      {!emails && <EmailAsk label={`Where should we write when ${first} pays?`} />}
+      <EmailAsk state={emails} what={`when ${first} pays`} />
       <Link href="/bookings" className="btn ghost kwide">
         Done
       </Link>
@@ -622,14 +662,14 @@ function AddToCalendar({ v }: { v: CallView }) {
   );
 }
 
-const Calendar = ({ url, first, handle, ghost }: { url: string | null; first: string; handle: string; ghost?: boolean }) =>
+const Calendar = ({ url, first, handle, ghost, ask = 'for a time' }: { url: string | null; first: string; handle: string; ghost?: boolean; ask?: string }) =>
   url ? (
     <a className={`btn kwide ${ghost ? 'ghost' : ''}`} href={url} target="_blank" rel="noopener noreferrer">
       Open {first}&apos;s calendar <ArrowUpRight size={16} aria-hidden="true" />
     </a>
   ) : (
     <a className={`btn kwide ${ghost ? 'ghost' : ''}`} href={`https://x.com/${handle}`} target="_blank" rel="noopener noreferrer">
-      Message {first} on X for a time <ArrowUpRight size={16} aria-hidden="true" />
+      Message {first} on X {ask} <ArrowUpRight size={16} aria-hidden="true" />
     </a>
   );
 
@@ -638,8 +678,12 @@ function TimeForm({ v, label, yes, main }: { v: CallView; label: string; yes: st
   const ready = useReady();
   const { run, pending, error, setError } = useAct();
   const box = useRef<HTMLInputElement>(null);
-  const zone = useMoment(v.at ?? v.sent).zone;
   const t = v.can.time!;
+  // The name of the zone changes with the clocks, so it is the one of the day they chose.
+  const [chosen, setChosen] = useState<string | null>(null);
+  const zone = useMoment(chosen ?? v.at ?? t.min).zone;
+  const [close, setClose] = useState(false);
+  const isClose = (at: string | null) => t.close !== null && at !== null && new Date(at).getTime() > Date.now() && new Date(at).getTime() - Date.now() < t.close;
   return (
     <form
       noValidate
@@ -650,6 +694,8 @@ function TimeForm({ v, label, yes, main }: { v: CallView; label: string; yes: st
           setError('Pick a day and a time.');
           return box.current?.focus();
         }
+        // Never saved before they have seen what a time this near means (a page left open, or typed early).
+        if (isClose(at) && !close) return setClose(true);
         run(() => setCallTimeAction(v.code, at));
       }}
     >
@@ -663,12 +709,20 @@ function TimeForm({ v, label, yes, main }: { v: CallView; label: string; yes: st
           // The picker's limits are in this device's zone, so only once it is known. The server checks either way.
           min={ready ? boxValue(new Date(t.min), true) : undefined}
           max={ready ? boxValue(new Date(t.max)) : undefined}
-          onChange={() => setError(null)}
+          onChange={(e) => {
+            const at = boxTime(e.target.value);
+            setChosen(at);
+            setClose(isClose(at));
+            setError(null);
+          }}
         />
       </label>
       <p id="kzone" className="mut khint">
         {ready ? zone : 'Your own time'}
         {t.notice && '. At least 24 hours from now'}
+      </p>
+      <p className="kclose" role="status">
+        {close && closeTime(v.them.first)}
       </p>
       <Err>{error}</Err>
       <button type="submit" className={`btn kwide ${main ? '' : 'ghost'}`} {...wait(ready)} aria-busy={pending}>
@@ -682,7 +736,7 @@ function TimeForm({ v, label, yes, main }: { v: CallView; label: string; yes: st
 function CallItOff({ v, onBack }: { v: CallView; onBack: () => void }) {
   const { first } = v.them;
   const o = v.can.off;
-  if (!o) return null;
+  if (!o) return <Panel title="This call can't be called off now" onBack={onBack}>{null}</Panel>;
   if ('refused' in o)
     return (
       <Panel title="This call is close" lead={o.refused} onBack={onBack}>
@@ -696,15 +750,16 @@ function CallItOff({ v, onBack }: { v: CallView; onBack: () => void }) {
       <>{first} gets all the money back right away, and you aren&apos;t paid for this one.</>
     ) : (
       <>
-        All {money(v.total!)} comes back to you{o.refunds ? <> after <When iso={o.refunds} />, unless {first} tells us you already had the call</> : ' right away'}.
+        All {money(v.total!)} comes back to you {o.refunds === 'day' ? 'in 24 hours' : <>after <When iso={o.refunds} /></>}, unless {first} tells us you already had the call.
         {v.at && ` Please cancel it on ${first}'s calendar too.`}
       </>
     );
-  return <Sure title="Call it off?" lead={lead} yes="Call it off" back="Keep the call" onBack={onBack} act={() => callOffAction(v.code)} />;
+  return <Sure title="Call it off?" lead={lead} yes="Call it off" back="Keep the call" onBack={onBack} act={() => callOffAction(v.code, o.refunds)} />;
 }
 
 const AlreadyHad = ({ v, onBack }: { v: CallView; onBack: () => void }) => (
   <Tell
+    first={v.them.first}
     title="You already had the call?"
     lead={`We'll ask ${v.them.first}. With a yes, your ${money(v.price)} is on its way. If not, EarnKit looks at it and decides.`}
     label="Anything we should know? (optional)"
@@ -714,7 +769,8 @@ const AlreadyHad = ({ v, onBack }: { v: CallView; onBack: () => void }) => (
   />
 );
 
-function PickTime({ v, calendar }: CallBookingProps) {
+function PickTime(p: CallBookingProps) {
+  const { v, calendar } = p;
   const s = on(v, 'pick');
   const { first } = v.them;
   const [off, setOff] = useState(false);
@@ -740,11 +796,13 @@ function PickTime({ v, calendar }: CallBookingProps) {
           Call it off
         </button>
       )}
+      <Reach p={p} />
     </>
   );
 }
 
-function WaitForTime({ v }: CallBookingProps) {
+function WaitForTime(p: CallBookingProps) {
+  const { v } = p;
   const s = on(v, 'pick');
   const { first } = v.them;
   const [at, setAt] = useState<'card' | 'time' | 'off' | 'had'>('card');
@@ -770,6 +828,7 @@ function WaitForTime({ v }: CallBookingProps) {
       )}
       <p className="mut kfoot">{s.until && <>With no time by <When iso={s.until} />, {first} gets the money back.</>}</p>
       <Quiet v={v} go={setAt} />
+      <Reach p={p} />
     </>
   );
 }
@@ -817,7 +876,8 @@ function MoveIt({ v, calendar, onBack }: { v: CallView; calendar: string | null;
   );
 }
 
-function Booked({ v, calendar }: CallBookingProps) {
+function Booked(p: CallBookingProps) {
+  const { v, calendar } = p;
   const { first, name } = v.them;
   const founder = v.side === 'founder';
   const [at, setAt] = useState<'card' | 'move' | 'off' | 'had'>('card');
@@ -836,6 +896,7 @@ function Booked({ v, calendar }: CallBookingProps) {
       <>
         <Head v={v} title={`${first} suggests a time`} line="Does it work for you?" />
         <WhenCard iso={v.at!} />
+        <p className="mut kfoot">{notAgreed('founder', first)}</p>
         <Err>{error}</Err>
         <button type="button" className="btn kwide" aria-busy={pending} onClick={() => run(() => agreeCallTimeAction(v.code, v.at!))}>
           That works
@@ -846,19 +907,27 @@ function Booked({ v, calendar }: CallBookingProps) {
             Call it off
           </button>
         </div>
+        <Reach p={p} />
       </>
     );
+  // Only a time the founder picked can be on the person's calendar already.
+  const join = !calendar
+    ? `Ask ${first} for the link to join.`
+    : v.picked === 'founder'
+      ? `If you booked it on ${first}'s calendar, the link to join is in your invite.`
+      : `Book this time on ${first}'s calendar too, so you get the link to join.`;
   return (
     <>
       <Head
         v={v}
         title={founder ? `You're booked with ${first}` : `Booked with ${name}`}
-        line={founder ? 'The link to join is in your calendar invite.' : `${first} paid. Your ${money(v.price)} is locked until after the call.`}
+        line={founder ? join : `${first} paid. Your ${money(v.price)} is locked until after the call.`}
       />
       <WhenCard iso={v.at!}>
         <AddToCalendar v={v} />
       </WhenCard>
-      {!founder && !v.agreed && <p className="mut kfoot">We asked {first} if this time works.</p>}
+      {founder && <Calendar url={calendar} first={first} handle={v.them.handle} ghost ask="for the link" />}
+      {!founder && !v.agreed && <p className="mut kfoot">{notAgreed('creator', first)}</p>}
       <div className="kquiet">
         {move}
         {founder ? (
@@ -868,13 +937,15 @@ function Booked({ v, calendar }: CallBookingProps) {
         ) : null}
       </div>
       {!founder && <Quiet v={v} go={setAt} />}
+      <Reach p={p} />
     </>
   );
 }
 
 // ---- how it went ----
 
-function After({ v }: CallBookingProps) {
+function After(p: CallBookingProps) {
+  const { v } = p;
   const s = on(v, 'after');
   const { first } = v.them;
   const founder = v.side === 'founder';
@@ -883,13 +954,12 @@ function After({ v }: CallBookingProps) {
   const card = () => setAt('card');
   if (at === 'no_show')
     return (
-      <Tell title={`${first} didn't show up?`} lead={`We'll ask ${first} what happened.`} label="Anything we should know? (optional)" yes="Tell EarnKit" onBack={card} act={(note) => reportCallAction(v.code, { what: 'no_show', note })} />
+      <Tell first={first} title={`${first} didn't show up?`} lead={`We'll ask ${first} what happened.`} label="Anything we should know? (optional)" yes="Tell EarnKit" onBack={card} act={(note) => reportCallAction(v.code, { what: 'no_show', note })} />
     );
   if (at === 'other')
     return (
-      <Tell title="What went wrong?" lead={`EarnKit reads it and decides what happens to the money. ${first} sees it too.`} label="In your own words" yes="Tell EarnKit" required onBack={card} act={(note) => reportCallAction(v.code, { what: 'other', note })} />
+      <Tell first={first} title="What went wrong?" lead="EarnKit reads it and decides what happens to the money." label="In your own words" yes="Tell EarnKit" required onBack={card} act={(note) => reportCallAction(v.code, { what: 'other', note })} />
     );
-  const pays = s.pays && <When iso={s.pays} />;
   return (
     <>
       <Head v={v} title={s.over ? `How was the call with ${first}?` : `It's time for your call with ${first}`} line={v.at && <When iso={v.at} />} />
@@ -915,29 +985,23 @@ function After({ v }: CallBookingProps) {
         </>
       )}
       <Err>{error}</Err>
-      <p className="mut kfoot">
-        {!pays ? null : founder ? (
-          v.agreed ? (
-            <>&quot;It went fine&quot; pays {first} now. If you don&apos;t answer, {first} is paid after {pays}.</>
-          ) : (
-            <>&quot;It went fine&quot; pays {first} now. If you don&apos;t answer by {pays}, EarnKit looks at it and decides.</>
-          )
-        ) : v.agreed ? (
-          <>If you don&apos;t answer, you&apos;re paid after {pays}.</>
-        ) : (
-          <>{first} hasn&apos;t confirmed the time, so if we don&apos;t hear from them by {pays}, EarnKit looks at it and decides.</>
-        )}
-      </p>
+      {s.pays && (
+        <p className="mut kfoot">
+          <Says line={afterLine(v.side, first, v.agreed, s.pays)} />
+        </p>
+      )}
+      <Reach p={p} />
     </>
   );
 }
 
-function Off({ v }: CallBookingProps) {
+function Off(p: CallBookingProps) {
+  const { v } = p;
   const s = on(v, 'off');
   const { first } = v.them;
   const [at, setAt] = useState<'card' | 'had' | 'back'>('card');
   if (at === 'had') return <AlreadyHad v={v} onBack={() => setAt('card')} />;
-  if (at === 'back') return <Sure title="Send it back now?" lead={`${first} gets all the money back right away, and you aren't paid for this one.`} yes="Send it back" back="Not now" onBack={() => setAt('card')} act={() => callOffAction(v.code)} />;
+  if (at === 'back') return <Sure title="Send it back now?" lead={`${first} gets all the money back right away, and you aren't paid for this one.`} yes="Send it back" back="Not now" onBack={() => setAt('card')} act={() => callOffAction(v.code, 'now')} />;
   if (v.side === 'founder')
     return (
       <>
@@ -945,6 +1009,7 @@ function Off({ v }: CallBookingProps) {
           Please don&apos;t join. All {money(v.total!)} comes back to you after <When iso={s.refunds} />, unless {first} tells us before then that you already had the call.
         </Big>
         <SomeoneElse ghost />
+        <Reach p={p} />
       </>
     );
   return (
@@ -962,6 +1027,7 @@ function Off({ v }: CallBookingProps) {
           Send the money back now
         </button>
       )}
+      <Reach p={p} />
     </>
   );
 }
@@ -989,57 +1055,32 @@ function FineAfterAll({ v }: { v: CallView }) {
 }
 
 /** They told us something; the other side has time to answer. */
-function Waiting({ v }: CallBookingProps) {
+function Waiting(p: CallBookingProps) {
+  const { v } = p;
   const s = on(v, 'waiting');
   const { first } = v.them;
-  const by = <When iso={s.until} />;
-  const looks = <>If {first} says something else, or we don&apos;t hear back by {by}, EarnKit looks at it and decides.</>;
-  if (s.about === 'had_call')
-    return (
-      <Big title={`We asked ${first}`}>
-        With a yes, your {money(v.price)} is on its way. {looks}
-      </Big>
-    );
-  if (v.side === 'founder')
-    return (
-      <>
-        <Big title="Sorry about that">
-          We&apos;ve asked {first} what happened. {s.silence ? <>If {first} agrees or doesn&apos;t answer by {by}, all of it comes back to you.</> : <>If {first} agrees, all of it comes back to you. {looks}</>}
-        </Big>
-        <div className="kglass krefund">
-          <span>Your refund</span>
-          <span>{money(v.total!)}</span>
-        </div>
-        <FineAfterAll v={v} />
-      </>
-    );
-  return s.silence ? (
+  return (
     <>
-      <Big title="You still get paid">
-        You kept the time free. We&apos;ve asked {first} what happened. If {first} agrees or doesn&apos;t answer by {by}, the money is yours.
+      <Big title={s.about === 'had_call' ? `We asked ${first}` : 'Sorry about that'}>
+        <Says line={waitingLine(s, v.side, first, v)} />
       </Big>
-      <div className="kglass krefund">
-        <span>You get</span>
-        <span>{money(v.price)}</span>
-      </div>
+      <FineAfterAll v={v} />
+      <Reach p={p} />
     </>
-  ) : (
-    <Big title="Thanks for telling us">
-      We&apos;ve asked {first} what happened. If {first} agrees, your {money(v.price)} is on its way. {looks}
-    </Big>
   );
 }
 
-function AnswerIt({ v }: CallBookingProps) {
+function AnswerIt(p: CallBookingProps) {
+  const { v } = p;
   const s = on(v, 'answer');
   const { first } = v.them;
-  const founder = v.side === 'founder';
   const [tell, setTell] = useState(false);
   const { run, pending, error } = useAct();
   const had = s.about === 'had_call';
   if (tell)
     return (
       <Tell
+        first={first}
         title={had ? "You didn't have the call?" : 'What happened?'}
         lead="EarnKit looks at what both of you say and decides."
         label="In your own words (optional)"
@@ -1048,8 +1089,6 @@ function AnswerIt({ v }: CallBookingProps) {
         act={(note) => answerCallReportAction(v.code, { answer: 'disagree', note })}
       />
     );
-  const by = <When iso={s.until} />;
-  const goes = founder ? `${first} is paid` : `${first} gets the money back`;
   return (
     <>
       <Head v={v} title={had ? `${first} says you already had the call` : `${first} says the call didn't happen`} line={had ? 'Is that right?' : "They told us you weren't there. What happened?"} />
@@ -1062,14 +1101,16 @@ function AnswerIt({ v }: CallBookingProps) {
         {had ? 'Yes, we had it' : "That's right"}
       </button>
       <p className="mut kfoot">
-        {had ? 'With a yes' : "If that's right"}, {goes} now. {s.silence ? <>The same if we don&apos;t hear from you by {by}.</> : <>If we don&apos;t hear from you by {by}, EarnKit looks at it and decides.</>}
+        <Says line={answerLine(s, v.side, first)} />
       </p>
       {!had && <FineAfterAll v={v} />}
+      <Reach p={p} />
     </>
   );
 }
 
-function Review({ v }: CallBookingProps) {
+function Review(p: CallBookingProps) {
+  const { v } = p;
   const s = on(v, 'review');
   const { first } = v.them;
   const { run, pending, error, setError } = useAct();
@@ -1110,6 +1151,7 @@ function Review({ v }: CallBookingProps) {
         </form>
       )}
       <FineAfterAll v={v} />
+      <Reach p={p} />
     </>
   );
 }
@@ -1158,17 +1200,20 @@ function Ended({ v, others, paid }: CallBookingProps) {
   );
   const sent = <>Sent <Day iso={v.sent} /></>;
 
+  const decided = decidedLine(s, v.side, first, v);
   if (s.how === 'paid')
     return founder ? (
       <>
-        <Big title="That's it">Talk again any time. You don&apos;t need us for that.</Big>
+        {decided ? <Big title={`${first} has been paid`}>{decided}</Big> : <Big title="That's it">Talk again any time. You don&apos;t need us for that.</Big>}
         {others.length > 0 && <People list={others} />}
         <SomeoneElse ghost />
       </>
     ) : (
       <>
         <Big tick title={`${money(v.price)} is yours`}>
-          {paid?.via === 'base' ? "It's in your Base Account, as USDC." : "It's in your wallet, as USDC on Base."}
+          {decided && `${decided} `}
+          {paid?.via === 'base' ? "It's in your Base Account" : "It's in your wallet"}
+          {paid?.to && ` (${paid.to})`}, as USDC on Base.
         </Big>
         <Link href="/home" className="btn ghost kwide">
           See my page

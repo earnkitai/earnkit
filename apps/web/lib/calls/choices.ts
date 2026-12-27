@@ -14,7 +14,7 @@ export const TOPIC_LABEL: Record<CallTopic, string> = {
 }
 /** The line under each topic on their page, in their voice. */
 export const TOPIC_LINE: Record<CallTopic, string> = {
-  pitch: "Show me what you've built. I'll tell you if I'd use it.",
+  pitch: "Show me what you've built. I'll tell you what I think.",
   feedback: "Bring your site, deck or demo. I'll be honest.",
   advice: 'Bring one hard question.',
   hiring: 'Talk about a role, on your team or mine.',

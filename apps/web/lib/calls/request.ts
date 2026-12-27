@@ -203,8 +203,11 @@ export const agreeCallTime = (code: string, xUserId: string, at: string, now: Da
 
 // ---- calling it off, and how it went ----
 
-/** Either side, once paid. The person's refunds at once, the founder's after the time the person has to answer. */
-export const callOff = (code: string, xUserId: string, now: Date = clockNow()): Result => event(code, xUserId, 'call_off', {}, now)
+/**
+ * Either side, once paid. The person's refunds at once, the founder's after the time the person has to answer. shown: the
+ * refund time they read (CallCan.off.refunds); when it is no longer true nothing is called off, and the answer is REFUND_CHANGED.
+ */
+export const callOff = (code: string, xUserId: string, now: Date = clockNow(), shown?: string): Result => event(code, xUserId, 'call_off', shown === undefined ? {} : { refundShown: shown }, now)
 /** The person: "We already had the call". */
 export const hadCall = (code: string, xUserId: string, input: { note?: string } = {}, now: Date = clockNow()): Result => event(code, xUserId, 'had_call', { note: text(input?.note) }, now)
 /** "It went fine": pays at once from the founder, only noted from the person. */

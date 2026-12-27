@@ -28,6 +28,8 @@ export type BookingView = {
   submissionExpired: boolean
   /** How the creator's payout address was picked: 'base' (Base Account) or 'wallet' (their own); null when unknown. */
   payoutVia: 'base' | 'wallet' | null
+  /** 'base' only when today's payout address is still the one this booking pays, so a later change never relabels it. */
+  paidVia: 'base' | 'wallet'
   /** A call whose person said it went fine: kept as an event only, so the page asks them once. Never told to the founder. */
   saidFine: boolean
 }
@@ -91,6 +93,7 @@ export async function viewFor(code: string, session: { xUserId: string } | null,
     confirmingSince,
     submissionExpired: !!expired,
     payoutVia: via === 'base' || via === 'wallet' ? via : null,
+    paidVia: via === 'base' && !!b.receiver && String(c?.payout_address ?? '').toLowerCase() === b.receiver.toLowerCase() ? 'base' : 'wallet',
     saidFine: !!fine,
   }
 }

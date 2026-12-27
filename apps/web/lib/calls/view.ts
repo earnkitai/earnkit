@@ -1,4 +1,4 @@
-import { CALL_LENGTH_MS, CALL_AHEAD_MS, CALL_MOVES, CALL_NOTICE_MS, onSilence, openDecision, ownerDecidesBy, type Side } from '../booking/call-rules'
+import { CALL_LENGTH_MS, CALL_AHEAD_MS, CALL_LATE_CANCEL_MS, CALL_MOVES, CALL_NOTICE_MS, onSilence, openDecision, ownerDecidesBy, refundShown, type Side } from '../booking/call-rules'
 import { apply, type Booking, type EventInput } from '../booking/machine'
 import { feeCents } from '../booking/rules'
 import type { BookingView } from '../booking/view'
@@ -37,13 +37,16 @@ export type CallScreen =
   /** said: what the other side told us, that they know we pass on. mine: the one note this side added. */
   | { is: 'review'; why: string; until: string | null; said: string | null; mine: string | null }
   | { is: 'moving'; to: 'paid' | 'back'; why: string }
-  | { is: 'ended'; how: 'paid' | 'back' | 'declined' | 'expired' | 'unpaid' | 'price_unanswered' | 'withdrawn' | 'price_refused'; why: string }
+  /** happy: paid because it went fine (the founder said so, or nobody said otherwise). */
+  | { is: 'ended'; how: 'paid' | 'back' | 'declined' | 'expired' | 'unpaid' | 'price_unanswered' | 'withdrawn' | 'price_refused'; why: string; happy: boolean }
 
 export type CallCan = {
-  /** Enter or move the time. refused: why not now, in the server's words. fix: correcting the time just entered. */
-  time: { refused: string | null; min: string; max: string; notice: boolean; fix: boolean; left: number } | null
-  /** Call it off. refunds: when the money goes back, null for at once. */
-  off: { refused: string } | { refunds: string | null } | null
+  /**
+   * Enter or move the time. refused: why not now, in the server's words. fix: correcting the time just entered.
+   * close: a time nearer than this (ms) can't be called off, and a no-show on it is EarnKit's to decide. Null: none that near can be picked. */
+  time: { refused: string | null; min: string; max: string; notice: boolean; fix: boolean; left: number; close: number | null } | null
+  /** Call it off. refunds: refundShown (call-rules.ts), and the page sends it back with the press. */
+  off: { refused: string } | { refunds: string } | null
   agree: boolean
   had: boolean
   /** "It went fine", and "didn't show up" or "something went wrong". */
@@ -93,18 +96,18 @@ export function callScreen(b: Booking, side: Side, now: Date, x: ScreenExtra): C
       return { is: 'review', why: reviewWhy(b, side, x.name), until: iso(ownerDecidesBy(b)), said, mine: b.callNotes?.[side]?.note ?? null }
     }
     case 'released':
-      return { is: 'ended', how: 'paid', why }
+      return { is: 'ended', how: 'paid', why, happy: !why || b.callDecision?.why === 'confirm' }
     case 'refunded':
     case 'missed':
-      return { is: 'ended', how: 'back', why }
+      return { is: 'ended', how: 'back', why, happy: false }
     case 'declined':
-      return { is: 'ended', how: 'declined', why: b.declineReason ?? '' }
+      return { is: 'ended', how: 'declined', why: b.declineReason ?? '', happy: false }
     case 'expired':
-      return { is: 'ended', how: 'expired', why: '' }
+      return { is: 'ended', how: 'expired', why: '', happy: false }
     case 'lapsed':
-      return { is: 'ended', how: b.acceptedAt ? 'unpaid' : 'price_unanswered', why: '' }
+      return { is: 'ended', how: b.acceptedAt ? 'unpaid' : 'price_unanswered', why: '', happy: false }
     case 'cancelled':
-      return { is: 'ended', how: b.counter?.answer === 'refused' ? 'price_refused' : 'withdrawn', why: '' }
+      return { is: 'ended', how: b.counter?.answer === 'refused' ? 'price_refused' : 'withdrawn', why: '', happy: false }
   }
 }
 
@@ -127,11 +130,11 @@ export function callCan(b: Booking, side: Side, now: Date): CallCan {
       notice,
       fix,
       left: CALL_MOVES - (b.callMoves?.[by] ?? 0),
+      close: notice ? null : CALL_NOTICE_MS,
     }
   }
   const o = dry('call_off')
-  const due = 'error' in o ? null : (o.patch.callDecision?.dueAt ?? null)
-  const off: CallCan['off'] = 'error' in o ? (before ? { refused: o.error } : null) : { refunds: due && new Date(due) > now ? due : null }
+  const off: CallCan['off'] = 'error' in o ? (before ? { refused: o.error } : null) : { refunds: refundShown(o.patch.callDecision!) }
   return {
     time,
     off,
@@ -167,6 +170,8 @@ function changesAt(b: Booking, now: Date): string | null {
   const start = b.callAt?.getTime()
   const at = [
     b.replyBy, b.dueAt, b.flagBy, b.callFixBy, b.callOffBy, b.callDecision?.dueAt, b.callReport?.answerBy,
+    // The refund date of a cancel changes 48h before every time ever entered, and again once it has passed.
+    ...[...(b.callTimes ?? []), ...(b.callAt ? [b.callAt] : [])].flatMap((t) => [new Date(new Date(t).getTime() - CALL_LATE_CANCEL_MS), new Date(new Date(t).getTime() + CALL_LENGTH_MS)]),
     ...(start ? [new Date(start - CALL_NOTICE_MS), b.callAt, new Date(start + CALL_LENGTH_MS)] : []),
   ]
     .map((d) => (d ? new Date(d).getTime() : 0))
@@ -188,17 +193,20 @@ export type CallView = {
   total: number | null
   at: string | null
   agreed: boolean
+  /** Whose time it is: only a founder who picked it can have booked it on the person's calendar. */
+  picked: Side | null
   screen: CallScreen
   can: CallCan
   changes: string | null
 }
 
-const first = (p: { name: string; handle: string }) => p.name.trim().split(/\s+/)[0] || p.handle
+/** What a page calls someone. */
+export const firstName = (p: { name: string; handle: string }): string => p.name.trim().split(/\s+/)[0] || p.handle
 
 export function callView(v: BookingView, side: Side, now: Date): CallView {
   const b = v.booking
   const them = side === 'creator' ? v.founder : v.creator
-  const name = { creator: first(v.creator), founder: first(v.founder) }
+  const name = { creator: firstName(v.creator), founder: firstName(v.founder) }
   return {
     code: b.code,
     side,
@@ -210,6 +218,8 @@ export function callView(v: BookingView, side: Side, now: Date): CallView {
     total: side === 'founder' ? b.totalCents : null,
     at: iso(b.callAt),
     agreed: b.callAgreed === true,
+    // As in call-notices: the founder may cancel until the start only of a time the person picked.
+    picked: !b.callAt ? null : b.callOffBy?.getTime() === b.callAt.getTime() ? 'creator' : 'founder',
     screen: callScreen(b, side, now, { confirming: v.confirming, saidFine: v.saidFine, name }),
     can: callCan(b, side, now),
     changes: changesAt(b, now),

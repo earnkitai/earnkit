@@ -13,7 +13,8 @@ import { hasCallLink } from '../../../lib/calls/profile';
 import { callView, type CallView } from '../../../lib/calls/view';
 import { chainConfig } from '../../../lib/chain/config';
 import { sql } from '../../../lib/db';
-import { emailsReach } from '../../../lib/home';
+import { emailState } from '../../../lib/home';
+import { shortAddress } from '../../../lib/payout';
 import { basescanTx } from '../../../lib/share';
 import '../../ui/calls/calls.css';
 
@@ -29,7 +30,7 @@ export async function CallPage({ v, me, now, signedIn, calendar }: { v: BookingV
   const founder = v.role === 'founder';
   const [link, emails, others, quote] = await Promise.all([
     !founder && s.is === 'request' ? hasCallLink(me) : true,
-    s.is === 'asked' || s.is === 'suggested' || s.is === 'said_yes' ? emailsReach(me) : true,
+    emailState(me),
     founder && s.is === 'ended' && (s.how === 'paid' || s.how === 'declined') ? alsoTake(view, signedIn?.handle) : [],
     founder && s.is === 'pay' ? payQuote(sql, b, now) : null,
   ]);
@@ -42,7 +43,7 @@ export async function CallPage({ v, me, now, signedIn, calendar }: { v: BookingV
         emails={emails}
         needs={{ link: !link, payout: !founder && !v.payoutSaved }}
         others={others}
-        paid={!founder && b.state === 'released' ? { via: v.payoutVia, tx: basescanTx(b.captureTx, chainConfig().chain) } : null}
+        paid={!founder && b.state === 'released' ? { via: v.paidVia, to: b.receiver && shortAddress(b.receiver), tx: basescanTx(b.captureTx, chainConfig().chain) } : null}
         finishing={v.finishing ? finishingLine(b.state) : null}
       />
     </Shell>

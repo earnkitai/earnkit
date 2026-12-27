@@ -152,15 +152,16 @@ export const normaliseEmail = (input: string): string | null => plainEmail(input
 /**
  * Optional: blank clears it (stored as normaliseEmail has it). The first address
  * (none saved before) turns booking emails on; editing an address keeps the on/off state as it is.
+ * turnOn: saved on a form that promises to write (and says so), so booking emails go on with it.
  */
-export async function setEmailFor(xUserId: string, input: string): Promise<Result> {
+export async function setEmailFor(xUserId: string, input: string, opts: { turnOn?: boolean } = {}): Promise<Result> {
   const raw = typeof input === 'string' ? input.trim() : ''
   const bad = checkEmail(raw)
   if (bad) return { error: bad }
   const email = normaliseEmail(raw)
   const rows = await sql`
     update creators set email = ${email},
-      email_bookings = case when email is null and ${email !== null} then true else email_bookings end, updated_at = now()
+      email_bookings = case when ${email !== null} and (email is null or ${opts.turnOn === true}) then true else email_bookings end, updated_at = now()
     where x_user_id = ${xUserId} returning id`
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }
@@ -234,15 +235,15 @@ export type NeedsYouItem = {
 }
 
 /**
- * What waits on this creator, soonest first: requests (reply by) and paid ones (post by). Each is settled first
+ * The posts that wait on this creator, soonest first (calls: callsNeedingYou in booking/list.ts): requests (reply by) and paid ones (post by). Each is settled first
  * (the read path; settle never waits), so a lapsed one is not listed. An accepted booking waits on the founder to
- * pay, so it is never listed (nor is a paid call, where the founder picks the time); a paid one whose link is already submitted and waiting for its check needs nothing.
+ * pay, so it is never listed; a paid one whose link is already submitted and waiting for its check needs nothing.
  */
 export async function creatorNeedsYou(xUserId: string, now: Date = new Date()): Promise<NeedsYouItem[]> {
   const list = () => sql`
     select b.code, b.state, b.reply_by, b.due_at, b.format, b.price_cents, coalesce(nullif(f.name, ''), f.handle) as founder
     from bookings b join creators c on c.id = b.creator_id join creators f on f.id = b.founder_id
-    where b.chain_id = ${currentChainId()} and c.x_user_id = ${xUserId} and (b.state = 'requested' or (b.state = 'funded' and b.format <> 'call' and b.post_submitted_url is null))
+    where b.chain_id = ${currentChainId()} and c.x_user_id = ${xUserId} and b.format <> 'call' and (b.state = 'requested' or (b.state = 'funded' and b.post_submitted_url is null))
     order by b.id limit 50`
   const first = await list()
   for (const r of first) await settle(String(r.code), now).catch(() => null)
@@ -259,8 +260,9 @@ export async function creatorNeedsYou(xUserId: string, now: Date = new Date()): 
     .sort((a, b) => a.by.getTime() - b.by.getTime())
 }
 
-/** Whether our emails reach this person: an address, and booking emails on. For the pages that would otherwise promise one. */
-export async function emailsReach(xUserId: string): Promise<boolean> {
-  const [c] = await sql`select 1 from creators where x_user_id = ${xUserId} and email is not null and email_bookings`
-  return !!c
+/** Whether our emails reach this person, for the pages that would otherwise promise one. off: an address, with booking emails turned off. */
+export type EmailState = 'on' | 'off' | 'none'
+export async function emailState(xUserId: string): Promise<EmailState> {
+  const [c] = await sql`select email, email_bookings from creators where x_user_id = ${xUserId}`
+  return !c?.email ? 'none' : c.email_bookings === false ? 'off' : 'on'
 }

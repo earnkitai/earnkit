@@ -4,12 +4,12 @@ import { redirect } from 'next/navigation';
 import { Nav } from '../ui/Nav';
 import { CreatorAvatar } from '../ui/CreatorAvatar';
 import { getSession, getSignedInNav } from '../../lib/auth/session';
-import { requestsToYou, yourRequests, type ListedBooking } from '../../lib/booking/list';
+import { byDeadline, requestsToYou, yourRequests, type ListedBooking } from '../../lib/booking/list';
 import { statusOf } from '../../lib/booking/status';
 import { bookAgainHref } from '../ui/booking/FounderView';
-import { Day, When } from '../ui/calls/bits';
+import { Day, Says, When } from '../ui/calls/bits';
 import { askPath, TOPIC_LABEL } from '../../lib/calls/choices';
-import type { CallScreen } from '../../lib/calls/view';
+import { turnLine, type Turn } from '../../lib/calls/says';
 import { FORMAT, day, money } from '../ui/booking/format';
 import '../ui/activate.css';
 import '../ui/creator.css';
@@ -19,13 +19,14 @@ export const metadata: Metadata = { title: 'Bookings', robots: { index: false, f
 export const dynamic = 'force-dynamic';
 
 /** Where a call is, in a few words, and the date that matters now. */
-function CallLine({ s, at }: { s: CallScreen; at: Date | null }) {
-  const time = at && <When iso={at.toISOString()} />;
+function CallLine({ call }: { call: Turn }) {
+  const { screen: s, at, first } = call;
+  const time = at && <When iso={at} />;
   const until = (iso: string | null) => iso && <> · until <Day iso={iso} /></>;
   switch (s.is) {
     case 'asked': return <>Waiting for an answer{until(s.until)}</>;
     case 'request': return <>New request{until(s.until)}</>;
-    case 'suggested': return s.total !== null ? <>They suggest {money(s.price)}{until(s.until)}</> : <>You suggested {money(s.price)}{until(s.until)}</>;
+    case 'suggested': return s.total !== null ? <>{first} suggests {money(s.price)}{until(s.until)}</> : <>You suggested {money(s.price)}{until(s.until)}</>;
     case 'pay': return <>Ready to pay{until(s.until)}</>;
     case 'said_yes': return <>Waiting for the payment{until(s.until)}</>;
     case 'confirming': return <>Confirming the payment</>;
@@ -33,8 +34,8 @@ function CallLine({ s, at }: { s: CallScreen; at: Date | null }) {
     case 'booked': return <>Call on {time}</>;
     case 'after': return s.saidFine ? <>You said it went fine</> : s.over ? <>How was it? {time}</> : <>Now, {time}</>;
     case 'off': return <>Called off</>;
-    case 'waiting': return <>Waiting for their answer{until(s.until)}</>;
-    case 'answer': return <>They have a question for you{until(s.until)}</>;
+    case 'waiting': return <>Waiting for {first}&apos;s answer{until(s.until)}</>;
+    case 'answer': return <>{s.about === 'had_call' ? `${first} says you already had the call` : `${first} says the call didn't happen`}{until(s.until)}</>;
     case 'review': return <>EarnKit is looking at it</>;
     case 'moving': return s.to === 'paid' ? <>Payment on its way</> : <>Refund on its way</>;
     case 'ended': return s.how === 'paid' ? <>Paid</> : s.how === 'back' ? <>Refunded</> : <>Closed</>;
@@ -44,7 +45,10 @@ function CallLine({ s, at }: { s: CallScreen; at: Date | null }) {
 function Rows({ list, label, again }: { list: ListedBooking[]; label: string; again?: boolean }) {
   return (
     <ul className="bklist" aria-label={label}>
-      {list.map((b) => (
+      {list.map((b) => {
+        // What waits on them says by when, and what happens after.
+        const turn = b.needsYou && b.call ? turnLine(b.call) : null;
+        return (
         <li key={b.code} className="bkrow">
           <CreatorAvatar name={b.person.name} handle={b.person.handle} url={b.person.avatarUrl} size={36} />
           <Link href={`/b/${b.code}`} className="bkrm" style={{ color: 'inherit', textDecoration: 'none' }}>
@@ -53,7 +57,7 @@ function Rows({ list, label, again }: { list: ListedBooking[]; label: string; ag
             </div>
             <div className="mut bkrs">
               {b.call ? (
-                <CallLine s={b.call.screen} at={b.call.at} />
+                turn ? <>{turn.what}{turn.what.endsWith('?') ? '' : '.'} <Says line={turn.line} /></> : <CallLine call={b.call} />
               ) : (
                 <>
                   {statusOf(b.state).label}
@@ -68,7 +72,8 @@ function Rows({ list, label, again }: { list: ListedBooking[]; label: string; ag
             </Link>
           )}
         </li>
-      ))}
+        );
+      })}
     </ul>
   );
 }
@@ -81,7 +86,7 @@ export default async function BookingsPage() {
   const session = await getSession();
   if (!session) redirect(`/x/start?next=${encodeURIComponent('/bookings')}`);
   const [signedIn, toAll, yoursAll] = await Promise.all([getSignedInNav(), requestsToYou(session.xUserId), yourRequests(session.xUserId)]);
-  const needs = [...toAll, ...yoursAll].filter((b) => b.needsYou).sort((a, b) => (a.by?.getTime() ?? Infinity) - (b.by?.getTime() ?? Infinity));
+  const needs = [...toAll, ...yoursAll].filter((b) => b.needsYou).sort(byDeadline);
   const toYou = toAll.filter((b) => !b.needsYou);
   const yours = yoursAll.filter((b) => !b.needsYou);
 

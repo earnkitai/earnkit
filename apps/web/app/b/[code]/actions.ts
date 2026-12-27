@@ -313,8 +313,9 @@ export async function setCallTimeAction(code: string, at: string): Promise<Resul
 export async function agreeCallTimeAction(code: string, at: string): Promise<Result> {
   return call('agree call time', (x) => calls.agreeCallTime(code, x, at))
 }
-export async function callOffAction(code: string): Promise<Result> {
-  return call('call off', (x) => calls.callOff(code, x))
+/** shown: the refund time on their screen. The page always sends it, so an old page can't call off on an old date. */
+export async function callOffAction(code: string, shown: string): Promise<Result> {
+  return call('call off', (x) => calls.callOff(code, x, undefined, String(shown)))
 }
 export async function hadCallAction(code: string, note?: string): Promise<Result> {
   return call('had call', (x) => calls.hadCall(code, x, { note }))

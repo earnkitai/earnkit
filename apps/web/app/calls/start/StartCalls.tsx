@@ -59,9 +59,12 @@ export function StartCalls({ who, adding }: { who: string; adding: boolean }) {
   useEffect(() => {
     // Back and forward between steps are ours alone. The router would fetch the page again for each, and now and then
     // reload it, losing a tap. Leaving this page still goes to the router.
+    // Once it has gone to the router it stays there: back again before the other page is drawn, the router must hear of
+    // it, or it finishes leaving and the other page stays under this address.
+    let left = false;
     const moved = (e: PopStateEvent) => {
-      if (window.location.pathname !== '/calls/start') return;
-      e.stopImmediatePropagation();
+      if (window.location.pathname !== '/calls/start') return void (left = true);
+      if (!left) e.stopImmediatePropagation();
       setStep(stepIn(new URLSearchParams(window.location.search)));
     };
     window.addEventListener('popstate', moved, true);

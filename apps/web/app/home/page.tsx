@@ -4,6 +4,9 @@ import { Nav } from '../ui/Nav';
 import { getSession, getSignedInNav } from '../../lib/auth/session';
 import Link from 'next/link';
 import { creatorEarnings, creatorHome, creatorNeedsYou } from '../../lib/home';
+import { callsNeedingYou, byDeadline } from '../../lib/booking/list';
+import { turnLine } from '../../lib/calls/says';
+import { Says } from '../ui/calls/bits';
 import { hasUnseen } from '../../lib/notify';
 import { now as clockNow } from '../../lib/clock';
 import { FORMAT, day, money } from '../ui/booking/format';
@@ -26,7 +29,10 @@ export default async function CreatorHomePage() {
   const me = await creatorHome(session.xUserId);
   if (!me) redirect('/x/start?next=/home');
   if (!me.live) redirect('/claim');
-  const [earned, needs, unseen, nav] = await Promise.all([creatorEarnings(session.xUserId), creatorNeedsYou(session.xUserId, clockNow()), hasUnseen(session.xUserId), getSignedInNav()]);
+  const now = clockNow();
+  const [earned, postNeeds, calls, unseen, nav] = await Promise.all([creatorEarnings(session.xUserId), creatorNeedsYou(session.xUserId, now), callsNeedingYou(session.xUserId, now), hasUnseen(session.xUserId), getSignedInNav()]);
+
+  const needs = [...postNeeds.map((n) => ({ ...n, turn: null, post: n })), ...calls.map((b) => ({ code: b.code, by: b.by, turn: turnLine(b.call!), priceCents: b.call!.total ?? b.priceCents, post: null }))].sort(byDeadline);
 
   const site = siteUrl();
   const url = `${site}/@${me.handle}`;
@@ -52,17 +58,29 @@ export default async function CreatorHomePage() {
           <ul className="g hcard hneeds" aria-label="Needs you">
             {needs.map((n) => (
               <li key={n.code}>
+                {!n.post ? (
+                  <Link className="hneed" href={`/b/${n.code}`}>
+                    <span className="hneedm">
+                      <span className="hneedt">{n.turn?.what}</span>
+                      <span className="mut hneedw">
+                        <Says line={n.turn?.line ?? []} />
+                      </span>
+                    </span>
+                    <span className="hneedt">{money(n.priceCents)}</span>
+                  </Link>
+                ) : (
                 <Link className="hneed" href={`/b/${n.code}`}>
                   <span className="hneedm">
                     <span className="hneedt">
-                      {money(n.priceCents)} · {FORMAT[n.format].label}
+                      {money(n.priceCents)} · {FORMAT[n.post.format].label}
                     </span>
-                    <span className="mut hneeds2">{n.founder}</span>
+                    <span className="mut hneeds2">{n.post.founder}</span>
                   </span>
                   <span className="hneedby">
-                    {n.what === 'reply' ? 'Reply' : 'Post'} by {day(n.by)}
+                    {n.post.what === 'reply' ? 'Reply' : 'Post'} by {day(n.post.by)}
                   </span>
                 </Link>
+                )}
               </li>
             ))}
           </ul>

@@ -109,6 +109,16 @@ test('/people: everyone, a role, a search, and an email when nobody fits', async
   await expect(cards.getByRole('link')).toHaveAttribute('href', '/@leapark');
   await search.fill('');
   await expect(cards).toHaveCount(4);
+  // Someone fits the words, only not in this role: they are shown, and nothing is saved.
+  await button(page, 'Engineer').click();
+  await search.fill('payroll');
+  await search.press('Enter');
+  await expect(page.getByText('Nobody who picked Engineer fits that yet. This person does.')).toBeVisible();
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText('Lea Park');
+  await expect(page.getByLabel('Your email')).toHaveCount(0);
+  await look(page, '02-people-other-role');
+  await button(page, 'Everyone').click();
   await search.fill('astronaut <b>in Lagos</b>');
   await button(page, 'Search').click();
   await expect(page.getByText('Nobody like that yet')).toBeVisible();
@@ -201,7 +211,7 @@ test('the whole way: ask, another price, yes, pay, a time, the call, paid out', 
   await person.goto('/bookings');
   const needs = person.getByRole('list', { name: 'Needs you' });
   await expect(needs).toContainText('$200 · Pitch me your product · Tom Reyes');
-  await expect(needs).toContainText('New request');
+  await expect(needs).toContainText(/Tom would like a call with you. Answer by .*. After that the request closes./);
   await look(person, '12-person-bookings');
   await needs.getByRole('link').first().click();
   await title(person, 'Tom Reyes');
@@ -242,7 +252,8 @@ test('the whole way: ask, another price, yes, pay, a time, the call, paid out', 
   await button(founder, 'Accept and pay').click();
   await title(founder, 'Your call with Maya');
   await expect(founder.locator('.klines')).toContainText('You pay$375');
-  await expect(founder.getByText("If Maya doesn't show up, you get all $375 back.")).toBeVisible();
+  await expect(founder.getByText("If Maya doesn't show up, tell us within a day and you get all $375 back.")).toBeVisible();
+  await expect(founder.getByText("If you two remember it differently, or it isn't clear, EarnKit decides.")).toBeVisible();
   await expect(founder.locator('main')).not.toContainText(/apple|card/i);
   await look(founder, '19-founder-pay');
   await person.reload();
@@ -265,6 +276,8 @@ test('the whole way: ask, another price, yes, pay, a time, the call, paid out', 
   await expect(alert(founder)).toHaveText('Pick a time in the future.');
   await setTime(founder, 'When is your call?', 5 * D);
   await title(founder, "You're booked with Maya");
+  await expect(founder.getByText("If you booked it on Maya's calendar, the link to join is in your invite.")).toBeVisible();
+  await expect(founder.getByRole('link', { name: "Open Maya's calendar" })).toHaveAttribute('href', LINK);
   const at = new Date((await row(code)).call_at);
   expect(at.toISOString().slice(0, 16)).toBe(new Date(Date.now() + 5 * D).toISOString().slice(0, 16));
   const shown = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: ZONE }).format(at).replace(/\u202f/g, ' ');
@@ -286,7 +299,7 @@ test('the whole way: ask, another price, yes, pay, a time, the call, paid out', 
   await look(founder, '25-founder-how');
   await person.goto(`/b/${code}`);
   await title(person, 'How was the call with Tom?');
-  await expect(person.getByText(/^If you don't answer, you're paid after /)).toBeVisible();
+  await expect(person.getByText(/^You're paid after .*, unless one of you tells us something went wrong\.$/)).toBeVisible();
   await look(person, '26-person-how');
   // The person's word pays nothing, and they are asked once.
   await button(person, 'It went fine').click();
@@ -298,6 +311,7 @@ test('the whole way: ask, another price, yes, pay, a time, the call, paid out', 
   expect((await row(code)).state).toBe('released');
   await person.reload();
   await title(person, '$300 is yours');
+  await expect(person.getByText(/^It's in your wallet \(0x3C44…93BC\), as USDC on Base\.$/)).toBeVisible();
   await look(person, '28-person-paid');
   await founder.goto('/bookings');
   await expect(founder.getByRole('link', { name: 'Ask again' })).toHaveAttribute('href', '/@maya_builds/ask');
@@ -313,16 +327,21 @@ test('the time: the person picks one, the founder agrees, moves it, and five mov
   await expect(alert(person)).toHaveText('Pick a time at least 24 hours from now.');
   await setTime(person, 'When is your call?', 4 * D);
   await title(person, 'Booked with Tom Reyes');
-  await expect(person.getByText('We asked Tom if this time works.')).toBeVisible();
+  await expect(person.getByText("We asked Tom if this time works. If Tom doesn't confirm it and we don't hear from them after the call, EarnKit looks at it and decides.")).toBeVisible();
+  await look(person, '30-person-suggested-time');
   await founder.reload();
   await title(founder, 'Maya suggests a time');
+  await expect(founder.getByText("If you don't confirm it and we don't hear from you after the call, EarnKit looks at it and decides.")).toBeVisible();
   await look(founder, '30-founder-offered-time');
   await founder.goto('/bookings');
-  await expect(founder.getByRole('list', { name: 'Needs you' })).toContainText('Call on');
+  await expect(founder.getByRole('list', { name: 'Needs you' })).toContainText("Maya suggests a time");
   await founder.goto(`/b/${code}`);
   await button(founder, 'That works').click();
   await title(founder, "You're booked with Maya");
   expect((await row(code)).call_agreed).toBe(true);
+  // Maya picked it, so no invite has the link yet.
+  await expect(founder.getByText("Book this time on Maya's calendar too, so you get the link to join.")).toBeVisible();
+  await look(founder, '31-founder-agreed');
   await button(founder, 'I need to move it').click();
   await title(founder, 'Move the call');
   await look(founder, '31-founder-move');
@@ -335,6 +354,7 @@ test('the time: the person picks one, the founder agrees, moves it, and five mov
   await look(founder, '32-founder-move-limit');
   await founder.keyboard.press('Escape');
   await title(founder, "You're booked with Maya");
+  await expect(founder.getByRole('heading', { level: 1 })).toBeFocused();
   // Under 24 hours: said kindly, with a way to reach them.
   await db((sql) => sql`update kit.bookings set call_at = now() + interval '5 hours', call_off_by = now() - interval '19 hours', flag_by = now() + interval '30 hours', call_moves = '{}' where code = ${code}`);
   await founder.reload();
@@ -351,7 +371,7 @@ test('called off by the founder: the money line first, then 24 hours for the per
   await setTime(founder, 'When is your call?', 5 * D);
   await title(founder, "You're booked with Maya");
   await button(founder, 'Call it off').click();
-  await expect(founder.getByText(/^All \$250 comes back to you after .* unless Maya tells us you already had the call\./)).toBeVisible();
+  await expect(founder.getByText(/^All \$250 comes back to you in 24 hours, unless Maya tells us you already had the call\./)).toBeVisible();
   await look(founder, '40-founder-call-off');
   expect((await row(code)).call_decision).toBeNull();
   await button(founder, 'Call it off').click();
@@ -404,10 +424,20 @@ test('a disagreement: both sides, one private note each, and the owner decides i
   await founder.reload();
   await button(founder, "Maya didn't show up").click();
   await founder.getByLabel('Anything we should know? (optional)').fill('Waited ten minutes <script>alert(1)</script>');
+  await expect(founder.getByText('Maya sees this too.')).toBeVisible();
   await look(founder, '50-founder-no-show');
   await button(founder, 'Tell EarnKit').click();
   await title(founder, 'Sorry about that');
+  await expect(founder.getByText(/^We've asked Maya what happened\. If Maya agrees, or we don't hear back by .*, all \$250 comes back to you\. If Maya remembers it differently, EarnKit looks at it and decides\.$/)).toBeVisible();
+  await expect(founder.locator('.klines')).toHaveCount(0);
   await look(founder, '51-founder-waiting');
+  // The person's own lists name it, with the deadline and what silence does.
+  for (const [path, name] of [['/home', '51-person-home'], ['/bookings', '51-person-bookings']] as const) {
+    await person.goto(path);
+    await expect(person.locator('main')).toContainText("Tom says the call didn't happen");
+    await expect(person.locator('main')).toContainText(/Answer by .*, or Tom gets the money back\./);
+    await look(person, name);
+  }
   await person.goto(`/b/${code}`);
   await title(person, "Tom says the call didn't happen");
   await expect(person.getByText('Waited ten minutes <script>alert(1)</script>')).toBeVisible();
@@ -445,6 +475,14 @@ test('a disagreement: both sides, one private note each, and the owner decides i
   await button(owner, 'Pay @maya_builds $200').click();
   await expect(owner.getByText('Nothing needs you.')).toBeVisible();
   expect((await row(code)).state).toBe('released');
+  await founder.reload();
+  await title(founder, 'Maya has been paid');
+  await expect(founder.getByText('EarnKit looked at what both of you told us. $200 went to Maya, and $50 was our fee.')).toBeVisible();
+  await look(founder, '56-founder-decided');
+  await person.reload();
+  await title(person, '$200 is yours');
+  await expect(person.getByText(/^EarnKit looked at what both of you told us\. It's in your wallet/)).toBeVisible();
+  await look(person, '56-person-decided');
   await owner.context().close();
   await t.close();
 });
@@ -459,7 +497,9 @@ test('the person reports a no-show: the money line, and the founder can still sa
   await person.goto(`/b/${code}`);
   await button(person, "Tom didn't show up").click();
   await button(person, 'Tell EarnKit').click();
-  await title(person, 'You still get paid');
+  await title(person, 'Sorry about that');
+  await expect(person.getByText(/If Tom remembers it differently, EarnKit looks at it and decides\.$/)).toBeVisible();
+  await expect(person.locator('.klines')).toHaveCount(0);
   await look(person, '57-person-waiting');
   await founder.reload();
   await title(founder, "Maya says the call didn't happen");
@@ -586,6 +626,122 @@ test('/admin: saved searches, and call emails that did not arrive, with why', as
   expect(await db((sql) => sql`select 1 from kit.call_wants where email is not null`)).toHaveLength(0);
 });
 
+test('a time less than a day away: said before saving; the zone is the one of that day; and an old refund date is never used', async ({ browser, baseURL }) => {
+  const t = await two(browser, baseURL!);
+  const code = await paid(t);
+  const founder = await (await browser.newContext({ baseURL, timezoneId: 'America/New_York', storageState: await t.founder.context().storageState() })).newPage();
+  await founder.goto(`/b/${code}`);
+  const box = founder.getByLabel('When is your call?');
+  const local = (at: Date) => new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/New_York' }).format(at).replace(' ', 'T');
+  const said = founder.getByText("This is less than 24 hours away, so you won't be able to call it off. If Maya doesn't show up and doesn't answer us, EarnKit looks at it and decides.");
+  // Winter or summer, by the day chosen.
+  for (const days of [20, 40, 60, 80]) {
+    const at = new Date(Date.now() + days * D);
+    await box.fill(local(at));
+    const zone = new Intl.DateTimeFormat('en-US', { timeZoneName: 'long', timeZone: 'America/New_York' }).formatToParts(at).find((p) => p.type === 'timeZoneName')!.value;
+    await expect(founder.getByText(zone, { exact: true })).toBeVisible();
+  }
+  await expect(said).toHaveCount(0);
+  await box.fill(local(new Date(Date.now() + 5 * H)));
+  await expect(said).toBeVisible();
+  await look(founder, '35-founder-close-time');
+  expect((await row(code)).call_at).toBeNull();
+  await box.fill(local(new Date(Date.now() + 5 * D)));
+  await expect(said).toHaveCount(0);
+  await button(founder, 'Save the time').click();
+  await title(founder, "You're booked with Maya");
+
+  // Read above 48 hours away, pressed below it: not called off, and asked again with the new date.
+  await button(founder, 'Call it off').click();
+  await expect(founder.getByText(/comes back to you in 24 hours, unless/)).toBeVisible();
+  // An earlier time they had entered is now under 48 hours away.
+  const at = new Date(Date.now() + 47 * H);
+  await db((sql) => sql`update kit.bookings set call_times = ${sql.json([at.toISOString()])} where code = ${code}`);
+  await button(founder, 'Call it off').click();
+  await expect(alert(founder)).toHaveText('When the money comes back has changed. Here is the new time.');
+  await expect(founder.getByText(/^All \$250 comes back to you after .*, unless Maya/)).toBeVisible();
+  expect((await row(code)).call_decision).toBeNull();
+  await look(founder, '36-founder-refund-changed');
+  await button(founder, 'Call it off').click();
+  await title(founder, 'Your call is off');
+  expect(new Date((await row(code)).call_decision.dueAt).getTime()).toBe(at.getTime() + 15 * MIN + D);
+  await founder.context().close();
+  await t.close();
+});
+
+test('emails: turned off is said and one tap turns them on; paid with none, still asked', async ({ browser, baseURL }) => {
+  const t = await two(browser, baseURL!);
+  const { founder, person } = t;
+  const mail = async (handle: string) => (await db((sql) => sql`select email, email_bookings from kit.creators where handle_lc = ${handle}`))[0];
+  await db((sql) => sql`update kit.creators set email = 'tom@example.com', email_bookings = false where handle_lc = 'devtom'`);
+  await ask(founder);
+  await expect(founder.getByText("Your booking emails are off, so we can't write when Maya answers.")).toBeVisible();
+  await look(founder, '37-founder-emails-off');
+  await button(founder, 'Turn them on').click();
+  await expect(founder.getByText("We'll email you when Maya answers.")).toBeVisible();
+  expect(await mail('devtom')).toMatchObject({ email: 'tom@example.com', email_bookings: true });
+  await db((sql) => sql`delete from kit.bookings`);
+  await paid(t);
+  await db((sql) => sql`update kit.creators set email = null, email_bookings = false where handle_lc = 'devtom'`);
+  await founder.reload();
+  const box = founder.getByLabel('Where should we write about this call?');
+  await expect(box).toBeVisible();
+  await expect(founder.getByText('This turns on emails about your bookings.')).toBeVisible();
+  await look(founder, '38-founder-paid-no-email');
+  await box.fill('tom2@example.com');
+  await button(founder, 'Save').click();
+  await expect(box).toHaveCount(0);
+  await title(founder, 'Pick a time');
+  expect(await mail('devtom')).toMatchObject({ email: 'tom2@example.com', email_bookings: true });
+
+  // /calls/live: off is said, Done alone changes nothing, and Done waits until the page can save.
+  await db((sql) => sql`update kit.creators set email = 'maya@example.com', email_bookings = false where handle_lc = 'maya_builds'`);
+  await person.goto('/calls/live');
+  await expect(person.getByText('Your booking emails are off now, and an address here turns them on.')).toBeVisible();
+  await look(person, '39-person-live-emails-off');
+  await button(person, 'Done').click();
+  await expect(person).toHaveURL(/\/home$/);
+  expect(await mail('maya_builds')).toMatchObject({ email: 'maya@example.com', email_bookings: false });
+  const slow = await slowScripts(person);
+  await person.goto('/calls/live', { waitUntil: 'commit' });
+  await person.locator('input[type=email]').fill('maya2@example.com');
+  await expect(button(person, 'Done')).toBeDisabled();
+  slow.release();
+  await slow.ready('input[type=email]');
+  await button(person, 'Done').click();
+  await expect(person).toHaveURL(/\/home$/);
+  expect(await mail('maya_builds')).toMatchObject({ email: 'maya2@example.com', email_bookings: true });
+  await t.close();
+});
+
+test('Escape closes one layer at a time and never drops what was typed', async ({ browser, baseURL }) => {
+  const t = await two(browser, baseURL!, { ready: false });
+  const { founder, person } = t;
+  const code = await ask(founder);
+  await person.goto(`/b/${code}`);
+  await button(person, 'Say yes').click();
+  await title(person, 'Almost done');
+  const link = person.getByLabel('Your booking link');
+  await link.fill(LINK);
+  await button(person, 'Paste a wallet address').click();
+  await person.getByLabel('Wallet address or name').fill(MAYA_WALLET);
+  await person.keyboard.press('Escape');
+  await expect(person.getByRole('dialog')).toHaveCount(0);
+  await expect(link).toHaveValue(LINK);
+  await expect(button(person, 'Paste a wallet address')).toBeFocused();
+  await link.press('Escape');
+  await expect(link).toHaveValue(LINK);
+  await button(person, 'Paste a wallet address').click();
+  await expect(person.getByLabel('Wallet address or name')).toHaveValue(MAYA_WALLET);
+  await person.keyboard.press('Escape');
+  // Nothing typed: Escape goes back, and the screen behind is read out.
+  await link.fill('');
+  await link.press('Escape');
+  await title(person, 'Tom Reyes');
+  await expect(person.getByRole('heading', { level: 1 })).toBeFocused();
+  await t.close();
+});
+
 test('typed before the page is interactive: the search, the ask, the time and the older forms keep it', async ({ browser, baseURL }) => {
   const t = await two(browser, baseURL!);
   const code = await paid(t);
@@ -613,6 +769,15 @@ test('typed before the page is interactive: the search, the ask, the time and th
   await expect.poll(async () => (await db((sql) => sql`select email from kit.creators where handle_lc = 'maya_builds'`))[0].email).toBe('maya@slow.example');
   await early(t.person, '/home', '#hwont', 'No gambling', "Save I don't do");
   await expect.poll(async () => (await db((sql) => sql`select wont_do from kit.creators where handle_lc = 'maya_builds'`))[0].wont_do).toBe('No gambling');
+
+  // The older search on /creators, which looks as you type.
+  const old = await slowScripts(t.founder);
+  await t.founder.goto('/creators', { waitUntil: 'commit' });
+  await t.founder.getByRole('searchbox').fill('nobodyatall');
+  old.release();
+  await expect(t.founder.getByText(/nobodyatall/).first()).toBeVisible();
+  await expect(t.founder.getByRole('searchbox')).toHaveValue('nobodyatall');
+  await t.founder.unrouteAll({ behavior: 'ignoreErrors' });
 
   // The post request form: every kind of box in it.
   const slow = await slowScripts(t.founder);

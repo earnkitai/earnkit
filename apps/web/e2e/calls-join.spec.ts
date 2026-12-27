@@ -161,6 +161,14 @@ test('quick back, forward, Next never sticks or reloads, and Back past the first
   await expect(page).toHaveURL(/\d\/$/);
   await page.goBack();
   await expect(heading(page, 'Not for…')).toBeVisible();
+  // Forward and at once back, before the other page is drawn: still here.
+  await page.evaluate(() => new Promise<void>((done) => {
+    window.addEventListener('popstate', () => (window.addEventListener('popstate', () => done(), { once: true }), window.history.back()), { once: true });
+    window.history.forward();
+  }));
+  await page.waitForTimeout(1500);
+  await expect(page).toHaveURL(/step=3$/);
+  await expect(heading(page, 'Not for…')).toBeVisible();
   await page.goBack();
   await page.goBack();
   await expect(heading(page, 'I am a…')).toBeVisible();

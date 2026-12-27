@@ -20,10 +20,10 @@ function logged(what: string, e: unknown): { error: string } {
 }
 
 /** A search someone sent, never one per key press: words nobody fits are saved. */
-export async function findPeopleAction(input: { q: string; role: string | null }): Promise<{ people: CallPerson[] } | { error: string }> {
+export async function findPeopleAction(input: { q: string; role: string | null }): Promise<{ people: CallPerson[]; instead?: CallPerson[] } | { error: string }> {
   try {
     const r = await findCallPeople({ q: String(input?.q ?? ''), role: typeof input?.role === 'string' ? input.role : undefined }, await asker())
-    return 'error' in r ? r : { people: r.people }
+    return 'error' in r ? r : { people: r.people, instead: r.instead }
   } catch (e) {
     return logged('search', e)
   }

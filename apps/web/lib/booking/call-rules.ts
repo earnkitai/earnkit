@@ -87,6 +87,22 @@ export type CallInput = {
   report?: 'no_show' | 'other'
   /** answer_report */
   answer?: 'agree' | 'disagree'
+  /** call_off: when the money comes back as they were shown it (refundShown). Given and no longer true: refused, so nobody calls off on an old date. */
+  refundShown?: string
+}
+
+/** The refund date changed between reading it and pressing: the page shows the new one and asks again. */
+export const REFUND_CHANGED = 'When the money comes back has changed. Here is the new time.'
+/** When a cancel refunds, as a page says it: 'now', 'day' (24 hours from the press), or the exact time of a late one. */
+export function refundShown(d: Pick<CallDecision, 'at' | 'dueAt'>): string {
+  const wait = new Date(d.dueAt).getTime() - new Date(d.at).getTime()
+  return wait <= 0 ? 'now' : wait === CALL_CANCEL_MS ? 'day' : d.dueAt
+}
+/** The cancel, unless they were shown another refund date. */
+function calledOff(b: Booking, by: Side, now: Date, dueAt: Date, input: EventInput): Result {
+  const patch = decided('refunded', 'call_off', by, now, dueAt)
+  if (input.refundShown !== undefined && input.refundShown !== refundShown(patch.callDecision!)) return { error: REFUND_CHANGED }
+  return { state: b.state, patch }
 }
 
 type Result = Applied | { error: string }
@@ -301,7 +317,7 @@ function afterPaying(b: Booking, event: CallEvent, now: Date, input: EventInput)
     const answerable = d.why === 'call_off' && d.by === 'founder' && !reached(now, new Date(d.dueAt))
     if (answerable && by === 'creator') {
       if (event === 'had_call') return claim(b, now, input)
-      if (event === 'call_off' && !started) return { state: b.state, patch: decided('refunded', 'call_off', by, now) }
+      if (event === 'call_off' && !started) return calledOff(b, by, now, now, input)
     }
     return { error: d.why === 'call_off' ? 'This call was called off.' : MOVED }
   }
@@ -320,9 +336,9 @@ function afterPaying(b: Booking, event: CallEvent, now: Date, input: EventInput)
     case 'call_off':
       if (b.state === 'flagged') return { error: CANT }
       if (started) return { error: STARTED }
-      if (by === 'creator') return { state: b.state, patch: decided('refunded', 'call_off', by, now) }
+      if (by === 'creator') return calledOff(b, by, now, now, input)
       if (b.state === 'live' && !(b.callOffBy && now.getTime() <= b.callOffBy.getTime())) return { error: "It's less than 24 hours away, so you can't call it off now." }
-      return { state: b.state, patch: decided('refunded', 'call_off', by, now, cancelDue(b, now)) }
+      return calledOff(b, by, now, cancelDue(b, now), input)
     case 'had_call':
       if (by !== 'creator') return { error: NOT_YOURS }
       if (b.state === 'flagged') return { error: CANT }

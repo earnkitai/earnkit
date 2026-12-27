@@ -2,13 +2,16 @@
 
 import { useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { saveEmail } from '../../home/actions';
+import { saveEmailOn } from '../../home/actions';
+import { useReady, wait } from '../../ui/use-ready';
 
 /**
  * The email a request goes to, then /home. Left blank, or as it was, nothing is saved. The box keeps its own value,
- * so an email typed before the page is interactive (a slow phone) is still there on Done.
+ * so an email typed before the page is interactive (a slow phone) is still there on Done, which waits until it is.
+ * off: they turned booking emails off. The box starts empty, so Done changes nothing unless they type an address.
  */
-export function LiveEmail({ saved }: { saved: string }) {
+export function LiveEmail({ saved, off }: { saved: string; off: boolean }) {
+  const ready = useReady();
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -22,7 +25,7 @@ export function LiveEmail({ saved }: { saved: string }) {
         start(async () => {
           const v = (input.current?.value ?? '').trim();
           if (v && v !== saved) {
-            const r = await saveEmail(v).catch(() => ({ error: 'Something went wrong. Try again.' }));
+            const r = await saveEmailOn(v).catch(() => ({ error: 'Something went wrong. Try again.' }));
             if ('error' in r) return setError(r.error);
           }
           router.push('/home');
@@ -45,10 +48,10 @@ export function LiveEmail({ saved }: { saved: string }) {
         />
       </label>
       <p id="kemailh" className="mut khint">
-        We&apos;ll write when someone asks for a call.
+        We&apos;ll write when someone asks for a call.{off && ' Your booking emails are off now, and an address here turns them on.'}
       </p>
       <p className="kerr" role="alert">{error}</p>
-      <button type="submit" className="btn kwide" aria-busy={pending}>
+      <button type="submit" className="btn kwide" {...wait(ready)} aria-busy={pending}>
         Done
       </button>
     </form>

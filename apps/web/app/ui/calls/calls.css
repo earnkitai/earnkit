@@ -257,3 +257,8 @@
 .kc .kmid,.kc .kfld>*{min-width:0}
 .kstep>.kbig+.kpick,.kstep>.kbig+form{margin-top:24px}
 .kwhen .kwide,.kbk .kwhen .kwide{margin-top:22px}
+.kfoot.ksm{font-size:13.5px;margin-top:8px}
+.kclose{font-size:14.5px;line-height:1.5;margin-top:12px}
+.kclose:empty{display:none}
+.kothers{margin:36px 0 -18px;text-align:center}
+.kemail{margin-top:20px}

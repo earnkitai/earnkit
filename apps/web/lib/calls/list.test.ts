@@ -141,10 +141,14 @@ test('saving is limited per address and per person; the search still answers', d
   assert.equal((await wants()).length, 2 * WANTS_PER_HOUR + 1)
 })
 
-test('a search emptied only by the price is not saved: people like that are here', db, async () => {
+test('a search emptied only by the role or price is not saved, and answers with who fits the words', db, async () => {
   await add('ivy', { roles: ['investor'], price: 500 })
   const w = who()
-  assert.deepEqual(await find({ q: 'investor', maxPrice: 100 }, w), { people: [], saved: false })
+  for (const p of [{ maxPrice: 100 }, { role: 'designer' }, { role: 'designer', maxPrice: 100 }]) {
+    const r = await find({ q: 'investor', ...p }, w)
+    assert.deepEqual([r.people, r.saved, r.instead?.map((x) => x.handle)], [[], false, ['ivy']])
+  }
+  assert.equal((await find({ q: 'investor', role: 'investor' }, w)).instead, undefined)
   assert.equal((await find({ q: 'cfo', maxPrice: 100 }, w)).saved, true)
   assert.deepEqual((await wants()).map((x) => x[0]), ['cfo'])
 })

@@ -9,6 +9,11 @@ import { acceptRequest, counterRequest } from '../booking/request'
 import { authorizeAndFund, getBooking, settle } from '../booking/store'
 import { seedPayment, seedRequest } from '../booking/test-seed'
 import type { Booking } from '../booking/machine'
+import { REFUND_CHANGED } from '../booking/call-rules'
+import { callsNeedingYou } from '../booking/list'
+import { viewFor } from '../booking/view'
+import { turnLine } from './says'
+import { callView } from './view'
 import { notificationsIdle, setEmailSender, type OutgoingEmail } from '../notify'
 import { goLiveWithCalls, hasCallLink, paidCallLink, setCallLink, setCallsOn } from './profile'
 import {
@@ -331,6 +336,59 @@ test('the booking link: only the founder who paid, only while the call can still
   assert.equal(await hasCallLink(ANA), false, 'a stored link we would not open counts as none')
 })
 
+test('calling off on a refund time that is no longer true does nothing, and says so', db, async () => {
+  const t = clockNow()
+  const code = await paid(t)
+  good(await setCallTime(code, BEN, iso(plus(t, 4 * D)), t))
+  const shown = async (at: Date) => {
+    const o = callView((await viewFor(code, { xUserId: BEN }, at))!, 'founder', at).can.off
+    assert.ok(o && 'refunds' in o)
+    return o.refunds
+  }
+  const [read, pressed] = [plus(t, 47 * H), plus(t, 49 * H)]
+  const old = await shown(read)
+  assert.deepEqual(await callOff(code, BEN, pressed, old), { error: REFUND_CHANGED })
+  assert.equal((await get(code)).callDecision, null)
+  const now = await shown(pressed)
+  assert.notEqual(now, old)
+  assert.equal(good(await callOff(code, BEN, pressed, now)).callDecision!.dueAt, now)
+})
+
+test('what waits on each side: a report with its deadline and outcome, soonest first', db, async () => {
+  const t = clockNow()
+  const code = await paid(t)
+  good(await setCallTime(code, BEN, iso(plus(t, 5 * D)), t))
+  const after = plus(t, 5 * D + 30 * M)
+  fakeEscrowControl.setClock(() => after)
+  assert.deepEqual((await callsNeedingYou(ANA, after)).map((b) => b.call!.screen.is), ['after'])
+  good(await reportCall(code, BEN, { what: 'no_show' }, after))
+  // Asked later, and its answer is due later than the report's.
+  const second = await asked(after)
+  const until = plus(after, D).toISOString()
+  const list = await callsNeedingYou(ANA, after)
+  assert.deepEqual(list.map((b) => [b.code, b.by!.toISOString()]), [[code, until], [second, plus(after, 72 * H).toISOString()]])
+  assert.deepEqual(turnLine(list[0].call!), { what: "ben says the call didn't happen", line: ['Answer by ', { at: until }, ', or ben gets the money back.'] })
+  assert.deepEqual(await callsNeedingYou(BEN, after), [])
+  assert.deepEqual(await callsNeedingYou(EVE, after), [])
+  // The founder's side is there too, with what they pay.
+  const third = await accepted(after)
+  const mine = await callsNeedingYou(BEN, after)
+  assert.deepEqual(mine.map((b) => [b.code, b.call!.total]), [[third, 25000]])
+  assert.deepEqual((await callsNeedingYou(ANA, after)).map((b) => b.call!.total), [null, null])
+  // And silence does what the row said.
+  assert.equal((await settle(code, plus(after, D + M)))!.state, 'refunded')
+})
+
+test('where it was paid is the wallet of this booking, whatever they use today', db, async () => {
+  const t = clockNow()
+  const code = await accepted(t)
+  await sql`update creators set payout_via = 'base' where x_user_id = ${ANA}`
+  const via = async () => (await viewFor(code, { xUserId: ANA }, t))!.paidVia
+  assert.equal(await via(), 'base')
+  await sql`update creators set payout_address = ${PAYER} where x_user_id = ${ANA}`
+  assert.equal(await via(), 'wallet')
+})
+
 test('no email, bell row or log ever has the booking link', db, async () => {
   const t = clockNow()
   const logs: string[] = []
@@ -376,7 +434,7 @@ test('the actions: signed out, a stranger, the wrong side and the right person',
       ['withdraw', () => a.withdrawCallAction(code)],
       ['time', () => a.setCallTimeAction(code, at)],
       ['agree', () => a.agreeCallTimeAction(code, at)],
-      ['off', () => a.callOffAction(code)],
+      ['off', () => a.callOffAction(code, 'now')],
       ['had', () => a.hadCallAction(code, 'x')],
       ['fine', () => a.callWentFineAction(code)],
       ['report', () => a.reportCallAction(code, { what: 'no_show' })],

@@ -46,6 +46,7 @@ export async function baseAddress(): Promise<string | null> {
  * askEmail (Task 9): the confirm step also asks "Where should we tell you about bookings?" (optional);
  * `confirmLabel` sends what was typed, Skip sends nothing (email undefined).
  * from (v8.0): the first choice was made on the page behind it: an address from Base Account to check, or 'wallet' to type one.
+ * typed (v8.0): keeps an address typed here while the sheet is closed, so Escape never loses it.
  */
 export function PayoutSheet({
   open,
@@ -55,6 +56,7 @@ export function PayoutSheet({
   note,
   askEmail,
   from,
+  typed,
 }: {
   open: boolean;
   onClose: () => void;
@@ -66,10 +68,11 @@ export function PayoutSheet({
   /** Ask for an email for booking notifications beside the address (optional, Skip allowed). */
   askEmail?: boolean;
   from?: { base: string } | 'wallet';
+  typed?: { current: string };
 }) {
   const [email, setEmail] = useState('');
   const [own, setOwn] = useState(from === 'wallet');
-  const [addr, setAddr] = useState('');
+  const [addr, setAddr] = useState(typed?.current ?? '');
   const [picked, setPicked] = useState<Picked | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -77,6 +80,10 @@ export function PayoutSheet({
   const first = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const go = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (typed) typed.current = addr;
+  }, [typed, addr]);
 
   useEffect(() => {
     setCanPaste(typeof navigator !== 'undefined' && !!navigator.clipboard?.readText);

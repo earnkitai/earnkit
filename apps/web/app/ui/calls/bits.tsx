@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useSyncExternalStore, useTransition } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import type { Line } from '../../../lib/calls/says';
 import { moment, oneLine, type Moment } from '../../../lib/calls/when';
 
 export const FAILED = 'Something went wrong. Try again.';
@@ -25,8 +26,15 @@ export function Day({ iso }: { iso: string }) {
   return <time dateTime={iso}>{useMoment(iso, true).day}</time>;
 }
 
-/** Runs one action at a time, says its error, and shows the page as it is afterwards. A session that ran out goes to sign-in and back. */
-export function useAct() {
+/** A sentence from lib/calls/says.ts, with its times in the reader's zone. */
+export const Says = ({ line }: { line: Line }) => (
+  <>
+    {line.map((p, i) => (typeof p === 'string' ? p : <When key={i} iso={p.at} />))}
+  </>
+);
+
+/** Runs one action at a time, says its error, and shows the page as it is afterwards (again: after a refusal too). A session that ran out goes to sign-in and back. */
+export function useAct({ again = false }: { again?: boolean } = {}) {
   const router = useRouter();
   const path = usePathname();
   const [pending, start] = useTransition();
@@ -38,7 +46,9 @@ export function useAct() {
       const r = await f().catch(() => ({ error: FAILED }));
       if ('error' in r) {
         if (r.error === 'Sign in again.') return window.location.assign(`/x/start?next=${encodeURIComponent(path)}`);
-        return setError(r.error);
+        setError(r.error);
+        if (again) router.refresh();
+        return;
       }
       done?.();
       router.refresh();

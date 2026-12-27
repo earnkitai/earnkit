@@ -5,6 +5,7 @@ import { Nav } from '../../ui/Nav';
 import { CopyButton } from '../../ui/CopyButton';
 import { getSession } from '../../../lib/auth/session';
 import { creatorByXUserId } from '../../../lib/creator';
+import { emailState } from '../../../lib/home';
 import { siteUrl } from '../../../lib/site';
 import { LiveEmail } from './LiveEmail';
 import '../../ui/calls/calls.css';
@@ -19,6 +20,7 @@ export default async function CallsLivePage() {
   // Not set up yet: the steps. Turned off: /calls/start sends them on to /home.
   if (me?.calls !== 'on') redirect('/calls/start');
 
+  const emails = await emailState(session.xUserId);
   const site = siteUrl();
   return (
     <div className="sky page kc kbare">
@@ -35,7 +37,7 @@ export default async function CallsLivePage() {
           </span>
           <CopyButton text={`${site}/@${me.handle}`} label="Copy link" className="btn sm" plain />
         </div>
-        <LiveEmail saved={me.email ?? ''} />
+        <LiveEmail saved={emails === 'on' ? (me.email ?? '') : ''} off={emails === 'off'} />
       </main>
     </div>
   );

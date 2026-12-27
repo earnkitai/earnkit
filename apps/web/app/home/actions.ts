@@ -67,6 +67,11 @@ export async function saveEmail(email: string): Promise<Out> {
   return run('email', (id) => setEmailFor(id, String(email ?? '')))
 }
 
+/** The address on a form that promises to write: booking emails go on with it, and the form says so. */
+export async function saveEmailOn(email: string): Promise<Out> {
+  return run('email', (id) => setEmailFor(id, String(email ?? ''), { turnOn: true }))
+}
+
 export async function saveEmailBookings(on: boolean): Promise<Out> {
   return run('email on', (id) => setEmailBookingsFor(id, on === true))
 }

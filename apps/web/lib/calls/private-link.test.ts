@@ -49,7 +49,7 @@ const NOT_READERS = new Set([
   'request.callOff', 'request.hadCall', 'request.callWentFine', 'request.reportCall', 'request.answerCallReport', 'request.addCallNote',
   'wants.saveWant', 'wants.savedWants', 'wants.deleteWantEmail',
   // What is left to do and whose turn it is, from a booking alone: every part of callView, which is called below.
-  'view.callScreen', 'view.callCan', 'view.yourTurn',
+  'view.callScreen', 'view.callCan', 'view.yourTurn', 'view.firstName', 'bookingList.byDeadline',
   // The owner's own view, which has the link on purpose. The file check below says who may use it.
   'profile.myCallProfile',
 ])
@@ -106,6 +106,7 @@ test('nothing the public or an unpaid founder reads has the booking link', { ski
     ],
     'bookingList.yourRequests': await bookingList.yourRequests('x-founder', now),
     'bookingList.requestsToYou': await bookingList.requestsToYou(ID, now),
+    'bookingList.callsNeedingYou': await bookingList.callsNeedingYou(ID, now),
     'bookingPublic.publicViewFor': await bookingPublic.publicViewFor(post.code, now),
     'bookingPublic.receiptFor': await bookingPublic.receiptFor(post.code),
     'request.askForCall': { handle: 'linked', ...(await request.askForCall('x-founder', { handle: 'linked', topic: 'advice', note: 'Hi' }, now)) },
@@ -181,7 +182,11 @@ test('a call page gives each side only what is theirs', { skip: !run || process.
       const never = [MARK, WALLET, PAYER, 'linked-mail', 'asker-mail', secret[side === 'founder' ? 'creator' : 'founder']]
       for (const x of never) if (x) assert.ok(!s.includes(x.toLowerCase()), `${place}: the ${side}'s page has ${x}`)
       // The person is never shown what the founder pays on top.
-      if (side === 'creator') assert.ok(!s.includes('12500'), `${place}: the person's page has the founder's total`)
+      // The same for their rows on /home and /bookings.
+      const rows = JSON.stringify([...(await bookingList.callsNeedingYou(xUserId, at)), ...(await bookingList[side === 'founder' ? 'yourRequests' : 'requestsToYou'](xUserId, at))]).toLowerCase()
+      assert.match(rows, /linked|asker/)
+      for (const x of never) if (x) assert.ok(!rows.includes(x.toLowerCase()), `${place}: the ${side}'s list has ${x}`)
+      if (side === 'creator') assert.ok(!s.includes('12500') && !rows.includes('12500'), `${place}: the person's page has the founder's total`)
     }
   }
   const ok = <T,>(r: T): T => {

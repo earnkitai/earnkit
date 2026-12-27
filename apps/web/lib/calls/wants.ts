@@ -56,15 +56,18 @@ export async function saveWant(input: { text: string; email?: string }, who: Ask
 }
 
 /**
- * A search someone sent (not one per key press). When nobody fits what they typed, the words are saved, unless only
- * their highest price ruled people out. The answer never depends on the save: over that limit, or if it fails, saved is false.
+ * A search someone sent (not one per key press). When nobody at all fits what they typed, the words are saved. When only
+ * their role or highest price ruled people out, instead has who fits the words, and nothing is saved. The answer never depends on the save: over that limit, or if it fails, saved is false.
  */
-export async function findCallPeople(p: CallSearch, who: Asker): Promise<{ people: CallPerson[]; saved: boolean } | { error: string }> {
+export async function findCallPeople(p: CallSearch, who: Asker): Promise<{ people: CallPerson[]; saved: boolean; instead?: CallPerson[] } | { error: string }> {
   if (!allowed(searchesLeft, who)) return { error: 'Search is taking a short break. It works again in a minute.' }
   const people = await listCallPeople(p)
   if (people.length || typeof p.q !== 'string' || !p.q.trim()) return { people, saved: false }
   try {
-    if (p.maxPrice !== undefined && (await listCallPeople({ ...p, maxPrice: undefined, limit: 1 })).length) return { people, saved: false }
+    if (p.role !== undefined || p.maxPrice !== undefined) {
+      const instead = await listCallPeople({ q: p.q, limit: p.limit })
+      if (instead.length) return { people, saved: false, instead }
+    }
     return { people, saved: 'ok' in (await saveWant({ text: p.q }, who)) }
   } catch (e) {
     console.error(`calls: want not saved ${e instanceof Error ? e.name : 'unknown'}`)

@@ -11,8 +11,8 @@ import type { CallPerson } from '../../lib/calls/list';
 import { CALL_ROLES, type CallRole } from '../../lib/formats';
 import { findPeopleAction, leaveEmailAction } from './actions';
 
-/** What is on screen: who, for which words and role. */
-type Shown = { people: CallPerson[]; q: string; role: CallRole | null };
+/** What is on screen: who, for which words and role. others: nobody with that role fits the words, these people do. */
+type Shown = { people: CallPerson[]; q: string; role: CallRole | null; others?: boolean };
 
 /** The search, the roles and the cards. Words are sent on Enter or Search, not on every key: what nobody fits is saved. */
 export function FindPeople({ everyone }: { everyone: CallPerson[] }) {
@@ -23,18 +23,21 @@ export function FindPeople({ everyone }: { everyone: CallPerson[] }) {
   const [pending, start] = useTransition();
   // A newer search makes an older answer moot.
   const seq = useRef(0);
+  // The role last tapped, even before its answer is here: a search sent right after keeps it.
+  const role = useRef<CallRole | null>(null);
   const roles = CALL_ROLES.filter((r) => everyone.some((p) => p.roles.includes(r)));
 
-  const look = (role: CallRole | null) => {
+  const look = (picked: CallRole | null) => {
+    role.current = picked;
     const q = (box.current?.value ?? '').trim();
     const mine = ++seq.current;
     setError(null);
-    if (!q && !role) return setShown({ people: everyone, q, role });
+    if (!q && !picked) return setShown({ people: everyone, q, role: null });
     start(async () => {
-      const r = await findPeopleAction({ q, role }).catch(() => ({ error: FAILED }));
+      const r = await findPeopleAction({ q, role: picked }).catch(() => ({ error: FAILED }));
       if (mine !== seq.current) return;
       if ('error' in r) return setError(r.error);
-      setShown({ people: r.people, q, role });
+      setShown(r.instead?.length ? { people: r.instead, q, role: picked, others: true } : { people: r.people, q, role: picked });
     });
   };
 
@@ -47,7 +50,7 @@ export function FindPeople({ everyone }: { everyone: CallPerson[] }) {
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
-          look(shown.role);
+          look(role.current);
         }}
       >
         <MagnifyingGlass size={19} aria-hidden="true" />
@@ -62,7 +65,7 @@ export function FindPeople({ everyone }: { everyone: CallPerson[] }) {
           enterKeyHint="search"
           onChange={(e) => {
             // Cleared: everyone is back at once.
-            if (!e.target.value) look(shown.role);
+            if (!e.target.value) look(role.current);
           }}
         />
         <button type="submit" className="btn sm" {...wait(ready)} aria-busy={pending}>
@@ -82,6 +85,7 @@ export function FindPeople({ everyone }: { everyone: CallPerson[] }) {
       <p className="kvh" role="status">
         {shown.q || shown.role ? `${shown.people.length} ${shown.people.length === 1 ? 'person' : 'people'}` : ''}
       </p>
+      {shown.others && shown.role && <p className="mut kothers">Nobody who picked {ROLE_LABEL[shown.role]} fits that yet. {shown.people.length === 1 ? 'This person does' : 'These people do'}.</p>}
       {shown.people.length > 0 ? (
         <ul className="kcards" aria-label="People" aria-busy={pending}>
           {shown.people.map((p) => (
