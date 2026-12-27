@@ -235,6 +235,16 @@ async function deliver(id: number): Promise<void> {
   await sql`update notifications set emailed_at = now(), email_error = null where id = ${id}`
 }
 
+/** Two payments landed for one booking and the extra one could not be returned (payments.ts): the owner, once, with both transactions. */
+export async function alertTwoPayments(bookingId: number, x: { nonce: number; authorizeTx: string | null; keptTx: string | null }): Promise<void> {
+  try {
+    const [r] = await sql`select * from bookings where id = ${bookingId}`
+    await record('owner_alert', { ...sourceFromRow(r), extraPayment: x }, `${r.code}:owner_alert:twice:${x.nonce}`)
+  } catch (e) {
+    logged('owner_alert', e)
+  }
+}
+
 /** The hook the store calls after a transition commits. Never throws. */
 export async function notify(kind: NotifyKind, booking: NoticeSource): Promise<void> {
   try {
