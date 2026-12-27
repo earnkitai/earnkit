@@ -662,3 +662,10 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `app/ui/RequestForm.tsx` "Post to quote" above the brief; `BookSheet` passes `Prefill` (`requestAgain`, target included); `app/ui/booking/TargetPost.tsx` (creator, founder and Locked views)
 - `lib/booking/post-check.ts` `formatError`, `rereadPost`, `recordReread` (one `needs_owner` event per refused payout; `lib/notify/index.ts` `alertsDue` sends the one owner alert); `lib/booking/admin.ts` the waiting reason
 - `db/migrations/016_reply_quote.sql`; `e2e/quote.spec.ts`; shots `shots/v74-*`
+
+### v8.0 calls (Task 1)
+
+- `apps/web/db/migrations/017_calls.sql`: call profile columns, booking `call_*` columns, `kit.call_wants`
+- `apps/web/lib/formats.ts`: `feeRule(format)`, `CALL_TOPICS`, `CallTopic`, `MIN_CALL_PRICE`, `MAX_CALL_BRIEF`
+- `apps/web/lib/booking/machine.ts`: `feeCents(price, waived, format)`, `maxFeeBpsFor`, `payWindowEnd`, `CallReport`, the call events and the `CALL_*_MS` clocks
+- `apps/web/lib/booking/quote.ts`: `feeWaivedNow(db, booking)` (never true for a call)

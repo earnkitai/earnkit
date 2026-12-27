@@ -3777,3 +3777,16 @@ EarnKit never tells anyone what they are worth (owner, 2026-12-27). Design: `doc
 - No price is ever worked out from views. The home lookup, `/api/worth`, the MCP `worth` tool and the price maths are gone; views, engagement and the audience line stay.
 - The creator types their prices at `/claim`. The post price is required (`goLiveFor`, checked on the server). Going live sets `formats_on` to exactly the formats given a price; an account that is already live keeps its formats.
 - A format with no price is never shown: `liveCreatorByHandle` leaves it out, creator home says "not set", and `setFormatsFor` refuses to turn it on until it has a price.
+
+### v8.0 calls (in progress, branch `v8.0-calls`)
+
+A founder pays for a 15 minute video call. Design: `docs/design-docs-and-implementation-plans/v8.0-calls-design.md`. Task 1 (money and clocks) is server code only: nothing on a page sells a call yet.
+
+- **Same booking, `format = 'call'`.** Migration `017_calls.sql`: the call profile on `kit.creators` (`call_*`), `call_topic`, `call_at`, `call_off_by` and `call_report` on `kit.bookings`, and `kit.call_wants`. `call` is in `Format` but never in `FORMATS_ON_SALE` or `formats_on`.
+- **Fee.** `feeRule(format)` in `lib/formats.ts` is the one rule: a call is 25% on top with `maxFeeBps` 2000, everything else 10% and 1000. 25% on top is exactly 20% of the total, so `feeCents` drops a part cent for a call instead of rounding up past the cap. A call is never waived, never locked on yes, and never counts in `freeFirstUsed`.
+- **States.** `funded` is paid with no time (`due_at` = paid + 14 days, then missed and refunded). `live` is a time picked (`flag_by` = call + 15 min + 24h, then paid out). `flagged` holds a report: an unanswered no-show settles after 24h (a founder's refunds, a person's pays out); a disagreement or anything else waits for `/admin`. A flagged post still never moves by itself.
+- **Events** (`machine.ts`, calls only): `set_time`, `call_off`, `confirm`, `report`, `answer_report`. The side acting (`input.by`) is set by `store.act` from the signed-in person, never by the caller.
+- **Moving a call.** `call_off_by` is one cutoff for the founder's moves and cancels: 24h before a time they picked, or the start of a time the person moved it to. The person's new time is at least 24h away. So a move can't reopen a closed refund, and can't slip past the founder into a no-show.
+- **Authorization.** `payWindowEnd` makes `paymentWindowOk` cover the longest call path (30 days, 15 min, 24h, 24h) plus 7 days for the owner, inside the 45 days.
+- **No X, no post words.** No X read ever runs for a call. `notify` drops every notice for a call but `owner_alert`, until calls have their own words. A call has no public receipt.
+- Tests: `lib/booking/call-machine.test.ts` (the state table and attack sequences), `call.test.ts` (fake escrow, both people and the owner), `call-sequences.test.ts` (seeded random walks checked against the rules).
