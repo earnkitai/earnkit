@@ -3770,6 +3770,14 @@ Branch `v7.4-reply-quote`. A creator can sell a quote of the founder's own post 
 - **Copy.** The label is "Quote post", never a bare "Quote". Creators are paid 24 hours after the post goes live, so no page says "once it's live" (`lib/copy-guard.test.ts`).
 - **Rollback.** Before rolling back to v7.3.1, check for bookings with `format = 'quote'` (`select code, state from kit.bookings where format = 'quote'`). If there are any, fix forward: the old post check does not know the format and would accept any post, and pay for it.
 
+### v7.4.3 never two payments
+
+A booking never takes two payments (`apps/web/lib/booking/payments.ts`).
+
+- **A new payment** is prepared only once every earlier authorize of that booking is certain never to land: reverted, or dropped with the chain's proof in one block (`escrow.neverLanded`: nonce spent, payment not collected).
+- **A landed payment the chain reads as missing** keeps the booking waiting. The read came from a node that is behind.
+- **An extra landed payment** is voided by the sweep, so the founder has it back in full, and recorded as one `extra_payment` event. If the void is refused, the owner is told once with both transactions, and the next sweep tries again.
+
 ### v7.4.2 no worth
 
 EarnKit never tells anyone what they are worth (owner, 2026-12-27). Design: `docs/design-docs-and-implementation-plans/v7.4.2-no-worth.md`.
