@@ -7,7 +7,7 @@ import { payQuote } from '../booking/quote'
 import { now as clockNow } from '../clock'
 import { authSecret } from '../auth/session'
 import { BOTH_KINDS, displayName, noticeCopy, type Notice, type NoticeBooking, type NoticeKind, type NotifyKind, type Person } from './copy'
-import { CALL_MONEY_KINDS, callNoticeCopy, callNotices, missedDeadline, unlink, type CallBooking, type CallNoticeKind, type Due } from './call-copy'
+import { CALL_MONEY_KINDS, CALL_NOTICE_KINDS, callNoticeCopy, callNotices, emailLimit, missedDeadline, unlink, type CallBooking, type CallNoticeKind, type Due } from './call-copy'
 import { EMAIL_FROM, EMAIL_ORIGIN, renderEmail, type RenderedEmail } from './email-html'
 import { MailError, resendKey, resendSender, type EmailSender, type OutgoingEmail } from './send'
 
@@ -52,11 +52,11 @@ const TELL_OWNER_TRIES = 3
 /** One that goes out this long after it was written is late: the owner is told, when it had a deadline. */
 const LATE_MS = 90 * 60_000
 /**
- * Call emails to one address in 24h, over every account that gave it: nobody has checked that an address is theirs, so one typed
- * by someone else can't be flooded. Before paying, and with money waiting (each of those calls was paid for). The bell has the rest.
+ * Call emails in 24h (emailLimit): before paying, to one address over every account that gave it, since nobody has checked that
+ * an address is theirs; and paid news, to one account. The bell has the rest.
  */
-const DAILY_EMAILS = 20
-const DAILY_MONEY_EMAILS = 40
+const DAILY_ADDRESS_EMAILS = 20
+const DAILY_ACCOUNT_EMAILS = 40
 
 type Hook = (kind: NotifyKind, booking: NoticeSource) => Promise<void>
 let hook: Hook | null = null
@@ -348,7 +348,7 @@ export type UnsentNotice = {
 /**
  * A call's emails that are not reaching someone: still failing after a few tries or given up after 24h (any notice, for 7 days),
  * one that was out of date by the time it could go and had a deadline, or, while money waits, one we have no way to send (no
- * address, booking emails off, no mail key, too many to that address today). The bell has them all.
+ * address, booking emails off, no mail key, too many today). The bell has them all.
  */
 async function unsent(now: Date): Promise<UnsentNotice[]> {
   const rows = await sql`
@@ -375,7 +375,7 @@ const WHY_UNSENT = {
   'no email': 'We have no email address for them.',
   off: 'They turned booking emails off.',
   'no key': 'Email is not set up on the server.',
-  capped: 'That address already got as many emails as we send in a day.',
+  capped: 'They already got as many emails as we send in a day.',
   stale: 'It was out of date by the time it could go out, so it was not sent.',
   failed: 'The mail service keeps refusing it.',
   late: 'It went out late.',
@@ -414,12 +414,33 @@ async function callOf(row: Row, now: Date): Promise<{ due: boolean; missed: bool
   return { due, missed: missedDeadline(row.kind as CallNoticeKind, b.state), handle: (c?.x_user_id === row.user_x_id ? c : f)?.handle as string }
 }
 
-/** Whether this address had its day's worth of call emails. */
-async function capped(to: string, kind: CallNoticeKind, now: Date): Promise<boolean> {
-  const [{ n }] = await sql`
-    select count(*)::int as n from notifications n join creators c on c.x_user_id = n.user_x_id
-    where lower(c.email) = lower(${to}) and n.kind like 'call\\_%' and n.emailed_at > ${new Date(now.getTime() - DAY_MS)}`
-  return n >= (CALL_MONEY_KINDS.includes(kind) ? DAILY_MONEY_EMAILS : DAILY_EMAILS)
+const kindsUnder = (limit: 'address' | 'account') => CALL_NOTICE_KINDS.filter((k) => emailLimit(k) === limit)
+/** How an address is counted: lowercase, and "ana+x@" as "ana@", which reaches the same person. The email goes to it as typed. */
+const addressKey = (to: string): string => to.trim().toLowerCase().replace(/^([^@+]+)\+[^@]*(?=@)/, '$1')
+
+/**
+ * Takes this row's place in its daily limit (emailLimit) and stores the address it goes to; false when the day is full. One at a
+ * time per address or account, so sends at once can't share the last place. A row holds its place from here on, also while it is
+ * being sent or when nobody knows whether it arrived; deliver gives it back when the mail service refused it.
+ */
+async function takePlace(id: number, xUserId: string, to: string, kind: CallNoticeKind, now: Date): Promise<boolean> {
+  const key = addressKey(to)
+  const limit = emailLimit(kind)
+  return (await sql.begin(async (tx) => {
+    if (limit) {
+      await tx`select pg_advisory_xact_lock(hashtext('kit.call_emails'), hashtext(${`${limit}:${limit === 'address' ? key : xUserId}`}))`
+      const [{ n }] = await tx`
+        select count(*)::int as n from notifications
+        where ${limit === 'address' ? tx`email_to = ${key}` : tx`user_x_id = ${xUserId} and email_to is not null`}
+          and kind = any(${kindsUnder(limit)}::text[]) and email_tried_at > ${new Date(now.getTime() - DAY_MS)} and id <> ${id}`
+      if (n >= (limit === 'address' ? DAILY_ADDRESS_EMAILS : DAILY_ACCOUNT_EMAILS)) {
+        await tx`update notifications set email_error = 'capped', email_to = null where id = ${id}`
+        return false
+      }
+    }
+    await tx`update notifications set email_to = ${key} where id = ${id}`
+    return true
+  })) as boolean
 }
 
 /**
@@ -454,7 +475,7 @@ async function deliver(id: number, now: Date = clockNow(), retry = false): Promi
   if (!to) return void (await fail('no email'))
   const send = sender()
   if (!send) return void (await fail('no key'))
-  if (row.user_x_id !== OWNER_ROW && String(row.kind).startsWith('call_') && (await capped(to, row.kind as CallNoticeKind, now))) return void (await fail('capped'))
+  if (row.user_x_id !== OWNER_ROW && String(row.kind).startsWith('call_') && !(await takePlace(id, row.user_x_id, to, row.kind as CallNoticeKind, now))) return
   const m = row.email as RenderedEmail
   const out: OutgoingEmail = { to, from: EMAIL_FROM, subject: m.subject, html: m.html, text: m.text, headers: m.headers, idempotencyKey: `notification-${id}` }
   try {
@@ -462,6 +483,8 @@ async function deliver(id: number, now: Date = clockNow(), retry = false): Promi
   } catch (e) {
     const status = e instanceof MailError ? e.status : Number((e as { status?: unknown })?.status ?? 0) || 0
     logged('email', e)
+    // Refused: nothing went out, so its place in the daily limit is free again. Status 0 may have arrived, and keeps it.
+    if (status) await sql`update notifications set email_to = null where id = ${id}`
     return void (await fail(`failed: ${status}`))
   }
   await sql`update notifications set emailed_at = ${now}, email_error = null where id = ${id}`

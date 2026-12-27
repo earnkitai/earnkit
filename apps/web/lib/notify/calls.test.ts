@@ -569,35 +569,107 @@ test('one that is still true but went out hours late is told to the owner, once'
   assert.equal((await unsentCallNotices(OWNER, plus(t, 3 * H)))!.length, 0)
 })
 
-test('one address gets a limited number of call emails a day, across accounts; the bell has the rest', db, async () => {
-  await sql`update creators set email = 'Same@example.com' where x_user_id = ${ANA}`
-  await sql`update creators set email = 'same@example.com' where x_user_id = ${BEN}`
+/** n call emails already sent today: to whom, by whose account, of which kind. */
+const already = (n: number, x: string, to: string, kind: string, at = t) => sql`
+  insert into notifications (user_x_id, kind, booking_code, title, body, email, email_to, email_tried_at, emailed_at, created_at)
+  select ${x}, ${kind}, 'aaaaaaaaaa', 'x', 'x', '{}'::jsonb, ${to}, ${at}, ${at}, ${at} from generate_series(1, ${n})`
+const setEmail = (x: string, email: string) => sql`update creators set email = ${email} where x_user_id = ${x}`
+const errors = async (code: string, x: string) => (await sql`select email_error as e from notifications where booking_code = ${code} and user_x_id = ${x} order by id`).map((r) => r.e)
+
+test('before paying, one address gets 20 call emails a day over all accounts; the bell has the rest, and they go out later', db, async () => {
+  await setEmail(ANA, 'Same+calls@Example.com')
+  await already(20, 'fx-other', 'same@example.com', 'call_declined')
   const b = await requested()
   await notificationsIdle()
-  const fill = (n: number) => sql`
-    insert into notifications (user_x_id, kind, booking_code, title, body, emailed_at, created_at)
-    select ${BEN}, 'call_declined', ${b.code}, 'x', 'x', ${t}, ${t} from generate_series(1, ${n})`
-  await fill(20)
-  sent = []
-  const c = await requested()
-  await notificationsIdle()
   assert.equal(sent.length, 0)
-  assert.equal((await sql`select email_error as e from notifications where booking_code = ${c.code}`)[0].e, 'capped')
-  // A paid call has its own, higher limit; past it the owner hears.
-  const p = await funded()
-  await notificationsIdle()
-  assert.deepEqual(sent.map((m) => /paid|Paid/.test(m.subject)), [true, true])
-  await fill(20)
-  sent = []
-  await doAt(t, p.code, BEN, 'call_off')
+  assert.deepEqual(await errors(b.code, ANA), ['capped'])
+  await sql`update notifications set email_tried_at = ${plus(t, -25 * H)} where booking_code = 'aaaaaaaaaa'`
   await sweepAt(plus(t, H))
+  assert.deepEqual(sent.map((m) => m.to), ['Same+calls@Example.com'], 'sent to the address as they gave it')
+  assert.equal((await sql`select email_to from notifications where booking_code = ${b.code}`)[0].email_to, 'same@example.com')
+})
+
+test("an account that typed someone else's address can't use up that person's money notices", db, async () => {
+  await setEmail(ANA, 'victim@example.com')
+  await setEmail(BEN, 'ben@example.com')
+  for (const kind of CALL_NOTICE_KINDS) await already(50, 'fx-attacker', 'victim@example.com', kind, plus(t, 3 * D))
+  const b = await funded()
+  await doAt(t, b.code, BEN, 'call_off')
+  const c = await live()
+  await doAt(plus(t, 3 * D + H), c.code, BEN, 'report', { report: 'no_show' })
+  await doAt(plus(t, 3 * D + 2 * H), c.code, ANA, 'answer_report', { answer: 'agree' })
+  await notificationsIdle()
+  const mine = await sql`select kind, emailed_at from notifications where user_x_id = ${ANA} order by id`
+  for (const kind of ['call_paid', 'call_off_by_founder', 'call_time_set', 'call_report', 'call_refunded']) {
+    const rows = mine.filter((r) => r.kind === kind)
+    assert.ok(rows.length && rows.every((r) => r.emailed_at), kind)
+  }
+  assert.ok(mine.filter((r) => r.kind === 'call_requested').every((r) => !r.emailed_at), 'only the free ones share the limit')
+})
+
+test('a notice whose silence decides money is never capped; the other paid ones are, by account', db, async () => {
+  for (const kind of CALL_NOTICE_KINDS) await already(50, ANA, 'ana@example.com', kind, plus(t, 3 * D))
+  const b = await live()
+  await doAt(plus(t, 3 * D + H), b.code, BEN, 'report', { report: 'no_show' })
+  await doAt(plus(t, 3 * D + 2 * H), b.code, ANA, 'answer_report', { answer: 'agree' })
+  await notificationsIdle()
+  const e = Object.fromEntries((await sql`select kind, email_error as e, emailed_at as at from notifications where user_x_id = ${ANA} and booking_code = ${b.code}`).map((r) => [r.kind, r.at ? 'sent' : r.e]))
+  assert.deepEqual(e, { call_requested: 'capped', call_paid: 'sent', call_time_set: 'sent', call_report: 'sent', call_refunded: 'capped' })
+})
+
+test('money notices do not use up the free ones', db, async () => {
+  await already(50, ANA, 'ana@example.com', 'call_paid')
+  await requested()
+  await notificationsIdle()
+  assert.equal(sent.length, 1)
+})
+
+test('changing the address on the account neither resets the count nor moves it to the new address', db, async () => {
+  await setEmail(ANA, 'victim@example.com')
+  await already(20, ANA, 'victim@example.com', 'call_declined')
+  await setEmail(ANA, 'other@example.com')
+  await requested()
+  await notificationsIdle()
+  assert.deepEqual(sent.map((m) => m.to), ['other@example.com'], 'the new address starts at its own count')
+  await setEmail(ANA, 'victim@example.com')
+  const back = await requested()
+  await notificationsIdle()
+  assert.deepEqual(await errors(back.code, ANA), ['capped'])
+  // Nor from another account, with the first one now on a different address.
+  await setEmail(ANA, 'other@example.com')
+  await setEmail(BEN, 'VICTIM@example.com')
+  const no = await requested()
+  await doAt(t, no.code, ANA, 'decline', { reason: 'No time' })
+  await notificationsIdle()
+  assert.deepEqual(await errors(no.code, BEN), ['capped'])
+})
+
+test('sends at the same moment never share the last place, and one still going out counts', db, async () => {
+  await already(19, 'fx-other', 'ana@example.com', 'call_declined')
+  let release = () => {}
+  const gate = new Promise<void>((r) => (release = r))
+  setEmailSender(async (m) => {
+    sent.push(m)
+    await gate
+  })
+  const all = await Promise.all(Array.from({ length: 8 }, requested))
+  const settled = async () => (await sql`select 1 from notifications where booking_code = any(${all.map((b) => b.code)}::text[]) and email_error = 'capped'`).length
+  for (let i = 0; i < 100 && ((await settled()) < 7 || sent.length < 1); i++) await new Promise((r) => setTimeout(r, 20))
+  const [n, c] = [sent.length, await settled()]
+  release()
+  await notificationsIdle()
+  assert.deepEqual([n, c], [1, 7])
+})
+
+test('a send the mail service refused gives its place back', db, async () => {
+  await already(19, 'fx-other', 'ana@example.com', 'call_declined')
+  failing = 1
+  await requested()
+  await notificationsIdle()
   assert.equal(sent.length, 0)
-  await sweepAt(plus(t, 2 * H))
-  assert.ok((await listNotifications(OWNER)).some((i) => i.kind === 'call_unsent'))
-  // A day on there is room again, for what is still true.
-  await sql`update notifications set emailed_at = ${plus(t, -25 * H)} where emailed_at is not null`
-  await sweepAt(plus(t, 3 * H))
-  assert.ok(sent.some((m) => m.subject.includes('off')))
+  await requested()
+  await notificationsIdle()
+  assert.equal(sent.length, 1)
 })
 
 test('every call email says why it came and how to stop them', db, async () => {

@@ -39,6 +39,15 @@ const UNPAID_DEADLINES: readonly CallNoticeKind[] = ['call_requested', 'call_ans
 export const missedDeadline = (kind: CallNoticeKind, state: Booking['state']): boolean =>
   UNPAID_DEADLINES.includes(kind) ? state === 'expired' || state === 'lapsed' : kind !== 'call_off_by_person' && CALL_MONEY_KINDS.includes(kind)
 
+/** After the money moved, or with nothing left to decide: the only paid ones with a daily limit. */
+const PAID_NEWS: readonly CallNoticeKind[] = ['call_off_by_person', 'call_paid_out', 'call_refunded']
+/**
+ * Which daily limit a notice's email counts against. Before paying it is free to cause one, so all accounts share the limit of
+ * an address. Paid news counts for the account alone, so nobody else can use it up. Null, no limit: silence can decide money.
+ */
+export const emailLimit = (kind: CallNoticeKind): 'address' | 'account' | null =>
+  PAID_NEWS.includes(kind) ? 'account' : CALL_MONEY_KINDS.includes(kind) ? null : 'address'
+
 /** What a call's notices read from a booking (a Booking fits). */
 export type CallBooking = Pick<
   Booking,
