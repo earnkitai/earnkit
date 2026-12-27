@@ -70,3 +70,16 @@ export function readPicks(raw: string | null): Picks {
     return NO_PICKS
   }
 }
+
+const NOT_FOR_WORDS: Record<CallNotFor, string> = { fundraising: 'fundraising', jobs: 'job requests', agency: 'agency services', tokens: 'token launches', intros: 'intros' }
+/** "Maya doesn't take calls for fundraising or agency services." Null when they take any. */
+export function notForLine(first: string, notFor: readonly CallNotFor[]): string | null {
+  const w = notFor.map((n) => NOT_FOR_WORDS[n])
+  return w.length ? `${first} doesn't take calls for ${w.length > 1 ? `${w.slice(0, -1).join(', ')} or ` : ''}${w[w.length - 1]}.` : null
+}
+
+/** Over the other people shown to someone whose request was turned down. */
+export const ALSO_TAKE: Record<CallTopic, string> = {
+  pitch: 'These people take product pitches:', feedback: 'These people give feedback:', advice: 'These people give advice:',
+  hiring: 'These people talk about hiring:', partnerships: 'These people talk about partnerships:',
+}

@@ -54,3 +54,19 @@ test('the two lists: requests to you and your requests, every state from the fir
   assert.deepEqual(await yourRequests('fx-maya', now), [])
   assert.deepEqual(await requestsToYou('fx-tom', now), [])
 })
+
+test('whose turn it is: posts and calls, for each side, and a call says where it is', db, async () => {
+  const add = async (x: string) => Number((await sql`insert into creators (x_user_id, handle, handle_lc, name, live) values (${x}, ${x}, ${x}, ${x}, true) returning id`)[0].id)
+  const maya = await add('fx-maya')
+  const tom = await add('fx-tom')
+  const now = new Date()
+  const post = await seedRequest({ creatorId: maya, founderId: tom, now })
+  const call = await seedRequest({ creatorId: maya, founderId: tom, format: 'call', priceCents: 20000, now: new Date(now.getTime() + 1000) })
+  const turns = async () => [(await requestsToYou('fx-maya', now)).map((r) => r.needsYou), (await yourRequests('fx-tom', now)).map((r) => r.needsYou)]
+  assert.deepEqual(await turns(), [[true, true], [false, false]])
+  const [c, p] = await yourRequests('fx-tom', now)
+  assert.deepEqual([c.call?.topic, c.call?.screen.is, p.call], ['feedback', 'asked', null])
+  for (const code of [post.code, call.code]) assert.ok(!('error' in (await act(code, { xUserId: 'fx-maya' }, 'accept', { dueAt: new Date(now.getTime() + 5 * 86400_000), receiver: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC' }, now))))
+  assert.deepEqual(await turns(), [[false, false], [true, true]])
+  assert.ok(!JSON.stringify(await requestsToYou('fx-maya', now)).includes('25000'), 'the person never gets the total')
+})

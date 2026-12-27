@@ -183,8 +183,8 @@ export type CallContext = {
   moved?: boolean
 }
 
-/** Why the money went where it went, as `you` reads it. */
-function outcome(b: CallBooking, you: Side, name: Record<Side, string>): string {
+/** Why the money went where it went, as `you` reads it. Also on the booking page. */
+export function outcome(b: CallBooking, you: Side, name: Record<Side, string>): string {
   const d = b.callDecision
   const r = b.callReport
   const who = (s: Side) => (s === you ? 'You' : name[s])
@@ -200,6 +200,16 @@ function outcome(b: CallBooking, you: Side, name: Record<Side, string>): string 
   if (b.callOwnerSince) return "EarnKit couldn't settle this within 7 days, so the full amount goes back."
   if (r?.reason === 'no_show') return `${who(r.by)} told us the call didn't happen, and we didn't hear ${other(r.by) === you ? 'from you' : `from ${name[other(r.by)]}`} within 24 hours.`
   return ''
+}
+
+/** Why EarnKit is deciding, as `you` reads it. Also on the booking page. */
+export function reviewWhy(b: Pick<CallBooking, 'callReport'>, you: Side, name: Record<Side, string>): string {
+  const r = b.callReport
+  const them = name[other(you)]
+  if (r?.answer) return `You and ${them} remember it differently.`
+  if (r?.reason === 'other') return `${r.by === you ? 'You' : them} told us something went wrong.`
+  if (r) return "We didn't get an answer in time."
+  return you === 'founder' ? "You hadn't confirmed the time, so we'd like to check first." : `${name.founder} hadn't confirmed the time, so we'd like to check first.`
 }
 
 /** The words of one notice, for the person it goes to. The subject names people by handle: a display name can say anything. */
@@ -317,15 +327,7 @@ function words(kind: CallNoticeKind, c: CallContext, to: Side): Notice {
       return make(`${them} remembers it differently`, `EarnKit will look at what both of you told us and decide by ${decides}. ${undecided} You can add a note on the booking page.`, { theirs: said })
     }
     case 'call_review': {
-      const why = r?.answer
-        ? `You and ${them} remember it differently.`
-        : r?.reason === 'other'
-          ? `${r.by === to ? 'You' : them} told us something went wrong.`
-          : r
-            ? "We didn't get an answer in time."
-            : to === 'founder'
-              ? "You hadn't confirmed the time, so we'd like to check first."
-              : `${F} hadn't confirmed the time, so we'd like to check first.`
+      const why = reviewWhy(b, to, { creator: C, founder: F })
       const fine = to === 'founder' && r?.by !== 'founder' && !r?.answer ? ` If the call went fine, you can say so there and ${C} is paid.` : ''
       return make(`EarnKit is looking at your call with ${them}`, `${why} We decide by ${decides}. ${undecided} You can add a note on the booking page.${fine}`, { theirs: said })
     }

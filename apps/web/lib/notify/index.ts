@@ -399,7 +399,8 @@ export async function unsentCallNotices(ownerXId: string | null | undefined, now
   return ownerXId && ownerIds().includes(ownerXId) ? unsent(now) : null
 }
 
-const WHY_UNSENT = {
+/** Why an email isn't reaching someone, as the owner reads it (the alert and /admin). */
+export const WHY_UNSENT = {
   'no email': 'We have no email address for them.',
   off: 'They turned booking emails off.',
   'no key': 'Email is not set up on the server.',
