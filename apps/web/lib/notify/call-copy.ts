@@ -41,12 +41,14 @@ export const missedDeadline = (kind: CallNoticeKind, state: Booking['state']): b
 
 /** After the money moved, or with nothing left to decide: the only paid ones with a daily limit. */
 const PAID_NEWS: readonly CallNoticeKind[] = ['call_off_by_person', 'call_paid_out', 'call_refunded']
+/** The time of the call. The only paid ones that two people can cause again and again, by moving it. */
+export const TIME_KINDS: readonly CallNoticeKind[] = ['call_time_set', 'call_time_offered', 'call_time_agreed']
 /**
- * Which daily limit a notice's email counts against. Before paying it is free to cause one, so all accounts share the limit of
- * an address. Paid news counts for the account alone, so nobody else can use it up. Null, no limit: silence can decide money.
+ * Which daily limit a notice's email counts against. free: before paying, when causing one costs nothing. news: paid, nothing
+ * left to decide. time: the time changed. Null, no limit: silence can decide money, and a call has each of them once or twice.
  */
-export const emailLimit = (kind: CallNoticeKind): 'address' | 'account' | null =>
-  PAID_NEWS.includes(kind) ? 'account' : CALL_MONEY_KINDS.includes(kind) ? null : 'address'
+export const emailLimit = (kind: CallNoticeKind): 'free' | 'news' | 'time' | null =>
+  PAID_NEWS.includes(kind) ? 'news' : TIME_KINDS.includes(kind) ? 'time' : CALL_MONEY_KINDS.includes(kind) ? null : 'free'
 
 /** What a call's notices read from a booking (a Booking fits). */
 export type CallBooking = Pick<

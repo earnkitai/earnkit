@@ -10,7 +10,7 @@ import { sweep } from '../booking/sweep'
 import type { Booking, Event, EventInput } from '../booking/machine'
 import { callOff, reportCall, answerCallReport } from '../calls/request'
 import { CALL_NOTICE_KINDS, callNoticeCopy, exact, type CallBooking } from './call-copy'
-import { callNoticesDue, listNotifications, notificationsIdle, notifyCall, retryEmails, setEmailSender, unsentCallNotices, type OutgoingEmail } from '.'
+import { callNoticesDue, listNotifications, notificationsIdle, notify, notifyCall, retryEmails, setEmailSender, setEmailTimer, unsentCallNotices, type OutgoingEmail } from '.'
 
 /** Every notice of a call: who gets it, when, with which deadline, and that each goes out once, however often things run. */
 
@@ -27,6 +27,8 @@ const plus = (t: Date, ms: number) => new Date(t.getTime() + ms)
 
 let sent: OutgoingEmail[] = []
 let failing = 0
+/** Emails that wait a few minutes: never by a real clock here. */
+let timers: [number, () => void][] = []
 let ids = { ana: 0, ben: 0 }
 let t = clockNow()
 const person = async (x: string, handle: string, name: string) =>
@@ -36,6 +38,8 @@ beforeEach(async () => {
   sent = []
   failing = 0
   t = clockNow()
+  timers = []
+  setEmailTimer((ms, go) => void timers.push([ms, go]))
   setEmailSender(async (m) => {
     if (failing > 0) {
       failing--
@@ -53,6 +57,7 @@ beforeEach(async () => {
 })
 after(async () => {
   setEmailSender(null)
+  setEmailTimer(null)
   for (const [k, v] of [['KIT_OWNER_X_IDS', saved.owners], ['KIT_OWNER_EMAIL', saved.email]] as const) {
     if (v === undefined) delete process.env[k]
     else process.env[k] = v
@@ -627,21 +632,159 @@ test('money notices do not use up the free ones', db, async () => {
 test('changing the address on the account neither resets the count nor moves it to the new address', db, async () => {
   await setEmail(ANA, 'victim@example.com')
   await already(20, ANA, 'victim@example.com', 'call_declined')
+  // The account keeps its own count, whatever address it moves to.
   await setEmail(ANA, 'other@example.com')
-  await requested()
+  const own = await requested()
   await notificationsIdle()
-  assert.deepEqual(sent.map((m) => m.to), ['other@example.com'], 'the new address starts at its own count')
-  await setEmail(ANA, 'victim@example.com')
-  const back = await requested()
-  await notificationsIdle()
-  assert.deepEqual(await errors(back.code, ANA), ['capped'])
-  // Nor from another account, with the first one now on a different address.
-  await setEmail(ANA, 'other@example.com')
+  assert.deepEqual(await errors(own.code, ANA), ['capped'])
+  // And the address keeps its count for another account, with the first one now on a different address.
   await setEmail(BEN, 'VICTIM@example.com')
   const no = await requested()
   await doAt(t, no.code, ANA, 'decline', { reason: 'No time' })
   await notificationsIdle()
   assert.deepEqual(await errors(no.code, BEN), ['capped'])
+  assert.equal(sent.length, 0)
+})
+
+test('the free notices of one account have their own limit over all its addresses, and leave its money notices alone', db, async () => {
+  for (let i = 0; i < 20; i++) await already(1, ANA, `a${i}@example.com`, 'call_requested')
+  const b = await funded()
+  await notificationsIdle()
+  assert.deepEqual(await errors(b.code, ANA), ['capped', null])
+  assert.ok(sent.some((m) => m.to === 'ana@example.com' && /paid/.test(m.subject)))
+})
+
+test('Gmail addresses that reach the same inbox are one address for counting, and mail still goes to the one they typed', db, async () => {
+  await already(19, 'fx-other', 'anasmith@gmail.com', 'call_declined')
+  await setEmail(ANA, 'An.a.Smith+x@GoogleMail.com')
+  const b = await requested()
+  await notificationsIdle()
+  assert.deepEqual(sent.map((m) => m.to), ['An.a.Smith+x@GoogleMail.com'])
+  assert.equal((await sql`select email_to from notifications where booking_code = ${b.code}`)[0].email_to, 'anasmith@gmail.com')
+  const c = await requested()
+  await notificationsIdle()
+  assert.deepEqual(await errors(c.code, ANA), ['capped'])
+  // Elsewhere a dot can be another person.
+  await setEmail(ANA, 'an.a@example.com')
+  await sql`delete from notifications where user_x_id = 'fx-other'`
+  const d = await requested()
+  await notificationsIdle()
+  assert.equal((await sql`select email_to from notifications where booking_code = ${d.code}`)[0].email_to, 'an.a@example.com')
+})
+
+const toAna = () => sent.filter((m) => m.to === 'ana@example.com')
+const moveAt = (ms: number, code: string, to: number, who = BEN) => doAt(plus(t, ms), code, who, 'set_time', { callAt: plus(t, to) })
+
+test('the first time goes out at once; changes after it wait a few minutes and only the latest is sent', db, async () => {
+  const b = await funded()
+  await notificationsIdle()
+  sent = []
+  await moveAt(0, b.code, 3 * D)
+  await notificationsIdle()
+  assert.equal(toAna().length, 1)
+  for (const m of [1, 2, 3]) await moveAt(m * M, b.code, (3 + m) * D)
+  await notificationsIdle()
+  assert.equal(toAna().length, 1)
+  assert.deepEqual((await kinds(ANA, b.code)).slice(-4), Array(4).fill('time_set'), 'the bell has each at once')
+  await sweepAt(plus(t, 7 * M))
+  assert.equal(toAna().length, 1, 'the latest still waits, the older ones are gone')
+  await sweepAt(plus(t, 9 * M))
+  await sweepAt(plus(t, 20 * M))
+  assert.equal(toAna().length, 2)
+  assert.ok(toAna()[1].text.includes(exact(plus(t, 6 * D))))
+  assert.equal((await listNotifications(OWNER)).length, 0, 'a replaced one is no news')
+  assert.equal((await unsentCallNotices(OWNER, plus(t, 20 * M)))!.length, 0)
+})
+
+test('the wait ends by itself, without the sweep', db, async () => {
+  const b = await funded()
+  await moveAt(0, b.code, 3 * D)
+  await moveAt(M, b.code, 4 * D)
+  await notificationsIdle()
+  sent = []
+  assert.equal(timers.length, 1)
+  assert.ok(timers[0][0] >= 5 * M && timers[0][0] < 6 * M)
+  timers[0][1]()
+  await notificationsIdle()
+  assert.equal(toAna().length, 1)
+  assert.ok(toAna()[0].text.includes(exact(plus(t, 4 * D))))
+  timers[0][1]()
+  await sweepAt(plus(t, 10 * M))
+  assert.equal(toAna().length, 1)
+})
+
+test('a change close to 24 hours before the call never waits', db, async () => {
+  const b = await funded()
+  await moveAt(0, b.code, 3 * D)
+  await notificationsIdle()
+  sent = []
+  await moveAt(M, b.code, 25 * H)
+  await notificationsIdle()
+  assert.equal(toAna().length, 1)
+  assert.equal(timers.length, 0)
+})
+
+test('time emails have a bound for one booking and one person: the owner hears when it is reached and, at once, of each one held back', db, async () => {
+  const b = await funded()
+  const c = await funded()
+  await notificationsIdle()
+  await already(11, ANA, 'ana@example.com', 'call_time_set')
+  await sql`update notifications set booking_code = ${b.code} where booking_code = 'aaaaaaaaaa'`
+  sent = []
+  await moveAt(0, b.code, 3 * D)
+  await sweepAt(plus(t, 6 * M))
+  assert.equal(toAna().length, 1)
+  const owner = async () => (await listNotifications(OWNER, 100)).filter((i) => i.kind === 'call_unsent')
+  assert.equal((await owner()).length, 1)
+  assert.match((await owner())[0].title, /changed many times/)
+  // Held back: told with no sweep in between.
+  await moveAt(7 * M, b.code, 25 * H)
+  await notificationsIdle()
+  assert.equal(toAna().length, 1)
+  assert.equal((await owner()).length, 2)
+  assert.match((await owner())[0].title, /@ana may not know/)
+  // Another booking of the same person has its own, and so has the other side of this one.
+  await moveAt(8 * M, c.code, 3 * D)
+  await moveAt(8 * M, b.code, 25 * H + 30 * M, ANA)
+  await notificationsIdle()
+  assert.equal(toAna().length, 2)
+  assert.ok(sent.some((m) => m.to === 'ben@example.com'))
+  // Nothing but the time counts or is held back: the cancel still reaches both.
+  await doAt(plus(t, 9 * M), b.code, ANA, 'call_off')
+  await doAt(plus(t, 9 * M), c.code, BEN, 'call_off')
+  await notificationsIdle()
+  assert.ok(toAna().some((m) => /called off your call/.test(m.text)))
+})
+
+test('one held back goes out when there is room again, if it is still the time', db, async () => {
+  const b = await funded()
+  await already(12, ANA, 'ana@example.com', 'call_time_set')
+  await sql`update notifications set booking_code = ${b.code} where booking_code = 'aaaaaaaaaa'`
+  await moveAt(0, b.code, 5 * D)
+  await notificationsIdle()
+  sent = []
+  await sweepAt(plus(t, H))
+  assert.equal(toAna().length, 0)
+  await sql`update notifications set email_tried_at = ${plus(t, -25 * H)} where email_tried_at = ${t} and emailed_at is not null`
+  await sweepAt(plus(t, 2 * H))
+  assert.equal(toAna().length, 1)
+})
+
+test('a bad address that is already stored is never sent to, for calls and posts, and the owner hears', db, async () => {
+  await setEmail(ANA, 'victim@example.com,ana@example.com')
+  const b = await requested()
+  await notificationsIdle()
+  const p = await seedRequest({ creatorId: ids.ana, founderId: ids.ben, format: 'post', now: t })
+  await notify('requested', p)
+  await notificationsIdle()
+  assert.equal(sent.length, 0)
+  for (const code of [b.code, p.code]) assert.deepEqual([...new Set(await errors(code, ANA))], ['bad address'])
+  const owner = (await listNotifications(OWNER)).filter((i) => i.kind === 'call_unsent')
+  assert.deepEqual(new Set(owner.map((i) => i.code)), new Set([b.code, p.code]))
+  await sweepAt(plus(t, H))
+  assert.equal(sent.length, 0)
+  assert.equal((await listNotifications(OWNER)).length, owner.length)
+  assert.equal((await unsentCallNotices(OWNER, plus(t, H)))![0].why, 'bad address')
 })
 
 test('sends at the same moment never share the last place, and one still going out counts', db, async () => {

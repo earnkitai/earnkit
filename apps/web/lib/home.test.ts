@@ -106,6 +106,11 @@ test('Task 9: emailBookings shows on home; the first email turns booking emails 
   assert.equal(checkEmail('nope'), BAD_EMAIL)
   assert.equal(checkEmail(''), null)
   assert.equal(checkEmail(' a@b.co '), null)
+  // Only a bare address: anything a mail header could read as a name or a second address is refused, wherever one is typed.
+  for (const ok of ['a.b+c-d_e@sub.example.co', 'jos\u00e9@example.com']) assert.equal(checkEmail(ok), null, ok)
+  const bad = ['<', '>', ',', ';', ':', '"', "'", '`', '(', ')', '[', ']', '{', '}', '\\', ' ', '\t', '\n', '\r', '\0', '\u00a0', '\u200b', '\u202e']
+  for (const c of bad) for (const e of [`a${c}b@example.com`, `ab@exa${c}mple.com`, `ab@example.c${c}om`]) assert.equal(checkEmail(e), BAD_EMAIL, JSON.stringify(e))
+  for (const e of ['Ana <ana@example.com>', 'a@b.co,c@d.co', 'a@b@c.co', 'a@b', `${'a'.repeat(250)}@b.co`]) assert.equal(checkEmail(e), BAD_EMAIL, e)
 })
 
 test('setPayoutFor stores a checksummed address and its name; bad addresses change nothing', db, async () => {

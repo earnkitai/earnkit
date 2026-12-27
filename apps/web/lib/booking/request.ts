@@ -28,7 +28,6 @@ export const MAX_BRIEF = 1000
 const MAX_LINK = 500
 const BAD_LINK = 'Use an https link.'
 const BAD_TAG = 'Use an X handle, like @draftbase.'
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const FORMAT_WORD: Record<Format, string> = { post: 'posts', video: 'videos', podcast: 'podcasts', quote: 'quote posts', reply: 'replies', call: 'calls' }
 
 export type RequestInput = {
@@ -148,7 +147,7 @@ export async function createRequest(
   const tag = cleanTag(i.mustTag)
   if (tag && typeof tag === 'object') return tag
   const mail = typeof i.email === 'string' ? i.email.trim() : ''
-  if (mail && (mail.length > 254 || !EMAIL.test(mail))) return { error: BAD_EMAIL }
+  if (checkEmail(mail)) return { error: BAD_EMAIL }
 
   const [founder] = await sql`select id, x_followers, x_verified from creators where x_user_id = ${founderXId}`
   if (!founder) return { error: 'Sign in again.' }
