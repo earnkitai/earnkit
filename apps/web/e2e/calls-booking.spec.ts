@@ -278,7 +278,7 @@ test('the whole way: ask, another price, yes, pay, a time, the call, paid out', 
   await title(person, 'Booked with Tom Reyes');
   await look(person, '24-person-booked');
   await person.goto('/bookings');
-  await expect(person.getByRole('list', { name: 'Requests to you' })).toContainText('Booked for');
+  await expect(person.getByRole('list', { name: 'Requests to you' })).toContainText('Call on');
 
   await started(code, H);
   await founder.reload();
@@ -318,7 +318,7 @@ test('the time: the person picks one, the founder agrees, moves it, and five mov
   await title(founder, 'Maya suggests a time');
   await look(founder, '30-founder-offered-time');
   await founder.goto('/bookings');
-  await expect(founder.getByRole('list', { name: 'Needs you' })).toContainText('Booked for');
+  await expect(founder.getByRole('list', { name: 'Needs you' })).toContainText('Call on');
   await founder.goto(`/b/${code}`);
   await button(founder, 'That works').click();
   await title(founder, "You're booked with Maya");

@@ -30,7 +30,7 @@ function CallLine({ s, at }: { s: CallScreen; at: Date | null }) {
     case 'said_yes': return <>Waiting for the payment{until(s.until)}</>;
     case 'confirming': return <>Confirming the payment</>;
     case 'pick': return <>Paid, no time yet{until(s.until)}</>;
-    case 'booked': return <>Booked for {time}</>;
+    case 'booked': return <>Call on {time}</>;
     case 'after': return s.saidFine ? <>You said it went fine</> : s.over ? <>How was it? {time}</> : <>Now, {time}</>;
     case 'off': return <>Called off</>;
     case 'waiting': return <>Waiting for their answer{until(s.until)}</>;
