@@ -16,7 +16,7 @@ import { firstBookingFree, preparePayment, submitSignature } from './pay'
 import { checkPost, rereadPost, verifySubmitted } from './post-check'
 import { publicViewFor, receiptFor } from './public'
 import { payQuote } from './quote'
-import { acceptRequest, counterRequest, takeCounter } from './request'
+import { answer, takeCounter } from './request'
 import { sweep } from './sweep'
 import { seedAccept, seedPayment, seedRequest } from './test-seed'
 import type { Booking, Event, EventInput } from './machine'
@@ -165,7 +165,7 @@ test('a request is a call at the 25% fee, with a topic and no post fields', db, 
 
 test('pay after the yes: the real prepare and sign path asks for $250 with a 2000 bps cap, never free', db, async () => {
   const t = clockNow()
-  const b = good(await acceptRequest((await request(t)).code, ANA.xUserId, { dueAt: '' }, t))
+  const b = good(await answer((await request(t)).code, ANA.xUserId, 'accept', {}, t, () => ({})))
   assert.equal(b.dueAt, null)
   assert.equal(await firstBookingFree(BEN.xUserId), true)
   assert.deepEqual(await payQuote(sql, b, t), { priceCents: 20000, feeCents: 5000, totalCents: 25000, feeWaived: false })
@@ -186,8 +186,8 @@ test('pay after the yes: the real prepare and sign path asks for $250 with a 200
 test('a counter is one other price; the taken price is what the founder pays, plus 25%', db, async () => {
   const t = clockNow()
   const r = await request(t)
-  assert.deepEqual(await counterRequest(r.code, ANA.xUserId, { dueAt: '2027-02-01' }, t), { error: 'Pick another price.' })
-  good(await counterRequest(r.code, ANA.xUserId, { priceCents: 30001 }, t))
+  assert.deepEqual(await answer(r.code, ANA.xUserId, 'counter', {}, t, () => ({ dueAt: new Date('2027-02-01') })), { error: 'Pick another price.' })
+  good(await answer(r.code, ANA.xUserId, 'counter', {}, t, () => ({ priceCents: 30001 })))
   const b = good(await takeCounter(r.code, BEN.xUserId, t))
   // $300.01: the part cent is dropped, so the fee stays inside the escrow's cap.
   assert.deepEqual([b.state, b.priceCents, b.feeCents, b.totalCents, b.dueAt], ['accepted', 30001, 7500, 37501, null])
@@ -764,6 +764,18 @@ test('a call whose remainder void fails after the payout keeps trying it', db, a
   assert.deepEqual([r.state, r.pendingTx?.effect], ['released', 'void_rest'])
   assert.equal((await settleAt(plus(t, PAYOUT + H), b.code)).pendingTx, null)
   assert.deepEqual([money().person, money().fee, money().payer, money().voids], [usdc(10000), usdc(2500), -usdc(12500), 1])
+})
+
+test('moved far away, then cancelled: the refund still waits for the first time to pass', db, async () => {
+  const t = clockNow()
+  const b = await live(t)
+  const now = plus(t, CALL - 30 * H)
+  good(await doAt(now, b.code, BEN, 'set_time', { callAt: plus(t, CALL + 9 * D) }))
+  assert.equal(good(await doAt(plus(now, M), b.code, BEN, 'call_off')).callDecision!.dueAt, plus(t, PAYOUT).toISOString())
+  assert.equal((await settleAt(plus(t, PAYOUT - 1), b.code)).state, 'live')
+  assert.deepEqual(money(), HELD)
+  assert.equal((await settleAt(plus(t, PAYOUT), b.code)).state, 'refunded')
+  assert.deepEqual(money(), BACK)
 })
 
 // ---- the owner's 7 days ----

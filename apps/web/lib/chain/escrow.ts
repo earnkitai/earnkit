@@ -22,6 +22,11 @@ export interface Escrow {
   nonce(pi: PaymentInfo): Promise<Hex>
   hash(pi: PaymentInfo): Promise<Hex>
   state(pi: PaymentInfo): Promise<EscrowState>
+  /**
+   * True when one block shows both that the operator's `nonce` is spent and that this payment is not collected: the
+   * authorize sent with that nonce did not take it and never can. False while the nonce is open, or once it is collected.
+   */
+  neverLanded(pi: PaymentInfo, nonce: number): Promise<boolean>
   /** The outcome of a tx: 'pending' while there is no receipt (also for a dropped or replaced tx). */
   receipt(hash: Hex): Promise<TxReceiptStatus>
   /** The operator's confirmed (latest) transaction count: the next nonce the chain will mine. */

@@ -227,7 +227,7 @@ test('an authorize still in flight at the yes: payment kept, no pay notice; the 
   assert.ok(b.paymentInfo, 'the copied payment is kept')
   assert.equal(b.salt, b.lock!.salt)
   assert.ok(b.pendingTx)
-  assert.deepEqual(await preparePayment(code, TOM, t), { error: 'A payment is still confirming. Try again in a moment.' })
+  assert.deepEqual(await preparePayment(code, TOM, t), { error: 'Still confirming your payment.' })
   assert.ok(!(await bells(code)).some(([who, k]) => who === TOM && k === 'accepted'))
   fakeEscrowControl.mineNext()
   const s = await settle(code, new Date(t.getTime() + M))

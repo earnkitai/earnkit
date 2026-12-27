@@ -1,7 +1,7 @@
 import type { Address, Hex } from 'viem'
 import { usdcUnits, type PaymentInfo } from '../chain/payment-info'
 import type { CallTopic, Format } from '../formats'
-import { applyCall, callClock, callPickBy, callWindowEnd, isCallEvent, type CallDecision, type CallEvent, type CallInput, type CallNotes, type CallReport } from './call-rules'
+import { applyCall, callClock, callPickBy, callWindowEnd, isCallEvent, type CallDecision, type CallEvent, type CallInput, type CallNotes, type CallReport, type Side } from './call-rules'
 import { CANT, clean, COUNTER_MS, LIVE_OVERDUE_MS, MAX_PRICE_CENTS, MIN_PRICE_CENTS, MOVED, NO_WALLET, NOTE_MAX, ONE_COUNTER, PAID_OUT, pastCaptureLimit, PAY_MS, plus, pricePatch, reached, validDate, validReceiver } from './rules'
 
 export type { CallDecision, CallEvent, CallReport, Side } from './call-rules'
@@ -189,6 +189,10 @@ export type Booking = {
   callDecision?: CallDecision | null
   /** A call: until when the founder may correct the first time they entered. Null once it changed in any way. */
   callFixBy?: Date | null
+  /** A call: every time entered for it that has not passed, moved ones too. ISO. A cancel waits for the near ones. */
+  callTimes?: string[] | null
+  /** A call: how often each side moved it (call-rules.ts CALL_MOVES). */
+  callMoves?: Partial<Record<Side, number>> | null
   /** A call: when a dispute became the owner's to decide (state flagged). */
   callOwnerSince?: Date | null
   /** A call: one more note from each side, while the owner decides. */

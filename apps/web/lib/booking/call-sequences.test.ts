@@ -68,6 +68,12 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
   const honest = r() < 0.7
   // What the rules need, from the history alone (ms after the payment).
   let call: number | null = null
+  /** Moves each side made: not the first time, not the founder's correction of it. */
+  const moves: Record<Side, number> = { creator: 0, founder: 0 }
+  // Some pairs never settle on a time.
+  const restless = r() < 0.12
+  /** Every time ever entered. */
+  const entered: number[] = []
   let callBy: Side = 'founder'
   let agreed = false
   /** The founder entered the current time less than 24h before it. */
@@ -136,10 +142,10 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
     return call === null ? 14 * D : null
   }
 
-  for (let n = 0; n < 40 && !FINAL.includes(b.state) && now < 43 * D; n++) {
+  for (let n = 0; n < (restless ? 120 : 40) && !FINAL.includes(b.state) && now < 43 * D; n++) {
     // Time: a small step, or right up to (or just past) one of the deadlines.
     const marks = [14 * D, 30 * D, ...(call === null ? [] : [call - 2 * D, call - D, call, call + 15 * M + D]), ...(flag ? [flag.at + D] : []), ...(fixBy ? [fixBy] : []), ...(turn !== null ? [turn + 7 * D] : []), ...(going ? [going.due, going.due + 6 * H] : [])].flatMap((m) => [m - 1, m, m + 1]).filter((m) => m >= now)
-    let next = r() < 0.35 && marks.length ? pick(marks) : now + pick([0, 1, M, 10 * M, H, 5 * H, 23 * H, D])
+    let next = restless && !flag && !going && r() < 0.8 ? now + pick([0, M]) : r() < 0.35 && marks.length ? pick(marks) : now + pick([0, 1, M, 10 * M, H, 5 * H, 23 * H, D])
     // An honest person who took the call answers before the refund, at the last moment if need be.
     const until = risk()
     const speakUp = honest && spoke !== null && !personSpokeUp && until !== null && spoke < until && next >= Math.max(spoke, until - (r() < 0.5 ? H : 1))
@@ -163,6 +169,10 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
     // Who does what.
     let who: Actor = pick(['creator', 'founder'] as const)
     let e: Event = pick(flag ? (['answer_report', 'answer_report', 'set_time', 'call_off', 'report', 'had_call', 'confirm', 'add_note', 'add_note'] as const) : (['set_time', 'set_time', 'agree_time', 'call_off', 'had_call', 'confirm', 'report', 'report', 'answer_report', 'add_note'] as const))
+    if (restless && !flag && !going && r() < 0.9) {
+      who = r() < 0.8 ? 'creator' : 'founder'
+      e = moves[who] >= 5 && r() < 0.3 ? 'call_off' : 'set_time'
+    }
     let answer: 'agree' | 'disagree' = pick(['agree', 'disagree'] as const)
     if (r() < 0.12) {
       who = 'owner'
@@ -179,9 +189,14 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
       answer = 'disagree'
     }
     // These end the walk early, so they are tried less often.
-    if ((e === 'call_off' || e === 'confirm') && !speakUp && r() < 0.5) continue
+    if ((e === 'call_off' || e === 'confirm') && !speakUp && !restless && r() < 0.5) continue
+    // A founder who moved a near call away and then cancels.
+    if (!speakUp && !flag && !going && call !== null && entered.some((x) => x !== call && x > now && x - now < 2 * D) && r() < 0.3) {
+      who = 'founder'
+      e = 'call_off'
+    }
 
-    const to: number = pick<number>([now, now + 1, now + 2 * H, now + D - 1, now + D, now + D + 1, now + 2 * D, now + 6 * D, 30 * D, 30 * D + 1, ...(call === null ? [] : [call])])
+    const to: number = pick<number>([now, now + 1, now + 2 * H, now + D - 1, now + D, now + D + 1, now + 30 * H, now + 40 * H, now + 2 * D, now + 6 * D, 30 * D, 30 * D + 1, ...(call === null ? [] : [call])])
     // They type a time soon, or keep what is there, often enough for the typo and same-time rules to come up.
     const shown = call !== null && r() < 0.8 ? call : to
     const why = r() < 0.85 ? ('no_show' as const) : ('other' as const)
@@ -195,8 +210,12 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
     const ownerTurn: boolean = going !== null ? failing : turn !== null
     const fixing: boolean = who === 'founder' && fixBy !== null && now < fixBy
     const far = now + D
+    const isMove = call !== null && !fixing
+    const movable: boolean = open && !flag && !started && to > now && to <= 30 * D && to !== call && (who === 'founder' ? call === null || fixing || (now <= call - D && to >= far) : to >= far)
+    const spent = isMove && who !== 'owner' && moves[who] >= 5
+    if (e === 'set_time' && movable && spent) count('move refused at the limit')
     const legal: Record<string, boolean> = {
-      set_time: open && !flag && !started && to > now && to <= 30 * D && to !== call && (who === 'founder' ? call === null || fixing || (now <= call - D && to >= far) : to >= far),
+      set_time: movable && !spent,
       agree_time: open && !flag && who === 'founder' && call !== null && !started && shown === call,
       call_off: !flag && !started && (who === 'creator' ? open || objection : open && (call === null || callBy === 'creator' || now <= call - D)),
       had_call: who === 'creator' && !flag && (objection || (open && !started)),
@@ -217,16 +236,21 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
     }
     if (e === 'set_time') {
       if (fixing) count('typo corrected')
+      if (isMove) moves[who as Side]++
       fixBy = who === 'founder' && call === null ? now + 30 * M : null
       call = to
+      entered.push(to)
       callBy = who as Side
       agreed = who === 'founder'
       rushed = who === 'founder' && to < now + D
     } else if (e === 'agree_time') agreed = true
     else if (e === 'call_off') {
       if (who === 'creator') personGaveUp = true
-      if (who === 'founder' && call !== null && call - now < 2 * D) count('late cancel')
-      going = { to: 'refunded', due: who === 'creator' ? now : call !== null && call - now < 2 * D ? call + 15 * M + D : now + D, cancel: who === 'founder' }
+      if (moves[who as Side] >= 5) count('called off at the limit')
+      const near = entered.filter((x) => x > now && x - now < 2 * D)
+      if (who === 'founder' && near.length) count('late cancel')
+      if (who === 'founder' && near.some((x) => x > call! || call! - now >= 2 * D)) count('late cancel after a move')
+      going = { to: 'refunded', due: who === 'creator' ? now : Math.max(now + D, ...near.map((x) => x + 15 * M + D), ...entered.filter((x) => x <= now && x + 15 * M > now).map((x) => x + 15 * M + D)), cancel: who === 'founder' }
     } else if (e === 'had_call') {
       personSpokeUp = true
       going = null
@@ -288,7 +312,7 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
 const PATHS = [
   'clock missed', 'clock released', 'clock refunded', 'clock flagged', 'creator set_time live', 'founder set_time live', 'creator set_time', 'founder set_time', 'founder agree_time',
   'creator call_off refunded', 'founder call_off refunded', 'creator had_call flagged', 'creator report flagged', 'founder report flagged', 'founder confirm released',
-  'no-show after a rushed time', 'typo corrected', 'late cancel', 'it went fine, over a dispute', 'creator add_note', 'founder add_note', 'refunded by the deadline', 'creator answer_report', 'founder answer_report', 'creator answer_report refunded', 'founder answer_report released', 'owner release released', 'owner refund refunded', 'late', 'real call, refunded by the owner or the person',
+  'no-show after a rushed time', 'typo corrected', 'move refused at the limit', 'called off at the limit', 'late cancel', 'late cancel after a move', 'it went fine, over a dispute', 'creator add_note', 'founder add_note', 'refunded by the deadline', 'creator answer_report', 'founder answer_report', 'creator answer_report refunded', 'founder answer_report released', 'owner release released', 'owner refund refunded', 'late', 'real call, refunded by the owner or the person',
 ]
 
 test('60,000 random walks on the rules: the money moves at most once, and only the way the spec says', async () => {
@@ -298,7 +322,7 @@ test('60,000 random walks on the rules: the money moves at most once, and only t
   const paid = {
     id: 1, format: 'call', state: 'funded', priceCents: 20000, feeCents: 5000, totalCents: 25000, feeWaived: false, counter: null,
     fundedAt: T0, dueAt: at(14 * D), replyBy: null, flagBy: null, payer: PAYER, paymentInfo: pi, salt: '1', pendingTx: null,
-    callAt: null, callOffBy: null, callAgreed: false, callReport: null, callDecision: null, callTries: 0, callRetryAt: null, callFixBy: null, callOwnerSince: null, callNotes: null, postSubmittedAt: null,
+    callAt: null, callOffBy: null, callAgreed: false, callReport: null, callDecision: null, callTries: 0, callRetryAt: null, callFixBy: null, callTimes: null, callMoves: null, callOwnerSince: null, callNotes: null, postSubmittedAt: null,
   } as unknown as Booking
   const tally: Tally = {}
   for (let seed = 1; seed <= 60_000; seed++) {

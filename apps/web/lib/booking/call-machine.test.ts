@@ -89,7 +89,7 @@ const funded = () => go({ ...accepted(), payer: PAYER, paymentInfo: pi, salt: '1
 const CALL = 5 * D
 const live = () => go(funded(), 'set_time', at(H), { by: 'founder', callAt: at(CALL) })
 /** The same, moved by the person to the same time at `ms`. */
-const theirs = (ms = H) => go(go(funded(), 'set_time', at(H), { by: 'founder', callAt: at(CALL + H) }), 'set_time', at(ms), { by: 'creator', callAt: at(CALL) })
+const theirs = (ms = H) => go(go(funded(), 'set_time', at(H), { by: 'founder', callAt: at(CALL - H) }), 'set_time', at(ms), { by: 'creator', callAt: at(CALL) })
 const PAYOUT = CALL + 15 * M + 24 * H
 const noShow = (by: 'creator' | 'founder', ms = CALL + H) => go(live(), 'report', at(ms), { by, report: 'no_show', note: 'Waited 10 minutes' })
 
@@ -344,6 +344,38 @@ test('a late cancel waits for the call to pass; one 48h or more before it takes 
   }
 })
 
+test('moves: five for each side, then the call can still be called off, held and reported as before', () => {
+  const FULL = /moved this call 5 times.*You can still call it off\.$/
+  const move = (b: Booking, now: number, to: number, by: 'founder' | 'creator') => apply(b, 'set_time', at(now), { by, callAt: at(to) })
+  for (const by of ['founder', 'creator'] as const) {
+    const them = by === 'founder' ? 'creator' : 'founder'
+    // Neither the first time nor the founder's correction of it is a move.
+    let b = go(funded(), 'set_time', at(H), { by, callAt: at(5 * D) })
+    if (by === 'founder') b = step(b, ok(move(b, H + M, 6 * D, by)))
+    for (let i = 0; i < 5; i++) b = step(b, ok(move(b, 2 * H + i, (7 + i) * D, by)))
+    const no = move(b, 3 * H, 20 * D, by)
+    assert.ok('error' in no && FULL.test(no.error), JSON.stringify(no))
+    // The other side has its own five, and theirs give this side no more.
+    let o = step(b, ok(move(b, 3 * H, 12 * D, them)))
+    assert.ok('error' in move(o, 3 * H + 1, 20 * D, by))
+    // "That works" is not a move.
+    if (by === 'creator') o = step(o, ok(move(o, 4 * H, 13 * D, by === 'creator' ? 'founder' : 'creator')))
+    else {
+      o = go(o, 'agree_time', at(4 * H), { by: 'founder', callAt: at(12 * D) })
+      for (let i = 0; i < 4; i++) {
+        o = step(o, ok(move(o, 5 * H + i, (13 + i) * D, them)))
+        o = go(o, 'agree_time', at(5 * H + i), { by: 'founder', callAt: at((13 + i) * D) })
+      }
+      assert.ok('error' in move(o, 6 * H, 20 * D, them))
+    }
+    // Nobody is stuck: both can call off at the limit, and after the call everything is as before.
+    for (const who of ['founder', 'creator'] as const) assert.equal(go(b, 'call_off', at(3 * H), { by: who }).callDecision!.to, 'refunded')
+    const time = b.callAt!.getTime() - T0.getTime()
+    for (const who of ['founder', 'creator'] as const) assert.equal(go(b, 'report', at(time + H), { by: who, report: 'no_show' }).state, 'flagged')
+    assert.equal(go(b, 'confirm', at(time + H), { by: 'founder' }).callDecision!.to, 'released')
+  }
+})
+
 test('a typo: the founder corrects their first time once, within 30 minutes, as if entering it again', () => {
   const enter = (ms: number) => go(funded(), 'set_time', at(H), { by: 'founder', callAt: at(H + ms) })
   const fix = (b: Booking, now: number, to: number, by: 'founder' | 'creator' = 'founder') => apply(b, 'set_time', at(now), { by, callAt: at(to) })
@@ -373,9 +405,31 @@ test('a typo: the founder corrects their first time once, within 30 minutes, as 
   ownersFrom(go(near, 'report', at(H + 11 * M), { by: 'founder', report: 'no_show' }), H + 11 * M + D)
   // Attack: a saved cancel or a claim can't be undone by correcting the time.
   for (const x of [go(enter(9 * D), 'call_off', at(H + M), { by: 'founder' }), go(enter(9 * D), 'had_call', at(H + M), { by: 'creator' })]) assert.ok('error' in fix(x, H + 2 * M, 8 * D))
-  // Attack: correcting to a far time to cancel leaves the person their day to answer.
+  // Attack: correcting to a far time to cancel still waits for the near one to pass.
   const far = go(step(b, ok(fix(b, H + 29 * M, 20 * D))), 'call_off', at(H + 29 * M), { by: 'founder' })
-  assert.equal(go(far, 'had_call', at(H + 29 * M + D - 1), { by: 'creator' }).state, 'flagged')
+  assert.deepEqual(new Date(far.callDecision!.dueAt), at(3 * H + 15 * M + D))
+  assert.equal(go(far, 'had_call', at(3 * H + 15 * M + D - 1), { by: 'creator' }).state, 'flagged')
+})
+
+test('moving first does not shorten the wait: a cancel waits for the latest time ever entered that is under 48h ahead', () => {
+  const move = (b: Booking, ms: number, by: 'founder' | 'creator', to: number) => go(b, 'set_time', at(ms), { by, callAt: at(to) })
+  const due = (b: Booking, ms: number) => new Date(go(b, 'call_off', at(ms), { by: 'founder' }).callDecision!.dueAt).getTime() - T0.getTime()
+  const wait = 15 * M + D
+  const enter = (to: number) => move(funded(), H, 'founder', to)
+  // The founder moves it far away, then cancels.
+  const one = move(enter(3 * D), D + H, 'founder', 20 * D)
+  assert.equal(due(one, D + 2 * H), 3 * D + wait)
+  // Exactly 48h ahead is the 24h rule; a millisecond later it waits.
+  assert.equal(due(one, D), 2 * D)
+  assert.equal(due(one, D + 1), 3 * D + wait)
+  // Two near ones: the later of them. A far one never counts, whoever entered it.
+  const two = move(move(enter(3 * D), 1.5 * D, 'creator', 3.2 * D), 1.6 * D, 'founder', 20 * D)
+  assert.equal(due(two, 1.7 * D), 3.2 * D + wait)
+  const back = move(move(enter(20 * D), H + M, 'founder', 2.5 * D), H + 2 * M, 'founder', 15 * D)
+  assert.equal(due(back, D), 2.5 * D + wait)
+  // One that passed is not ahead: 24h from the cancel, never less.
+  assert.equal(due(one, 4 * D), 5 * D)
+  assert.equal(due(one, 3 * D + M), 3 * D + wait)
 })
 
 test('the same time again is refused and changes nothing', () => {
@@ -592,6 +646,14 @@ test('the 45 day authorization outlives the longest call path, with a week for t
     const payout = last + 15 * M + D
     owned(step(b1, { state: 'flagged', patch: nextOnClock(b1, at(payout))!.patch! }), payout)
     owned(go(b1, 'report', at(payout - 1), { by: 'creator', report: 'no_show' }), payout - 1 + D)
+    // The last time entered, then moved a day earlier: a cancel waits for the last one, no longer than that.
+    const early = last - 1.5 * D
+    if (early > paid + 2 * D) {
+      const m = go(b1, 'set_time', at(early - D), { by: 'creator', callAt: at(early) })
+      const off = go(m, 'call_off', at(early - 1), { by: 'founder' })
+      assert.equal(new Date(off.callDecision!.dueAt).getTime(), at(payout).getTime())
+      owned(go(off, 'had_call', at(payout - 1), { by: 'creator' }), payout - 1 + D)
+    }
     // A late cancel refunds at the payout time, and the claim can come a millisecond before it.
     owned(go(go(b1, 'call_off', at(last - 1), { by: 'founder' }), 'had_call', at(payout - 1), { by: 'creator' }), payout - 1 + D)
   }

@@ -14,7 +14,7 @@ import { money, shortBrief, type Notice, type Person } from './copy'
 
 export const CALL_NOTICE_KINDS = [
   // before paying
-  'call_requested', 'call_answer_soon', 'call_countered', 'call_price_soon', 'call_accepted', 'call_pay_soon', 'call_declined', 'call_expired', 'call_lapsed',
+  'call_requested', 'call_answer_soon', 'call_countered', 'call_price_soon', 'call_price_taken', 'call_accepted', 'call_pay_soon', 'call_declined', 'call_expired', 'call_lapsed',
   'call_withdrawn', 'call_price_refused',
   // paid: the time
   'call_paid', 'call_pick_time', 'call_time_set', 'call_time_offered', 'call_time_agreed',
@@ -31,6 +31,25 @@ export const CALL_MONEY_KINDS: readonly CallNoticeKind[] = [
   'call_report', 'call_answered', 'call_review',
 ]
 
+const UNPAID_DEADLINES: readonly CallNoticeKind[] = ['call_requested', 'call_answer_soon', 'call_countered', 'call_price_soon', 'call_accepted', 'call_pay_soon']
+/**
+ * Whether the owner should hear that a notice of this kind never went out, or went out late: it gave a date while money waited,
+ * or the date before paying passed in silence. Someone who answered in time knew without the email.
+ */
+export const missedDeadline = (kind: CallNoticeKind, state: Booking['state']): boolean =>
+  UNPAID_DEADLINES.includes(kind) ? state === 'expired' || state === 'lapsed' : kind !== 'call_off_by_person' && CALL_MONEY_KINDS.includes(kind)
+
+/** After the money moved, or with nothing left to decide: the only paid ones with a daily limit. */
+const PAID_NEWS: readonly CallNoticeKind[] = ['call_off_by_person', 'call_paid_out', 'call_refunded']
+/** The time of the call. The only paid ones that two people can cause again and again, by moving it. */
+export const TIME_KINDS: readonly CallNoticeKind[] = ['call_time_set', 'call_time_offered', 'call_time_agreed']
+/**
+ * Which daily limit a notice's email counts against. free: before paying, when causing one costs nothing. news: paid, nothing
+ * left to decide. time: the time changed. Null, no limit: silence can decide money, and a call has each of them once or twice.
+ */
+export const emailLimit = (kind: CallNoticeKind): 'free' | 'news' | 'time' | null =>
+  PAID_NEWS.includes(kind) ? 'news' : TIME_KINDS.includes(kind) ? 'time' : CALL_MONEY_KINDS.includes(kind) ? null : 'free'
+
 /** What a call's notices read from a booking (a Booking fits). */
 export type CallBooking = Pick<
   Booking,
@@ -46,12 +65,18 @@ const SOON_MS = 12 * H
 export const PICK_REMIND_MS = 3 * D
 export const PICK_LAST_MS = 2 * D
 
+/** A refund or payout that is decided and due follows within seconds, in its own notice. "On its way" is said only when it hasn't. */
+const ON_ITS_WAY_MS = 5 * 60_000
+
 const other = (s: Side): Side => (s === 'creator' ? 'founder' : 'creator')
 
 export type Due = { kind: CallNoticeKind; to: Side; stamp: string }
 
-/** Every notice this booking should have had by `now` and can still act on, or (closed) how it ended. */
-export function callNotices(b: CallBooking, now: Date): Due[] {
+/**
+ * Every notice this booking should have had by `now` and can still act on, or (closed) how it ended. tried: the money was
+ * just tried and has not moved, so "on its way" is due now rather than in a few minutes.
+ */
+export function callNotices(b: CallBooking, now: Date, tried = false): Due[] {
   if (b.format !== 'call') return []
   const out: Due[] = []
   const add = (kind: CallNoticeKind, to: Side | 'both', stamp: Date | string = '') => {
@@ -75,7 +100,9 @@ export function callNotices(b: CallBooking, now: Date): Due[] {
       soon('call_price_soon', 'founder')
       break
     case 'accepted':
-      add('call_accepted', 'founder')
+      // The founder's own yes to another price is news only to the person.
+      if (b.counter?.answer === 'taken') add('call_price_taken', 'creator')
+      else add('call_accepted', 'founder')
       soon('call_pay_soon', 'founder')
       break
     case 'declined':
@@ -100,11 +127,13 @@ export function callNotices(b: CallBooking, now: Date): Due[] {
     case 'funded':
     case 'live':
     case 'flagged':
-      // The other side's answer, whatever it led to.
-      if (b.state === 'flagged' && r?.answer && r.answeredAt) add('call_answered', r.by, r.answeredAt)
       if (d) {
+        const waiting = tried || -ahead(d.at) >= ON_ITS_WAY_MS
+        if (d.why === 'answer_report' && r?.answeredAt && waiting) add('call_answered', r.by, r.answeredAt)
         if (d.why !== 'call_off') break
-        if (d.by === 'creator') add('call_off_by_person', 'founder', d.at)
+        if (d.by === 'creator') {
+          if (waiting) add('call_off_by_person', 'founder', d.at)
+        }
         else if (ahead(d.dueAt) > 0) add('call_off_by_founder', 'both', d.at)
         break
       }
@@ -124,7 +153,11 @@ export function callNotices(b: CallBooking, now: Date): Due[] {
         } else if (-ahead(b.callAt) >= CALL_LENGTH_MS && ahead(b.flagBy) > 0) add('call_how_was_it', 'both', b.callAt)
       } else if (b.state === 'flagged') {
         if (r?.answerBy && r.answer === null && ahead(r.answerBy) > 0) add(r.reason === 'had_call' ? 'call_claim' : 'call_report', other(r.by), r.at)
-        else if (ahead(ownerDecidesBy(b)) > 0 && !r?.answer) add('call_review', r?.reason === 'other' ? other(r.by) : 'both', b.callOwnerSince!)
+        else if (ahead(ownerDecidesBy(b)) > 0) {
+          // It is EarnKit's to decide: both hear until when, and what happens if we don't.
+          if (r?.answer && r.answeredAt) add('call_answered', r.by, r.answeredAt)
+          add('call_review', r?.answer ? other(r.by) : 'both', b.callOwnerSince!)
+        }
       }
   }
   return out
@@ -133,6 +166,12 @@ export function callNotices(b: CallBooking, now: Date): Due[] {
 const DAY: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }
 /** "Tue, Jan 5, 14:05 UTC". Seconds are dropped, so a deadline is never shown later than it is. */
 export const exact = (d: Date): string => `${d.toLocaleDateString('en-US', DAY)}, ${d.toISOString().slice(11, 16)} UTC`
+
+/**
+ * What someone typed, so mail apps don't turn an address in it into a link: an invisible character (ZWNJ) after "https:" and
+ * before the dot of anything like "name.tld". It reads the same, and prices, times and full stops are left alone.
+ */
+export const unlink = (s: string): string => s.replace(/([a-z][a-z0-9+.-]*:)(?=\/\/)/gi, '$1\u200C').replace(/(?<=[\p{L}\p{N}_-])(?=[.\u3002\uFF0E\uFF61][\p{L}]{2})/gu, '\u200C')
 
 const TOPIC: Record<CallTopic, string> = { pitch: 'A pitch', feedback: 'Feedback', advice: 'Advice', hiring: 'Hiring', partnerships: 'Partnerships' }
 
@@ -163,8 +202,13 @@ function outcome(b: CallBooking, you: Side, name: Record<Side, string>): string 
   return ''
 }
 
-/** The words of one notice, for the person it goes to. */
+/** The words of one notice, for the person it goes to. The subject names people by handle: a display name can say anything. */
 export function callNoticeCopy(kind: CallNoticeKind, c: CallContext, to: Side): Notice {
+  const named = (name: (p: Person) => string) => words(kind, { ...c, founder: { ...c.founder, name: name(c.founder) }, creator: { ...c.creator, name: name(c.creator) } }, to)
+  return { ...named((p) => unlink(p.name)), subject: named((p) => `@${p.handle}`).subject }
+}
+
+function words(kind: CallNoticeKind, c: CallContext, to: Side): Notice {
   const b = c.booking
   const F = c.founder.name
   const C = c.creator.name
@@ -188,8 +232,8 @@ export function callNoticeCopy(kind: CallNoticeKind, c: CallContext, to: Side): 
     const details: [string, string][] = [['With', p.name.startsWith('@') ? p.name : `${p.name} (@${p.handle})`]]
     if (b.callAt) details.push(['Time', call])
     if (b.callTopic) details.push(['About', TOPIC[b.callTopic]])
-    details.push([to === 'creator' ? 'Their note' : 'Your note', shortBrief(b.brief)])
-    if (o.theirs?.[1]) details.push([o.theirs[0], shortBrief(o.theirs[1])])
+    details.push([to === 'creator' ? 'Their note' : 'Your note', unlink(shortBrief(b.brief))])
+    if (o.theirs?.[1]) details.push([o.theirs[0], unlink(shortBrief(o.theirs[1]))])
     return {
       kind, to, headline, note, details,
       subject: o.subject ?? headline,
@@ -203,6 +247,7 @@ export function callNoticeCopy(kind: CallNoticeKind, c: CallContext, to: Side): 
   const nothing = 'Nothing was charged.'
   const said: [string, string | null | undefined] = ['They said', r && r.by !== to ? r.note : r?.answerNote]
   const looks = 'EarnKit looks at it and decides.'
+  const undecided = `If we haven't by then, the full amount goes back to ${to === 'founder' ? 'you' : F}.`
 
   switch (kind) {
     case 'call_requested':
@@ -213,10 +258,12 @@ export function callNoticeCopy(kind: CallNoticeKind, c: CallContext, to: Side): 
       return make(`${C} suggests ${money(CP)} for the call`, `That's ${CT} with our fee. The offer is open until ${reply}. Nothing is charged until you pay.`, { amount: CT, money: `${CT} for 15 minutes`, theirs: ['They said', b.counter?.note] })
     case 'call_price_soon':
       return make(`${C}'s price is waiting for you`, `${CT} with our fee, open until ${reply}. Nothing is charged until you pay.`, { subject: `${C}'s price is open until ${reply}`, amount: CT, money: `${CT} for 15 minutes`, theirs: ['They said', b.counter?.note] })
+    case 'call_price_taken':
+      return make(`${F} said yes to ${P}`, `${F} can pay until ${reply}. We'll tell you when it's paid.`, { subject: `${F} said yes to ${P} for a call` })
     case 'call_accepted':
       return make(`${C} said yes to your call`, `You can pay until ${reply}. After that you pick a time that suits you both.`, { subject: `${C} said yes. ${T} books the call.`, money: `${T} to pay` })
     case 'call_pay_soon':
-      return make(`${C} said yes, and there's still time to pay`, `You can pay until ${reply}. After that the request closes.`, { subject: `Your call with ${C}: pay by ${reply}`, money: `${T} to pay` })
+      return make(b.counter?.answer === 'taken' ? `There's still time to pay for your call with ${C}` : `${C} said yes, and there's still time to pay`, `You can pay until ${reply}. After that the request closes.`, { subject: `Your call with ${C}: pay by ${reply}`, money: `${T} to pay` })
     case 'call_declined':
       return make(`${C} can't take this call`, nothing, { theirs: ['They said', b.declineReason] })
     case 'call_expired':
@@ -224,7 +271,7 @@ export function callNoticeCopy(kind: CallNoticeKind, c: CallContext, to: Side): 
     case 'call_lapsed': {
       const unpaid = b.acceptedAt !== null
       if (to === 'founder') return make(unpaid ? `The time to pay for your call with ${C} ran out` : `The time to answer ${C}'s price ran out`, `${nothing} You're welcome to ask again.`, unpaid ? {} : { amount: CT, money: `${CT} for 15 minutes` })
-      return make(`The call with ${F} isn't going ahead`, `${unpaid ? "It wasn't paid for in time." : `${F} didn't answer your price in time.`} There's nothing for you to do.`)
+      return make(`The call with ${F} isn't going ahead`, `${unpaid ? "It wasn't paid for in time." : `${F} didn't answer your price in time.`} There's nothing for you to do.`, unpaid ? {} : { amount: money(CP), money: `${money(CP)} for 15 minutes` })
     }
     case 'call_withdrawn':
       return make(`${F} took back the request`, "There's nothing for you to do.")
@@ -267,12 +314,20 @@ export function callNoticeCopy(kind: CallNoticeKind, c: CallContext, to: Side): 
       const yes = r?.answer === 'agree'
       const paidNext = r?.reason === 'had_call' || r?.by === 'creator'
       if (yes) return make(r?.reason === 'had_call' ? `${them} confirmed you had the call` : `${them} confirmed the call didn't happen`, paidNext ? `Your ${P} is on its way.` : `Your ${T} is on its way back.`, { theirs: said })
-      return make(`${them} remembers it differently`, `EarnKit will look at what both of you told us and decide by ${decides}. You can add a note on the booking page.`, { theirs: said })
+      return make(`${them} remembers it differently`, `EarnKit will look at what both of you told us and decide by ${decides}. ${undecided} You can add a note on the booking page.`, { theirs: said })
     }
     case 'call_review': {
-      const why = r?.reason === 'other' ? `${them} told us something went wrong.` : r ? "We didn't get an answer in time." : to === 'founder' ? "You hadn't confirmed the time, so we'd like to check first." : `${F} hadn't confirmed the time, so we'd like to check first.`
-      const fine = to === 'founder' ? ` If the call went fine, you can say so there and ${C} is paid.` : ''
-      return make(`EarnKit is looking at your call with ${them}`, `${why} We decide by ${decides}. If we haven't by then, the full amount goes back to ${to === 'founder' ? 'you' : F}. You can add a note on the booking page.${fine}`, { theirs: said })
+      const why = r?.answer
+        ? `You and ${them} remember it differently.`
+        : r?.reason === 'other'
+          ? `${r.by === to ? 'You' : them} told us something went wrong.`
+          : r
+            ? "We didn't get an answer in time."
+            : to === 'founder'
+              ? "You hadn't confirmed the time, so we'd like to check first."
+              : `${F} hadn't confirmed the time, so we'd like to check first.`
+      const fine = to === 'founder' && r?.by !== 'founder' && !r?.answer ? ` If the call went fine, you can say so there and ${C} is paid.` : ''
+      return make(`EarnKit is looking at your call with ${them}`, `${why} We decide by ${decides}. ${undecided} You can add a note on the booking page.${fine}`, { theirs: said })
     }
 
     case 'call_paid_out': {
@@ -282,6 +337,8 @@ export function callNoticeCopy(kind: CallNoticeKind, c: CallContext, to: Side): 
     }
     case 'call_refunded': {
       const why = outcome(b, to, { creator: C, founder: F })
+      if (to === 'founder' && d?.why === 'call_off' && d.by === 'creator')
+        return make(`${C} had to call it off. Your ${T} is back.`, `${b.callAt ? "Please don't join. " : ''}The money is in your wallet as USDC.`, { subject: `${C} called it off. ${T} is back with you.`, money: `${T} is back with you` })
       if (to === 'founder') return make(`Your ${T} is back`, `${why ? `${why} ` : ''}It's in your wallet as USDC.`, { subject: `${T} for your call with ${C} is back with you`, money: `${T} is back with you` })
       return make(`${F} got the money back`, why || "There's nothing for you to do.", { money: `${P} went back` })
     }

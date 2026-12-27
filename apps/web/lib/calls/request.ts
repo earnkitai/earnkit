@@ -2,10 +2,11 @@ import type { TransactionSql } from 'postgres'
 import { newCode } from '../booking/code'
 import type { Booking, Event, EventInput } from '../booking/machine'
 import { answer, bookPerMinute, openRequestsFull, refuseCounter, takeCounter, withdrawRequest } from '../booking/request'
-import type { Side } from '../booking/call-rules'
+import { openDecision, type Side } from '../booking/call-rules'
 import { act, getBooking, insertRequest } from '../booking/store'
 import { now as clockNow } from '../clock'
 import { liveCreatorByHandle } from '../creator'
+import { currentChainId } from '../chain/config'
 import { sql } from '../db'
 import { MAX_CALL_BRIEF, MIN_CALL_PRICE } from '../formats'
 import { normaliseHandle } from '../handle'
@@ -39,6 +40,19 @@ type Limiter = ReturnType<typeof makeLimiter>
 const g = globalThis as { __kitCallAsks?: Limiter; __kitCallActs?: Limiter }
 const askAllowed: Limiter = (k) => (g.__kitCallAsks ??= makeLimiter(bookPerMinute(), 60_000, 10_000, { evict: true }))(k)
 const actAllowed: Limiter = (k) => (g.__kitCallActs ??= makeLimiter(3 * bookPerMinute(), 60_000, 10_000, { evict: true }))(k)
+
+/** Asks in 24 hours, counted from the bookings, closed ones too: taking one back and asking again still writes to the person. */
+const ASKS_A_DAY_EACH = 3
+const ASKS_A_DAY = 10
+
+/** Whether this founder asked often enough for today. Runs under their lock (openRequestsFull), so asks sent at once can't all pass. */
+async function askedEnough(tx: TransactionSql, founderId: number, creatorId: number, who: string, now: Date): Promise<{ error: string } | null> {
+  const [{ each, all }] = await tx`
+    select (count(*) filter (where creator_id = ${creatorId}))::int as each, count(*)::int as all from bookings
+    where chain_id = ${currentChainId()} and founder_id = ${founderId} and format = 'call' and created_at > ${new Date(now.getTime() - 24 * 3600_000)}`
+  if (each >= ASKS_A_DAY_EACH) return { error: `You asked ${who} ${ASKS_A_DAY_EACH} times in the last day. You can ask again tomorrow.` }
+  return all >= ASKS_A_DAY ? { error: `You asked for ${ASKS_A_DAY} calls in the last day. You can ask for more tomorrow.` } : null
+}
 
 /** What someone typed, without control characters (Postgres refuses a NUL); line breaks and tabs stay. */
 const text = (v: unknown): string => (typeof v === 'string' ? v.replace(/[^\P{Cc}\n\t]/gu, '').trim() : '')
@@ -75,6 +89,8 @@ export async function askForCall(founderXId: string, input: AskInput, now: Date 
   const made = (await sql.begin(async (tx) => {
     const full = await openRequestsFull(tx as unknown as TransactionSql, Number(founder.id), Number(person.id), `@${page.handle}`)
     if (full) return full
+    const enough = await askedEnough(tx as unknown as TransactionSql, Number(founder.id), Number(person.id), `@${page.handle}`, now)
+    if (enough) return enough
     return insertRequest(
       { code: newCode(), creatorId: Number(person.id), founderId: Number(founder.id), format: 'call', brief, priceCents: call.price * 100, preferredAt: null, link: null, mustTag: null, callTopic: topic, now },
       tx as unknown as Parameters<typeof insertRequest>[1],
@@ -106,7 +122,14 @@ async function guarded(code: string, xUserId: string, run: (m: { b: Booking; sid
   return m ? run(m) : { error: NOT_FOUND }
 }
 /** One event of the state machine, which says who may do what and when. */
-const event = (code: string, xUserId: string, e: Event, input: EventInput, now: Date) => guarded(code, xUserId, () => act(code, { xUserId }, e, input, now))
+const event = (code: string, xUserId: string, e: Event, input: EventInput, now: Date) =>
+  guarded(code, xUserId, async () => {
+    const r = await act(code, { xUserId }, e, input, now)
+    // act tried to move the money. When it is not there yet, the other side hears now that it is on its way; else the one
+    // notice that it arrived says it all.
+    if (!('error' in r) && openDecision(r)) await notifyCall(r, now, true)
+    return r
+  })
 
 // ---- the person answers ----
 

@@ -88,6 +88,8 @@ export async function savedWants(ownerXId: string | null | undefined, limit = 20
 /** Deletes an email from every saved search (someone asked us to). The searches stay, with nobody attached by email. */
 export async function deleteWantEmail(ownerXId: string | null | undefined, email: string): Promise<{ ok: true; removed: number } | { error: string }> {
   if (!isOwner(ownerXId)) return { error: "You can't do that." }
-  const rows = await sql`update call_wants set email = null where lower(email) = ${String(email ?? '').trim().toLowerCase()} returning id`
+  // As typed, for one saved before domains were stored in ASCII, and as it is stored now.
+  const typed = String(email ?? '').trim()
+  const rows = await sql`update call_wants set email = null where lower(email) = any(${[typed, normaliseEmail(typed) ?? typed].map((e) => e.toLowerCase())}::text[]) returning id`
   return { ok: true, removed: rows.length }
 }

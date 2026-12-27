@@ -688,10 +688,11 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `apps/web/lib/calls/request.ts`: `askForCall`, `acceptCall`, `counterCall`, `declineCall`, `takeCallPrice`, `refuseCallPrice`, `withdrawCall`, `setCallTime`, `agreeCallTime`, `callOff`, `hadCall`, `callWentFine`, `reportCall`, `answerCallReport`, `addCallNote`; `NOT_FOUND`, `DECLINE_REASONS`, `AskInput`, `AnswerInput`
 - `apps/web/app/b/[code]/actions.ts`: one thin action for each of those
 - `apps/web/lib/calls/profile.ts`: `paidCallLink(code, founderXId, now)` (the only way a founder gets the link), `hasCallLink(xUserId)`
-- `apps/web/lib/notify/call-copy.ts`: `callNotices(booking, now)`, `callNoticeCopy(kind, context, to)`, `exact(date)`, `CALL_NOTICE_KINDS`, `CALL_MONEY_KINDS`
-- `apps/web/lib/notify/index.ts`: `notifyCall(booking, now)`, `callNoticesDue(now)`, `unsentCallNotices(ownerXId, now)`, `alertOwner(bookingId, now)`, `alertsDue(now, bookingId = null)`, `retryEmails(now)` (a call's emails and owner alerts for 24h)
-- `apps/web/lib/booking/request.ts`: `openRequestsFull` (shared with posts), `answer` (exported, `actOpts.save`); `store.ts` `TxLog.calls`
-- `apps/web/db/migrations/018_call_notices.sql`: `notifications.email_tried_at`
+- `apps/web/lib/notify/call-copy.ts`: `callNotices(booking, now, tried = false)`, `missedDeadline(kind, state)`, `emailLimit(kind)`, `TIME_KINDS`, `unlink(text)`, `callNoticeCopy(kind, context, to)`, `exact(date)`, `CALL_NOTICE_KINDS`, `CALL_MONEY_KINDS`
+- `apps/web/lib/notify/index.ts`: `notifyCall(booking, now, tried = false)`, `callNoticesDue(now)`, `unsentCallNotices(ownerXId, now)`, `alertOwner(bookingId, now)`, `alertsDue(now, bookingId = null)`, `retryEmails(now)` (a call's emails and owner alerts for 24h)
+- `apps/web/lib/booking/request.ts`: `openRequestsFull` (shared with posts), `answer` (exported, `actOpts.save`), `acceptRequest` and `counterRequest` refuse a call; `store.ts` `TxLog.calls`
+- `apps/web/db/migrations/018_call_notices.sql`: `notifications.email_tried_at`, `email_to`, `email_after`
+- `apps/web/lib/email-address.ts`: `plainEmail(text)`
 - Tests: `lib/calls/request.test.ts`, `lib/notify/calls.test.ts`, `lib/calls/private-link.test.ts`
 
 ### v8.0 calls (Task 4)

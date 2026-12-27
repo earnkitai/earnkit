@@ -101,6 +101,7 @@ async function waiting(code: string): Promise<OperatorTx> {
   return (await getOperatorTx(b.pendingNonce!))!
 }
 const CONFIRMING = { error: 'A payment is still confirming. Try again in a moment.' }
+const STILL_CONFIRMING = { error: 'Still confirming your payment.' }
 const NEEDS_CHECK = { error: 'This payment is waiting on a manual check. Nothing can change until then.' }
 const PAID_OUT = { error: 'This booking was already paid out.' }
 const events = async (id: number) => (await sql`select kind, data from booking_events where booking_id = ${id} order by id`).map((e) => ({ kind: e.kind as string, data: e.data as Record<string, unknown> }))
@@ -560,9 +561,9 @@ test('authorizeAndFund: a timed-out authorize waits for its receipt, then funds 
   const t = clockNow()
   const b = await acceptedBooking(t)
   fakeEscrowControl.slowNext('authorize')
-  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), CONFIRMING)
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), STILL_CONFIRMING)
   const hash = (await waiting(b.code)).hashes[0]
-  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), CONFIRMING)
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), STILL_CONFIRMING)
   fakeEscrowControl.mine(hash)
   const r = await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t)
   assert.ok(!('error' in r) && r.state === 'funded')
@@ -575,7 +576,7 @@ test('M1: an authorize that lands after the wait funds the booking on the next s
   const t = clockNow()
   const b = await acceptedBooking(t)
   fakeEscrowControl.slowNext('authorize')
-  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), CONFIRMING)
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), STILL_CONFIRMING)
   const hash = (await waiting(b.code)).hashes[0]
   fakeEscrowControl.mine(hash)
   const later = new Date(t.getTime() + 5 * M)
@@ -593,7 +594,7 @@ test('M1: a landed authorize the booking lost track of still funds it (reconcile
   const t = clockNow()
   const b = await acceptedBooking(t)
   fakeEscrowControl.slowNext('authorize')
-  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), CONFIRMING)
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), STILL_CONFIRMING)
   const row = await waiting(b.code)
   fakeEscrowControl.mine(row.hashes[0])
   assert.equal((await resolveOperatorTx(row.nonce, t)).status, 'landed')
@@ -608,7 +609,7 @@ test('M1: a landed authorize the chain does not show held in full is not funded'
   const t = clockNow()
   const b = await acceptedBooking(t)
   fakeEscrowControl.slowNext('authorize')
-  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), CONFIRMING)
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), STILL_CONFIRMING)
   fakeEscrowControl.mine((await waiting(b.code)).hashes[0])
   fakeEscrowControl.staleReads((s) => ({ ...s, capturable: s.capturable - 1n }))
   const s = await settle(b.code, new Date(t.getTime() + 5 * M))
@@ -619,7 +620,7 @@ test('an authorize in flight at the pay deadline holds the lapse clock; once it 
   const t = clockNow()
   const b = await acceptedBooking(t)
   fakeEscrowControl.slowNext('authorize')
-  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), CONFIRMING)
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), STILL_CONFIRMING)
   const late = new Date(t.getTime() + 49 * H)
   assert.equal((await settle(b.code, late)).state, 'accepted') // waits on the tx, never lapses under it
   fakeEscrowControl.mine((await waiting(b.code)).hashes[0])
@@ -635,7 +636,7 @@ test('I1: a landed authorize uses its first sent time (kept in the outbox intent
   const t = clockNow()
   const b = await acceptedBooking(t)
   fakeEscrowControl.slowNext('authorize')
-  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), CONFIRMING)
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), STILL_CONFIRMING)
   const row = await waiting(b.code)
   assert.equal((row.intent!.data as { sentAt?: string }).sentAt, t.toISOString())
   // A replacement after reply_by moves sent_at; the first send still counts.
@@ -648,7 +649,7 @@ test('I1: an authorize first sent at or after reply_by never funds; the lapse vo
   const t = clockNow()
   const b = await acceptedBooking(t)
   fakeEscrowControl.slowNext('authorize')
-  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), CONFIRMING)
+  assert.deepEqual(await authorizeAndFund(b.code, FOUNDER.xUserId, '0x1234', PAYER, t), STILL_CONFIRMING)
   const row = await waiting(b.code)
   // As if it had been sent at the deadline (I2 refuses that now; older rows may still say so).
   const atDeadline = new Date(t.getTime() + 48 * H).toISOString()

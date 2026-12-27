@@ -1,3 +1,4 @@
+import { plainEmail } from './email-address'
 import { sql } from './db'
 import { currentChainId } from './chain/config'
 import { settle } from './booking/store'
@@ -142,15 +143,11 @@ export async function setFormatsFor(xUserId: string, formats: Format[]): Promise
 export function checkEmail(input: string): string | null {
   const raw = typeof input === 'string' ? input.trim() : ''
   if (!raw) return null
-  return raw.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw) ? BAD_EMAIL : null
+  return plainEmail(raw) ? null : BAD_EMAIL
 }
 
-/** A checked email as it is stored: the domain lowercased, the local part as typed. Null when blank. */
-export function normaliseEmail(input: string): string | null {
-  const raw = input.trim()
-  const at = raw.lastIndexOf('@')
-  return raw ? raw.slice(0, at) + raw.slice(at).toLowerCase() : null
-}
+/** A checked email as it is stored (plainEmail). Null when blank. */
+export const normaliseEmail = (input: string): string | null => plainEmail(input)
 
 /**
  * Optional: blank clears it (stored as normaliseEmail has it). The first address

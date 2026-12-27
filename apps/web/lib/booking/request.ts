@@ -28,7 +28,6 @@ export const MAX_BRIEF = 1000
 const MAX_LINK = 500
 const BAD_LINK = 'Use an https link.'
 const BAD_TAG = 'Use an X handle, like @draftbase.'
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const FORMAT_WORD: Record<Format, string> = { post: 'posts', video: 'videos', podcast: 'podcasts', quote: 'quote posts', reply: 'replies', call: 'calls' }
 
 export type RequestInput = {
@@ -148,7 +147,7 @@ export async function createRequest(
   const tag = cleanTag(i.mustTag)
   if (tag && typeof tag === 'object') return tag
   const mail = typeof i.email === 'string' ? i.email.trim() : ''
-  if (mail && (mail.length > 254 || !EMAIL.test(mail))) return { error: BAD_EMAIL }
+  if (checkEmail(mail)) return { error: BAD_EMAIL }
 
   const [founder] = await sql`select id, x_followers, x_verified from creators where x_user_id = ${founderXId}`
   if (!founder) return { error: 'Sign in again.' }
@@ -332,6 +331,9 @@ export async function answer(
   return act(code, { xUserId: xId }, event, { ...ev, receiver: w.address }, now, actOpts)
 }
 
+/** A call is answered through lib/calls/request.ts, which also asks for the booking link its yes needs. */
+const notACall = (b: Booking) => (b.format === 'call' ? { error: 'This is a call. You can answer it on its booking page.' } : null)
+
 /**
  * The creator's yes: the post date and where the money goes. The founder then has 48h to pay, unless they
  * locked it at request time (v7.3 Task 6): then the yes funds the booking from the signed lock right away
@@ -347,7 +349,7 @@ export async function acceptRequest(
   const i = (input ?? {}) as Partial<typeof input>
   const before = typeof code === 'string' ? await getBooking(code) : null
   const locked = !!before?.lock?.signature && !before.unclaimed
-  const r = await answer(code, creatorXId, 'accept', i, now, () => ({ dueAt: parseDate(i.dueAt) }), locked ? { notify: false } : {})
+  const r = await answer(code, creatorXId, 'accept', i, now, (b) => notACall(b) ?? { dueAt: parseDate(i.dueAt) }, locked ? { notify: false } : {})
   if ('error' in r || !locked) return r
   const out = await fundFromLock(code, now)
   const b = (await getBooking(code)) ?? r
@@ -370,6 +372,8 @@ export async function counterRequest(
 ): Promise<Booking | { error: string }> {
   const i = (input ?? {}) as Partial<typeof input>
   return answer(code, creatorXId, 'counter', i, now, (b) => {
+    const call = notACall(b)
+    if (call) return call
     const hasDate = i.dueAt !== undefined && i.dueAt !== null && i.dueAt !== ''
     const hasPrice = i.priceCents !== undefined && i.priceCents !== null
     // No new date keeps the founder's preferred one, which must still be 120h out.
