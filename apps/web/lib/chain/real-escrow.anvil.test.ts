@@ -137,9 +137,9 @@ before(async () => {
   }
   process.env.KIT_CHAIN = FORK
   process.env.KIT_RPC_URL = rpc
-  // Anvil's dev accounts carry EIP-7702 delegate code on Base mainnet: USDC would treat the payer as a contract
-  // (ERC-1271) and refuse its ECDSA signature. Clear it so the payer is a plain EOA, as on Sepolia.
-  if (FORK === 'base') await rpcCall('anvil_setCode', [payer.address, '0x'])
+  // Anvil's dev accounts carry EIP-7702 delegate code on Base mainnet and Base Sepolia: USDC would treat the payer as a contract
+  // (ERC-1271) and refuse its ECDSA signature. Clear it so the payer is a plain EOA.
+  await rpcCall('anvil_setCode', [payer.address, '0x'])
   process.env.KIT_OPERATOR_PRIVATE_KEY = KEYS.operator
   process.env.KIT_FEE_ADDRESS = feeReceiver
   delete process.env.KIT_FAKE_ESCROW
@@ -178,7 +178,7 @@ test('fork setup: payer holds 1000 USDC, operator is anvil account 0', opts, asy
   // A wrong balance slot would leave the payer's real (zero) balance: fail loudly here.
   assert.equal(await usdc(payer.address), 1000_000000n)
   assert.equal(chainConfig().chainId, FORK === 'base' ? 8453 : 84532)
-  if (FORK === 'base') assert.equal(await pub().getCode({ address: payer.address }), undefined)
+  assert.equal(await pub().getCode({ address: payer.address }), undefined)
   assert.equal(chainConfig().operator, operator.address)
   assert.equal(chainConfig().chainId, await pub().getChainId())
 })
@@ -450,6 +450,50 @@ test('pay after yes: an accepted request is prepared, signed as Base Account wou
   assert.equal(await usdc(feeReceiver), fee0 + 54_000000n)
   assert.deepEqual(await realEscrow.state(funded.paymentInfo!), { collected: true, capturable: 0n, refundable: 594_000000n })
 })
+
+// ---- a call (v8.0): 25% on top, exactly the 2000 bps cap ----
+
+for (const end of ['capture', 'void'] as const) {
+  test(`call: $200 is paid as $250 with a 2000 bps cap, then ${end}`, opts, async () => {
+    await setUsdc(payer.address, usdcUnits(100_000))
+    const [c] = await sql`insert into creators (x_user_id, handle, handle_lc, name) values (${'call-c-' + end}, ${'cc' + end}, ${'cc' + end}, 'Person') returning id`
+    const [f] = await sql`insert into creators (x_user_id, handle, handle_lc, name) values (${'call-f-' + end}, ${'cf' + end}, ${'cf' + end}, 'Founder') returning id`
+    const now = await chainNow()
+    const req = await seedRequest({ creatorId: Number(c.id), founderId: Number(f.id), format: 'call', priceCents: 20000, now })
+    const yes = await act(req.code, { xUserId: 'call-c-' + end }, 'accept', { receiver }, now)
+    assert.ok(!('error' in yes), 'error' in yes ? yes.error : '')
+    const p = await preparePayment(req.code, 'call-f-' + end, now)
+    assert.ok(!('error' in p), 'error' in p ? p.error : '')
+    assert.deepEqual([p.totalCents, p.feeCents, p.paymentInfo.maxFeeBps], [25000, 5000, 2000])
+    const td = p.typedData
+    const message = { ...td.message, from: payer.address, value: BigInt(td.message.value), validAfter: BigInt(td.message.validAfter), validBefore: BigInt(td.message.validBefore) }
+    const signature = await payer.signTypedData({ ...td, message } as never)
+    const payer0 = await usdc(payer.address)
+    const recv0 = await usdc(receiver)
+    const fee0 = await usdc(feeReceiver)
+    assert.deepEqual(await submitSignature(req.code, 'call-f-' + end, payer.address, signature), { ok: true })
+    const pi = (await getBooking(req.code))!.paymentInfo!
+    assert.deepEqual(await realEscrow.state(pi), { collected: true, capturable: 250_000000n, refundable: 0n })
+    assert.equal(await usdc(payer.address), payer0 - 250_000000n)
+    const D = 24 * 3600_000
+    if (end === 'void') {
+      const s = await act(req.code, { xUserId: 'call-c-' + end }, 'call_off', {}, now)
+      assert.ok(!('error' in s) && s.state === 'refunded', 'error' in s ? s.error : s.state)
+      assert.deepEqual([await usdc(payer.address), await usdc(receiver), await usdc(feeReceiver)], [payer0, recv0, fee0])
+      assert.deepEqual(await realEscrow.state(pi), { collected: true, capturable: 0n, refundable: 0n })
+      return
+    }
+    // One unit over 20% of the total is over the cap: the contract itself refuses it, nothing is sent.
+    await assert.rejects(capture(pi, 250_000000n, 50_000001n), (e: unknown) => e instanceof EscrowError && e.code === 'bad_amount')
+    const callAt = new Date(now.getTime() + 2 * D)
+    const live = await act(req.code, { xUserId: 'call-f-' + end }, 'set_time', { callAt }, now)
+    assert.ok(!('error' in live), 'error' in live ? live.error : '')
+    const s = await settle(req.code, new Date(callAt.getTime() + 15 * 60_000 + D))
+    assert.equal(s.state, 'released')
+    assert.deepEqual([await usdc(payer.address), await usdc(receiver), await usdc(feeReceiver)], [payer0 - 250_000000n, recv0 + 200_000000n, fee0 + 50_000000n])
+    assert.deepEqual(await realEscrow.state(pi), { collected: true, capturable: 0n, refundable: 250_000000n })
+  })
+}
 
 // ---- lock it on yes (v7.3 Task 6) ----
 
