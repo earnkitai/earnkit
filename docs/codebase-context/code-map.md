@@ -692,5 +692,5 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `apps/web/lib/notify/index.ts`: `notifyCall(booking, now, tried = false)`, `callNoticesDue(now)`, `unsentCallNotices(ownerXId, now)`, `alertOwner(bookingId, now)`, `alertsDue(now, bookingId = null)`, `retryEmails(now)` (a call's emails and owner alerts for 24h)
 - `apps/web/lib/booking/request.ts`: `openRequestsFull` (shared with posts), `answer` (exported, `actOpts.save`), `acceptRequest` and `counterRequest` refuse a call; `store.ts` `TxLog.calls`
 - `apps/web/db/migrations/018_call_notices.sql`: `notifications.email_tried_at`, `email_to`, `email_after`
-- `apps/web/lib/email-address.ts`: `bareEmail(text)`
+- `apps/web/lib/email-address.ts`: `plainEmail(text)`
 - Tests: `lib/calls/request.test.ts`, `lib/notify/calls.test.ts`, `lib/calls/private-link.test.ts`

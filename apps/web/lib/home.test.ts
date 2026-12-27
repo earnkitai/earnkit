@@ -104,13 +104,15 @@ test('Task 9: emailBookings shows on home; the first email turns booking emails 
   assert.deepEqual(await setEmailFor(ID, 'maya3@example.com'), { ok: true })
   assert.equal((await creatorHome(ID))?.emailBookings, true)
   assert.equal(checkEmail('nope'), BAD_EMAIL)
+  assert.ok('ok' in (await setEmailFor(ID, " Ana.O'Brien@B\u00dcCHER.example ")))
+  assert.equal((await creatorHome(ID))?.email, "Ana.O'Brien@xn--bcher-kva.example")
   assert.equal(checkEmail(''), null)
   assert.equal(checkEmail(' a@b.co '), null)
   // Only a bare address: anything a mail header could read as a name or a second address is refused, wherever one is typed.
-  for (const ok of ['a.b+c-d_e@sub.example.co', 'jos\u00e9@example.com']) assert.equal(checkEmail(ok), null, ok)
-  const bad = ['<', '>', ',', ';', ':', '"', "'", '`', '(', ')', '[', ']', '{', '}', '\\', ' ', '\t', '\n', '\r', '\0', '\u00a0', '\u200b', '\u202e']
+  for (const ok of ['a.b+c-d_e@sub.example.co', 'jos\u00e9@example.com', "o'brien@example.com", 'ana@b\u00fccher.example']) assert.equal(checkEmail(ok), null, ok)
+  const bad = ['<', '>', ',', ';', ':', '"', '\u2019', '`', '(', ')', '[', ']', '{', '}', '\\', ' ', '\t', '\n', '\r', '\0', '\u00a0', '\u200b', '\u202e']
   for (const c of bad) for (const e of [`a${c}b@example.com`, `ab@exa${c}mple.com`, `ab@example.c${c}om`]) assert.equal(checkEmail(e), BAD_EMAIL, JSON.stringify(e))
-  for (const e of ['Ana <ana@example.com>', 'a@b.co,c@d.co', 'a@b@c.co', 'a@b', `${'a'.repeat(250)}@b.co`]) assert.equal(checkEmail(e), BAD_EMAIL, e)
+  for (const e of ['Ana <ana@example.com>', 'a@b.co,c@d.co', 'a@b@c.co', 'a@b', 'a@ex\uff41mple.com', '\uff41@example.com', 'jose\u0301@example.com', 'a@xn--a.com', 'a@evil.com/x', 'a@ex%61mple.com', 'a@0x7f.1', 'a@example.com.', 'a@b..co', 'a@-b.co', `${'a'.repeat(250)}@b.co`]) assert.equal(checkEmail(e), BAD_EMAIL, e)
 })
 
 test('setPayoutFor stores a checksummed address and its name; bad addresses change nothing', db, async () => {

@@ -30,6 +30,8 @@ export const CALL_LATE_CANCEL_MS = 48 * H
 export const CALL_FIX_MS = 30 * 60_000
 /** Every move, and the person's first time, is at least this far out; the founder may move it until this long before. */
 export const CALL_NOTICE_MS = 24 * H
+/** Each side may move the call this often. The first time, the founder's correction of it and "That works" are not moves. */
+export const CALL_MOVES = 5
 /** The owner decides a dispute within this of their turn starting; then the founder is refunded. */
 export const CALL_OWNER_MS = 7 * D
 /** Kept free on top: the owner's turn starts when the hourly sweep notices it. Noticed later than this, a release on the last days can be too late for the authorization; the refund never is. */
@@ -388,6 +390,7 @@ function claim(b: Booking, now: Date, input: EventInput): Result {
  * - The founder may move it until 24h before it starts, whoever moved it last. The person may until it starts.
  * - Every other time than the founder's first is at least 24h away.
  * - The founder may correct their own first time once, within 30 minutes and before it starts, as if entering it again.
+ * - Each side has CALL_MOVES moves. At the limit only moving stops: calling off, the other side's moves and all that follows stay.
  * - callOffBy is only for cancelling: 24h before a time the founder picked, or the start of one the person picked.
  * - A time from the founder is agreed. One from the person needs the founder's yes (agree_time) before silence pays.
  */
@@ -399,6 +402,9 @@ function setTime(b: Booking, now: Date, by: Side, t: Date | undefined): Result {
     if (!b.callAt || reached(now, b.callAt)) return { error: STARTED }
     if (!person && !fix && now.getTime() > b.callAt.getTime() - CALL_NOTICE_MS) return { error: "It's less than 24 hours away, so you can't move it now." }
   }
+  const moves = b.callMoves?.[by] ?? 0
+  const isMove = b.state === 'live' && !fix
+  if (isMove && moves >= CALL_MOVES) return { error: `You've moved this call ${CALL_MOVES} times, which is the most we can do. You can still call it off.` }
   if (!validDate(t)) return { error: 'Pick a time.' }
   if (b.callAt && t.getTime() === b.callAt.getTime()) return { error: "That's already the time." }
   const latest = b.fundedAt.getTime() + CALL_AHEAD_MS
@@ -419,6 +425,7 @@ function setTime(b: Booking, now: Date, by: Side, t: Date | undefined): Result {
       callOffBy: person ? t : plus(t, -CALL_NOTICE_MS),
       callAgreed: !person,
       callTimes: [...enteredTimes(b), t.getTime()].filter((x, i, all) => all.indexOf(x) === i && x + CALL_LENGTH_MS > now.getTime()).map((x) => new Date(x).toISOString()),
+      ...(isMove ? { callMoves: { ...b.callMoves, [by]: moves + 1 } } : {}),
       callFixBy: !person && b.state === 'funded' ? plus(now, CALL_FIX_MS) : null,
     },
   }

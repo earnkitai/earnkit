@@ -344,6 +344,38 @@ test('a late cancel waits for the call to pass; one 48h or more before it takes 
   }
 })
 
+test('moves: five for each side, then the call can still be called off, held and reported as before', () => {
+  const FULL = /moved this call 5 times.*You can still call it off\.$/
+  const move = (b: Booking, now: number, to: number, by: 'founder' | 'creator') => apply(b, 'set_time', at(now), { by, callAt: at(to) })
+  for (const by of ['founder', 'creator'] as const) {
+    const them = by === 'founder' ? 'creator' : 'founder'
+    // Neither the first time nor the founder's correction of it is a move.
+    let b = go(funded(), 'set_time', at(H), { by, callAt: at(5 * D) })
+    if (by === 'founder') b = step(b, ok(move(b, H + M, 6 * D, by)))
+    for (let i = 0; i < 5; i++) b = step(b, ok(move(b, 2 * H + i, (7 + i) * D, by)))
+    const no = move(b, 3 * H, 20 * D, by)
+    assert.ok('error' in no && FULL.test(no.error), JSON.stringify(no))
+    // The other side has its own five, and theirs give this side no more.
+    let o = step(b, ok(move(b, 3 * H, 12 * D, them)))
+    assert.ok('error' in move(o, 3 * H + 1, 20 * D, by))
+    // "That works" is not a move.
+    if (by === 'creator') o = step(o, ok(move(o, 4 * H, 13 * D, by === 'creator' ? 'founder' : 'creator')))
+    else {
+      o = go(o, 'agree_time', at(4 * H), { by: 'founder', callAt: at(12 * D) })
+      for (let i = 0; i < 4; i++) {
+        o = step(o, ok(move(o, 5 * H + i, (13 + i) * D, them)))
+        o = go(o, 'agree_time', at(5 * H + i), { by: 'founder', callAt: at((13 + i) * D) })
+      }
+      assert.ok('error' in move(o, 6 * H, 20 * D, them))
+    }
+    // Nobody is stuck: both can call off at the limit, and after the call everything is as before.
+    for (const who of ['founder', 'creator'] as const) assert.equal(go(b, 'call_off', at(3 * H), { by: who }).callDecision!.to, 'refunded')
+    const time = b.callAt!.getTime() - T0.getTime()
+    for (const who of ['founder', 'creator'] as const) assert.equal(go(b, 'report', at(time + H), { by: who, report: 'no_show' }).state, 'flagged')
+    assert.equal(go(b, 'confirm', at(time + H), { by: 'founder' }).callDecision!.to, 'released')
+  }
+})
+
 test('a typo: the founder corrects their first time once, within 30 minutes, as if entering it again', () => {
   const enter = (ms: number) => go(funded(), 'set_time', at(H), { by: 'founder', callAt: at(H + ms) })
   const fix = (b: Booking, now: number, to: number, by: 'founder' | 'creator' = 'founder') => apply(b, 'set_time', at(now), { by, callAt: at(to) })
