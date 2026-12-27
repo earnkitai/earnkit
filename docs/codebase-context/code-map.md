@@ -544,7 +544,7 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/lib/notify/copy.ts`: `NOTIFY_KINDS` (transition kinds, now with `expired`), `NOTICE_KINDS` (plus `reminder`, `owner_alert`), `noticeCopy(kind, { booking, founder, creator })` gives `Notice` (to, money-first subject, amount, money line, headline, note, paid, path, cta, details), `bellLine`, `shortBrief` (200 chars), `money`, `day`
 - `apps/web/lib/notify/email-html.ts`: `renderEmail(notice, { handle, offUrl })` gives `{ subject, html, text, headers }` (600px tables, inline CSS, wordmark PNG only, hrefs on `https://earnkit.com`, List-Unsubscribe and List-Unsubscribe-Post); `EMAIL_FROM`, `EMAIL_ORIGIN`, `LOGO_URL`
 - `apps/web/lib/notify/send.ts`: `resendSender(apiKey)` (Resend POST /emails, 10s, Idempotency-Key, no redirects; the v5 `resendMailer` pattern plus html and headers), `resendKey(env)` (null when unset or when `KIT_FAKE_ESCROW`/`KIT_FIXTURE_X` are on outside production), `MailError`, `OutgoingEmail`
-- `apps/web/lib/notify/index.ts`: `notify` (writes bell rows, then emails in the background), `alertOwner(bookingId)`, `remindDue(now)`, `alertsDue()`, `retryEmails(now)`, `listNotifications`, `markSeen`, `hasUnseen`, `emailOffToken`, `emailOffUrl`, `turnOffEmails`, `setEmailSender` and `notificationsIdle` (tests), `OWNER_ROW` ('~owner'), `REMIND_WITHIN_MS` (12h, hourly sweep)
+- `apps/web/lib/notify/index.ts`: `notify` (writes bell rows, then emails in the background), `alertOwner(bookingId, now)`, `remindDue(now)`, `alertsDue(now, bookingId = null)`, `retryEmails(now)`, `listNotifications`, `markSeen`, `hasUnseen`, `emailOffToken`, `emailOffUrl`, `turnOffEmails`, `setEmailSender` and `notificationsIdle` (tests), `OWNER_ROW` ('~owner'), `REMIND_WITHIN_MS` (12h, hourly sweep)
 - `apps/web/lib/booking/store.ts`: `noticeKind` maps clock expiries (expired, missed, cancelled) to `expired` (M-6); the TxLog also collects `needs_owner` events and calls `alertOwner` after commit
 - `apps/web/lib/booking/sweep.ts`: step 4 (reminders, alerts, email retries); `SweepCounts` adds `reminders`, `alerts`, `emailRetries`
 - `apps/web/lib/home.ts`: `checkEmail`, `setEmailBookingsFor`, `CreatorHome.emailBookings`; `setEmailFor` turns booking emails back on when an address is saved
@@ -667,7 +667,7 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 
 - `apps/web/db/migrations/017_calls.sql`: call profile columns, booking `call_*` columns, `kit.call_wants`
 - `apps/web/lib/formats.ts`: `feeRule(format)`, `CALL_TOPICS`, `CallTopic`, `MIN_CALL_PRICE`, `MAX_CALL_BRIEF`
-- `apps/web/lib/booking/call-rules.ts`: every call rule. `applyCall`, `callClock`, `ownerTurn`, `openDecision`, `callPickBy`, `callWindowEnd`, `CallReport`, `CallDecision`, `CallEvent`, the `CALL_*_MS` clocks
+- `apps/web/lib/booking/call-rules.ts`: every call rule. `applyCall`, `callClock`, `ownerTurn`, `ownerDecidesBy`, `onSilence`, `rushed`, `openDecision`, `callPickBy`, `callWindowEnd`, `CallReport`, `CallDecision`, `CallEvent`, the `CALL_*_MS` clocks
 - `apps/web/lib/booking/rules.ts`: helpers posts and calls share: `feeCents(price, waived, format)`, `maxFeeBpsFor`, input checks, shared error texts
 - `apps/web/lib/booking/machine.ts`: the post machine; `apply` and `nextOnClock` hand a paid call to `call-rules.ts`; `payWindowEnd`
 - `apps/web/lib/booking/store.ts`: `countTry` (pauses between tries at a call's settlement); `admin.ts` `OwnerItem.sides` (what each side said)
@@ -682,3 +682,14 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `apps/web/lib/creator.ts`: `CreatorPage.call` and `callsOff`; `goLiveFor` turns priced formats on for someone live with none. `apps/web/lib/home.ts`: `CreatorHome.call`, `normaliseEmail`
 - `apps/web/lib/rate-limit.ts`: `makeLimiter(max, windowMs, maxKeys, { evict })`; `apps/web/lib/search.ts` `searchCreators` needs a post format on and skips parked rows
 - Tests: `lib/calls/{profile,list,private-link}.test.ts`
+
+### v8.0 calls (Task 3)
+
+- `apps/web/lib/calls/request.ts`: `askForCall`, `acceptCall`, `counterCall`, `declineCall`, `takeCallPrice`, `refuseCallPrice`, `withdrawCall`, `setCallTime`, `agreeCallTime`, `callOff`, `hadCall`, `callWentFine`, `reportCall`, `answerCallReport`, `addCallNote`; `NOT_FOUND`, `DECLINE_REASONS`, `AskInput`, `AnswerInput`
+- `apps/web/app/b/[code]/actions.ts`: one thin action for each of those
+- `apps/web/lib/calls/profile.ts`: `paidCallLink(code, founderXId, now)` (the only way a founder gets the link), `hasCallLink(xUserId)`
+- `apps/web/lib/notify/call-copy.ts`: `callNotices(booking, now)`, `callNoticeCopy(kind, context, to)`, `exact(date)`, `CALL_NOTICE_KINDS`, `CALL_MONEY_KINDS`
+- `apps/web/lib/notify/index.ts`: `notifyCall(booking, now)`, `callNoticesDue(now)`, `unsentCallNotices(ownerXId, now)`, `alertOwner(bookingId, now)`, `alertsDue(now, bookingId = null)`, `retryEmails(now)` (a call's emails and owner alerts for 24h)
+- `apps/web/lib/booking/request.ts`: `openRequestsFull` (shared with posts), `answer` (exported, `actOpts.save`); `store.ts` `TxLog.calls`
+- `apps/web/db/migrations/018_call_notices.sql`: `notifications.email_tried_at`
+- Tests: `lib/calls/request.test.ts`, `lib/notify/calls.test.ts`, `lib/calls/private-link.test.ts`
