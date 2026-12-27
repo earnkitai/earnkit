@@ -114,6 +114,8 @@
 .bkhd{width:640px;max-width:100%;margin:0 auto 18px;font-size:28px;letter-spacing:-.02em}
 .bkagain{font-size:12.5px;padding:6px 12px}
 .adrow{flex-wrap:wrap}
+.adcall .bkrm{flex-basis:100%}
+:is(.bklist,.bkd)+.bkhd{margin-top:44px}
 .adbtns{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .cp main.bkpage.bkcol{flex-direction:column;align-items:center;justify-content:flex-start}
 

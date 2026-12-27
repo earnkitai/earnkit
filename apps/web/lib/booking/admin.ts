@@ -44,8 +44,9 @@ export type OwnerItem = {
   creator: string
   founder: string
   note: string | null
-  /** A call (v8.0): what each side said, in order, one line each. */
+  /** A call (v8.0): what each side said, in order, one line each; and what the person would be paid. */
   sides?: string[]
+  callPriceCents?: number
   /** tx only */
   nonce?: number
   op?: string
@@ -146,7 +147,7 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
     const call = b?.format === 'call' ? b : null
     const sides = call ? sidesOf(call) : []
     const saved = call ? openDecision(call) : null
-    const base = { code: r.code as string, state, totalCents: Number(r.total_cents), creator: String(r.creator), founder: String(r.founder), ...can, ...(sides.length ? { sides } : {}) }
+    const base = { code: r.code as string, state, totalCents: Number(r.total_cents), creator: String(r.creator), founder: String(r.founder), ...can, ...(sides.length ? { sides } : {}), ...(call ? { callPriceCents: call.priceCents } : {}) }
     // A flagged call is the owner's only once both sides had their say.
     if (state === 'flagged' && (!call || (!saved && ownerTurn(call, now)))) out.push({ ...base, why: 'flagged', note: flagLine(r.flag_reason, r.flag_note) })
     for (const t of mine) {

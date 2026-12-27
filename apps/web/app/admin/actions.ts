@@ -2,6 +2,7 @@
 
 import { getSession } from '../../lib/auth/session'
 import { isOwner, markTxDropped, ownerRefund, ownerRelease } from '../../lib/booking/admin'
+import { deleteWantEmail } from '../../lib/calls/wants'
 import { makeLimiter } from '../../lib/rate-limit'
 
 /** The owner's buttons on /admin. Each checks KIT_OWNER_X_IDS again; the store checks the owner role too. */
@@ -48,5 +49,17 @@ export async function droppedAction(nonce: number): Promise<Result> {
     return await markTxDropped(Number(nonce), who)
   } catch (e) {
     return logged('dropped', e)
+  }
+}
+
+/** Someone asked us to forget their email: it goes from every saved search. */
+export async function forgetEmailAction(email: string): Promise<Result> {
+  const who = await owner()
+  if (!who) return { error: NOT_YOU }
+  try {
+    const r = await deleteWantEmail(who, String(email))
+    return 'error' in r ? r : { ok: true }
+  } catch (e) {
+    return logged('forget email', e)
   }
 }

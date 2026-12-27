@@ -7,7 +7,9 @@ import { bookingsNeedingOwner, isOwner, openOffersToUnclaimed } from '../../lib/
 import { siteUrl } from '../../lib/site';
 import { CopyButton } from '../ui/CopyButton';
 import { FORMAT, day, money } from '../ui/booking/format';
-import { OwnerButtons } from './OwnerButtons';
+import { savedWants } from '../../lib/calls/wants';
+import { unsentCallNotices, WHY_UNSENT } from '../../lib/notify';
+import { ForgetEmail, OwnerButtons } from './OwnerButtons';
 import '../ui/activate.css';
 import '../ui/creator.css';
 import '../ui/booking/booking.css';
@@ -28,12 +30,13 @@ const WHY = {
  * Mark tx dropped is shown, and allowed, only when the chain shows the tx's nonce slot used and none of its
  * hashes landed (outbox.ts dropEligible). Stuck writes and overdue clocks (a payout waiting on X, a missed
  * post the sweep has not closed) are listed too. Below: open offers to people not on EarnKit, each with its
- * link to copy and pass on.
+ * link to copy and pass on. For calls (v8.0): emails that didn't reach someone, and who people looked for and didn't find.
  */
 export default async function AdminPage() {
   const session = await getSession();
   if (!session || !isOwner(session.xUserId)) notFound();
-  const [signedIn, items, offers] = await Promise.all([getSignedInNav(), bookingsNeedingOwner(), openOffersToUnclaimed()]);
+  const me = session.xUserId;
+  const [signedIn, items, offers, unsent, wants] = await Promise.all([getSignedInNav(), bookingsNeedingOwner(), openOffersToUnclaimed(), unsentCallNotices(me), savedWants(me)]);
   const site = siteUrl();
 
   return (
@@ -48,7 +51,7 @@ export default async function AdminPage() {
         ) : (
           <ul className="bklist" aria-label="Bookings that need you">
             {items.map((it) => (
-              <li key={`${it.code}-${it.why}-${it.nonce ?? ''}`} className="bkrow adrow">
+              <li key={`${it.code}-${it.why}-${it.nonce ?? ''}`} className={`bkrow adrow ${it.sides ? 'adcall' : ''}`}>
                 <div className="bkrm">
                   <div className="bkrn">
                     <Link href={`/b/${it.code}`}>{it.code}</Link> · {WHY[it.why]}
@@ -64,7 +67,57 @@ export default async function AdminPage() {
                     </div>
                   ))}
                 </div>
-                <OwnerButtons item={{ code: it.code, why: it.why, nonce: it.nonce, canDrop: it.canDrop, canRelease: it.canRelease, canRefund: it.canRefund }} />
+                <OwnerButtons item={{ code: it.code, why: it.why, nonce: it.nonce, canDrop: it.canDrop, canRelease: it.canRelease, canRefund: it.canRefund, words: it.callPriceCents === undefined ? undefined : { release: `Pay @${it.creator} ${money(it.callPriceCents)}`, refund: `Refund @${it.founder} ${money(it.totalCents)}` } }} />
+              </li>
+            ))}
+          </ul>
+        )}
+        <h2 className="ext bkhd">Emails that didn&apos;t arrive</h2>
+        {!unsent?.length ? (
+          <div className="sheet bkd cb cbc">
+            <p className="mut bkdn">Every call email went out.</p>
+          </div>
+        ) : (
+          <ul className="bklist" aria-label="Emails that didn't arrive">
+            {unsent.map((u) => (
+              <li key={u.id} className="bkrow adrow">
+                <div className="bkrm">
+                  <div className="bkrn">
+                    <a href={`https://x.com/${u.handle}`} target="_blank" rel="noopener noreferrer">
+                      @{u.handle}
+                    </a>{' '}
+                    · <Link href={`/b/${u.code}`}>{u.code}</Link> · {day(u.at)}
+                  </div>
+                  <div className="mut bkrs">{u.title}</div>
+                  <div className="mut bkrs">
+                    {WHY_UNSENT[u.why]}
+                    {u.why === 'failed' && ` Tried ${u.tries} ${u.tries === 1 ? 'time' : 'times'}.`}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        <h2 className="ext bkhd">Who people looked for</h2>
+        {!wants?.length ? (
+          <div className="sheet bkd cb cbc">
+            <p className="mut bkdn">No saved searches yet.</p>
+          </div>
+        ) : (
+          <ul className="bklist" aria-label="Who people looked for">
+            {wants.map((w) => (
+              <li key={w.wants} className="bkrow adrow">
+                <div className="bkrm">
+                  <div className="bkrn">{w.wants}</div>
+                  <div className="mut bkrs">
+                    {w.count === 1 ? 'Once' : `${w.count} times`} · {day(w.lastAt)}
+                  </div>
+                  {w.emails.map((e) => (
+                    <div key={e} className="bkrs">
+                      <ForgetEmail email={e} />
+                    </div>
+                  ))}
+                </div>
               </li>
             ))}
           </ul>
