@@ -1,6 +1,7 @@
 import { sql } from './db'
 import { currentChainId } from './chain/config'
 import { settle } from './booking/store'
+import { myCallProfile, type MyCallProfile } from './calls/profile'
 import { BAD_ADDRESS, normalisePayout, payoutVia, type PayoutVia } from './creator'
 import { lookupSelf } from './lookup'
 import { orderedFormats } from './creator'
@@ -32,6 +33,8 @@ export type CreatorHome = {
   wontDo: string | null
   formats: SaleFormat[]
   fetchedAt: Date | null
+  /** Their call profile with the booking link (owner only); null before they set one up. */
+  call: MyCallProfile | null
 }
 
 /** Everything the creator home shows, keyed on x_user_id. A price never set is absent. */
@@ -56,6 +59,7 @@ export async function creatorHome(xUserId: string): Promise<CreatorHome | null> 
     wontDo: (c.wont_do as string | null) ?? null,
     formats: orderedFormats(c.formats_on),
     fetchedAt: (c.fetched_at as Date | null) ?? null,
+    call: await myCallProfile(xUserId),
   }
 }
 
@@ -130,19 +134,22 @@ export function checkEmail(input: string): string | null {
   return raw.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw) ? BAD_EMAIL : null
 }
 
+/** A checked email as it is stored: the domain lowercased, the local part as typed. Null when blank. */
+export function normaliseEmail(input: string): string | null {
+  const raw = input.trim()
+  const at = raw.lastIndexOf('@')
+  return raw ? raw.slice(0, at) + raw.slice(at).toLowerCase() : null
+}
+
 /**
- * Optional: blank clears it. The domain is lowercased; the local part is kept as typed. The first address
+ * Optional: blank clears it (stored as normaliseEmail has it). The first address
  * (none saved before) turns booking emails on; editing an address keeps the on/off state as it is.
  */
 export async function setEmailFor(xUserId: string, input: string): Promise<Result> {
   const raw = typeof input === 'string' ? input.trim() : ''
-  let email: string | null = null
-  if (raw) {
-    const bad = checkEmail(raw)
-    if (bad) return { error: bad }
-    const at = raw.lastIndexOf('@')
-    email = raw.slice(0, at) + '@' + raw.slice(at + 1).toLowerCase()
-  }
+  const bad = checkEmail(raw)
+  if (bad) return { error: bad }
+  const email = normaliseEmail(raw)
   const rows = await sql`
     update creators set email = ${email},
       email_bookings = case when email is null and ${email !== null} then true else email_bookings end, updated_at = now()

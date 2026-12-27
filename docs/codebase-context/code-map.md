@@ -672,3 +672,12 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `apps/web/lib/booking/machine.ts`: the post machine; `apply` and `nextOnClock` hand a paid call to `call-rules.ts`; `payWindowEnd`
 - `apps/web/lib/booking/store.ts`: `countTry` (pauses between tries at a call's settlement); `admin.ts` `OwnerItem.sides` (what each side said)
 - `apps/web/lib/booking/quote.ts`: `feeWaivedNow(db, booking)` (never true for a call)
+
+### v8.0 calls (Task 2)
+
+- `apps/web/lib/calls/profile.ts`: `goLiveWithCalls`, `editCalls`, `setCallsOn`, `cleanCallLink`, `setCallLink`, `myCallProfile` (owner only, has the link), `publicCall(row)`, `PublicCall`, `MyCallProfile`, `CallProfileInput`
+- `apps/web/lib/calls/list.ts`: `listCallPeople(CallSearch)`, `CallPerson`, `MAX_WANTS`
+- `apps/web/lib/calls/wants.ts`: `findCallPeople` (search, and save what nobody fits), `saveWant` (with an email), `Asker`, `WANTS_PER_HOUR`
+- `apps/web/lib/formats.ts`: `CALL_ROLES`, `CALL_NOT_FOR`, `presetNotFor(roles)` (safe to import in the browser)
+- `apps/web/lib/creator.ts`: `CreatorPage.call`; `goLiveFor` turns priced formats on for someone live with none. `apps/web/lib/home.ts`: `CreatorHome.call`, `normaliseEmail`
+- Tests: `lib/calls/{profile,list,private-link}.test.ts`

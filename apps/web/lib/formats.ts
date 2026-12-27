@@ -18,6 +18,14 @@ export function feeRule(format: Format): FeeRule {
 /** What a call can be about: a person picks theirs (creators.call_for), a booking has one (bookings.call_topic). */
 export const CALL_TOPICS = ['pitch', 'feedback', 'advice', 'hiring', 'partnerships'] as const
 export type CallTopic = (typeof CALL_TOPICS)[number]
+/** What a person who takes calls is (creators.call_roles, one or two). */
+export const CALL_ROLES = ['founder', 'operator', 'investor', 'engineer', 'designer', 'marketer', 'creator'] as const
+export type CallRole = (typeof CALL_ROLES)[number]
+/** What they don't take calls for (creators.call_not_for). */
+export const CALL_NOT_FOR = ['fundraising', 'jobs', 'agency', 'tokens', 'intros'] as const
+export type CallNotFor = (typeof CALL_NOT_FOR)[number]
+/** What Not for starts with, given the roles picked. Only a starting point for the form: they can untick it. */
+export const presetNotFor = (roles: readonly string[]): CallNotFor[] => (roles.includes('investor') ? ['fundraising'] : [])
 /** The lowest price of a call, in whole dollars. */
 export const MIN_CALL_PRICE = 50
 /** The longest note a founder may send with a call request. */
