@@ -187,7 +187,7 @@ export type Booking = {
   callTopic?: CallTopic | null
   /** A call: the agreed time (state live). */
   callAt?: Date | null
-  /** A call: until when the founder may call it off for a full refund. */
+  /** A call: until when the founder may move it, or call it off for a full refund (setTime). */
   callOffBy?: Date | null
   /** A call: the problem someone reported (state flagged). */
   callReport?: CallReport | null
@@ -282,7 +282,7 @@ export const CALL_LENGTH_MS = 15 * 60_000
 export const CALL_PAYOUT_MS = 24 * H
 /** The other side answers a no-show report within this. */
 export const CALL_ANSWER_MS = 24 * H
-/** The founder can call it off until this long before it starts. */
+/** The founder can move it or call it off until this long before it starts; the person moves it at least this far out. */
 export const CALL_NOTICE_MS = 24 * H
 /** What the longest call path leaves the owner to decide a dispute before the authorization expires. */
 export const CALL_OWNER_MS = 7 * D
@@ -625,7 +625,7 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
       if (!input.by) return { error: CANT }
       if (b.state === 'live') {
         if (reached(now, b.callAt ?? null)) return { error: STARTED }
-        if (input.by === 'founder' && b.callOffBy && now.getTime() > b.callOffBy.getTime()) return { error: "It's less than 24 hours away, so you can't call it off now." }
+        if (input.by === 'founder' && !founderWindowOpen(b, now)) return { error: "It's less than 24 hours away, so you can't call it off now." }
       }
       return { state: 'refunded', effect: 'void', patch: transitionPatch('refunded', now) }
     }
@@ -670,33 +670,40 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
   }
 }
 
+/** The founder's window to move a call or call it off is still open (it closes at callOffBy; no time picked: open). */
+function founderWindowOpen(b: Booking, now: Date): boolean {
+  return b.state === 'funded' || (!!b.callOffBy && now.getTime() <= b.callOffBy.getTime())
+}
+
 /**
- * The time of a call. The founder picks the first one (they book it on the person's own calendar); then either side
- * may change it until it starts. In the future, at most 30 days after the payment, and never so late that the payout,
- * a report and the owner's decision could outrun the authorization (only a payment noticed days late gets near that).
+ * The time of a call, always in the future and at most 30 days after the payment (and never so late that the payout, a
+ * report and the owner's decision could outrun the authorization; only a payment noticed days late gets near that).
  *
- * The founder may call it off until 24h before. When the person moves the call to less than 24h away, the founder
- * never had that chance, so they may call it off until it starts.
+ * - The founder picks the first one (they book it on the person's own calendar), at any notice, and may move it until
+ *   callOffBy: the same cutoff as calling it off, so a move never reopens a refund that has closed. Their own time puts
+ *   the cutoff 24h before it, which has already passed when they pick one sooner than that.
+ * - The person may move it until it starts, to at least 24h from now, and the founder may then call it off until it
+ *   starts. So a move never slips past the founder into a no-show.
  */
 function setTime(b: Booking, now: Date, input: EventInput): Applied | { error: string } {
   if (!input.by || !b.fundedAt) return { error: CANT }
-  if (b.state === 'funded' && input.by !== 'founder') return { error: 'The person who booked picks the first time.' }
+  const person = input.by === 'creator'
+  if (b.state === 'funded' && person) return { error: 'The person who booked picks the first time.' }
   if (b.state === 'live' && reached(now, b.callAt ?? null)) return { error: STARTED }
+  if (!person && !founderWindowOpen(b, now)) return { error: "It's less than 24 hours away, so you can't move it now." }
   const t = input.callAt
   if (!validDate(t)) return { error: 'Pick a time.' }
+  const latest = b.fundedAt.getTime() + CALL_AHEAD_MS
+  const last = Math.min(latest, lastCallStart(b) ?? latest)
+  const soonest = now.getTime() + CALL_NOTICE_MS
+  if (person && soonest > last) return { error: "There's no time left to move it. You can still call it off." }
   if (t.getTime() <= now.getTime()) return { error: 'Pick a time in the future.' }
-  if (t.getTime() > b.fundedAt.getTime() + CALL_AHEAD_MS) return { error: 'Pick a time within 30 days of the payment.' }
-  const last = lastCallStart(b)
-  if (last !== null && t.getTime() > last) return { error: 'That is too late for this payment. Pick an earlier time.' }
-  const notice = new Date(t.getTime() - CALL_NOTICE_MS)
+  if (person && t.getTime() < soonest) return { error: 'Pick a time at least 24 hours from now.' }
+  if (t.getTime() > latest) return { error: 'Pick a time within 30 days of the payment.' }
+  if (t.getTime() > last) return { error: 'That is too late for this payment. Pick an earlier time.' }
   return {
     state: 'live',
-    patch: {
-      callAt: t,
-      liveAt: now,
-      flagBy: plus(t, CALL_LENGTH_MS + CALL_PAYOUT_MS),
-      callOffBy: input.by === 'creator' && notice.getTime() < now.getTime() ? t : notice,
-    },
+    patch: { callAt: t, liveAt: now, flagBy: plus(t, CALL_LENGTH_MS + CALL_PAYOUT_MS), callOffBy: person ? t : plus(t, -CALL_NOTICE_MS) },
   }
 }
 

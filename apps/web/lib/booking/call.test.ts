@@ -436,7 +436,11 @@ test('a report and the payout at the same moment end one way only', db, async ()
     fakeEscrowControl.setClock(() => plus(t, PAYOUT))
     // One request came in a millisecond before the payout, the sweep and a page view run at it.
     const report = () => act(b.code, BEN, 'report', { report: 'no_show' }, plus(t, PAYOUT - 1))
-    const pay = () => settle(b.code, plus(t, PAYOUT), { provider: noX })
+    // Started a little later each round, so both orders of the row lock come up.
+    const pay = async () => {
+      await new Promise((r) => setTimeout(r, i))
+      return settle(b.code, plus(t, PAYOUT), { provider: noX })
+    }
     const [r] = i % 2 ? await Promise.all([report(), pay(), pay()]) : (await Promise.all([pay(), report(), pay()])).slice(1)
     const end = (await getBooking(b.code))!
     if (end.state === 'flagged') {
@@ -504,13 +508,15 @@ test('the time: the founder picks first, either moves it, the payout follows', d
   assert.ok('error' in (await doAt(plus(t, H), b.code, ANA, 'set_time', { callAt: plus(t, 2 * D) })))
   assert.deepEqual(await doAt(plus(t, H), b.code, EVE, 'set_time', { callAt: plus(t, 2 * D) }), NOT_YOU)
   good(await doAt(plus(t, H), b.code, BEN, 'set_time', { callAt: plus(t, 2 * D) }))
-  const m = good(await doAt(plus(t, D), b.code, ANA, 'set_time', { callAt: plus(t, 6 * D) }))
-  assert.deepEqual([m.callAt, m.flagBy, m.callOffBy], [plus(t, 6 * D), plus(t, 7 * D + 15 * M), plus(t, 5 * D)])
+  // Inside its last 24h the founder can neither move it nor call it off; the person can move it, a day out at least.
+  assert.ok('error' in (await doAt(plus(t, D + 1), b.code, BEN, 'set_time', { callAt: plus(t, 9 * D) })))
+  assert.ok('error' in (await doAt(plus(t, D + 1), b.code, BEN, 'call_off')))
+  assert.ok('error' in (await doAt(plus(t, D + 1), b.code, ANA, 'set_time', { callAt: plus(t, D + 5 * M) })))
+  const m = good(await doAt(plus(t, D + H), b.code, ANA, 'set_time', { callAt: plus(t, 6 * D) }))
+  assert.deepEqual([m.callAt, m.flagBy, m.callOffBy], [plus(t, 6 * D), plus(t, 7 * D + 15 * M), plus(t, 6 * D)])
   assert.equal((await settleAt(plus(t, 3 * D + H), b.code)).state, 'live')
   assert.deepEqual(money(), HELD)
-  // Moved to in two hours: the founder may still call it off.
-  good(await doAt(plus(t, 4 * D), b.code, ANA, 'set_time', { callAt: plus(t, 4 * D + 2 * H) }))
-  assert.equal(good(await doAt(plus(t, 4 * D + H), b.code, BEN, 'call_off')).state, 'refunded')
+  assert.equal(good(await doAt(plus(t, 6 * D - 1), b.code, BEN, 'call_off')).state, 'refunded')
   assert.deepEqual(money(), BACK)
 })
 

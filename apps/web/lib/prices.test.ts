@@ -18,8 +18,8 @@ test('clampPrice: nonsense becomes a whole-dollar price between $20 and $100,000
   assert.equal(clampPrice('post', Number.NEGATIVE_INFINITY), 20)
 })
 
-test('each format has its own floor: post, video, podcast $20, quote $10, reply $5', () => {
-  assert.deepEqual(FORMAT_FLOOR, { post: 20, video: 20, podcast: 20, quote: 10, reply: 5 })
+test('each format has its own floor: post, video, podcast $20, quote $10, reply $5, call $50', () => {
+  assert.deepEqual(FORMAT_FLOOR, { post: 20, video: 20, podcast: 20, quote: 10, reply: 5, call: 50 })
   assert.equal(clampPrice('reply', 3), 5)
   assert.equal(clampPrice('quote', 3), 10)
   assert.equal(clampPrice('post', 3), 20)

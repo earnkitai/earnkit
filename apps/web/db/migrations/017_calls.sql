@@ -26,8 +26,8 @@ alter table kit.creators add constraint creators_call_not_for_check check (
 -- The booking. due_at is the last moment to pick a time (paid + 14 days), flag_by the payout (call_at + 15 min + 24h).
 alter table kit.bookings add column if not exists call_topic text;
 alter table kit.bookings add column if not exists call_at timestamptz;
--- The founder may call it off for a full refund until then: 24h before the call, or its start when the other
--- person moved it to less than 24h away.
+-- The founder may move the call, or call it off for a full refund, until then: 24h before a time they picked, or the
+-- start of a time the other person moved it to.
 alter table kit.bookings add column if not exists call_off_by timestamptz;
 -- {by, reason, note, at, answerBy, answer, answeredAt, answerNote}: a report of a problem and the other side's answer.
 alter table kit.bookings add column if not exists call_report jsonb;
