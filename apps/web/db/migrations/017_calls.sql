@@ -35,6 +35,12 @@ alter table kit.bookings add column if not exists call_agreed boolean not null d
 -- {to, why, by, at, dueAt}: a refund or payout that is decided, committed before anything is sent to the chain, and how
 -- often moving the money failed since.
 alter table kit.bookings add column if not exists call_decision jsonb;
+-- Until when the founder may correct the first time they entered, once.
+alter table kit.bookings add column if not exists call_fix_by timestamptz;
+-- When a dispute became the owner's to decide: 7 days, then a refund. And {creator, founder: {note, at}}, one more note
+-- from each side meanwhile.
+alter table kit.bookings add column if not exists call_owner_since timestamptz;
+alter table kit.bookings add column if not exists call_notes jsonb;
 alter table kit.bookings add column if not exists call_tries int not null default 0;
 alter table kit.bookings add column if not exists call_retry_at timestamptz;
 

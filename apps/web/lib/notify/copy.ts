@@ -40,6 +40,8 @@ export type NoticeBooking = {
   postGoneAt?: Date | null
   /** Owner alert: why the payout re-read won't pay (post-check.ts). Without it, the alert is a stuck chain write. */
   payoutBlocked?: string | null
+  /** Owner alert (a call, v8.0): a dispute is theirs to decide. days: since their turn started; by: when it refunds by itself. */
+  ownerTurn?: { days: number; by: Date } | null
 }
 export type Person = { name: string; handle: string }
 export type NoticeContext = { booking: NoticeBooking; founder: Person; creator: Person }
@@ -171,6 +173,12 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
     case 'flagged_owner':
       return { ...owner, subject: `Flagged: ${T} ${f}, ${F} and ${C}`, amount: T, money: `${T} on hold`, headline: `${F} flagged a ${f}`, note: 'Release or refund it on the admin page.' }
     case 'owner_alert':
+      if (b.ownerTurn) {
+        const { days, by } = b.ownerTurn
+        const left = 7 - days
+        const at = `${day(by)}, ${by.toISOString().slice(11, 16)} UTC`
+        return { ...owner, subject: `${days ? `${left} ${left === 1 ? 'day' : 'days'} left: ` : ''}${T} call ${b.code} needs your decision`, amount: T, money: `${T} on hold`, headline: 'A call needs your decision', note: `Release or refund it on the admin page by ${at}. After that ${F} is refunded in full.` }
+      }
       if (b.payoutBlocked)
         return { ...owner, subject: `${T} booking ${b.code} needs you`, amount: T, money: `${T} on hold`, headline: 'A payout is waiting on the post', note: `${b.payoutBlocked} It pays by itself if the post is right again. If not, settle it on the admin page from ${LIVE_OVERDUE_MS / 3600_000}h after the payout time.` }
       return { ...owner, subject: `${T} booking ${b.code} needs you`, amount: T, money: `${T} on hold`, headline: 'A payment needs you', note: 'A chain write is stuck. Settle it on the admin page.' }

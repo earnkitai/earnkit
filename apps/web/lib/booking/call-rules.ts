@@ -24,10 +24,16 @@ export const CALL_PAYOUT_MS = 24 * H
 export const CALL_ANSWER_MS = 24 * H
 /** The person has this long to answer a founder's cancel before it refunds. */
 export const CALL_CANCEL_MS = 24 * H
+/** A founder's cancel with less than this to go refunds only once the call has passed, at its payout time. */
+export const CALL_LATE_CANCEL_MS = 48 * H
+/** The founder may correct the first time they entered, once, within this. */
+export const CALL_FIX_MS = 30 * 60_000
 /** Every move, and the person's first time, is at least this far out; the founder may move it until this long before. */
 export const CALL_NOTICE_MS = 24 * H
-/** What the longest call path leaves the owner to decide a dispute before the authorization expires. */
+/** The owner decides a dispute within this of their turn starting; then the founder is refunded. */
 export const CALL_OWNER_MS = 7 * D
+/** Kept free on top: the owner's turn starts when the hourly sweep notices it. Noticed later than this, a release on the last days can be too late for the authorization; the refund never is. */
+export const CALL_SLACK_MS = 24 * H
 /** The lowest price of a call ($50). */
 export const MIN_CALL_PRICE_CENTS = MIN_CALL_PRICE * 100
 /** After this many failed tries at moving the money, the owner is alerted and may step in. The tries go on. */
@@ -52,6 +58,9 @@ export type CallReport = {
   answerNote: string | null
 }
 
+/** One more note from each side, while the owner decides. at is ISO. */
+export type CallNotes = Partial<Record<Side, { note: string; at: string }>>
+
 /** Where a paid call's money goes, saved before anything is sent. Open until the booking reaches `to`. Times are ISO. */
 export type CallDecision = {
   to: 'released' | 'refunded' | 'missed'
@@ -59,12 +68,12 @@ export type CallDecision = {
   why: CallEvent | 'release' | 'refund' | 'clock'
   by: Side | 'owner' | 'clock'
   at: string
-  /** Nothing is sent before this. Later than `at` only for a founder's cancel, which the person may answer. */
+  /** Nothing is sent before this. Later than `at` only for a founder's cancel, which the person may answer until then. */
   dueAt: string
 }
 
-export type CallEvent = 'set_time' | 'agree_time' | 'call_off' | 'had_call' | 'confirm' | 'report' | 'answer_report'
-const CALL_EVENTS: ReadonlySet<Event> = new Set<CallEvent>(['set_time', 'agree_time', 'call_off', 'had_call', 'confirm', 'report', 'answer_report'])
+export type CallEvent = 'set_time' | 'agree_time' | 'call_off' | 'had_call' | 'confirm' | 'report' | 'answer_report' | 'add_note'
+const CALL_EVENTS: ReadonlySet<Event> = new Set<CallEvent>(['set_time', 'agree_time', 'call_off', 'had_call', 'confirm', 'report', 'answer_report', 'add_note'])
 export const isCallEvent = (e: Event): e is CallEvent => CALL_EVENTS.has(e)
 
 export type CallInput = {
@@ -101,7 +110,7 @@ const decided = (to: CallDecision['to'], why: CallDecision['why'], by: CallDecis
 /** The latest a call may start and still leave the payout, a report's answer and the owner their time (null: no payment). */
 function lastCallStart(b: Booking): number | null {
   if (!b.paymentInfo) return null
-  return b.paymentInfo.authorizationExpiry * 1000 - (CALL_LENGTH_MS + CALL_PAYOUT_MS + CALL_ANSWER_MS + CALL_OWNER_MS)
+  return b.paymentInfo.authorizationExpiry * 1000 - (CALL_LENGTH_MS + CALL_PAYOUT_MS + CALL_ANSWER_MS + CALL_OWNER_MS + CALL_SLACK_MS)
 }
 
 /**
@@ -111,16 +120,16 @@ function lastCallStart(b: Booking): number | null {
 export function callPickBy(b: Booking, now: Date): Date {
   const pick = now.getTime() + CALL_PICK_MS
   if (!b.paymentInfo) return new Date(pick)
-  return new Date(Math.min(pick, b.paymentInfo.authorizationExpiry * 1000 - (CALL_CANCEL_MS + CALL_ANSWER_MS + CALL_OWNER_MS)))
+  return new Date(Math.min(pick, b.paymentInfo.authorizationExpiry * 1000 - (CALL_CANCEL_MS + CALL_ANSWER_MS + CALL_OWNER_MS + CALL_SLACK_MS)))
 }
 
 /**
  * What paymentWindowOk measures from for a call paid at `now`: the latest it can end, plus the owner's time. With that
- * function's own two 24h holds (the payout and a last-moment report's answer; or, no longer, a cancel at the start
- * and a claim's answer) the authorization covers every path.
+ * function's own two 24h holds (the payout time, which is also when a late cancel refunds; then the answer to a report or
+ * a claim made at the last moment) the authorization covers every path.
  */
 export function callWindowEnd(now: Date): Date {
-  return plus(now, CALL_AHEAD_MS + CALL_LENGTH_MS + CALL_OWNER_MS)
+  return plus(now, CALL_AHEAD_MS + CALL_LENGTH_MS + CALL_OWNER_MS + CALL_SLACK_MS)
 }
 
 // ---- clocks ----
@@ -142,7 +151,7 @@ function onSilence(b: Booking, r: CallReport): 'released' | 'refunded' | null {
 
 /**
  * The clock step due at `now` for a paid call, or null. A step with a patch only writes something down (a decision, or
- * the hand-over to the owner); one with an effect carries out the saved decision. An open decision stops every other
+ * the start of the owner's turn); one with an effect carries out the saved decision. An open decision stops every other
  * clock.
  */
 export function callClock(b: Booking, now: Date): ClockStep | null {
@@ -161,16 +170,26 @@ export function callClock(b: Booking, now: Date): ClockStep | null {
     case 'live':
       if (!reached(now, b.flagBy)) return null
       // Silence only pays for a time the founder agreed to.
-      return b.callAgreed ? save('released') : { state: 'flagged', patch: { flagReason: 'time_not_agreed', flagNote: null } }
+      return b.callAgreed ? save('released') : { state: 'flagged', patch: { flagReason: 'time_not_agreed', flagNote: null, callOwnerSince: now } }
     case 'flagged': {
       const r = b.callReport
-      if (!r?.answerBy || r.answer !== null || !reached(now, new Date(r.answerBy))) return null
-      const to = onSilence(b, r)
-      return to ? save(to) : null
+      if (r?.answerBy && r.answer === null) {
+        if (!reached(now, new Date(r.answerBy))) return null
+        const to = onSilence(b, r)
+        if (to) return save(to)
+      }
+      // The owner's turn, from when it is noticed. With no decision in 7 days the founder gets the money back.
+      if (!b.callOwnerSince) return { state: 'flagged', patch: { callOwnerSince: now } }
+      return reached(now, ownerDecidesBy(b)) ? save('refunded') : null
     }
     default:
       return null
   }
+}
+
+/** When an undecided dispute refunds by itself (null: not the owner's turn yet, or already decided). */
+export function ownerDecidesBy(b: Booking): Date | null {
+  return b.state === 'flagged' && b.callOwnerSince && !openDecision(b) ? plus(b.callOwnerSince, CALL_OWNER_MS) : null
 }
 
 /**
@@ -187,6 +206,7 @@ export function ownerTurn(b: Booking, now: Date): boolean {
   }
   const stuck = callClock(b, now)?.error === 'escrow_expired'
   if (b.state !== 'flagged' || stuck) return stuck
+  if (reached(now, ownerDecidesBy(b))) return false
   const r = b.callReport
   if (!r?.answerBy || r.answer === 'disagree') return true
   return r.answer === null && reached(now, new Date(r.answerBy)) && onSilence(b, r) === null
@@ -214,6 +234,7 @@ export function applyCall(b: Booking, event: Event, now: Date, input: EventInput
     case 'confirm':
     case 'report':
     case 'answer_report':
+    case 'add_note':
       return afterPaying(b, event, now, input)
     default:
       return null
@@ -251,7 +272,7 @@ function ownerDecides(b: Booking, event: 'release' | 'refund', now: Date): Resul
   const d = openDecision(b)
   // A saved refund always wins: the owner can push it again, never turn it into a payout.
   if (event === 'release' && d && d.to !== 'released') return { error: 'A refund is already on its way.' }
-  if (!ownerTurn(b, now)) return { error: b.state === 'flagged' && !d ? 'The other side still has time to answer.' : CANT }
+  if (!ownerTurn(b, now)) return { error: reached(now, ownerDecidesBy(b)) ? MOVED : b.state === 'flagged' && !d ? 'The other side still has time to answer.' : CANT }
   if (event === 'release' && pastCaptureLimit(b, now)) return { error: EXPIRED }
   // Pushing a refund again keeps what it was (a missed call stays missed) and who decided it.
   if (d && (d.to === 'released') === (event === 'release')) return { state: b.state, patch: { callTries: 0, callRetryAt: null } }
@@ -283,20 +304,23 @@ function afterPaying(b: Booking, event: CallEvent, now: Date, input: EventInput)
       if (started) return { error: STARTED }
       if (!validDate(input.callAt) || input.callAt.getTime() !== b.callAt.getTime()) return { error: 'The time changed. Check it again.' }
       return { state: 'live', patch: { callAgreed: true } }
-    case 'call_off':
+    case 'call_off': {
       if (b.state === 'flagged') return { error: CANT }
       if (started) return { error: STARTED }
       if (by === 'creator') return { state: b.state, patch: decided('refunded', 'call_off', by, now) }
       if (b.state === 'live' && !(b.callOffBy && now.getTime() <= b.callOffBy.getTime())) return { error: "It's less than 24 hours away, so you can't call it off now." }
-      return { state: b.state, patch: decided('refunded', 'call_off', by, now, plus(now, CALL_CANCEL_MS)) }
+      // Late: the refund waits for the call to pass, so the person can still say it happened.
+      const late = b.state === 'live' && !!b.callAt && b.callAt.getTime() - now.getTime() < CALL_LATE_CANCEL_MS
+      return { state: b.state, patch: decided('refunded', 'call_off', by, now, late ? plus(b.callAt!, CALL_LENGTH_MS + CALL_PAYOUT_MS) : plus(now, CALL_CANCEL_MS)) }
+    }
     case 'had_call':
       if (by !== 'creator') return { error: NOT_YOURS }
       if (b.state === 'flagged') return { error: CANT }
       if (started) return { error: 'The time for this call has come. Tell us how it went.' }
       return claim(b, now, input)
     case 'confirm':
-      // The payout went to the owner only because the founder never agreed to the time: their word still pays.
-      if (b.state === 'flagged' && b.flagReason === 'time_not_agreed' && by === 'founder') return payNow(b, 'confirm', by, now)
+      // Their word pays from any dispute nobody has decided yet.
+      if (b.state === 'flagged' && by === 'founder') return payNow(b, 'confirm', by, now)
       if (b.state !== 'live') return { error: CANT }
       if (!started) return { error: NOT_STARTED }
       // The person's "it went fine" is kept as an event; only the founder's pays early.
@@ -315,9 +339,17 @@ function afterPaying(b: Booking, event: CallEvent, now: Date, input: EventInput)
       if (answerNote && answerNote.length > NOTE_MAX) return { error: noteTooLong }
       const callReport: CallReport = { ...r, answer: input.answer, answeredAt: now.toISOString(), answerNote }
       // They disagree: the owner decides, and no clock moves it.
-      if (input.answer === 'disagree') return { state: 'flagged', patch: { callReport } }
+      if (input.answer === 'disagree') return { state: 'flagged', patch: { callReport, callOwnerSince: now } }
       const s = r.by === 'founder' ? { state: b.state, patch: decided('refunded', 'answer_report', by, now) } : payNow(b, 'answer_report', by, now)
       return 'error' in s ? s : { state: b.state, patch: { ...s.patch, callReport } }
+    }
+    case 'add_note': {
+      if (!ownerTurn(b, now)) return { error: CANT }
+      if (b.callNotes?.[by]) return { error: 'You already added a note.' }
+      const note = clean(input.note)
+      if (!note) return { error: 'Add a note.' }
+      if (note.length > NOTE_MAX) return { error: noteTooLong }
+      return { state: 'flagged', patch: { callNotes: { ...b.callNotes, [by]: { note, at: now.toISOString() } } } }
     }
   }
 }
@@ -331,7 +363,7 @@ function flagged(by: Side, reason: CallReport['reason'], now: Date, input: Event
   if (note && note.length > NOTE_MAX) return { error: noteTooLong }
   const answerBy = reason === 'other' ? null : plus(now, CALL_ANSWER_MS).toISOString()
   const callReport: CallReport = { by, reason, note, at: now.toISOString(), answerBy, answer: null, answeredAt: null, answerNote: null }
-  return { state: 'flagged', patch: { flagReason: reason, flagNote: note, callReport } }
+  return { state: 'flagged', patch: { flagReason: reason, flagNote: note, callReport, ...(answerBy ? {} : { callOwnerSince: now }) } }
 }
 
 /** "We already had the call": stops every clock and a founder's cancel. The founder answers; silence never pays. */
@@ -347,21 +379,24 @@ function claim(b: Booking, now: Date, input: EventInput): Result {
  * - Either side enters the first one. The founder's may be at any notice (they book it on the person's own calendar).
  * - The founder may move it until 24h before it starts, whoever moved it last. The person may until it starts.
  * - Every other time than the founder's first is at least 24h away.
+ * - The founder may correct their own first time once, within 30 minutes and before it starts, as if entering it again.
  * - callOffBy is only for cancelling: 24h before a time the founder picked, or the start of one the person picked.
  * - A time from the founder is agreed. One from the person needs the founder's yes (agree_time) before silence pays.
  */
 function setTime(b: Booking, now: Date, by: Side, t: Date | undefined): Result {
   if (b.state === 'flagged' || !b.fundedAt) return { error: CANT }
   const person = by === 'creator'
+  const fix = !person && b.state === 'live' && !!b.callFixBy && !reached(now, b.callFixBy)
   if (b.state === 'live') {
     if (!b.callAt || reached(now, b.callAt)) return { error: STARTED }
-    if (!person && now.getTime() > b.callAt.getTime() - CALL_NOTICE_MS) return { error: "It's less than 24 hours away, so you can't move it now." }
+    if (!person && !fix && now.getTime() > b.callAt.getTime() - CALL_NOTICE_MS) return { error: "It's less than 24 hours away, so you can't move it now." }
   }
   if (!validDate(t)) return { error: 'Pick a time.' }
+  if (b.callAt && t.getTime() === b.callAt.getTime()) return { error: "That's already the time." }
   const latest = b.fundedAt.getTime() + CALL_AHEAD_MS
   const last = Math.min(latest, lastCallStart(b) ?? latest)
   const soonest = now.getTime() + CALL_NOTICE_MS
-  const notice = person || b.state === 'live'
+  const notice = person || (b.state === 'live' && !fix)
   if (notice && soonest > last) return { error: b.state === 'live' ? "There's no time left to move it. You can still call it off." : "There's no time left to pick one." }
   if (t.getTime() <= now.getTime()) return { error: 'Pick a time in the future.' }
   if (notice && t.getTime() < soonest) return { error: 'Pick a time at least 24 hours from now.' }
@@ -369,6 +404,13 @@ function setTime(b: Booking, now: Date, by: Side, t: Date | undefined): Result {
   if (t.getTime() > last) return { error: 'That is too late for this payment. Pick an earlier time.' }
   return {
     state: 'live',
-    patch: { callAt: t, liveAt: now, flagBy: plus(t, CALL_LENGTH_MS + CALL_PAYOUT_MS), callOffBy: person ? t : plus(t, -CALL_NOTICE_MS), callAgreed: !person },
+    patch: {
+      callAt: t,
+      liveAt: now,
+      flagBy: plus(t, CALL_LENGTH_MS + CALL_PAYOUT_MS),
+      callOffBy: person ? t : plus(t, -CALL_NOTICE_MS),
+      callAgreed: !person,
+      callFixBy: !person && b.state === 'funded' ? plus(now, CALL_FIX_MS) : null,
+    },
   }
 }

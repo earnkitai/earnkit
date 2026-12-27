@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { zeroAddress } from 'viem'
 import { feeRule, FORMATS_ON_SALE, type Format } from '../formats'
 import { AUTHORIZATION_SECONDS, buildPaymentInfo, PRE_APPROVAL_SECONDS, usdcUnits } from '../chain/payment-info'
-import { CALL_AHEAD_MS, CALL_ANSWER_MS, CALL_OWNER_MS, CALL_PAYOUT_MS, CALL_PICK_MS, ownerTurn } from './call-rules'
+import { CALL_AHEAD_MS, CALL_ANSWER_MS, CALL_OWNER_MS, CALL_PAYOUT_MS, CALL_PICK_MS, CALL_SLACK_MS, ownerTurn } from './call-rules'
 import {
   apply,
   confirmSubmitted,
@@ -71,12 +71,25 @@ function clocks(b: Booking, now: Date): [string, string | undefined] {
   }
   return assert.fail('the clocks never stop')
 }
+/** From `ms` it is the owner's: nothing moves for 7 days, then the founder is refunded. */
+function ownersFrom(b: Booking, ms: number) {
+  assert.ok(ownerTurn(b, at(ms)))
+  const s = nextOnClock(b, at(ms))
+  const o = s ? step(b, { state: s.state, patch: s.patch! }) : b
+  assert.deepEqual([s?.effect, o.callOwnerSince, o.callDecision ?? null], [undefined, at(ms), null])
+  assert.equal(nextOnClock(o, at(ms + 7 * D - 1)), null)
+  assert.ok(ownerTurn(o, at(ms + 7 * D - 1)))
+  assert.deepEqual(clocks(o, at(ms + 7 * D)), ['refunded', 'void'])
+  for (const x of ['release', 'refund'] as const) assert.deepEqual(apply(o, x, at(ms + 7 * D)), MOVED)
+}
 const accepted = () => go(requested(), 'accept', T0, { receiver: PERSON_WALLET })
 /** Paid at T0. */
 const funded = () => go({ ...accepted(), payer: PAYER, paymentInfo: pi, salt: '1', paymentBuiltAt: T0 }, 'authorized', T0)
 /** Paid at T0, the founder picked T0 + 5d. */
 const CALL = 5 * D
 const live = () => go(funded(), 'set_time', at(H), { by: 'founder', callAt: at(CALL) })
+/** The same, moved by the person to the same time at `ms`. */
+const theirs = (ms = H) => go(go(funded(), 'set_time', at(H), { by: 'founder', callAt: at(CALL + H) }), 'set_time', at(ms), { by: 'creator', callAt: at(CALL) })
 const PAYOUT = CALL + 15 * M + 24 * H
 const noShow = (by: 'creator' | 'founder', ms = CALL + H) => go(live(), 'report', at(ms), { by, report: 'no_show', note: 'Waited 10 minutes' })
 
@@ -166,19 +179,19 @@ test('the first time: the founder at any notice, the person at least 24h away, a
 })
 
 test('moving it: the founder until 24h before, whoever moved it last, the person until it starts, always to 24h away', () => {
-  const theirs = go(live(), 'set_time', at(H), { by: 'creator', callAt: at(CALL) })
-  assert.deepEqual(theirs.callOffBy, at(CALL))
-  for (const b of [live(), theirs]) {
+  assert.deepEqual(theirs().callOffBy, at(CALL))
+  for (const b of [live(), theirs()]) {
     const cutoff = CALL - 24 * H
     for (const now of [2 * H, cutoff]) {
       for (const ms of [1, M, 24 * H - 1]) assert.deepEqual(apply(b, 'set_time', at(now), { by: 'founder', callAt: at(now + ms) }), SOON)
-      const f = go(b, 'set_time', at(now), { by: 'founder', callAt: at(now + 24 * H) })
-      assert.deepEqual([f.callAt, f.flagBy, f.callOffBy, f.callAgreed], [at(now + 24 * H), at(now + 48 * H + 15 * M), at(now), true])
+      const to = now + 24 * H + (now === cutoff ? 1 : 0) // not the time it already has
+      const f = go(b, 'set_time', at(now), { by: 'founder', callAt: at(to) })
+      assert.deepEqual([f.callAt, f.flagBy, f.callOffBy, f.callAgreed], [at(to), at(to + 24 * H + 15 * M), at(to - 24 * H), true])
     }
     for (const now of [cutoff + 1, CALL - 1])
       assert.deepEqual(apply(b, 'set_time', at(now), { by: 'founder', callAt: at(20 * D) }), { error: "It's less than 24 hours away, so you can't move it now." })
     for (const now of [D, cutoff + 1, CALL - 1]) {
-      assert.deepEqual(apply(b, 'set_time', at(now), { by: 'creator', callAt: at(now + 24 * H - 1) }), SOON)
+      assert.deepEqual(apply(b, 'set_time', at(now), { by: 'creator', callAt: at(now + 24 * H - 2) }), SOON)
       const p = go(b, 'set_time', at(now), { by: 'creator', callAt: at(now + 24 * H) })
       assert.deepEqual([p.callAt, p.callOffBy, p.flagBy, p.callAgreed], [at(now + 24 * H), at(now + 24 * H), at(now + 48 * H + 15 * M), false])
     }
@@ -190,7 +203,7 @@ test('moving it: the founder until 24h before, whoever moved it last, the person
 })
 
 test('with under 24h left of the 30 days nobody can move it, and it can still be called off', () => {
-  const b = go(funded(), 'set_time', at(H), { by: 'founder', callAt: at(30 * D) })
+  const b = go(funded(), 'set_time', at(H), { by: 'founder', callAt: at(29 * D + 12 * H) })
   assert.equal(go(b, 'set_time', at(29 * D), { by: 'creator', callAt: at(30 * D) }).state, 'live')
   for (const t of [at(30 * D), at(31 * D)])
     assert.deepEqual(apply(b, 'set_time', at(29 * D + 1), { by: 'creator', callAt: t }), { error: "There's no time left to move it. You can still call it off." })
@@ -220,8 +233,7 @@ test("call_off: the person's refunds at once; the founder's is saved and refunds
 
 test("a founder's cancel outlasts every other clock, and nothing but the person's answer stops it", () => {
   // Pressed a millisecond before a call the person moved: its 24h run past the start, and into the payout's day.
-  const theirs = go(live(), 'set_time', at(D), { by: 'creator', callAt: at(CALL) })
-  const b = go(go(theirs, 'agree_time', at(D), { by: 'founder', callAt: at(CALL) }), 'call_off', at(CALL - 1), { by: 'founder' })
+  const b = go(go(theirs(D), 'agree_time', at(D), { by: 'founder', callAt: at(CALL) }), 'call_off', at(CALL - 1), { by: 'founder' })
   for (const [by, e, i] of [
     ['founder', 'confirm', {}], ['founder', 'report', { report: 'no_show' }], ['creator', 'report', { report: 'no_show' }], ['creator', 'report', { report: 'other' }],
     ['creator', 'confirm', {}], ['founder', 'call_off', {}], ['creator', 'call_off', {}], ['creator', 'set_time', { callAt: at(9 * D) }], ['founder', 'set_time', { callAt: at(9 * D) }],
@@ -246,16 +258,17 @@ test('"we already had the call": stops every clock and a cancel; the founder agr
     assert.deepEqual([c.callReport!.by, c.callReport!.reason, c.callReport!.answerBy], ['creator', 'had_call', at(ms + 24 * H).toISOString()])
     // Before the answer is due, only the founder can move it on.
     for (const e of ['release', 'refund'] as const) assert.deepEqual(apply(c, e, at(ms + 24 * H - 1)), WAIT)
-    for (const by of ['creator', 'founder'] as const) for (const e of ['call_off', 'had_call', 'confirm', 'set_time', 'report'] as const) assert.ok('error' in apply(c, e, at(ms + 1), { by, callAt: at(ms + 3 * D), report: 'other' }), e)
+    for (const by of ['creator', 'founder'] as const) for (const e of ['call_off', 'had_call', 'set_time', 'report', 'add_note'] as const) assert.ok('error' in apply(c, e, at(ms + 1), { by, callAt: at(ms + 3 * D), report: 'other' }), e)
     assert.deepEqual(apply(c, 'answer_report', at(ms + 1), { by: 'creator', answer: 'agree' }), { error: "You can't do that on this booking." })
     const yes = go(c, 'answer_report', at(ms + H), { by: 'founder', answer: 'agree' })
     assert.deepEqual(clocks(yes, at(ms + H)), ['released', 'capture'])
     const no = go(c, 'answer_report', at(ms + H), { by: 'founder', answer: 'disagree' })
+    ownersFrom(c, ms + 24 * H)
+    ownersFrom(no, ms + H)
     for (const x of [c, no]) {
-      assert.equal(nextOnClock(x, at(40 * D)), null)
       for (const [e, to] of [['release', 'released'], ['refund', 'refunded']] as const) assert.equal(clocks(go(x, e, at(ms + 24 * H)), at(ms + 24 * H))[0], to)
     }
-    assert.deepEqual(apply(c, 'answer_report', at(ms + 24 * H), { by: 'founder', answer: 'agree' }), CANT)
+    assert.ok('error' in apply(c, 'answer_report', at(ms + 24 * H), { by: 'founder', answer: 'agree' }))
   }
   assert.deepEqual(apply(live(), 'had_call', at(CALL), { by: 'creator' }), { error: 'The time for this call has come. Tell us how it went.' })
 })
@@ -264,13 +277,12 @@ test('"we already had the call": stops every clock and a cancel; the founder agr
 
 test('silence only pays for a time the founder agreed to', () => {
   const ENTERED = { by: 'creator', callAt: at(CALL) } as const
-  for (const b of [go(funded(), 'set_time', at(H), ENTERED), go(live(), 'set_time', at(H), ENTERED)]) {
+  for (const b of [go(funded(), 'set_time', at(H), ENTERED), theirs()]) {
     // Not agreed: at the payout time it is the owner's, at once, with nothing sent.
     const s = nextOnClock(b, at(PAYOUT))!
     assert.deepEqual([s.state, s.effect, s.patch!.flagReason], ['flagged', undefined, 'time_not_agreed'])
     const o = step(b, { state: s.state, patch: s.patch! })
-    assert.equal(nextOnClock(o, at(40 * D)), null)
-    assert.ok(ownerTurn(o, at(PAYOUT)))
+    ownersFrom(o, PAYOUT)
     assert.equal(clocks(go(o, 'refund', at(PAYOUT)), at(PAYOUT))[0], 'refunded')
     // The founder's word still pays, before the payout time and after.
     assert.equal(clocks(go(b, 'confirm', at(CALL), { by: 'founder' }), at(CALL))[0], 'released')
@@ -279,8 +291,7 @@ test('silence only pays for a time the founder agreed to', () => {
     // The person's no-show report: silence goes to the owner, a yes pays.
     const r = go(b, 'report', at(CALL), { by: 'creator', report: 'no_show' })
     assert.deepEqual(apply(r, 'release', at(CALL + D - 1)), WAIT)
-    assert.equal(nextOnClock(r, at(CALL + D)), null)
-    assert.ok(ownerTurn(r, at(CALL + D)))
+    ownersFrom(r, CALL + D)
     assert.equal(clocks(go(r, 'answer_report', at(CALL + H), { by: 'founder', answer: 'agree' }), at(CALL + H))[0], 'released')
     // The founder's own report keeps its rule.
     assert.equal(clocks(go(b, 'report', at(CALL), { by: 'founder', report: 'no_show' }), at(CALL + D))[0], 'refunded')
@@ -303,8 +314,7 @@ test('a rushed first time never refunds on silence: the founder takes the call, 
     const t = H + ms
     const r = go(b, 'report', at(t), NO)
     assert.deepEqual(apply(r, 'refund', at(t + D - 1)), WAIT)
-    assert.equal(nextOnClock(r, at(t + D)), null)
-    assert.ok(ownerTurn(r, at(t + D)))
+    ownersFrom(r, t + D)
     assert.deepEqual(clocks(go(r, 'refund', at(t + D)), at(t + D)), ['refunded', 'void'])
     // The person's word still counts at once, and a disagreement is still the owner's.
     assert.deepEqual(clocks(go(r, 'answer_report', at(t + 1), { by: 'creator', answer: 'agree' }), at(t + 1)), ['refunded', 'void'])
@@ -317,6 +327,93 @@ test('a rushed first time never refunds on silence: the founder takes the call, 
     assert.deepEqual(clocks(go(moved, 'report', at(5 * D), NO), at(6 * D)), ['refunded', 'void'])
   }
   assert.deepEqual(clocks(go(enter(D), 'report', at(H + D), NO), at(H + 2 * D)), ['refunded', 'void'])
+})
+
+test('a late cancel waits for the call to pass; one 48h or more before it takes 24h', () => {
+  const off = (b: Booking, ms: number) => go(b, 'call_off', at(ms), { by: 'founder' })
+  const due = (b: Booking) => new Date(b.callDecision!.dueAt)
+  assert.deepEqual(due(off(live(), CALL - 48 * H)), at(CALL - 24 * H))
+  for (const b of [off(live(), CALL - 48 * H + 1), off(live(), CALL - 24 * H), off(theirs(), CALL - 1)]) {
+    assert.deepEqual(due(b), at(PAYOUT))
+    // The person can still say it happened after the call's time, right up to the refund.
+    for (const ms of [CALL - 1, CALL + H, PAYOUT - 1]) assert.equal(go(b, 'had_call', at(ms), { by: 'creator' }).state, 'flagged')
+    assert.ok('error' in apply(b, 'had_call', at(PAYOUT), { by: 'creator' }))
+    assert.ok('error' in apply(b, 'confirm', at(CALL + H), { by: 'founder' }))
+    assert.equal(nextOnClock(b, at(PAYOUT - 1)), null)
+    assert.deepEqual(clocks(b, at(PAYOUT)), ['refunded', 'void'])
+  }
+})
+
+test('a typo: the founder corrects their first time once, within 30 minutes, as if entering it again', () => {
+  const enter = (ms: number) => go(funded(), 'set_time', at(H), { by: 'founder', callAt: at(H + ms) })
+  const fix = (b: Booking, now: number, to: number, by: 'founder' | 'creator' = 'founder') => apply(b, 'set_time', at(now), { by, callAt: at(to) })
+  const b = enter(2 * H)
+  for (const to of [H + 10 * M + 1, H + 3 * H, 20 * D, 30 * D]) {
+    const f = step(b, ok(fix(b, H + 10 * M, to)))
+    assert.deepEqual([f.callAt, f.liveAt, f.callAgreed, f.callFixBy, f.callOffBy], [at(to), at(H + 10 * M), true, null, at(to - D)])
+    // Once.
+    if (to < 2 * D) assert.ok('error' in fix(f, H + 10 * M, 20 * D))
+  }
+  assert.ok('error' in fix(b, H + 10 * M, H + 10 * M))
+  assert.ok('error' in fix(b, H + 10 * M, 30 * D + 1))
+  assert.ok('patch' in fix(b, H + 30 * M - 1, 20 * D))
+  assert.ok('error' in fix(b, H + 30 * M, 20 * D))
+  // Not once it started, and the person has no such thing.
+  assert.deepEqual(fix(enter(5 * M), H + 5 * M, 20 * D), STARTED)
+  assert.deepEqual(fix(b, H + M, H + 3 * H, 'creator'), SOON)
+  // Only their own first time: not after the person moved it, and not on a time the person entered first.
+  const moved = step(b, ok(fix(b, H + M, 3 * D, 'creator')))
+  assert.deepEqual(fix(moved, H + 2 * M, H + 3 * H), SOON)
+  const first = go(funded(), 'set_time', at(H), { by: 'creator', callAt: at(3 * D) })
+  assert.deepEqual(fix(first, H + 2 * M, H + 3 * H), SOON)
+  const second = step(first, ok(fix(first, H + 2 * M, 4 * D)))
+  assert.deepEqual(fix(second, H + 3 * M, H + 3 * H), SOON)
+  // Attack: a corrected time a minute away is rushed like any other.
+  const near = step(enter(9 * D), ok(fix(enter(9 * D), H + 10 * M, H + 11 * M)))
+  ownersFrom(go(near, 'report', at(H + 11 * M), { by: 'founder', report: 'no_show' }), H + 11 * M + D)
+  // Attack: a saved cancel or a claim can't be undone by correcting the time.
+  for (const x of [go(enter(9 * D), 'call_off', at(H + M), { by: 'founder' }), go(enter(9 * D), 'had_call', at(H + M), { by: 'creator' })]) assert.ok('error' in fix(x, H + 2 * M, 8 * D))
+  // Attack: correcting to a far time to cancel leaves the person their day to answer.
+  const far = go(step(b, ok(fix(b, H + 29 * M, 20 * D))), 'call_off', at(H + 29 * M), { by: 'founder' })
+  assert.equal(go(far, 'had_call', at(H + 29 * M + D - 1), { by: 'creator' }).state, 'flagged')
+})
+
+test('the same time again is refused and changes nothing', () => {
+  for (const b of [live(), theirs()]) for (const by of ['founder', 'creator'] as const) assert.deepEqual(apply(b, 'set_time', at(2 * H), { by, callAt: at(CALL) }), { error: "That's already the time." })
+})
+
+test('"it went fine" from the founder pays from any undecided dispute, never over a saved refund', () => {
+  const claim = go(live(), 'had_call', at(D), { by: 'creator' })
+  const other = go(live(), 'report', at(CALL), { by: 'creator', report: 'other' })
+  const answered = go(noShow('founder'), 'answer_report', at(CALL + 2 * H), { by: 'creator', answer: 'disagree' })
+  for (const [b, ms] of [[claim, D + H], [other, CALL], [answered, CALL + 3 * H], [answered, CALL + 2 * H + 7 * D - 1], [noShow('founder'), CALL + 2 * H], [noShow('creator'), CALL + 2 * H]] as const) {
+    assert.ok('error' in apply(b, 'confirm', at(ms), { by: 'creator' }))
+    assert.deepEqual(clocks(go(b, 'confirm', at(ms), { by: 'founder' }), at(ms)), ['released', 'capture'])
+  }
+  const refunds = [
+    go(answered, 'refund', at(CALL + 3 * H)),
+    go(noShow('founder'), 'answer_report', at(CALL + 2 * H), { by: 'creator', answer: 'agree' }),
+    step(answered, { state: 'flagged', patch: nextOnClock(answered, at(CALL + 2 * H + 7 * D))!.patch! }),
+  ]
+  for (const b of refunds) for (const callTries of [0, 9]) assert.deepEqual(apply({ ...b, callTries }, 'confirm', at(CALL + 20 * D), { by: 'founder' }), MOVED)
+  assert.deepEqual(apply(answered, 'confirm', at(CALL + 2 * H + 7 * D), { by: 'founder' }), MOVED)
+})
+
+test('one note from each side while the owner decides', () => {
+  const b = go(live(), 'report', at(CALL), { by: 'creator', report: 'other' })
+  const note = (x: Booking, by: 'founder' | 'creator', text: string, ms = CALL + H) => apply(x, 'add_note', at(ms), { by, note: text })
+  const one = step(b, ok(note(b, 'creator', ' Here is the recording ')))
+  assert.deepEqual(one.callNotes, { creator: { note: 'Here is the recording', at: at(CALL + H).toISOString() } })
+  assert.deepEqual(note(one, 'creator', 'More'), { error: 'You already added a note.' })
+  const two = step(one, ok(note(one, 'founder', 'It never connected')))
+  assert.deepEqual([two.callNotes!.creator!.note, two.callNotes!.founder!.note, two.callOwnerSince], ['Here is the recording', 'It never connected', at(CALL)])
+  assert.deepEqual(note(b, 'founder', '  '), { error: 'Add a note.' })
+  assert.deepEqual(note(b, 'founder', 'x'.repeat(501)), { error: 'Keep the note under 500 characters.' })
+  // Not before the owner's turn, after it, or once decided.
+  assert.deepEqual(note(noShow('founder'), 'creator', 'Hi', CALL + 2 * H), CANT)
+  assert.deepEqual(note(live(), 'creator', 'Hi'), CANT)
+  assert.ok('error' in note(b, 'founder', 'Hi', CALL + 7 * D))
+  assert.ok('error' in note(go(b, 'refund', at(CALL)), 'founder', 'Hi'))
 })
 
 test('agree_time: only the founder, only until it starts, only the time they were shown', () => {
@@ -369,7 +466,7 @@ test('confirm: the founder releases at once, the person changes nothing, nobody 
   assert.deepEqual(clocks(go(b, 'confirm', at(CALL), { by: 'founder' }), at(CALL)), ['released', 'capture'])
   assert.deepEqual(ok(apply(b, 'confirm', at(CALL), { by: 'creator' })), { state: 'live', patch: {} })
   assert.deepEqual(apply(b, 'confirm', at(CALL), {}), CANT)
-  assert.deepEqual(apply(noShow('founder'), 'confirm', at(CALL + 2 * H), { by: 'founder' }), CANT)
+  assert.deepEqual(apply(noShow('founder'), 'confirm', at(CALL + 2 * H), { by: 'creator' }), CANT)
 })
 
 test('report: from the call until the payout, by either side, once', () => {
@@ -417,8 +514,8 @@ test('answer_report: agree settles it, disagree leaves it to the owner, only the
     const no = go(b, 'answer_report', t, { by: other, answer: 'disagree', note: 'I was there' })
     assert.equal(no.state, 'flagged')
     assert.deepEqual([no.callReport!.answer, no.callReport!.answerNote, no.callReport!.answeredAt], ['disagree', 'I was there', t.toISOString()])
-    // No clock moves it now, and it is answered once.
-    assert.equal(nextOnClock(no, at(40 * D)), null)
+    ownersFrom(no, CALL + 2 * H)
+    // It is answered once.
     assert.deepEqual(apply(no, 'answer_report', t, { by: other, answer: 'agree' }), CANT)
     assert.deepEqual([clocks(go(no, 'release', t), t)[1], clocks(go(no, 'refund', t), t)[1]], ['capture', 'void'])
     assert.deepEqual(apply(b, 'answer_report', at(CALL + H + 24 * H), { by: other, answer: 'disagree' }), MOVED)
@@ -428,7 +525,7 @@ test('answer_report: agree settles it, disagree leaves it to the owner, only the
 test('something else went wrong: straight to the owner, no clock, no answer', () => {
   const b = go(live(), 'report', at(CALL), { by: 'founder', report: 'other', note: 'Wrong person' })
   assert.deepEqual([b.state, b.flagReason, b.callReport!.answerBy], ['flagged', 'other', null])
-  assert.equal(nextOnClock(b, at(40 * D)), null)
+  ownersFrom(b, CALL)
   assert.deepEqual(apply(b, 'answer_report', at(CALL + H), { by: 'creator', answer: 'agree' }), CANT)
   assert.equal(clocks(go(b, 'refund', at(CALL)), at(CALL))[1], 'void')
 })
@@ -472,10 +569,14 @@ test('the 45 day authorization outlives the longest call path, with a week for t
   for (const paid of [paidLast, D, 3 * D, 10 * D, 30 * D]) {
     const b0 = go({ ...accepted(), replyBy: at(paid + 1), payer: PAYER, paymentInfo: { ...p, payer: PAYER }, salt: '1' }, 'authorized', at(paid))
     const owned = (b: Booking, turn: number) => {
-      assert.ok(ownerTurn(b, at(turn)))
-      const decide = new Date(at(turn).getTime() + CALL_OWNER_MS)
-      assert.ok(decide.getTime() <= end, `paid ${paid}: the owner has less than 7 days`)
-      if (decide.getTime() < end) assert.equal(clocks(go(b, 'release', decide), decide)[1], 'capture')
+      ownersFrom(b, turn)
+      // Even when the sweep notices the turn 23 hours late, the last moment to release is inside the authorization.
+      const since = turn + 23 * H
+      const s = nextOnClock({ ...b, callOwnerSince: null }, at(since))!
+      const o = step(b, { state: s.state, patch: s.patch! })
+      const last = at(since + CALL_OWNER_MS - 1)
+      assert.ok(last.getTime() < end, `paid ${paid}: the owner has less than 7 days`)
+      assert.equal(clocks(go(o, 'release', last), last)[1], 'capture')
     }
     // No time: a cancel at the last moment of the 14 days, a claim at its last, silence.
     const pick = b0.dueAt!.getTime() - T0.getTime()
@@ -485,20 +586,21 @@ test('the 45 day authorization outlives the longest call path, with a week for t
     // The last time allowed, entered by the person.
     let last = paid + CALL_AHEAD_MS
     const tooLate = apply(b0, 'set_time', at(paid), { by: 'creator', callAt: at(last) })
-    if ('error' in tooLate) last = end - T0.getTime() - (15 * M + 2 * D + CALL_OWNER_MS)
+    if ('error' in tooLate) last = end - T0.getTime() - (15 * M + 2 * D + CALL_OWNER_MS + CALL_SLACK_MS)
     const b1 = go(b0, 'set_time', at(paid), { by: 'creator', callAt: at(last) })
     assert.ok('error' in apply(b0, 'set_time', at(paid), { by: 'creator', callAt: at(last + 1) }))
     const payout = last + 15 * M + D
     owned(step(b1, { state: 'flagged', patch: nextOnClock(b1, at(payout))!.patch! }), payout)
     owned(go(b1, 'report', at(payout - 1), { by: 'creator', report: 'no_show' }), payout - 1 + D)
-    owned(go(go(b1, 'call_off', at(last - 1), { by: 'founder' }), 'had_call', at(last - 2 + D), { by: 'creator' }), last - 2 + 2 * D)
+    // A late cancel refunds at the payout time, and the claim can come a millisecond before it.
+    owned(go(go(b1, 'call_off', at(last - 1), { by: 'founder' }), 'had_call', at(payout - 1), { by: 'creator' }), payout - 1 + D)
   }
   assert.equal(AUTHORIZATION_SECONDS, 45 * 86400)
   // The check made before the money is taken covers those same paths, and not a second less.
   const b0 = accepted()
   const paidAt = at(paidLast)
   assert.ok(paymentWindowOk(p, T0, payWindowEnd(b0, paidAt)!, paidAt))
-  const short = Math.floor((paidLast + 30 * D + 15 * M + 2 * D + CALL_OWNER_MS + T0.getTime()) / 1000)
+  const short = Math.floor((paidLast + 30 * D + 15 * M + 2 * D + CALL_OWNER_MS + CALL_SLACK_MS + T0.getTime()) / 1000)
   assert.equal(paymentWindowOk({ ...p, authorizationExpiry: short, refundExpiry: short }, T0, payWindowEnd(b0, paidAt)!, paidAt), false)
   assert.equal(payWindowEnd({ ...b0, format: 'post', dueAt: at(9 * D) }, paidAt)!.getTime(), at(9 * D).getTime())
 })

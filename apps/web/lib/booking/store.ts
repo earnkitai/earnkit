@@ -40,7 +40,7 @@ import {
   type Seen,
   type Side,
 } from './machine'
-import { CALL_TRIES_ALERT, callPickBy, openDecision } from './call-rules'
+import { CALL_TRIES_ALERT, callPickBy, openDecision, type CallNotes } from './call-rules'
 import { alertOwner, notify, type NotifyKind } from '../notify'
 import type { XProvider } from '../x/provider'
 import { rereadPost } from './post-check'
@@ -164,6 +164,9 @@ function toBooking(r: Row): Booking {
     callAgreed: r.call_agreed === true,
     callReport: (r.call_report ?? null) as CallReport | null,
     callDecision: (r.call_decision ?? null) as CallDecision | null,
+    callFixBy: r.call_fix_by ?? null,
+    callOwnerSince: r.call_owner_since ?? null,
+    callNotes: (r.call_notes ?? null) as CallNotes | null,
     callTries: Number(r.call_tries ?? 0),
     callRetryAt: r.call_retry_at ?? null,
     createdAt: r.created_at,
@@ -221,6 +224,9 @@ const COLUMN: Record<keyof Patch, string> = {
   callAgreed: 'call_agreed',
   callReport: 'call_report',
   callDecision: 'call_decision',
+  callFixBy: 'call_fix_by',
+  callOwnerSince: 'call_owner_since',
+  callNotes: 'call_notes',
   callTries: 'call_tries',
   callRetryAt: 'call_retry_at',
 }
@@ -231,7 +237,7 @@ function toColumns(db: Db, patch: Patch): Record<string, unknown> {
     if (v === undefined) continue
     const col = COLUMN[k]
     if (k === 'paymentInfo') out[col] = v === null ? null : db.json(storePaymentInfo(v as PaymentInfo) as never)
-    else if (k === 'counter' || k === 'pendingTx' || k === 'callReport' || k === 'callDecision') out[col] = v === null ? null : db.json(v as never)
+    else if (k === 'counter' || k === 'pendingTx' || k === 'callReport' || k === 'callDecision' || k === 'callNotes') out[col] = v === null ? null : db.json(v as never)
     else out[col] = v
   }
   return out
@@ -241,7 +247,7 @@ function toColumns(db: Db, patch: Patch): Record<string, unknown> {
 async function writeEvent(db: Db, bookingId: number, kind: string, at: Date, data: Record<string, unknown>) {
   await db`insert into booking_events (booking_id, kind, at, data) values (${bookingId}, ${kind}, ${at}, ${db.json(data as never)})`
   // Task 9: a booking that reaches needs_owner alerts the owner once the transaction commits.
-  if (kind === 'needs_owner') txLogs.get(db)?.alerts.add(bookingId)
+  if (kind === 'needs_owner') txLogs.get(db)?.alerts.set(bookingId, at)
 }
 
 export async function lockRow(tx: Tx, code: string): Promise<Booking | null> {
@@ -254,6 +260,8 @@ async function persist(tx: Tx, b: Booking, to: BookingState, patch: Patch, kind:
   await tx`update bookings set ${tx(cols)}, updated_at = now() where id = ${b.id}`
   await writeEvent(tx, b.id, kind, now, { from: b.state, to, ...data })
   const log = txLogs.get(tx)
+  // A dispute on a call became the owner's: they are told once this commits.
+  if (patch.callOwnerSince) log?.alerts.set(b.id, now)
   if (log && to !== b.state) {
     log.moved++
     const k = noticeKind(kind, b.state, to, b.format)
@@ -267,7 +275,7 @@ async function persist(tx: Tx, b: Booking, to: BookingState, patch: Patch, kind:
  * What one transaction moved, and the notifications to send once it commits. mute: the event whose own notice
  * the caller sends itself (act's notify: false), never written to the log.
  */
-type TxLog = { moved: number; notices: [NotifyKind, Booking][]; alerts: Set<number>; mute?: string }
+type TxLog = { moved: number; notices: [NotifyKind, Booking][]; alerts: Map<number, Date>; mute?: string }
 const txLogs = new WeakMap<object, TxLog>()
 
 /**
@@ -311,7 +319,7 @@ export function noticeKind(kind: string, from: BookingState, to: BookingState, f
  * the transaction has committed (a rollback sends nothing). notify never throws, so a notification never
  * blocks or undoes a transition.
  */
-async function begin<T>(fn: (tx: Tx) => Promise<T>, log: TxLog = { moved: 0, notices: [], alerts: new Set() }): Promise<T> {
+async function begin<T>(fn: (tx: Tx) => Promise<T>, log: TxLog = { moved: 0, notices: [], alerts: new Map() }): Promise<T> {
   let r: T
   try {
     r = (await sql.begin((tx) => {
@@ -325,7 +333,7 @@ async function begin<T>(fn: (tx: Tx) => Promise<T>, log: TxLog = { moved: 0, not
     throw e
   }
   for (const [k, b] of log.notices) await notify(k, b)
-  for (const id of log.alerts) await alertOwner(id)
+  for (const [id, at] of log.alerts) await alertOwner(id, at)
   return r
 }
 
@@ -339,7 +347,7 @@ export const POST_USED = 'That post is already used for another booking.'
 
 // ---- patches kept in pending_tx (JSON) ----
 
-const DATE_KEYS = ['paymentBuiltAt', 'postRecheckedAt', 'postGoneAt', 'preferredAt', 'fundedAt', 'replyBy', 'dueAt', 'acceptedAt', 'liveAt', 'flagBy', 'releasedAt', 'closedAt', 'postedAt', 'postSubmittedAt', 'dueBeforeGrace', 'callAt', 'callOffBy', 'callRetryAt'] as const
+const DATE_KEYS = ['paymentBuiltAt', 'postRecheckedAt', 'postGoneAt', 'preferredAt', 'fundedAt', 'replyBy', 'dueAt', 'acceptedAt', 'liveAt', 'flagBy', 'releasedAt', 'closedAt', 'postedAt', 'postSubmittedAt', 'dueBeforeGrace', 'callAt', 'callOffBy', 'callRetryAt', 'callFixBy', 'callOwnerSince'] as const
 
 /** Patches kept in pending_tx never carry a PaymentInfo (bigints): only transitions without one wait on a tx. */
 function storePatch(p: Patch): Record<string, unknown> {
@@ -399,6 +407,10 @@ async function runEffect(b: Booking, effect: RunEffect, now: Date, progress: Rec
   }
   const patch: Patch = {}
   let s = await escrow.state(pi)
+  // The authorize landed (the booking is funded, or its hash is known), and the escrow says collected for good from then
+  // on, through a capture, a void or the payer's own reclaim. A node that says otherwise is behind: wait for a fresh read,
+  // or the void would be skipped and the refund recorded with the money still held.
+  if (!s.collected && (b.fundedAt || b.authTx || (b.salt && (await landedAuthorize(b.id, b.salt))))) throw new EscrowError('unknown', 'the chain read is behind: the payment is not there yet')
   if (effect === 'void' && s.refundable > 0n) throw new EscrowError('already_captured', 'nothing to void: the payment was already captured')
   if (effect === 'capture') {
     const total = usdcUnits(b.totalCents)
@@ -496,7 +508,7 @@ async function keepAfterFailure(
     return
   }
   // A call's decision is saved on the booking itself: nothing to keep here.
-  if (openDecision(b)) {
+  if (openDecision(b) && base.effect !== 'void_rest') {
     if (!isLockTimeout(error)) await countTry(tx, b, now)
     return
   }
@@ -892,7 +904,7 @@ export async function settleCounted(code: string, now: Date = clockNow(), opts: 
   try {
     // Again only after a call wrote something down (its decision): that is committed before anything is sent.
     for (let i = 0; i < MAX_CLOCK_STEPS; i++) {
-      const log: TxLog = { moved: 0, notices: [], alerts: new Set() }
+      const log: TxLog = { moved: 0, notices: [], alerts: new Map() }
       const again = await settleLocked(code, now, failures, opts, log)
       moved += log.moved
       if (!again) break
@@ -978,6 +990,7 @@ const ROLE: Record<Event, Role> = {
   report: 'either',
   answer_report: 'either',
   agree_time: 'founder',
+  add_note: 'either',
   had_call: 'creator',
 }
 
@@ -1022,7 +1035,7 @@ export async function act(
   const failures: Failure[] = []
   let refused: { error: string } | null
   // notify: false: this event's own notice is left to the caller (acceptRequest with a signed lock, v7.3 Task 6).
-  const log: TxLog = { moved: 0, notices: [], alerts: new Set(), mute: opts.notify === false ? event : undefined }
+  const log: TxLog = { moved: 0, notices: [], alerts: new Map(), mute: opts.notify === false ? event : undefined }
   try {
     refused = (await begin(async (tx) => {
       await tx`set local lock_timeout = '5s'`

@@ -4,7 +4,7 @@ import { currentChainId } from '../chain/config'
 import { dropEligible, markDropped } from '../chain/outbox'
 import { act, getBooking, ownerXIds } from './store'
 import { apply, type Booking, type BookingState, type Format } from './machine'
-import { CALL_TRIES_ALERT, openDecision, ownerTurn, rushed } from './call-rules'
+import { CALL_TRIES_ALERT, openDecision, ownerDecidesBy, ownerTurn, rushed } from './call-rules'
 
 /**
  * The owner's desk (/admin, Task 5). Only KIT_OWNER_X_IDS may see or use any of it; the page answers 404
@@ -84,8 +84,14 @@ function sidesOf(b: Booking): string[] {
     if (r.answer) said(other, r.answer === 'agree' ? 'agrees' : 'disagrees', r.answerNote)
     else if (r.answerBy) said(other, 'has not answered', null)
   }
+  for (const side of ['creator', 'founder'] as const) {
+    const n = b.callNotes?.[side]
+    if (n) out.push(`${side === 'creator' ? 'The person' : 'The founder'} added: "${n.note}"`)
+  }
   if (b.callAt && !b.callAgreed) out.push('The founder never agreed to the time.')
   if (r?.by === 'founder' && r.reason === 'no_show' && rushed(b)) out.push('The founder entered the time less than 24 hours before the call.')
+  const by = ownerDecidesBy(b)
+  if (by) out.push(`Decide by ${by.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })} UTC, or the founder is refunded in full.`)
   return out
 }
 

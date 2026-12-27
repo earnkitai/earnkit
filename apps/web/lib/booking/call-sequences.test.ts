@@ -72,6 +72,12 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
   let agreed = false
   /** The founder entered the current time less than 24h before it. */
   let rushed = false
+  /** Until when the founder may correct their own first time (null: it changed, or they never entered it). */
+  let fixBy: number | null = null
+  /** When the dispute became the owner's, and who added a note since. */
+  let turn: number | null = null
+  const noted = new Set<Actor>()
+  let deadlinePassed = false
   let flag: { by: Side; why: 'no_show' | 'other' | 'had_call' | 'unagreed'; at: number; answer: 'agree' | 'disagree' | null } | null = null
   // Where the money is going, once decided. A founder's cancel is not due for a day.
   let going: { to: End; due: number; cancel: boolean } | null = null
@@ -89,15 +95,22 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
   const clocks = () => {
     if (going) return
     if (flag) {
-      if (flag.why !== 'no_show' || flag.answer !== null || now < flag.at + D) return
-      if (flag.by === 'founder' && rushed) return
-      if (flag.by === 'founder') going = { to: 'refunded', due: now, cancel: false }
-      else if (agreed) going = { to: 'released', due: now, cancel: false }
+      const waiting = (flag.why === 'no_show' || flag.why === 'had_call') && flag.answer === null
+      if (waiting && now < flag.at + D) return
+      if (waiting && flag.why === 'no_show' && (flag.by === 'founder' ? !rushed : agreed)) going = { to: flag.by === 'founder' ? 'refunded' : 'released', due: now, cancel: false }
+      else if (turn === null) turn = now
+      else if (now >= turn + 7 * D) {
+        going = { to: 'refunded', due: now, cancel: false }
+        deadlinePassed = true
+      }
     } else if (call === null) {
       if (now >= 14 * D) going = { to: 'missed', due: now, cancel: false }
     } else if (now >= call + 15 * M + D) {
       if (agreed) going = { to: 'released', due: now, cancel: false }
-      else flag = { by: 'creator', why: 'unagreed', at: now, answer: null }
+      else {
+        flag = { by: 'creator', why: 'unagreed', at: now, answer: null }
+        turn = now
+      }
     }
   }
   /** The booking against the model: money on its way arrives at once, or stays decided while the chain is broken. */
@@ -107,8 +120,8 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
       assert.ok(due, say(`${got.state} with nothing due`))
       assert.equal(got.state, going!.to, say('the money went the other way'))
       if (got.state === 'released') assert.ok(agreed || founderSaidYes || ownerDecided, say('paid on silence for a time the founder never agreed to'))
-      else assert.ok(!rushed || personGaveUp || ownerDecided, say('refunded on silence after a rushed time'))
-      if (got.state !== 'released' && personSpokeUp) assert.ok(ownerDecided || personGaveUp, say('refunded over the word of a person who spoke up'))
+      else assert.ok(!rushed || personGaveUp || ownerDecided || deadlinePassed, say('refunded on silence after a rushed time'))
+      if (got.state !== 'released' && personSpokeUp) assert.ok(ownerDecided || personGaveUp || deadlinePassed, say('refunded over the word of a person who spoke up'))
     } else {
       if (!faulty) assert.ok(!due, say(`${got.state}, but the money was due`))
       assert.equal(got.callDecision?.to ?? null, going?.to ?? null, say('the saved decision is lost or wrong'))
@@ -125,8 +138,8 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
 
   for (let n = 0; n < 40 && !FINAL.includes(b.state) && now < 43 * D; n++) {
     // Time: a small step, or right up to (or just past) one of the deadlines.
-    const marks = [14 * D, 30 * D, ...(call === null ? [] : [call - D, call, call + 15 * M + D]), ...(flag ? [flag.at + D] : []), ...(going ? [going.due, going.due + 6 * H] : [])].flatMap((m) => [m - 1, m, m + 1]).filter((m) => m >= now)
-    let next = r() < 0.35 && marks.length ? pick(marks) : now + pick([0, 1, M, H, 5 * H, 23 * H, D])
+    const marks = [14 * D, 30 * D, ...(call === null ? [] : [call - 2 * D, call - D, call, call + 15 * M + D]), ...(flag ? [flag.at + D] : []), ...(fixBy ? [fixBy] : []), ...(turn !== null ? [turn + 7 * D] : []), ...(going ? [going.due, going.due + 6 * H] : [])].flatMap((m) => [m - 1, m, m + 1]).filter((m) => m >= now)
+    let next = r() < 0.35 && marks.length ? pick(marks) : now + pick([0, 1, M, 10 * M, H, 5 * H, 23 * H, D])
     // An honest person who took the call answers before the refund, at the last moment if need be.
     const until = risk()
     const speakUp = honest && spoke !== null && !personSpokeUp && until !== null && spoke < until && next >= Math.max(spoke, until - (r() < 0.5 ? H : 1))
@@ -149,7 +162,7 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
 
     // Who does what.
     let who: Actor = pick(['creator', 'founder'] as const)
-    let e: Event = pick(flag ? (['answer_report', 'answer_report', 'set_time', 'call_off', 'report', 'had_call', 'confirm'] as const) : (['set_time', 'set_time', 'agree_time', 'call_off', 'had_call', 'confirm', 'report', 'report', 'answer_report'] as const))
+    let e: Event = pick(flag ? (['answer_report', 'answer_report', 'set_time', 'call_off', 'report', 'had_call', 'confirm', 'add_note', 'add_note'] as const) : (['set_time', 'set_time', 'agree_time', 'call_off', 'had_call', 'confirm', 'report', 'report', 'answer_report', 'add_note'] as const))
     let answer: 'agree' | 'disagree' = pick(['agree', 'disagree'] as const)
     if (r() < 0.12) {
       who = 'owner'
@@ -168,27 +181,29 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
     // These end the walk early, so they are tried less often.
     if ((e === 'call_off' || e === 'confirm') && !speakUp && r() < 0.5) continue
 
-    const to = pick([now, now + 1, now + 2 * H, now + D - 1, now + D, now + D + 1, now + 2 * D, now + 6 * D, 30 * D, 30 * D + 1])
+    const to: number = pick<number>([now, now + 1, now + 2 * H, now + D - 1, now + D, now + D + 1, now + 2 * D, now + 6 * D, 30 * D, 30 * D + 1, ...(call === null ? [] : [call])])
+    // They type a time soon, or keep what is there, often enough for the typo and same-time rules to come up.
     const shown = call !== null && r() < 0.8 ? call : to
     const why = r() < 0.85 ? ('no_show' as const) : ('other' as const)
-    const i: EventInput = e === 'set_time' ? { callAt: w.at(to) } : e === 'agree_time' ? { callAt: w.at(shown) } : e === 'report' ? { report: why } : e === 'answer_report' ? { answer } : {}
+    const i: EventInput = e === 'set_time' ? { callAt: w.at(to) } : e === 'agree_time' ? { callAt: w.at(shown) } : e === 'report' ? { report: why } : e === 'answer_report' ? { answer } : e === 'add_note' ? { note: 'Hi' } : {}
 
     // The rules, from the spec.
     const started: boolean = call !== null && now >= call
     const open: boolean = going === null
     const objection: boolean = going !== null && going.cancel && now < going.due
     const failing: boolean = going !== null && now >= going.due && !b.pendingTx && ((b.callTries ?? 0) >= 5 || now > going.due + 6 * H)
-    const ownerTurn: boolean =
-      going !== null ? failing : flag !== null && (flag.why === 'other' || flag.why === 'unagreed' || flag.answer === 'disagree' || (flag.answer === null && now >= flag.at + D))
+    const ownerTurn: boolean = going !== null ? failing : turn !== null
+    const fixing: boolean = who === 'founder' && fixBy !== null && now < fixBy
     const far = now + D
     const legal: Record<string, boolean> = {
-      set_time: open && !flag && !started && to > now && to <= 30 * D && (who === 'founder' ? call === null || (now <= call - D && to >= far) : to >= far),
+      set_time: open && !flag && !started && to > now && to <= 30 * D && to !== call && (who === 'founder' ? call === null || fixing || (now <= call - D && to >= far) : to >= far),
       agree_time: open && !flag && who === 'founder' && call !== null && !started && shown === call,
       call_off: !flag && !started && (who === 'creator' ? open || objection : open && (call === null || callBy === 'creator' || now <= call - D)),
       had_call: who === 'creator' && !flag && (objection || (open && !started)),
-      confirm: open && ((!flag && started) || (flag?.why === 'unagreed' && who === 'founder')),
+      confirm: open && ((!flag && started) || (flag !== null && who === 'founder')),
       report: open && !flag && started,
       answer_report: open && flag !== null && (flag.why === 'no_show' || flag.why === 'had_call') && flag.answer === null && flag.by !== who && now < flag.at + D,
+      add_note: open && turn !== null && !noted.has(who),
       release: ownerTurn && (going === null || going.to === 'released'),
       refund: ownerTurn,
     }
@@ -201,6 +216,8 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
       continue
     }
     if (e === 'set_time') {
+      if (fixing) count('typo corrected')
+      fixBy = who === 'founder' && call === null ? now + 30 * M : null
       call = to
       callBy = who as Side
       agreed = who === 'founder'
@@ -208,16 +225,21 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
     } else if (e === 'agree_time') agreed = true
     else if (e === 'call_off') {
       if (who === 'creator') personGaveUp = true
-      going = { to: 'refunded', due: who === 'creator' ? now : now + D, cancel: who === 'founder' }
+      if (who === 'founder' && call !== null && call - now < 2 * D) count('late cancel')
+      going = { to: 'refunded', due: who === 'creator' ? now : call !== null && call - now < 2 * D ? call + 15 * M + D : now + D, cancel: who === 'founder' }
     } else if (e === 'had_call') {
       personSpokeUp = true
       going = null
       flag = { by: 'creator', why: 'had_call', at: now, answer: null }
     } else if (e === 'confirm' && who === 'founder') {
       founderSaidYes = true
+      if (flag) count('it went fine, over a dispute')
       going = { to: 'released', due: now, cancel: false }
+    } else if (e === 'add_note') {
+      noted.add(who)
     } else if (e === 'report') {
       flag = { by: who as Side, why, at: now, answer: null }
+      if (why === 'other') turn = now
       if (rushed && who === 'founder' && why === 'no_show') count('no-show after a rushed time')
     } else if (e === 'answer_report') {
       flag!.answer = answer
@@ -225,7 +247,10 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
         if (who === 'founder') founderSaidYes = true
         else personGaveUp = true
         going = { to: flag!.by === 'founder' ? 'refunded' : 'released', due: now, cancel: false }
-      } else if (who === 'creator') personSpokeUp = true
+      } else {
+        turn = now
+        if (who === 'creator') personSpokeUp = true
+      }
     } else if (who === 'owner') {
       ownerDecided = true
       // Pushing what was already decided changes nothing about it.
@@ -251,8 +276,9 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
   }
   // The call really happened before the refund came due, and the person says so in time: only the owner (or the person)
   // can have given the money back.
+  if (deadlinePassed && b.state === 'refunded') count('refunded by the deadline')
   if (honest && spoke !== null && (b.state === 'refunded' || b.state === 'missed') && spoke < tooLate) {
-    assert.ok(ownerDecided || personGaveUp, say('a call that really happened was refunded away'))
+    assert.ok(ownerDecided || personGaveUp || deadlinePassed, say('a call that really happened was refunded away'))
     count('real call, refunded by the owner or the person')
   }
   return b
@@ -262,7 +288,7 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
 const PATHS = [
   'clock missed', 'clock released', 'clock refunded', 'clock flagged', 'creator set_time live', 'founder set_time live', 'creator set_time', 'founder set_time', 'founder agree_time',
   'creator call_off refunded', 'founder call_off refunded', 'creator had_call flagged', 'creator report flagged', 'founder report flagged', 'founder confirm released',
-  'no-show after a rushed time', 'creator answer_report', 'founder answer_report', 'creator answer_report refunded', 'founder answer_report released', 'owner release released', 'owner refund refunded', 'late', 'real call, refunded by the owner or the person',
+  'no-show after a rushed time', 'typo corrected', 'late cancel', 'it went fine, over a dispute', 'creator add_note', 'founder add_note', 'refunded by the deadline', 'creator answer_report', 'founder answer_report', 'creator answer_report refunded', 'founder answer_report released', 'owner release released', 'owner refund refunded', 'late', 'real call, refunded by the owner or the person',
 ]
 
 test('60,000 random walks on the rules: the money moves at most once, and only the way the spec says', async () => {
@@ -272,7 +298,7 @@ test('60,000 random walks on the rules: the money moves at most once, and only t
   const paid = {
     id: 1, format: 'call', state: 'funded', priceCents: 20000, feeCents: 5000, totalCents: 25000, feeWaived: false, counter: null,
     fundedAt: T0, dueAt: at(14 * D), replyBy: null, flagBy: null, payer: PAYER, paymentInfo: pi, salt: '1', pendingTx: null,
-    callAt: null, callOffBy: null, callAgreed: false, callReport: null, callDecision: null, callTries: 0, callRetryAt: null, postSubmittedAt: null,
+    callAt: null, callOffBy: null, callAgreed: false, callReport: null, callDecision: null, callTries: 0, callRetryAt: null, callFixBy: null, callOwnerSince: null, callNotes: null, postSubmittedAt: null,
   } as unknown as Booking
   const tally: Tally = {}
   for (let seed = 1; seed <= 60_000; seed++) {
@@ -375,8 +401,12 @@ test('300 random walks through the store, half with a failing chain: paid is the
           count(tally, x !== null && x < 0.7 ? 'reverted' : 'landed late')
         }
         fakeEscrowControl.clearFailures()
+        fakeEscrowControl.staleReads(null)
         if (x === null) return
-        if (x < 0.4) fakeEscrowControl.failNext('state', new EscrowError('unknown', 'rpc down'), 99)
+        if (x < 0.2) {
+          fakeEscrowControl.staleReads(() => ({ collected: false, capturable: 0n, refundable: 0n }))
+          count(tally, 'behind')
+        } else if (x < 0.4) fakeEscrowControl.failNext('state', new EscrowError('unknown', 'rpc down'), 99)
         else if (x < 0.6) for (const op of ['capture', 'void'] as const) fakeEscrowControl.failNext(op, new EscrowError('reverted', 'refused'), 99)
         else for (const op of ['capture', 'void'] as const) fakeEscrowControl.slowNext(op)
       },
@@ -392,7 +422,7 @@ test('300 random walks through the store, half with a failing chain: paid is the
     ends[end.state] = (ends[end.state] ?? 0) + 1
   }
   for (const s of ['released', 'refunded', 'missed']) assert.ok(ends[s] > 0, `${s} never came up`)
-  for (const s of ['reverted', 'landed late', 'late']) assert.ok(tally[s] > 0, `${s} never came up`)
+  for (const s of ['behind', 'reverted', 'landed late', 'late']) assert.ok(tally[s] > 0, `${s} never came up`)
 })
 
 function count(t: Tally, k: string) {
