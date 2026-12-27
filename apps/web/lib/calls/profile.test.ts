@@ -4,7 +4,9 @@ import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { creatorByXUserId, goLiveFor, liveCreatorByHandle } from '../creator'
 import { presetNotFor } from '../formats'
-import { creatorHome, savePricesFor, setFormatsFor } from '../home'
+import { goLiveChecked } from '../go-live'
+import { creatorHome, POSTS_FIRST, savePricesFor, setFormatsFor } from '../home'
+import { fixtureProvider } from '../x/fixture'
 import { searchCreators } from '../search'
 import { BAD_CALL_LINK, callLinkHost, cleanCallLink, editCalls, goLiveWithCalls, myCallProfile, setCallLink, setCallsOn } from './profile'
 
@@ -114,9 +116,42 @@ test('someone new goes live with calls and no post format on', db, async () => {
   const page = await liveCreatorByHandle('new_one')
   assert.deepEqual(page?.formats, [])
   assert.deepEqual(page?.call, { price: 200, roles: ['founder', 'investor'], for: ['pitch', 'advice'], notFor: ['fundraising'], followers: 2400 })
-  // A post price saved later still turns nothing on by itself.
-  await savePricesFor(NEW, { post: 90 })
-  assert.deepEqual((await liveCreatorByHandle('new_one'))?.formats, [])
+})
+
+test('live for calls only: the post settings cannot start posts, only goLiveChecked can', db, async () => {
+  await goLiveWithCalls(NEW, GOOD)
+  // Even with a post price already on the row.
+  for (const price of [null, 90]) {
+    await sql`update creators set price_post = ${price} where x_user_id = ${NEW}`
+    assert.deepEqual(await savePricesFor(NEW, { post: 120, video: 400 }), { error: POSTS_FIRST })
+    assert.deepEqual(await setFormatsFor(NEW, ['post']), { error: POSTS_FIRST })
+    const r = await row(NEW)
+    assert.deepEqual([r.formats_on, r.price_post], [[], price])
+  }
+  // Turning calls off and on opens no way round.
+  await setCallsOn(NEW, false)
+  assert.deepEqual(await setFormatsFor(NEW, ['post']), { error: POSTS_FIRST })
+  await setCallsOn(NEW, true)
+  assert.deepEqual((await row(NEW)).formats_on, [])
+})
+
+test('live for calls only: a private X account is refused posts, a public one gets them', db, async () => {
+  await sql`update creators set x_user_id = 'fx-locked_acct', handle = 'locked_acct', handle_lc = 'locked_acct' where x_user_id = ${NEW}`
+  await goLiveWithCalls('fx-locked_acct', GOOD)
+  assert.ok('error' in (await goLiveChecked('fx-locked_acct', { post: 90 }, undefined, null, { provider: fixtureProvider })))
+  assert.deepEqual((await row('fx-locked_acct')).formats_on, [])
+  await sql`insert into creators (x_user_id, handle, handle_lc, name) values ('fx-devtom', 'devtom', 'devtom', 'Tom')`
+  await goLiveWithCalls('fx-devtom', GOOD)
+  assert.deepEqual(await goLiveChecked('fx-devtom', { post: 90 }, undefined, null, { provider: fixtureProvider }), { ok: true })
+  assert.deepEqual((await row('fx-devtom')).formats_on, ['post'])
+  assert.deepEqual(await savePricesFor('fx-devtom', { video: 400 }), { ok: true })
+  assert.deepEqual(await setFormatsFor('fx-devtom', ['post', 'video']), { ok: true })
+})
+
+test('formats cannot be set before going live', db, async () => {
+  const was = (await row(NEW)).formats_on
+  assert.ok('error' in (await setFormatsFor(NEW, ['post'])))
+  assert.deepEqual((await row(NEW)).formats_on, was)
 })
 
 test('a post creator who adds calls keeps their formats and prices', db, async () => {

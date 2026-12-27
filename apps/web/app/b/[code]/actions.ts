@@ -9,7 +9,7 @@ import { flagBooking } from '../../../lib/booking/flag'
 import type { FlagReason } from '../../../lib/booking/machine'
 import { viewFor } from '../../../lib/booking/view'
 import { pastePost } from '../../../lib/booking/post-check'
-import { allowColdLookup, clientIp, makeLimiter } from '../../../lib/rate-limit'
+import { actsPerMinute, allowColdLookup, clientIp, makeLimiter, pastesPerHour } from '../../../lib/rate-limit'
 import { acceptRequest, bookPerMinute, counterRequest, createRequest, declineRequest, refuseCounter, takeCounter, withdrawRequest, type RequestInput } from '../../../lib/booking/request'
 import { TOO_MANY as PAYOUT_TOO_MANY, payoutAllowed } from '../../../lib/payout'
 import * as calls from '../../../lib/calls/request'
@@ -28,9 +28,9 @@ const WRONG = 'Something went wrong. Try again.'
 const NOT_YOURS = "You can't do that on this booking."
 const CODE = /^[a-z2-7]{10}$/
 
-const actLimit = makeLimiter(20, 60_000)
+const actLimit = makeLimiter(actsPerMinute(), 60_000)
 /** Each paste may read X once ($0.005): 10 an hour per creator keeps the $20 cap out of reach. */
-const pasteLimit = makeLimiter(10, 3600_000)
+const pasteLimit = makeLimiter(pastesPerHour(), 3600_000)
 
 function logged(what: string, e: unknown) {
   console.error(`booking: ${what} failed ${e instanceof Error ? e.name : 'unknown'}`)
@@ -192,7 +192,7 @@ export async function requestAction(input: RequestInput): Promise<{ code: string
 
 // ---- the founder pays after the yes (Task 5) ----
 
-const payLimit = makeLimiter(20, 60_000)
+const payLimit = makeLimiter(actsPerMinute(), 60_000)
 const balanceLimit = makeLimiter(20, 60_000)
 const PAY_FAILED = "The payment didn't go through. Try again in a minute."
 

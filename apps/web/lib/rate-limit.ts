@@ -70,6 +70,19 @@ export function clientIp(h: Headers): string {
   return ip ? ipKey(ip) : 'local'
 }
 
+/** A limit the e2e suite raises, as it acts as the same few people all day on one server. In production it is ignored. */
+function limit(env: Record<string, string | undefined>, name: string, real: number): number {
+  if (env.NODE_ENV === 'production') return real
+  const n = Number(env[name])
+  return Number.isInteger(n) && n > 0 ? n : real
+}
+
+/** Post links one creator may paste an hour: 10, as each may read X once. KIT_PASTE_PER_HOUR raises it in e2e. */
+export const pastesPerHour = (env: Record<string, string | undefined> = process.env) => limit(env, 'KIT_PASTE_PER_HOUR', 10)
+
+/** Actions one person may take on bookings a minute, payment steps too: 20. KIT_ACT_PER_MINUTE raises it in e2e. */
+export const actsPerMinute = (env: Record<string, string | undefined> = process.env) => limit(env, 'KIT_ACT_PER_MINUTE', 20)
+
 const DAY_MS = 86_400_000
 const DEFAULT_COLD_PER_DAY = 10
 

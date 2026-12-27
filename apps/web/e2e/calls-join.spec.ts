@@ -144,6 +144,42 @@ test('back, refresh and a second visit keep the picks; a step out of reach goes 
   await expect(page.locator('.kpill[aria-pressed=true]')).toHaveCount(0);
 });
 
+test('quick back, forward, Next never sticks or reloads, and Back past the first step leaves', async ({ page }) => {
+  await signIn(page, 'maya_builds', '/docs');
+  await page.goto('/calls/start');
+  await pill(page, 'Founder').click();
+  await pill(page, 'Next').click();
+  await pill(page, 'Hiring').click();
+  await pill(page, 'Next').click();
+  await expect(heading(page, 'Not for…')).toBeVisible();
+  // A refresh first: the router then knows this step only.
+  await page.reload();
+  await expect(heading(page, 'Not for…')).toBeVisible();
+  await page.evaluate(() => ((window as unknown as { same: boolean }).same = true));
+  for (let i = 0; i < 6; i++) {
+    await pill(page, 'Back').click();
+    await expect(heading(page, 'Book me for…')).toBeVisible();
+    await page.goBack();
+    await expect(heading(page, 'I am a…')).toBeVisible();
+    await page.goForward();
+    await expect(heading(page, 'Book me for…')).toBeVisible();
+    await pill(page, 'Next').click();
+    await expect(heading(page, 'Not for…')).toBeVisible();
+    await expect(page).toHaveURL(/step=3$/);
+  }
+  expect(await page.evaluate(() => (window as unknown as { same?: boolean }).same)).toBe(true);
+  // Away by a link, and back to the same step.
+  await page.getByRole('link', { name: 'EarnKit home' }).click();
+  await expect(page).toHaveURL(/\d\/$/);
+  await page.goBack();
+  await expect(heading(page, 'Not for…')).toBeVisible();
+  await page.goBack();
+  await page.goBack();
+  await expect(heading(page, 'I am a…')).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/docs$/);
+});
+
 test('Other opens an empty field; a price out of range is said plainly and nothing is saved', async ({ page }) => {
   await signIn(page, 'maya_builds', '/calls/start');
   await pill(page, 'Founder').click();
@@ -440,4 +476,59 @@ test('long names, a long handle and the highest price still fit at 390', async (
   await context.clearCookies();
   await page.goto('/@abcdefghijklmno');
   await look(page, '42-long-page');
+});
+
+test('someone live for calls only cannot start posts by sending the /home actions themselves', async ({ page, context }) => {
+  // The real requests, taken from a post creator's own page.
+  const sent: { headers: Record<string, string>; body: string }[] = [];
+  page.on('request', (r) => {
+    const id = r.headers()['next-action'];
+    if (r.method() === 'POST' && id) sent.push({ headers: { 'next-action': id, 'content-type': r.headers()['content-type'], accept: 'text/x-component' }, body: r.postData() ?? '' });
+  });
+  await signIn(page, 'devtom', '/claim');
+  await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('180');
+  await page.getByRole('textbox', { name: 'Video price' }).fill('540');
+  await page.getByRole('button', { name: 'Go live' }).click();
+  await expect(page).toHaveURL(/\/live$/);
+  await page.goto('/home');
+  sent.length = 0;
+  await page.getByRole('button', { name: 'Video', exact: true }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  await page.getByRole('button', { name: 'Edit prices' }).click();
+  await page.getByRole('button', { name: 'Raise Post price' }).click();
+  await page.getByRole('button', { name: 'Save prices' }).click();
+  await expect.poll(() => sent.length).toBe(2);
+  await expect(page.getByText('Post $190')).toBeVisible();
+
+  await context.clearCookies();
+  await signIn(page, 'maya_builds', '/privacy');
+  await db((sql) => sql`update kit.creators set live = true, call_on = true, call_price = 200, call_roles = '{founder}', call_for = '{pitch}', call_not_for = '{}', formats_on = '{}', price_post = 90 where handle_lc = 'maya_builds'`);
+  for (const { headers, body } of sent) {
+    const res = await page.request.post('/home', { headers: { ...headers, origin: new URL(page.url()).origin }, data: body });
+    expect(res.status()).toBe(200);
+    // Refused by the rule, not by the session or a request that never reached the action.
+    expect(await res.text()).toContain('Add posts from Home first.');
+  }
+  const row = await db(async (sql) => (await sql`select formats_on, price_post from kit.creators where handle_lc = 'maya_builds'`)[0]);
+  expect({ ...row }).toEqual({ formats_on: [], price_post: 90 });
+});
+
+test('an email typed on /calls/live before the page is interactive is saved', async ({ page }) => {
+  await withCalls(page);
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(/\/_next\/static\/.*\.js/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/calls/live', { waitUntil: 'commit' });
+  const email = page.getByRole('textbox', { name: 'Your email' });
+  await email.fill('maya@example.com');
+  const taken = () => email.evaluate((el) => Object.keys(el).some((k) => k.startsWith('__reactProps')));
+  expect(await taken()).toBe(false);
+  release();
+  await expect.poll(taken).toBe(true);
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(page).toHaveURL(/\/home$/);
+  expect((await creator()).email).toBe('maya@example.com');
 });

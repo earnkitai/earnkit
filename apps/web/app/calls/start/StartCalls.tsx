@@ -13,15 +13,27 @@ const STEPS = [
   { title: '15 minutes with me costs…', hint: 'You keep all of it. Change it any time.' },
 ];
 const FAILED = 'Something went wrong. Try again.';
+const stepIn = (search: URLSearchParams) => {
+  const n = Number(search.get('step'));
+  return Number.isInteger(n) && n >= 1 && n <= STEPS.length ? n : 1;
+};
 const url = (step: number) => (step === 1 ? '/calls/start' : `/calls/start?step=${step}`);
+/**
+ * Straight to the browser, past the router's own copy of pushState and replaceState: the router writes the address a
+ * moment later, which on a quick back or forward lands on the wrong step. Its saved state is kept, so coming back to
+ * this page from another still works. kstep: the entry before this one is the step before.
+ */
+const write = (how: 'pushState' | 'replaceState', step: number, kstep: boolean) => History.prototype[how].call(window.history, { ...window.history.state, kstep }, '', url(step));
 
 /**
  * The four steps. The step is in the address, so the browser's own back and refresh work, and the picks stay in this
  * browser (per account) until they go live, so a second visit picks up where they left. adding: their page is already live.
  */
 export function StartCalls({ who, adding }: { who: string; adding: boolean }) {
-  const asked = Number(useSearchParams().get('step'));
-  const step = asked >= 1 && asked <= STEPS.length && Number.isInteger(asked) ? asked : 1;
+  // Only the first step shown comes from the router. After that the step is ours: on a quick back, forward, Next the
+  // router's address can stay behind the real one, and the screen would be stuck on the old step.
+  const opened = stepIn(useSearchParams());
+  const [step, setStep] = useState(opened);
   const [picks, setPicks] = useState<Picks>(NO_PICKS);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,10 +56,24 @@ export function StartCalls({ who, adding }: { who: string; adding: boolean }) {
     return () => window.removeEventListener('pageshow', back);
   }, [key]);
 
+  useEffect(() => {
+    // Back and forward between steps are ours alone. The router would fetch the page again for each, and now and then
+    // reload it, losing a tap. Leaving this page still goes to the router.
+    const moved = (e: PopStateEvent) => {
+      if (window.location.pathname !== '/calls/start') return;
+      e.stopImmediatePropagation();
+      setStep(stepIn(new URLSearchParams(window.location.search)));
+    };
+    window.addEventListener('popstate', moved, true);
+    return () => window.removeEventListener('popstate', moved, true);
+  }, []);
+
   // A step whose earlier ones have no pick yet: go to the first one that needs it.
   useEffect(() => {
     const last = lastStep(picks);
-    if (ready && step > last) window.history.replaceState(null, '', url(last));
+    if (!ready || step <= last) return;
+    write('replaceState', last, false);
+    setStep(last);
   }, [ready, step, picks]);
 
   // A new step is read out from its title, and starts at the top.
@@ -70,7 +96,10 @@ export function StartCalls({ who, adding }: { who: string; adding: boolean }) {
   };
 
   const go = () => {
-    if (step < STEPS.length) return window.history.pushState({ kstep: true }, '', url(step + 1));
+    if (step < STEPS.length) {
+      write('pushState', step + 1, true);
+      return setStep(step + 1);
+    }
     start(async () => {
       setError(null);
       const r = await goLiveCalls(toProfile(picks)).catch(() => ({ error: FAILED }));
@@ -87,7 +116,11 @@ export function StartCalls({ who, adding }: { who: string; adding: boolean }) {
   };
 
   // The browser's back when we came from the step before; opened at this step, just show the one before.
-  const back = () => ((window.history.state as { kstep?: boolean } | null)?.kstep ? window.history.back() : window.history.replaceState(null, '', url(step - 1)));
+  const back = () => {
+    if ((window.history.state as { kstep?: boolean } | null)?.kstep) return window.history.back();
+    write('replaceState', step - 1, false);
+    setStep(step - 1);
+  };
 
   const can = [picks.roles.length > 0, picks.for.length > 0, true, picks.price !== ''][step - 1];
   const busy = pending || done;

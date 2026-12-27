@@ -160,3 +160,35 @@ test('the share card is a 1200x630 PNG for a live creator and for anyone else', 
     expect(pngSize(await res.body())).toEqual({ width: 1200, height: 630 });
   }
 });
+
+test('typed on a slow phone before the page is interactive: every price survives and goes live', async ({ page }) => {
+  await signIn(page, 'maya_builds', '/privacy');
+  // The page is there, its scripts are not: what a slow connection looks like.
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(/\/_next\/static\/.*\.js/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto('/claim', { waitUntil: 'commit' });
+  const post = page.getByRole('textbox', { name: 'Post price', exact: true });
+  const video = page.getByRole('textbox', { name: 'Video price' });
+  const raise = page.getByRole('button', { name: 'Raise Video price' });
+  await post.fill('275');
+  await video.fill('400');
+  // React marks the nodes it has taken over: none yet, so this really was typed first.
+  const taken = () => post.evaluate((el) => Object.keys(el).some((k) => k.startsWith('__reactProps')));
+  expect(await taken()).toBe(false);
+  release();
+  await expect.poll(taken).toBe(true);
+  await expect(post).toHaveValue('275');
+  // Still being typed in: the caret's box is left alone.
+  await expect(video).toBeFocused();
+  await expect(video).toHaveValue('400');
+  await raise.click();
+  await expect(video).toHaveValue('410');
+  await page.getByRole('button', { name: 'Go live' }).click();
+  await expect(page).toHaveURL(/\/live$/);
+  const row = await db(async (sql) => (await sql`select price_post, price_video, formats_on from kit.creators where handle_lc = 'maya_builds'`)[0]);
+  expect({ ...row }).toEqual({ price_post: 275, price_video: 410, formats_on: ['post', 'video'] });
+});

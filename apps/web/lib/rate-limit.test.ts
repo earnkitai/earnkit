@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { allowColdLookup, clientIp, makeLimiter } from './rate-limit'
+import { actsPerMinute, allowColdLookup, clientIp, makeLimiter, pastesPerHour } from './rate-limit'
 
 test('rate limit: 20 per minute per key, then blocked, then resets', () => {
   const allow = makeLimiter(20, 60_000)
@@ -58,4 +58,18 @@ test('allowColdLookup: 10 cold lookups per IP per 24h, then reset', () => {
   assert.equal(allowColdLookup('ip-a', t0 + 3_600_000), false)
   assert.equal(allowColdLookup('ip-b', t0 + 3_600_000), true)
   assert.equal(allowColdLookup('ip-a', t0 + 86_400_001), true)
+})
+
+test('pastesPerHour: 10, and always 10 in production', () => {
+  assert.equal(pastesPerHour({}), 10)
+  for (const bad of ['', '0', '-5', 'x', '1.5']) assert.equal(pastesPerHour({ KIT_PASTE_PER_HOUR: bad }), 10, bad)
+  assert.equal(pastesPerHour({ KIT_PASTE_PER_HOUR: '100', NODE_ENV: 'development' }), 100)
+  assert.equal(pastesPerHour({ KIT_PASTE_PER_HOUR: '100', NODE_ENV: 'production' }), 10)
+})
+
+test('actsPerMinute: 20, and always 20 in production', () => {
+  assert.equal(actsPerMinute({}), 20)
+  assert.equal(actsPerMinute({ KIT_ACT_PER_MINUTE: 'x' }), 20)
+  assert.equal(actsPerMinute({ KIT_ACT_PER_MINUTE: '200', NODE_ENV: 'development' }), 200)
+  assert.equal(actsPerMinute({ KIT_ACT_PER_MINUTE: '200', NODE_ENV: 'production' }), 20)
 })

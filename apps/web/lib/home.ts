@@ -15,6 +15,8 @@ export const UPDATED_TODAY = 'Updated today already'
 export const BAD_EMAIL = "That isn't an email address."
 export const MAX_TOPICS = 3
 const SIGN_IN = 'Sign in again.'
+/** Live for calls only: the first post format goes on through goLiveChecked (/claim), which checks the X account. */
+export const POSTS_FIRST = 'Add posts from Home first.'
 
 type Result = { ok: true } | { error: string }
 
@@ -63,7 +65,8 @@ export async function creatorHome(xUserId: string): Promise<CreatorHome | null> 
   }
 }
 
-/** Each clamped to its format's floor (lib/prices.ts) up to $100,000, whole dollars; a missing one keeps the stored one. Live creators only. */
+/** Each clamped to its format's floor (lib/prices.ts) up to $100,000, whole dollars; a missing one keeps the stored one. Live creators
+ * with a post format on only: see POSTS_FIRST. */
 export async function savePricesFor(xUserId: string, prices: PriceInput): Promise<Result> {
   const p = clampPrices(prices)
   const rows = await sql`
@@ -72,8 +75,14 @@ export async function savePricesFor(xUserId: string, prices: PriceInput): Promis
       price_podcast = coalesce(${p.podcast ?? null}::int, price_podcast), price_quote = coalesce(${p.quote ?? null}::int, price_quote),
       price_reply = coalesce(${p.reply ?? null}::int, price_reply),
       updated_at = now()
-    where x_user_id = ${xUserId} and live = true returning id`
-  return rows.length ? { ok: true } : { error: SIGN_IN }
+    where x_user_id = ${xUserId} and live = true and cardinality(formats_on) > 0 returning id`
+  return rows.length ? { ok: true } : { error: await whyNoPosts(xUserId) }
+}
+
+/** Why the post settings changed nothing: live with no post format on, or not live at all. */
+async function whyNoPosts(xUserId: string): Promise<string> {
+  const [c] = await sql`select 1 from creators where x_user_id = ${xUserId} and live = true`
+  return c ? POSTS_FIRST : SIGN_IN
 }
 
 /** Known topics only, no repeats, at most 3. An empty list is allowed. */
@@ -113,18 +122,20 @@ export async function setWontDoFor(xUserId: string, text: string): Promise<Resul
 
 /**
  * Which formats are offered. At least one; unknown values, repeats and formats not on sale are dropped. Turning one on
- * needs its price first: EarnKit never fills one in.
+ * needs its price first: EarnKit never fills one in. Someone with none on is refused: see POSTS_FIRST.
  */
 export async function setFormatsFor(xUserId: string, formats: Format[]): Promise<Result> {
   const list = orderedFormats(Array.isArray(formats) ? formats : [])
   if (list.length === 0) return { error: 'Keep at least one format on.' }
-  const [c] = await sql`select formats_on, price_post, price_video, price_podcast, price_quote from creators where x_user_id = ${xUserId}`
+  const [c] = await sql`select formats_on, price_post, price_video, price_podcast, price_quote from creators where x_user_id = ${xUserId} and live = true`
   if (!c) return { error: SIGN_IN }
   const was = orderedFormats(c.formats_on)
+  if (was.length === 0) return { error: POSTS_FIRST }
   const unpriced = list.find((f) => !was.includes(f) && c[`price_${f}`] == null)
   if (unpriced) return { error: `Set your price for a ${NOUN[unpriced]} first.` }
-  const rows = await sql`update creators set formats_on = ${list}, updated_at = now() where x_user_id = ${xUserId} returning id`
-  return rows.length ? { ok: true } : { error: SIGN_IN }
+  const rows = await sql`update creators set formats_on = ${list}, updated_at = now()
+    where x_user_id = ${xUserId} and live = true and cardinality(formats_on) > 0 returning id`
+  return rows.length ? { ok: true } : { error: await whyNoPosts(xUserId) }
 }
 
 /** The format check alone: null when blank or a valid address, else the one message (Task 9: the email ask). */
