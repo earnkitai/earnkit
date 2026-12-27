@@ -7,7 +7,7 @@ import { payQuote } from '../booking/quote'
 import { now as clockNow } from '../clock'
 import { authSecret } from '../auth/session'
 import { BOTH_KINDS, displayName, noticeCopy, type Notice, type NoticeBooking, type NoticeKind, type NotifyKind, type Person } from './copy'
-import { CALL_MONEY_KINDS, callNoticeCopy, callNotices, type CallBooking } from './call-copy'
+import { CALL_MONEY_KINDS, callNoticeCopy, callNotices, missedDeadline, unlink, type CallBooking, type CallNoticeKind, type Due } from './call-copy'
 import { EMAIL_FROM, EMAIL_ORIGIN, renderEmail, type RenderedEmail } from './email-html'
 import { MailError, resendKey, resendSender, type EmailSender, type OutgoingEmail } from './send'
 
@@ -48,6 +48,15 @@ const persistent = () => sql`(kind like 'call\\_%' or kind = 'owner_alert')`
 const MAX_TRIES = 30
 /** After this many failed tries (about two hours) the owner is told, while the tries go on. */
 const TELL_OWNER_TRIES = 3
+
+/** One that goes out this long after it was written is late: the owner is told, when it had a deadline. */
+const LATE_MS = 90 * 60_000
+/**
+ * Call emails to one address in 24h, over every account that gave it: nobody has checked that an address is theirs, so one typed
+ * by someone else can't be flooded. Before paying, and with money waiting (each of those calls was paid for). The bell has the rest.
+ */
+const DAILY_EMAILS = 20
+const DAILY_MONEY_EMAILS = 40
 
 type Hook = (kind: NotifyKind, booking: NoticeSource) => Promise<void>
 let hook: Hook | null = null
@@ -191,6 +200,10 @@ async function record(kind: NoticeKind, src: NoticeSource, key: string): Promise
   // reminder reaches them. A signed-in person who isn't live is told like anyone else.
   if (c.placeholder === true && src.state === 'requested' && (kind === 'requested' || kind === 'reminder')) return []
   const ctx = { booking: await withPayTotal(kind, src), founder: person(f), creator: person(c) }
+  if (src.format === 'call') {
+    ctx.booking = { ...ctx.booking, brief: unlink(ctx.booking.brief) }
+    for (const p of [ctx.founder, ctx.creator]) p.name = unlink(p.name)
+  }
 
   const targets: Target[] = []
   // A kind that goes to both people is written once for each (the row's dedupe key is per person).
@@ -219,11 +232,11 @@ function ownerTargets(n: Notice): Target[] {
 function personTarget(n: Notice, p: Row): Target {
   const xUserId = p.x_user_id as string
   const error = !p.email ? 'no email' : p.email_bookings === false ? 'off' : sender() ? null : 'no key'
-  return { n, xUserId, error, email: error ? null : renderEmail(n, { handle: p.handle as string, offUrl: emailOffUrl(xUserId) }) }
+  return { n, xUserId, error, email: error ? null : renderEmail(n, { handle: p.handle as string, offUrl: emailOffUrl(xUserId), typed: n.kind.startsWith('call_') }) }
 }
 
 /** One row a person and event (the unique dedupe key), then the emails in the background. Returns the new row ids. */
-async function write(kind: Notice['kind'], code: string, key: string, targets: Target[]): Promise<number[]> {
+async function write(kind: Notice['kind'], code: string, key: string, targets: Target[], now?: Date): Promise<number[]> {
   const fresh: number[] = []
   for (const t of targets) {
     const [r] = await sql`
@@ -233,7 +246,7 @@ async function write(kind: Notice['kind'], code: string, key: string, targets: T
       returning id`
     if (!r) continue
     fresh.push(Number(r.id))
-    if (t.error === null) track(deliver(Number(r.id)).catch((e) => logged('deliver', e)))
+    if (t.error === null) track(deliver(Number(r.id), now).catch((e) => logged('deliver', e)))
   }
   return fresh
 }
@@ -269,9 +282,11 @@ function callFromRow(r: Row): CallBooking {
   }
 }
 
+const callKey = (code: string, x: Due) => `${code}:${x.kind}${x.stamp ? `:${x.stamp}` : ''}`
+
 /** Writes the notices this call is due at `now` and doesn't have yet. Returns how many rows were new. */
-async function recordCall(b: CallBooking, now: Date): Promise<number> {
-  const due = callNotices(b, now).map((x) => ({ ...x, key: `${b.code}:${x.kind}${x.stamp ? `:${x.stamp}` : ''}` }))
+async function recordCall(b: CallBooking, now: Date, tried = false): Promise<number> {
+  const due = callNotices(b, now, tried).map((x) => ({ ...x, key: callKey(b.code, x) }))
   if (!due.length) return 0
   const { c, f } = await parties(b)
   if (!c || !f) return 0
@@ -282,14 +297,15 @@ async function recordCall(b: CallBooking, now: Date): Promise<number> {
   const [{ times }] = await sql`select count(*)::int as times from booking_events where booking_id = ${b.id} and kind = 'set_time'`
   const ctx = { booking: b, founder: person(f), creator: person(c), moved: times > 1 }
   let n = 0
-  for (const x of missing) n += (await write(x.kind, b.code, x.key, [personTarget(callNoticeCopy(x.kind, ctx, x.to), x.to === 'creator' ? c : f)])).length
+  for (const x of missing) n += (await write(x.kind, b.code, x.key, [personTarget(callNoticeCopy(x.kind, ctx, x.to), x.to === 'creator' ? c : f)], now)).length
   return n
 }
 
-/** The store calls it after every commit on a call, with the row as committed. Never throws: the sweep writes what this could not. */
-export async function notifyCall(b: CallBooking, now: Date): Promise<void> {
+/** The store calls it after every commit on a call, with the row as committed. Never throws: the sweep writes what this could not.
+ *  tried: the money of a saved decision was just tried and is not there yet (callNotices). */
+export async function notifyCall(b: CallBooking, now: Date, tried = false): Promise<void> {
   try {
-    await recordCall(b, now)
+    await recordCall(b, now, tried)
   } catch (e) {
     logged('call', e)
   }
@@ -324,14 +340,15 @@ export type UnsentNotice = {
   xUserId: string
   /** What they were not told, as their bell says it. */
   title: string
-  why: 'no email' | 'off' | 'no key' | 'failed'
+  why: 'no email' | 'off' | 'no key' | 'capped' | 'stale' | 'failed'
   tries: number
   at: Date
 }
 
 /**
  * A call's emails that are not reaching someone: still failing after a few tries or given up after 24h (any notice, for 7 days),
- * or, while money waits, one we have no way to send (no address, booking emails off, no mail key). The bell has them all.
+ * one that was out of date by the time it could go and had a deadline, or, while money waits, one we have no way to send (no
+ * address, booking emails off, no mail key, too many to that address today). The bell has them all.
  */
 async function unsent(now: Date): Promise<UnsentNotice[]> {
   const rows = await sql`
@@ -340,10 +357,11 @@ async function unsent(now: Date): Promise<UnsentNotice[]> {
       join creators c on c.x_user_id = n.user_x_id
     where n.kind like 'call\\_%' and n.kind <> 'call_unsent' and n.emailed_at is null and n.created_at > ${new Date(now.getTime() - RETRY_FOR_MS)}
       and ((n.email is not null and coalesce(n.email_error, 'failed:') like 'failed:%' and (n.email_tries >= ${TELL_OWNER_TRIES} or n.created_at <= ${new Date(now.getTime() - IDEMPOTENT_MS)}))
-        or (n.email_error in ('no email', 'off', 'no key') and n.kind = any(${CALL_MONEY_KINDS as string[]}::text[]) and b.state in ('funded', 'live', 'flagged')))
+        or n.email_error = 'stale'
+        or (n.email_error in ('no email', 'off', 'no key', 'capped') and n.kind = any(${CALL_MONEY_KINDS as string[]}::text[]) and b.state in ('funded', 'live', 'flagged')))
     order by n.id desc`
   return rows.map((r) => {
-    const why = (['no email', 'off', 'no key'] as const).find((w) => w === r.email_error) ?? 'failed'
+    const why = (['no email', 'off', 'no key', 'capped', 'stale'] as const).find((w) => w === r.email_error) ?? 'failed'
     return { id: Number(r.id), code: r.booking_code, handle: r.handle, xUserId: r.user_x_id, title: r.title, why, tries: Number(r.email_tries), at: r.created_at }
   })
 }
@@ -353,39 +371,79 @@ export async function unsentCallNotices(ownerXId: string | null | undefined, now
   return ownerXId && ownerIds().includes(ownerXId) ? unsent(now) : null
 }
 
-const WHY_UNSENT = { 'no email': 'We have no email address for them.', off: 'They turned booking emails off.', 'no key': 'Email is not set up on the server.', failed: 'The mail service keeps refusing it.' } as const
+const WHY_UNSENT = {
+  'no email': 'We have no email address for them.',
+  off: 'They turned booking emails off.',
+  'no key': 'Email is not set up on the server.',
+  capped: 'That address already got as many emails as we send in a day.',
+  stale: 'It was out of date by the time it could go out, so it was not sent.',
+  failed: 'The mail service keeps refusing it.',
+  late: 'It went out late.',
+} as const
 
-/** Tells the owner about each of those once: one per failing email, one per person and call when there is no way to email them. */
+/** Tells the owner once about one notice, by its row: a second one that didn't reach the same person is news again. */
+async function tellUnsent(u: Pick<UnsentNotice, 'id' | 'code' | 'handle' | 'title'> & { why: keyof typeof WHY_UNSENT }): Promise<number> {
+  const late = u.why === 'late'
+  const notice: Notice = {
+    kind: 'call_unsent', to: 'owner', path: '/admin', cta: 'Open admin', paid: false,
+    subject: late ? `Call ${u.code}: an email reached @${u.handle} late` : `Call ${u.code}: an email didn't reach @${u.handle}`,
+    headline: late ? `@${u.handle} heard late about call ${u.code}` : `@${u.handle} may not know about call ${u.code}`,
+    amount: 'Call',
+    money: late ? 'An email went out late' : 'An email did not go out',
+    note: `${WHY_UNSENT[u.why]} The bell on EarnKit has it. A message on X would reach them.`,
+    details: [['Person', `@${u.handle}`], ['Notice', u.title]],
+  }
+  return (await write('call_unsent', u.code, `${u.code}:call_unsent:${u.id}`, ownerTargets(notice))).length
+}
+
+/** From the sweep: each of those the owner hasn't heard about. */
 async function unsentDue(now: Date): Promise<number> {
   let n = 0
-  for (const u of await unsent(now)) {
-    const notice: Notice = {
-      kind: 'call_unsent', to: 'owner', path: '/admin', cta: 'Open admin', paid: false,
-      subject: `Call ${u.code}: an email didn't reach @${u.handle}`,
-      headline: `@${u.handle} may not know about call ${u.code}`,
-      amount: 'Call',
-      money: 'An email did not go out',
-      note: `${WHY_UNSENT[u.why]} The bell on EarnKit has it. A message on X would reach them.`,
-      details: [['Person', `@${u.handle}`], ['Notice', u.title]],
-    }
-    n += (await write('call_unsent', u.code, `${u.code}:call_unsent:${u.why === 'failed' ? u.id : u.xUserId}`, ownerTargets(notice))).length
-  }
+  for (const u of await unsent(now)) n += await tellUnsent(u)
   return n
+}
+
+/** The call a person's notice is about, and whether that notice is still one they are due at `now`. Null for any other row. */
+async function callOf(row: Row, now: Date): Promise<{ due: boolean; missed: boolean; handle: string } | null> {
+  if (!String(row.kind).startsWith('call_') || OWNER_KINDS.has(row.kind)) return null
+  const [r] = await sql`select * from bookings where code = ${row.booking_code} and chain_id = ${currentChainId()}`
+  if (!r) return null
+  const b = callFromRow(r)
+  const { c, f } = await parties(b)
+  const due = callNotices(b, now, true).some((x) => callKey(b.code, x) === row.dedupe_key && (x.to === 'creator' ? c : f)?.x_user_id === row.user_x_id)
+  return { due, missed: missedDeadline(row.kind as CallNoticeKind, b.state), handle: (c?.x_user_id === row.user_x_id ? c : f)?.handle as string }
+}
+
+/** Whether this address had its day's worth of call emails. */
+async function capped(to: string, kind: CallNoticeKind, now: Date): Promise<boolean> {
+  const [{ n }] = await sql`
+    select count(*)::int as n from notifications n join creators c on c.x_user_id = n.user_x_id
+    where lower(c.email) = lower(${to}) and n.kind like 'call\\_%' and n.emailed_at > ${new Date(now.getTime() - DAY_MS)}`
+  return n >= (CALL_MONEY_KINDS.includes(kind) ? DAILY_MONEY_EMAILS : DAILY_EMAILS)
 }
 
 /**
  * Sends one row's email (at most twice in all; a persistent one until it goes out). Never throws for a failed send: the row
  * records it. A persistent row is claimed first (no error, email_tried_at now), so nobody else sends it meanwhile.
+ * retry: the email was written earlier, so a call's is sent only if that notice is still due now. What changed since has its own.
  */
-async function deliver(id: number, now: Date = clockNow()): Promise<void> {
+async function deliver(id: number, now: Date = clockNow(), retry = false): Promise<void> {
   const [row] = await sql`
     update notifications set email_tries = email_tries + 1, email_tried_at = ${now}, email_error = case when ${persistent()} then null else email_error end
     where id = ${id} and emailed_at is null and email is not null
       and case when ${persistent()} then email_tries < ${MAX_TRIES} and (email_error is not null or email_tried_at is null or email_tried_at <= ${new Date(now.getTime() - CRASHED_AFTER_MS)})
         else email_tries < 2 end
-    returning id, user_x_id, email`
+    returning id, user_x_id, email, kind, booking_code, dedupe_key, title, created_at`
   if (!row) return
   const fail = (why: string) => sql`update notifications set email_error = ${why} where id = ${id}`
+  const call = retry ? await callOf(row, now) : null
+  const tell = async (why: 'stale' | 'late') => {
+    if (call?.missed) await tellUnsent({ id, code: row.booking_code, handle: call.handle, title: row.title, why })
+  }
+  if (call && !call.due) {
+    await fail(call.missed ? 'stale' : 'not needed')
+    return tell('stale')
+  }
   let to: string | null
   if (row.user_x_id === OWNER_ROW) to = process.env.KIT_OWNER_EMAIL?.trim() || null
   else {
@@ -396,6 +454,7 @@ async function deliver(id: number, now: Date = clockNow()): Promise<void> {
   if (!to) return void (await fail('no email'))
   const send = sender()
   if (!send) return void (await fail('no key'))
+  if (row.user_x_id !== OWNER_ROW && String(row.kind).startsWith('call_') && (await capped(to, row.kind as CallNoticeKind, now))) return void (await fail('capped'))
   const m = row.email as RenderedEmail
   const out: OutgoingEmail = { to, from: EMAIL_FROM, subject: m.subject, html: m.html, text: m.text, headers: m.headers, idempotencyKey: `notification-${id}` }
   try {
@@ -405,7 +464,8 @@ async function deliver(id: number, now: Date = clockNow()): Promise<void> {
     logged('email', e)
     return void (await fail(`failed: ${status}`))
   }
-  await sql`update notifications set emailed_at = now(), email_error = null where id = ${id}`
+  await sql`update notifications set emailed_at = ${now}, email_error = null where id = ${id}`
+  if (now.getTime() - (row.created_at as Date).getTime() >= LATE_MS) await tell('late')
 }
 
 /** The hook the store calls after a transition commits. Never throws. */
@@ -552,7 +612,8 @@ export async function alertsDue(now: Date, bookingId: number | null = null): Pro
  *   idempotency key still dedupes it at Resend;
  * - a crashed send (tried, no outcome recorded, over 10 minutes old), also only under 24h old.
  * A persistent row instead gets a try on every sweep while under 24h old: refused, unknown, crashed, or never started. The same
- * idempotency key covers all of them, so none can arrive twice, and after 24h nothing is sent. Returns how many were tried.
+ * idempotency key covers all of them, so none can arrive twice, and after 24h nothing is sent. A call's is dropped instead when
+ * it is no longer true (deliver). Returns how many were tried.
  */
 export async function retryEmails(now: Date): Promise<number> {
   const week = new Date(now.getTime() - RETRY_FOR_MS)
@@ -561,7 +622,7 @@ export async function retryEmails(now: Date): Promise<number> {
   const rows = await sql`
     select id from notifications
     where emailed_at is null and email is not null and case when ${persistent()} then
-        email_tries < ${MAX_TRIES} and created_at > ${day} and (email_error like 'failed:%' or (email_error is null and coalesce(email_tried_at, created_at) <= ${crashed}))
+        email_tries < ${MAX_TRIES} and created_at > ${day} and (email_error like 'failed:%' or email_error = 'capped' or (email_error is null and coalesce(email_tried_at, created_at) <= ${crashed}))
       else email_tries > 0 and email_tries < 2 and created_at > ${week}
         and ((email_error like 'failed:%' and email_error <> 'failed: 0')
           or (email_error = 'failed: 0' and created_at > ${day})
@@ -569,7 +630,7 @@ export async function retryEmails(now: Date): Promise<number> {
     order by id`
   for (const r of rows) {
     try {
-      await deliver(Number(r.id), now)
+      await deliver(Number(r.id), now, true)
     } catch (e) {
       logged('retry', e)
     }

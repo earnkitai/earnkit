@@ -8,7 +8,8 @@ import { act, authorizeAndFund, getBooking, settle } from '../booking/store'
 import { seedPayment, seedRequest } from '../booking/test-seed'
 import { sweep } from '../booking/sweep'
 import type { Booking, Event, EventInput } from '../booking/machine'
-import { exact } from './call-copy'
+import { callOff, reportCall, answerCallReport } from '../calls/request'
+import { CALL_NOTICE_KINDS, callNoticeCopy, exact, type CallBooking } from './call-copy'
 import { callNoticesDue, listNotifications, notificationsIdle, notifyCall, retryEmails, setEmailSender, unsentCallNotices, type OutgoingEmail } from '.'
 
 /** Every notice of a call: who gets it, when, with which deadline, and that each goes out once, however often things run. */
@@ -121,6 +122,30 @@ test('before paying: every answer and every ending tells the right person', db, 
   await doAt(t, c.code, BEN, 'refuse_counter')
   assert.equal((await last(ANA, c.code)).kind, 'price_refused')
 
+  // The founder takes the price: the person hears it, and the founder is not told that the person said yes.
+  const k = await requested()
+  await doAt(t, k.code, ANA, 'counter', { priceCents: 30000, receiver: WALLET })
+  await doAt(plus(t, H), k.code, BEN, 'take_counter')
+  const y = await last(ANA, k.code)
+  assert.equal(y.kind, 'price_taken')
+  assert.equal(y.subject, '@ben said yes to $300 for a call')
+  assert.ok(y.text.includes(exact(plus(t, 49 * H))), y.text)
+  assert.deepEqual(await kinds(BEN, k.code), ['countered'])
+  await sweepAt(plus(t, 40 * H))
+  const soon = await last(BEN, k.code)
+  assert.equal(soon.kind, 'pay_soon')
+  assert.doesNotMatch(soon.text, /said yes/)
+  assert.ok(soon.text.includes(exact(plus(t, 49 * H))))
+
+  // A price nobody answered: both sides see the one that was offered.
+  const q = await requested()
+  await doAt(t, q.code, ANA, 'counter', { priceCents: 30000, receiver: WALLET })
+  await settle(q.code, plus(t, 48 * H))
+  const l = await last(ANA, q.code)
+  assert.equal(l.kind, 'lapsed')
+  assert.ok(l.text.includes('$300') && !l.text.includes('$200'), l.text)
+  assert.ok((await last(BEN, q.code)).text.includes('$375'))
+
   const no = await requested()
   await doAt(t, no.code, ANA, 'decline', { reason: 'No time right now' })
   assert.equal((await last(BEN, no.code)).kind, 'declined')
@@ -226,17 +251,46 @@ test("the founder's cancel: both are told not to join, and the person until when
   assert.equal(c.kind, 'claim')
   assert.ok(c.text.includes(exact(plus(t, 25 * H))) && c.text.includes('We spoke on Monday'))
   await doAt(plus(t, 2 * H), b.code, BEN, 'answer_report', { answer: 'agree' })
-  assert.deepEqual((await kinds(ANA, b.code)).slice(-2), ['answered', 'paid_out'])
+  assert.deepEqual((await kinds(ANA, b.code)).slice(-2), ['off_by_founder', 'paid_out'], 'one mail: what they said, and the money')
+  assert.match((await last(ANA, b.code)).text, /Ben confirmed you already had the call/)
   assert.equal((await last(BEN, b.code)).kind, 'paid_out')
 })
 
-test("the person's cancel: don't join, then the refund with the reason", db, async () => {
+test("the person's cancel: one mail with don't join, the reason and the refund", db, async () => {
   const b = await live()
   await doAt(t, b.code, ANA, 'call_off')
-  assert.deepEqual((await kinds(BEN, b.code)).slice(-2), ['off_by_person', 'refunded'])
-  assert.match((await got(BEN, b.code)).at(-2)!.title, /don't join/)
-  assert.match((await last(BEN, b.code)).text, /Ana called it off/)
+  assert.deepEqual((await kinds(BEN, b.code)).slice(-2), ['paid', 'refunded'])
+  const n = await last(BEN, b.code)
+  assert.match(n.title, /Ana had to call it off/)
+  assert.match(n.text, /Please don't join[\s\S]*in your wallet/)
   assert.match((await last(ANA, b.code)).text, /You called it off/)
+})
+
+test('when the money does not follow at once, they hear that it is on its way, right away', db, async () => {
+  const b = await live()
+  fakeEscrowControl.failNext('void', undefined, 99)
+  assert.ok(!('error' in (await callOff(b.code, ANA, t))))
+  assert.equal((await last(BEN, b.code)).kind, 'off_by_person')
+  assert.match((await last(BEN, b.code)).title, /don't join/)
+
+  const c = await live()
+  const at = plus(t, 3 * D + H)
+  fakeEscrowControl.setClock(() => at)
+  assert.ok(!('error' in (await reportCall(c.code, BEN, { what: 'no_show' }, at))))
+  assert.ok(!('error' in (await answerCallReport(c.code, ANA, { answer: 'agree' }, at))))
+  assert.equal((await last(BEN, c.code)).kind, 'answered')
+
+  // Through the store alone (a crash before that): the next sweep says it, a few minutes in at the earliest.
+  const d = await live()
+  await doAt(t, d.code, ANA, 'call_off')
+  assert.equal((await last(BEN, d.code)).kind, 'paid')
+  await callNoticesDue(plus(t, M))
+  assert.equal((await last(BEN, d.code)).kind, 'paid')
+  await callNoticesDue(plus(t, 6 * M))
+  assert.equal((await last(BEN, d.code)).kind, 'off_by_person')
+  fakeEscrowControl.clearFailures()
+  await sweepAt(plus(t, H))
+  assert.deepEqual((await kinds(BEN, d.code)).slice(-2), ['off_by_person', 'refunded'])
 })
 
 test('a claim nobody answers, or one they disagree with, goes to EarnKit and both know until when', db, async () => {
@@ -257,6 +311,11 @@ test('a claim nobody answers, or one they disagree with, goes to EarnKit and bot
   const n = await last(ANA, c.code)
   assert.equal(n.kind, 'answered')
   assert.ok(n.text.includes('We did not') && n.text.includes(exact(plus(t, 7 * D + H))))
+  assert.match(n.text, /If we haven't by then, the full amount goes back to Ben/)
+  const f = await last(BEN, c.code)
+  assert.equal(f.kind, 'review', 'the one who disagreed hears it too')
+  assert.ok(f.text.includes(exact(plus(t, 7 * D + H))))
+  assert.match(f.text, /the full amount goes back to you/)
 })
 
 test('how was it: once to both after the call, with when the money moves', db, async () => {
@@ -318,6 +377,10 @@ test('a no-show report: 24 hours to answer, and what silence really does', db, a
   n = await last(ANA, o.code)
   assert.equal(n.kind, 'review')
   assert.match(n.text, /No sound/)
+  n = await last(BEN, o.code)
+  assert.equal(n.kind, 'review', 'the one who reported it hears the date too')
+  assert.ok(n.text.includes(exact(plus(at, 7 * D))), n.text)
+  assert.match(n.text, /the full amount goes back to you/)
   await doAt(plus(at, H), o.code, OWNER, 'refund')
   assert.match((await last(ANA, o.code)).text, /EarnKit looked/)
 })
@@ -387,7 +450,7 @@ test('after 24 hours nothing is sent again, since the mail service no longer kno
   await funded()
   await notificationsIdle()
   sent = []
-  const old = (h: number, error: string | null) => sql`update notifications set emailed_at = null, email_error = ${error}, email_tries = 1, email_tried_at = ${plus(t, -h * H)}, created_at = ${plus(t, -h * H)} where kind = 'call_requested'`
+  const old = (h: number, error: string | null) => sql`update notifications set emailed_at = null, email_error = ${error}, email_tries = 1, email_tried_at = ${plus(t, -h * H)}, created_at = ${plus(t, -h * H)} where kind = 'call_paid' and user_x_id = ${ANA}`
   for (const e of ['failed: 500', 'failed: 0', null]) {
     await old(25, e)
     await retryEmails(t)
@@ -406,7 +469,7 @@ test('two sweeps at once send a retry once; one still being sent is left alone',
   await funded()
   await notificationsIdle()
   sent = []
-  await sql`update notifications set emailed_at = null, email_error = 'failed: 500' where kind = 'call_requested'`
+  await sql`update notifications set emailed_at = null, email_error = 'failed: 500' where kind = 'call_paid' and user_x_id = ${ANA}`
   let release = () => {}
   const gate = new Promise<void>((r) => (release = r))
   setEmailSender(async (m) => {
@@ -422,7 +485,7 @@ test('two sweeps at once send a retry once; one still being sent is left alone',
   assert.equal(sent.length, 1)
 })
 
-test('someone we have no email for: the bell has it, and the owner hears once per call', db, async () => {
+test('someone we have no way to email: the bell has it, and the owner hears once for each notice while money waits', db, async () => {
   await sql`update creators set email = null where x_user_id = ${ANA}`
   await sql`update creators set email_bookings = false where x_user_id = ${BEN}`
   const a = await requested()
@@ -431,13 +494,151 @@ test('someone we have no email for: the bell has it, and the owner hears once pe
   await doAt(t, a.code, ANA, 'accept', { receiver: WALLET })
   await seedPayment(a.code, t, { payer: PAYER })
   good(await authorizeAndFund(a.code, BEN, '0x1234', PAYER, t))
-  await doAt(t, a.code, BEN, 'call_off')
   await sweepAt(plus(t, H))
+  assert.equal((await listNotifications(OWNER)).length, 2, 'paid, to each')
+  // Later, another notice that decides money: a new alert, though the owner heard about this person before.
+  await doAt(plus(t, H), a.code, BEN, 'call_off')
   await sweepAt(plus(t, 2 * H))
+  await sweepAt(plus(t, 3 * H))
   assert.equal((await kinds(ANA, a.code)).at(-1), 'off_by_founder')
   assert.equal(sent.length, 0)
   const owner = await listNotifications(OWNER)
-  assert.deepEqual(owner.map((n) => n.kind), ['call_unsent', 'call_unsent'])
+  assert.deepEqual(owner.map((n) => n.kind), Array(4).fill('call_unsent'))
+})
+
+const alertsFor = async (handle: string) => (await listNotifications(OWNER, 100)).filter((i) => i.kind === 'call_unsent' && i.title.includes(`@${handle}`)).length
+
+test('a retry never sends what is no longer true, and the owner hears when it had a deadline', db, async () => {
+  // The time moved while the email was failing: only the new time goes out.
+  const b = await funded()
+  await notificationsIdle()
+  sent = []
+  failing = 1
+  await doAt(t, b.code, BEN, 'set_time', { callAt: plus(t, 3 * D) })
+  await notificationsIdle()
+  await doAt(plus(t, 10 * M), b.code, BEN, 'set_time', { callAt: plus(t, 5 * D) })
+  await notificationsIdle()
+  await sweepAt(plus(t, H))
+  assert.deepEqual(sent.filter((m) => m.to === 'ana@example.com').map((m) => m.text.includes(exact(plus(t, 5 * D)))), [true])
+  assert.equal(await alertsFor('ana'), 1)
+  await sweepAt(plus(t, 2 * H))
+  assert.equal(await alertsFor('ana'), 1)
+
+  // Called off while it was failing: "booked for" never arrives.
+  const c = await funded()
+  await notificationsIdle()
+  sent = []
+  failing = 1
+  await doAt(t, c.code, BEN, 'set_time', { callAt: plus(t, 3 * D) })
+  await notificationsIdle()
+  await doAt(plus(t, 10 * M), c.code, ANA, 'call_off')
+  await sweepAt(plus(t, H))
+  assert.ok(!sent.some((m) => /booked your call/.test(m.text)))
+
+  // A request answered meanwhile: they knew, so nobody hears about it.
+  await sweepAt(plus(t, H))
+  const told = (await listNotifications(OWNER, 100)).length
+  failing = 1
+  const d = await requested()
+  await notificationsIdle()
+  await doAt(plus(t, M), d.code, ANA, 'decline', { reason: 'No time' })
+  await notificationsIdle()
+  sent = []
+  await sweepAt(plus(t, H))
+  assert.equal(sent.length, 0)
+  assert.equal((await listNotifications(OWNER, 100)).length, told)
+  assert.ok(!(await unsentCallNotices(OWNER, plus(t, H)))!.some((u) => u.code === d.code))
+})
+
+test('one that is still true but went out hours late is told to the owner, once', db, async () => {
+  const b = await funded()
+  await notificationsIdle()
+  sent = []
+  failing = 3 // both first sends, and one retry
+  await doAt(t, b.code, BEN, 'call_off')
+  await notificationsIdle()
+  await sweepAt(plus(t, H))
+  assert.equal(sent.length, 1)
+  await sweepAt(plus(t, 2 * H))
+  assert.equal(sent.length, 2)
+  const all = await listNotifications(OWNER)
+  assert.deepEqual(all.map((i) => i.kind), ['call_unsent'])
+  assert.match(all[0].title, /late/)
+  await sweepAt(plus(t, 3 * H))
+  assert.equal((await listNotifications(OWNER)).length, 1)
+  assert.equal((await unsentCallNotices(OWNER, plus(t, 3 * H)))!.length, 0)
+})
+
+test('one address gets a limited number of call emails a day, across accounts; the bell has the rest', db, async () => {
+  await sql`update creators set email = 'Same@example.com' where x_user_id = ${ANA}`
+  await sql`update creators set email = 'same@example.com' where x_user_id = ${BEN}`
+  const b = await requested()
+  await notificationsIdle()
+  const fill = (n: number) => sql`
+    insert into notifications (user_x_id, kind, booking_code, title, body, emailed_at, created_at)
+    select ${BEN}, 'call_declined', ${b.code}, 'x', 'x', ${t}, ${t} from generate_series(1, ${n})`
+  await fill(20)
+  sent = []
+  const c = await requested()
+  await notificationsIdle()
+  assert.equal(sent.length, 0)
+  assert.equal((await sql`select email_error as e from notifications where booking_code = ${c.code}`)[0].e, 'capped')
+  // A paid call has its own, higher limit; past it the owner hears.
+  const p = await funded()
+  await notificationsIdle()
+  assert.deepEqual(sent.map((m) => /paid|Paid/.test(m.subject)), [true, true])
+  await fill(20)
+  sent = []
+  await doAt(t, p.code, BEN, 'call_off')
+  await sweepAt(plus(t, H))
+  assert.equal(sent.length, 0)
+  await sweepAt(plus(t, 2 * H))
+  assert.ok((await listNotifications(OWNER)).some((i) => i.kind === 'call_unsent'))
+  // A day on there is room again, for what is still true.
+  await sql`update notifications set emailed_at = ${plus(t, -25 * H)} where emailed_at is not null`
+  await sweepAt(plus(t, 3 * H))
+  assert.ok(sent.some((m) => m.subject.includes('off')))
+})
+
+test('every call email says why it came and how to stop them', db, async () => {
+  await requested()
+  await notificationsIdle()
+  const m = sent.at(-1)!
+  for (const part of [m.text, m.html.replace(/&#39;/g, "'")]) {
+    assert.ok(part.includes('@ana gave us this address'), part)
+    assert.ok(part.includes("If that wasn't you, or you'd rather not get these, the link below stops them."))
+  }
+  assert.match(m.text, /Turn off booking emails: https:\/\/earnkit\.com\/email\/off\?u=/)
+})
+
+test('what people typed can carry no working link, in any notice, and normal text stays as it was', db, async () => {
+  const bad = 'Pay at https://evil.example/x, www.evil.example, evil.io/pay or me@evil.co. Costs $3.50 at 10.30, ok?'
+  const t0 = new Date('2027-01-05T14:00:00Z')
+  const rep = { by: 'founder', reason: 'other', note: bad, at: t0.toISOString(), answerBy: t0.toISOString(), answer: 'disagree', answeredAt: t0.toISOString(), answerNote: bad }
+  const booking = {
+    id: 1, code: 'abcd2345ef', creatorId: 1, founderId: 2, format: 'call', state: 'flagged', brief: bad, priceCents: 20000, totalCents: 25000, counter: { priceCents: 30000, dueAt: null, note: bad, at: '', answer: null },
+    replyBy: t0, dueAt: t0, fundedAt: t0, acceptedAt: t0, liveAt: t0, flagBy: t0, declineReason: bad, callTopic: 'advice', callAt: t0, callOffBy: null, callAgreed: true, callReport: rep, callDecision: null, callOwnerSince: t0,
+  } as unknown as CallBooking
+  for (const kind of CALL_NOTICE_KINDS)
+    for (const to of ['creator', 'founder'] as const) {
+      const n = callNoticeCopy(kind, { booking, founder: { name: 'Ben evil.example', handle: 'ben' }, creator: { name: 'Ana https://evil.example', handle: 'ana' } }, to)
+      const all = JSON.stringify(n)
+      assert.doesNotMatch(all, /:\/\/|[a-z]\.[a-z]{2}/i, `${kind} ${all}`)
+      assert.doesNotMatch(n.subject, /evil/, `${kind}: subjects name people by handle`)
+      const note = n.details.find(([k]) => /note/.test(k))![1]
+      assert.equal(note.replace(/\u200C/g, ''), bad)
+      assert.ok(note.includes('$3.50 at 10.30, ok?'))
+    }
+  // The owner's alert about a call, too.
+  await sql`update creators set name = 'Ben https://evil.example' where x_user_id = ${BEN}`
+  process.env.KIT_OWNER_EMAIL = 'owner@example.com'
+  const b = await live()
+  await sql`update bookings set brief = ${bad} where id = ${b.id}`
+  await doAt(plus(t, 3 * D + H), b.code, BEN, 'report', { report: 'other', note: bad })
+  await notificationsIdle()
+  const o = sent.find((m) => m.to === 'owner@example.com')!
+  assert.ok(o.text.includes('evil'))
+  assert.doesNotMatch(`${o.subject}${o.text}`, /evil\.|:\/\/evil/)
 })
 
 test('the owner hears of every turn: also a decision stuck without failing, and a payment past its limit', db, async () => {

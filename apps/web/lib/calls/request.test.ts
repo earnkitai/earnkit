@@ -5,6 +5,7 @@ import { isTestDb, resetKitForTests } from '../test-db'
 import { now as clockNow } from '../clock'
 import { signSession } from '../auth/session'
 import { fakeEscrowControl } from '../chain/fake-escrow'
+import { acceptRequest, counterRequest } from '../booking/request'
 import { authorizeAndFund, getBooking, settle } from '../booking/store'
 import { seedPayment, seedRequest } from '../booking/test-seed'
 import type { Booking } from '../booking/machine'
@@ -127,6 +128,26 @@ test('ask: their request rule and the three open requests hold, also when sent a
   assert.match((all.find((r) => 'error' in r) as { error: string }).error, /3 open requests to @ana/)
 })
 
+test('ask: a few times a day to one person and in all, counting the closed ones', db, async () => {
+  const t = clockNow()
+  for (let i = 0; i < 3; i++) good(await withdrawCall(await asked(t), BEN, t))
+  assert.match((await ask(plus(t, H)) as { error: string }).error, /3 times in the last day/)
+  assert.equal((await sql`select 1 from bookings`).length, 3)
+  assert.ok('code' in (await ask(t, {}, EVE)), 'only for this founder')
+  const late = plus(t, D + M)
+  // At once: still no more than three.
+  const all = await Promise.all([1, 2, 3, 4, 5].map(() => ask(late)))
+  assert.equal(all.filter((r) => 'code' in r).length, 3)
+
+  for (let i = 0; i < 4; i++) {
+    await person(`fx-p${i}`, `p${i}`)
+    good(await goLiveWithCalls(`fx-p${i}`, { roles: ['founder'], for: ['advice'], price: 200 }))
+  }
+  for (const [i, n] of [[0, 3], [1, 3], [2, 1]]) for (let k = 0; k < n; k++) good(await ask(late, { handle: `p${i}` }))
+  assert.match((await ask(late, { handle: 'p3' }) as { error: string }).error, /10 people|10 calls/)
+  assert.ok('code' in (await ask(plus(late, D + M), { handle: 'p3' })))
+})
+
 test('ask: an email is saved, and control characters never reach the database', db, async () => {
   const t = clockNow()
   const code = good(await ask(t, { note: 'Hi\u0000 there\nline two', email: 'new@Example.com' })).code
@@ -166,6 +187,17 @@ test('another price: whole dollars from $50, once, with the wallet and link, and
   const other = await asked(t)
   good(await counterCall(other, ANA, { price: 100 }, t))
   assert.equal(good(await refuseCallPrice(other, BEN, t)).state, 'cancelled')
+})
+
+test('the older answers for posts refuse a call, so its yes always has a booking link', db, async () => {
+  const t = clockNow()
+  const code = await asked(t)
+  const before = await get(code)
+  for (const r of [await acceptRequest(code, ANA, { dueAt: '', payout: WALLET }, t), await counterRequest(code, ANA, { priceCents: 30000, payout: WALLET }, t)]) assert.ok('error' in r && /call/.test(r.error), JSON.stringify(r))
+  assert.deepEqual(await get(code), before)
+  assert.equal((await sql`select payout_address from creators where x_user_id = ${ANA}`)[0].payout_address, null)
+  const stranger = await acceptRequest(code, EVE, { dueAt: '', payout: WALLET }, t)
+  assert.deepEqual(stranger, await acceptRequest('aaaaaaaaaa', EVE, { dueAt: '', payout: WALLET }, t))
 })
 
 test('no, with a reason; and the founder can take a request back', db, async () => {
