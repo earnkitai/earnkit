@@ -5,7 +5,7 @@ import { getSession, getSignedInNav } from '../../lib/auth/session';
 import Link from 'next/link';
 import { creatorEarnings, creatorHome, creatorNeedsYou } from '../../lib/home';
 import { callsNeedingYou, byDeadline } from '../../lib/booking/list';
-import { turnLine } from '../../lib/calls/says';
+import { priceNow, turnLine } from '../../lib/calls/says';
 import { Says } from '../ui/calls/bits';
 import { hasUnseen } from '../../lib/notify';
 import { now as clockNow } from '../../lib/clock';
@@ -32,7 +32,7 @@ export default async function CreatorHomePage() {
   const now = clockNow();
   const [earned, postNeeds, calls, unseen, nav] = await Promise.all([creatorEarnings(session.xUserId), creatorNeedsYou(session.xUserId, now), callsNeedingYou(session.xUserId, now), hasUnseen(session.xUserId), getSignedInNav()]);
 
-  const needs = [...postNeeds.map((n) => ({ ...n, turn: null, post: n })), ...calls.map((b) => ({ code: b.code, by: b.by, turn: turnLine(b.call!), priceCents: b.call!.total ?? b.priceCents, post: null }))].sort(byDeadline);
+  const needs = [...postNeeds.map((n) => ({ ...n, turn: null, post: n })), ...calls.map((b) => ({ code: b.code, by: b.by, turn: turnLine(b.call!), priceCents: priceNow(b.call!), post: null }))].sort(byDeadline);
 
   const site = siteUrl();
   const url = `${site}/@${me.handle}`;

@@ -25,6 +25,7 @@
 .cgrow{flex:0 0 0}
 .cgo{margin-top:32px;padding:16px 34px}
 .btn:disabled{opacity:.6;cursor:default}
+.btn[data-wait]:disabled{opacity:1}
 
 /* Payout sheet */
 .psh{position:fixed;inset:0;z-index:20;background:rgba(14,18,34,.22);display:flex;align-items:center;justify-content:center;padding:20px;animation:pshdim .18s ease-out both}

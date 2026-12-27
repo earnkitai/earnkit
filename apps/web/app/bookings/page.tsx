@@ -53,7 +53,7 @@ function Rows({ list, label, again }: { list: ListedBooking[]; label: string; ag
           <CreatorAvatar name={b.person.name} handle={b.person.handle} url={b.person.avatarUrl} size={36} />
           <Link href={`/b/${b.code}`} className="bkrm" style={{ color: 'inherit', textDecoration: 'none' }}>
             <div className="bkrn">
-              {money(b.priceCents)} · {b.call?.topic ? TOPIC_LABEL[b.call.topic] : FORMAT[b.format].label} · {b.person.name}
+              {money(b.call?.screen.is === 'suggested' ? b.call.screen.price : b.priceCents)} · {b.call?.topic ? TOPIC_LABEL[b.call.topic] : FORMAT[b.format].label} · {b.person.name}
             </div>
             <div className="mut bkrs">
               {b.call ? (

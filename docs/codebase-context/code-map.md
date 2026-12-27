@@ -707,7 +707,7 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 ### v8.0 calls (Task 5)
 
 - `apps/web/lib/calls/view.ts`: `callView(view, side, now)`, `callScreen`, `callCan`, `yourTurn`, `CallView`, `CallScreen`; `lib/calls/when.ts`: `moment`, `oneLine`, `boxValue`, `boxTime`, `calendarFile`; `choices.ts`: `notForLine`, `ALSO_TAKE`
-- `apps/web/lib/calls/says.ts`: every sentence about money or a deadline (`payPromise`, `closeTime`, `notAgreed`, `waitingLine`, `answerLine`, `afterLine`, `decidedLine`, `turnLine`, `turnEnds`); `lib/calls/test-call.ts`: calls for tests, moved by the real machine; `lib/booking/call-rules.ts`: `refundShown`, `REFUND_CHANGED`
+- `apps/web/lib/calls/says.ts`: every sentence about money or a deadline (`payPromise`, `closeTime`, `notAgreed`, `waitingLine`, `answerLine`, `afterLine`, `quietLine`, `beforeLine`, `noTime`, `offLine`, `reviewLine`, `paidSplit`, `decidedLine`, `priceNow`, `turnLine`, `turnEnds`), written into emails by `say` (`lib/notify/call-copy.ts`); `lib/calls/test-call.ts`: calls for tests, moved by the real machine; `lib/booking/call-rules.ts`: `refundShown`, `REFUND_CHANGED`
 - `apps/web/app/people/` (`page.tsx`, `FindPeople.tsx`, `actions.ts`), `apps/web/app/u/[handle]/ask/` (`page.tsx`, `AskForm.tsx`)
 - `apps/web/app/b/[code]/call.tsx`: `CallPage` (both sides and the owner); `apps/web/app/ui/calls/CallBooking.tsx` (every screen), `bits.tsx` (`When`, `Day`, `Says`, `useMoment`, `useAct`, `RefreshAt`)
 - `apps/web/app/ui/use-ready.ts`: `useReady`, `useEarlyText`, `wait`; `PayoutSheet.tsx`: `baseAddress`, `from`; `PayOnBase.tsx`: `call`

@@ -1,4 +1,5 @@
-import { CALL_LENGTH_MS, CALL_NOTICE_MS, onSilence, openDecision, ownerDecidesBy, type Side } from '../booking/call-rules'
+import { afterLine, answerLine, beforeLine, noTime, notAgreed, offLine, paidSplit, quietLine, reviewLine, type Line } from '../calls/says'
+import { CALL_LENGTH_MS, CALL_MOVES, CALL_NOTICE_MS, onSilence, openDecision, ownerDecidesBy, type Side } from '../booking/call-rules'
 import { feeCents } from '../booking/rules'
 import type { Booking } from '../booking/machine'
 import type { CallTopic } from '../formats'
@@ -9,7 +10,7 @@ import { money, shortBrief, type Notice, type Person } from './copy'
  *
  * A notice follows from the row and the time, not from the event that got it there. The store asks right after each
  * commit and the hourly sweep asks again, so a crash in between loses nothing, and the stamp keeps each to once a person.
- * What silence does to the money comes from call-rules.ts, never from here.
+ * What happens to the money and by when is said by lib/calls/says.ts, the same sentences the screens use, never from here.
  */
 
 export const CALL_NOTICE_KINDS = [
@@ -54,7 +55,7 @@ export const emailLimit = (kind: CallNoticeKind): 'free' | 'news' | 'time' | nul
 export type CallBooking = Pick<
   Booking,
   | 'id' | 'code' | 'creatorId' | 'founderId' | 'format' | 'state' | 'brief' | 'priceCents' | 'totalCents' | 'counter' | 'replyBy' | 'dueAt' | 'fundedAt' | 'acceptedAt'
-  | 'liveAt' | 'flagBy' | 'declineReason' | 'callTopic' | 'callAt' | 'callOffBy' | 'callAgreed' | 'callReport' | 'callDecision' | 'callOwnerSince'
+  | 'liveAt' | 'flagBy' | 'declineReason' | 'callTopic' | 'callAt' | 'callOffBy' | 'callAgreed' | 'callReport' | 'callDecision' | 'callOwnerSince' | 'callMoves'
 >
 
 const H = 3600_000
@@ -163,6 +164,9 @@ export function callNotices(b: CallBooking, now: Date, tried = false): Due[] {
   return out
 }
 
+/** A sentence from says.ts, with its times in UTC. */
+export const say = (l: Line): string => l.map((p) => (typeof p === 'string' ? p : p.at ? exact(new Date(p.at)) : '')).join('')
+
 const DAY: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }
 /** "Tue, Jan 5, 14:05 UTC". Seconds are dropped, so a deadline is never shown later than it is. */
 export const exact = (d: Date): string => `${d.toLocaleDateString('en-US', DAY)}, ${d.toISOString().slice(11, 16)} UTC`
@@ -227,10 +231,15 @@ function words(kind: CallNoticeKind, c: CallContext, to: Side): Notice {
   const T = money(b.totalCents)
   const at = (d: Date | string | null | undefined) => (d ? exact(new Date(d)) : '')
   const reply = at(b.replyBy)
+  const iso = (t: Date | string | null | undefined) => (t ? new Date(t).toISOString() : '')
   const due = at(b.dueAt)
   const call = at(b.callAt)
-  const pays = at(b.flagBy)
-  const decides = at(ownerDecidesBy(b))
+  const pays = iso(b.flagBy)
+  const noTimeBy = b.dueAt ? say(noTime(to, them, b.totalCents, iso(b.dueAt))) : ''
+  const until = ownerDecidesBy(b)
+  const decide = until ? say(reviewLine(to, them, b.totalCents, iso(until))) : ''
+  // At the most moves one side can make, only calling it off is left.
+  const canMove = (b.callMoves?.[to] ?? 0) < CALL_MOVES
   const r = b.callReport
   const d = b.callDecision
   const CP = b.counter?.priceCents ?? b.priceCents
@@ -256,8 +265,7 @@ function words(kind: CallNoticeKind, c: CallContext, to: Side): Notice {
   }
   const nothing = 'Nothing was charged.'
   const said: [string, string | null | undefined] = ['They said', r && r.by !== to ? r.note : r?.answerNote]
-  const looks = 'EarnKit looks at it and decides.'
-  const undecided = `If we haven't by then, the full amount goes back to ${to === 'founder' ? 'you' : F}.`
+  const answer = r?.answerBy && r.reason !== 'other' ? say(answerLine({ about: r.reason, until: iso(r.answerBy), silence: onSilence(b, r) }, to, them)) : ''
 
   switch (kind) {
     case 'call_requested':
@@ -290,52 +298,47 @@ function words(kind: CallNoticeKind, c: CallContext, to: Side): Notice {
 
     case 'call_paid':
       if (to === 'founder')
-        return make(`Your call with ${C} is paid. Next, a time.`, `${C}'s calendar is on the booking page. Once you've booked a time there, enter it on the booking page by ${due}. With no time by then, your ${T} comes back.`, { subject: `Paid. Pick a time with ${C}.`, money: `${T} paid` })
-      return make(`${F} paid for a call with you`, `${F} picks a time from your calendar, and you can enter it on the booking page too. With no time by ${due}, ${F} gets the money back.`, { subject: `${F} paid ${P} for a call with you` })
+        return make(`Your call with ${C} is paid. Next, a time.`, `${C}'s calendar is on the booking page. Once you've booked a time there, enter it on the booking page. ${noTimeBy}`, { subject: `Paid. Pick a time with ${C}.`, money: `${T} paid` })
+      return make(`${F} paid for a call with you`, `${F} picks a time from your calendar, and you can enter it on the booking page too. ${noTimeBy}`, { subject: `${F} paid ${P} for a call with you` })
     case 'call_pick_time':
-      if (to === 'founder') return make(`Your call with ${C} has no time yet`, `${C}'s calendar is on the booking page. Enter your time there by ${due}. With no time by then, your ${T} comes back.`, { subject: `Your call with ${C}: pick a time by ${due}` })
-      return make(`Your call with ${F} has no time yet`, `With no time by ${due}, ${F} gets the money back. If you two agreed on one, you can enter it on the booking page. If you already had the call, you can tell us there.`, { subject: `Your call with ${F}: no time yet, open until ${due}` })
+      if (to === 'founder') return make(`Your call with ${C} has no time yet`, `${C}'s calendar is on the booking page. Enter your time there once you have one. ${noTimeBy}`, { subject: `Your call with ${C}: pick a time by ${due}` })
+      return make(`Your call with ${F} has no time yet`, `${noTimeBy} If you two agreed on one, you can enter it on the booking page. If you already had the call, you can tell us there.`, { subject: `Your call with ${F}: no time yet, open until ${due}` })
     case 'call_time_set':
-      return make(`${F} ${c.moved ? 'moved your call to' : 'booked your call for'} ${call}`, `Please check that it matches your calendar. You can change it or call it off on the booking page until it starts. Your ${P} comes after ${pays}, unless one of you tells us something went wrong.`)
+      return make(`${F} ${c.moved ? 'moved your call to' : 'booked your call for'} ${call}`, `Please check that it matches your calendar. You can call it off on the booking page until it starts${canMove ? ', or suggest another time' : ''}. ${say(beforeLine(b.priceCents, pays))}`)
     case 'call_time_offered':
-      return make(`${C} ${c.moved ? 'moved your call to' : 'suggests'} ${call}`, `If it suits you, "That works" on the booking page confirms it. You can pick another time until ${at(new Date(b.callAt!.getTime() - CALL_NOTICE_MS))}, or call it off until it starts.`)
+      return make(`${C} ${c.moved ? 'moved your call to' : 'suggests'} ${call}`, `If it suits you, "That works" on the booking page confirms it. ${canMove ? `You can pick another time until ${at(new Date(b.callAt!.getTime() - CALL_NOTICE_MS))}, or call it off until it starts.` : 'You can call it off until it starts.'} ${notAgreed('founder', C)}`)
     case 'call_time_agreed':
-      return make(`${call} works for ${F}`, `Your ${P} comes after ${pays}, unless one of you tells us something went wrong.`)
+      return make(`${call} works for ${F}`, say(beforeLine(b.priceCents, pays)))
 
     case 'call_off_by_founder':
-      if (to === 'founder') return make(`Your call with ${C} is off. Please don't join.`, `Your ${T} comes back after ${at(d?.dueAt)}, unless ${C} tells us before then that you already had the call.`, { money: `${T} comes back` })
-      return make(`${F} called off your call. Please don't join.`, `${F} gets the money back after ${at(d?.dueAt)}. If you already had the call, you can tell us on the booking page until then.`)
+      if (to === 'founder') return make(`Your call with ${C} is off. Please don't join.`, say(offLine(to, C, b.totalCents, iso(d?.dueAt))), { money: `${T} comes back` })
+      return make(`${F} called off your call. Please don't join.`, `${say(offLine(to, F, null, iso(d?.dueAt)))} If you already had the call, you can tell us on the booking page until then.`)
     case 'call_off_by_person':
       return make(`${C} had to call it off. Please don't join.`, `All ${T} is on its way back to you.`, { money: `${T} comes back` })
     case 'call_claim':
-      return make(`${C} says you already had the call`, `Is that right? You can answer until ${at(r?.answerBy)}. If you say yes, ${C} is paid. If you say no, or we don't hear from you by then, ${looks}`, { theirs: said })
+      return make(`${C} says you already had the call`, `Is that right? You can answer on the booking page. ${answer}`, { theirs: said })
     case 'call_how_was_it':
       if (to === 'founder')
-        return make(`How was your call with ${C}?`, b.callAgreed ? `If it went fine, there's nothing you need to do: ${C} is paid after ${pays}. If something went wrong, you can tell us on the booking page until then.` : `You can tell us on the booking page until ${pays}. If we don't hear from you by then, ${looks}`)
-      return make(`How was your call with ${F}?`, `${b.callAgreed ? `Your ${P} comes after ${pays}.` : `${F} hasn't confirmed the time, so if we don't hear from them by ${pays}, EarnKit will look at it and decide.`} If something went wrong, you can tell us on the booking page until then.`)
-    case 'call_report': {
-      const silent = r ? onSilence(b, r) : null
-      // Agreeing sends the money the reporter's way; silence only sometimes does.
-      const agreed = r?.by === 'founder' ? `${F} gets the money back.` : `${P} goes to ${C}.`
-      const then = silent ? `If that's right, or we don't hear from you by then, ${agreed}` : `If that's right, ${agreed} If we don't hear from you by then, ${looks}`
-      return make(`${them} says the call didn't happen`, `They told us you weren't there. You can tell us your side until ${at(r?.answerBy)}. ${then}`, { subject: `What happened with your call with ${them}?`, theirs: said })
-    }
+        return make(`How was your call with ${C}?`, `${b.callAgreed ? "If it went fine, there's nothing you need to do. " : ''}${say(quietLine(C, b.callAgreed === true, pays))} You can tell us on the booking page until then.`)
+      return make(`How was your call with ${F}?`, `${say(afterLine('creator', F, b.callAgreed === true, pays))} If something went wrong, you can tell us on the booking page until then.`)
+    case 'call_report':
+      return make(`${them} says the call didn't happen`, `They told us you weren't there. You can tell us your side on the booking page. ${answer}`, { subject: `What happened with your call with ${them}?`, theirs: said })
     case 'call_answered': {
       const yes = r?.answer === 'agree'
       const paidNext = r?.reason === 'had_call' || r?.by === 'creator'
       if (yes) return make(r?.reason === 'had_call' ? `${them} confirmed you had the call` : `${them} confirmed the call didn't happen`, paidNext ? `Your ${P} is on its way.` : `Your ${T} is on its way back.`, { theirs: said })
-      return make(`${them} remembers it differently`, `EarnKit will look at what both of you told us and decide by ${decides}. ${undecided} You can add a note on the booking page.`, { theirs: said })
+      return make(`${them} remembers it differently`, `EarnKit looks at what both of you told us. ${decide} You can add a note on the booking page.`, { theirs: said })
     }
     case 'call_review': {
       const why = reviewWhy(b, to, { creator: C, founder: F })
       const fine = to === 'founder' && r?.by !== 'founder' && !r?.answer ? ` If the call went fine, you can say so there and ${C} is paid.` : ''
-      return make(`EarnKit is looking at your call with ${them}`, `${why} We decide by ${decides}. ${undecided} You can add a note on the booking page.${fine}`, { theirs: said })
+      return make(`EarnKit is looking at your call with ${them}`, `${why} ${decide} You can add a note on the booking page.${fine}`, { theirs: said })
     }
 
     case 'call_paid_out': {
       const why = outcome(b, to, { creator: C, founder: F })
-      if (to === 'creator') return make(`${F} paid you`, `${why ? `${why} ` : ''}It's in your payout wallet, as USDC on Base.`, { subject: `${P} from ${F} is yours`, money: `${P} is yours`, paid: true })
-      return make(`${C} has been paid for your call`, why || 'Thank you for booking on EarnKit.', { amount: P, money: `${P} paid` })
+      if (to === 'creator') return make(`${F} paid you`, `${why ? `${why} ` : ''}It's in the wallet you chose for this call, as USDC on Base.`, { subject: `${P} from ${F} is yours`, money: `${P} is yours`, paid: true })
+      return make(`${C} has been paid for your call`, why ? `${why}${d?.why === 'confirm' ? '' : ` ${paidSplit(C, b.priceCents, b.totalCents)}`}` : 'Thank you for booking on EarnKit.', { amount: P, money: `${P} paid` })
     }
     case 'call_refunded': {
       const why = outcome(b, to, { creator: C, founder: F })

@@ -2,9 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { apply, type Booking } from '../booking/machine'
 import { ownerTurn, refundShown, REFUND_CHANGED } from '../booking/call-rules'
-import { afterLine, answerLine, closeTime, decidedLine, notAgreed, payPromise, turnLine, waitingLine, type Line } from './says'
+import { callNoticeCopy, callNotices, say, type CallNoticeKind } from '../notify/call-copy'
+import { afterLine, answerLine, beforeLine, closeTime, decidedLine, noTime, notAgreed, offLine, payPromise, priceNow, quietLine, reviewLine, turnLine, waitingLine, type Line } from './says'
 import type { CallView } from './view'
-import { at, CALL, clocks, D, funded, go, H, iso, live, M, requested, seen, theirs, accepted } from './test-call'
+import { at, CALL, clocks, D, funded, go, H, iso, live, M, PERSON_WALLET, requested, seen, T0, theirs, accepted } from './test-call'
 
 /** Every sentence, played out: what it promises is what the state machine then does. */
 
@@ -71,7 +72,8 @@ test('waiting for an answer, and giving one: both sides read what each branch do
     assert.ok(!waiting.includes(r.silence === 'EarnKit' ? settles : ours), name)
     assert.match(waiting, /EarnKit looks at it and decides/, name)
     assert.ok(answer.includes(a.side === 'founder' ? 'Them is paid now' : 'Them gets the money back now'), name)
-    assert.ok(answer.includes(r.silence === 'EarnKit' ? `If we don't hear from you by ${limit}, EarnKit` : `The same if we don't hear from you by ${limit}`), name)
+    assert.ok(answer.includes(r.silence === 'EarnKit' ? `or if we don't hear from you by ${limit}, EarnKit` : `The same if we don't hear from you by ${limit}`), name)
+    assert.match(answer, /(With a no|If you remember it differently),.* EarnKit looks at it and decides\.$/, name)
     // The same on /home and /bookings.
     const row = turnLine({ ...a, first: 'Them' })!
     assert.equal(row.what, what === 'had_call' ? 'Them says you already had the call' : "Them says the call didn't happen")
@@ -155,4 +157,93 @@ test('what waits on someone, with its deadline and what comes after', () => {
   assert.equal(row(funded(), 'founder'), `Your call with Them is paid | Pick a time by [${iso(14 * D)}], or all $250 comes back to you.`)
   assert.equal(ends(funded(), 14 * D), 'refunded')
   assert.equal(row(live(), 'founder', END), `How was the call with Them? | If we don't hear from you, Them is paid after [${iso(END + 24 * H)}].`)
+})
+
+test('no time, a call ahead, a call called off, and a decision of ours: each line does what it says', () => {
+  const due = funded().dueAt!.getTime() - at(0).getTime()
+  assert.equal(text(noTime('founder', 'Them', 25000, iso(due))), `With no time by [${iso(14 * D)}], all $250 comes back to you.`)
+  assert.equal(ends(funded(), due), 'refunded')
+  assert.equal(clocks(funded(), due - M).state, 'funded')
+  // Agreed, and nobody says or does anything: paid. Either exception stops that.
+  assert.equal(text(beforeLine(20000, 'x')), 'Your $200 comes after [x], unless one of you calls it off or tells us something went wrong.')
+  assert.equal(clocks(live(), END + 24 * H - M).state, 'live')
+  assert.equal(ends(live(), END + 24 * H), 'paid')
+  assert.notEqual(ends(go(live(), 'call_off', at(2 * H), { by: 'founder' }), END + 24 * H), 'paid')
+  assert.notEqual(ends(go(live(), 'report', at(END), { by: 'founder', report: 'other' }), END + 24 * H), 'paid')
+  // Called off by the founder: back at that moment, unless the person says it happened.
+  const off = go(live(), 'call_off', at(2 * H), { by: 'founder' })
+  assert.equal(text(offLine('founder', 'Them', 25000, off.callDecision!.dueAt)), `All $250 comes back to you after [${iso(26 * H)}], unless Them tells us before then that you already had the call.`)
+  assert.equal(ends(off, 26 * H), 'refunded')
+  assert.equal(ends(go(off, 'had_call', at(26 * H - M), { by: 'creator' }), 50 * H), 'EarnKit')
+  assert.ok('error' in apply(off, 'had_call', at(26 * H), { by: 'creator' }))
+  // Ours: with no decision it goes back.
+  const ours = go(live(), 'report', at(CALL + H), { by: 'founder', report: 'other' })
+  const v = seen(ours, 'founder', CALL + H)
+  assert.ok(v.screen.is === 'review')
+  assert.equal(text(reviewLine('founder', 'Them', 25000, v.screen.until!)), `We decide by [${iso(CALL + H + 7 * D)}]. If we haven't by then, all $250 comes back to you.`)
+  assert.equal(clocks(ours, CALL + H + 7 * D - M).state, 'flagged')
+  assert.equal(clocks(ours, CALL + H + 7 * D).state, 'refunded')
+})
+
+test('emails say the sentences the screens say, for the same booking', () => {
+  const people = { founder: { name: 'Tom', handle: 'tom' }, creator: { name: 'Maya', handle: 'maya' } }
+  /** The note of the email this side is due at `ms`, straight from the machine's own booking. */
+  const mail = (b: Booking, side: Side, ms: number, kind: CallNoticeKind) => {
+    assert.ok(callNotices(b, at(ms)).some((n) => n.kind === kind && n.to === side), `${kind} is due to the ${side}`)
+    return callNoticeCopy(kind, { booking: b, ...people }, side).note ?? ''
+  }
+  const both = (b: Booking, ms: number, kind: CallNoticeKind, line: (side: Side, first: string, total: number | null) => Line) => {
+    for (const side of ['founder', 'creator'] as const) {
+      const note = mail(b, side, ms, kind)
+      const want = say(line(side, side === 'founder' ? 'Maya' : 'Tom', side === 'founder' ? 25000 : null))
+      assert.ok(note.includes(want), `${kind} to the ${side}: ${note}`)
+    }
+  }
+  both(funded(), 1, 'call_paid', (s, f, t) => noTime(s, f, t, iso(14 * D)))
+  both(funded(), 13 * D, 'call_pick_time', (s, f, t) => noTime(s, f, t, iso(14 * D)))
+  const agreed = go(theirs(), 'agree_time', at(2 * H), { by: 'founder', callAt: at(CALL) })
+  assert.ok(mail(live(), 'creator', 2 * H, 'call_time_set').includes(say(beforeLine(20000, iso(END + 24 * H)))))
+  assert.ok(mail(agreed, 'creator', 2 * H, 'call_time_agreed').includes(say(beforeLine(20000, iso(END + 24 * H)))))
+  assert.ok(mail(theirs(), 'founder', 2 * H, 'call_time_offered').includes(notAgreed('founder', 'Maya')))
+  for (const b of [live(), theirs()])
+    both(b, END, 'call_how_was_it', (s, f) => (s === 'founder' ? quietLine(f, b.callAgreed === true, iso(END + 24 * H)) : afterLine(s, f, b.callAgreed === true, iso(END + 24 * H))))
+  both(go(live(), 'call_off', at(2 * H), { by: 'founder' }), 2 * H, 'call_off_by_founder', (s, f, t) => offLine(s, f, t, iso(26 * H)))
+  const other = go(live(), 'report', at(END), { by: 'founder', report: 'other' })
+  both(other, END, 'call_review', (s, f, t) => reviewLine(s, f, t, iso(END + 7 * D)))
+  for (const [b, by] of [[live(), 'founder'], [live(), 'creator'], [theirs(), 'founder'], [theirs(), 'creator'], [live(6 * H), 'founder']] as const) {
+    const ms = b.callAt!.getTime() - at(0).getTime() + H
+    const told = go(b, 'report', at(ms), { by, report: 'no_show' })
+    const to = by === 'founder' ? 'creator' : 'founder'
+    const a = seen(told, to, ms)
+    assert.ok(a.screen.is === 'answer')
+    assert.ok(mail(told, to, ms, 'call_report').includes(say(answerLine(a.screen, to, a.them.first))))
+  }
+  const claim = go(live(), 'had_call', at(3 * H), { by: 'creator' })
+  const c = seen(claim, 'founder', 3 * H)
+  assert.ok(c.screen.is === 'answer')
+  assert.ok(mail(claim, 'founder', 3 * H, 'call_claim').includes(say(answerLine(c.screen, 'founder', 'Maya'))))
+  // A founder who lost reads where the money went; one who said it went fine is not told twice.
+  const paid = clocks(go(other, 'release', at(END + H)), END + H)
+  assert.equal(mail(paid, 'founder', END + H, 'call_paid_out'), 'EarnKit looked at what both of you told us. $200 went to Maya, and $50 was our fee.')
+  const fine = clocks(go(live(), 'confirm', at(END), { by: 'founder' }), END)
+  assert.equal(mail(fine, 'founder', END, 'call_paid_out'), 'You said it went fine.')
+})
+
+test('an email offers another time only while that side has a move left, as the machine does', () => {
+  const people = { founder: { name: 'Tom', handle: 'tom' }, creator: { name: 'Maya', handle: 'maya' } }
+  for (const n of [0, 4, 5]) {
+    const set = { ...live(), callMoves: { creator: n } }
+    const offered = { ...theirs(), callMoves: { founder: n } }
+    const can = (b: Booking, by: Side) => !('error' in apply(b, 'set_time', at(2 * H), { by, callAt: at(CALL + D) }))
+    assert.equal(/another time/.test(callNoticeCopy('call_time_set', { booking: set, ...people }, 'creator').note ?? ''), can(set, 'creator'), String(n))
+    assert.equal(/another time/.test(callNoticeCopy('call_time_offered', { booking: offered, ...people }, 'founder').note ?? ''), can(offered, 'founder'), String(n))
+  }
+})
+
+test('the price beside a call is the one on offer, each side in their own terms', () => {
+  const b = go(requested(), 'counter', T0, { priceCents: 40000, receiver: PERSON_WALLET })
+  assert.equal(priceNow({ ...seen(b, 'founder', 1), first: 'Maya' }), 50000)
+  assert.equal(priceNow({ ...seen(b, 'creator', 1), first: 'Tom' }), 40000)
+  assert.equal(priceNow({ ...seen(live(), 'founder', 2 * H), first: 'Maya' }), 25000)
+  assert.equal(priceNow({ ...seen(live(), 'creator', 2 * H), first: 'Tom' }), 20000)
 })

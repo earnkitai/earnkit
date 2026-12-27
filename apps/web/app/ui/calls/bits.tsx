@@ -33,8 +33,8 @@ export const Says = ({ line }: { line: Line }) => (
   </>
 );
 
-/** Runs one action at a time, says its error, and shows the page as it is afterwards (again: after a refusal too). A session that ran out goes to sign-in and back. */
-export function useAct({ again = false }: { again?: boolean } = {}) {
+/** Runs one action at a time, says its error, and shows the page as it is afterwards (refused: after a refusal too, and what it said). A session that ran out goes to sign-in and back. */
+export function useAct({ refused }: { refused?: (error: string) => void } = {}) {
   const router = useRouter();
   const path = usePathname();
   const [pending, start] = useTransition();
@@ -47,7 +47,9 @@ export function useAct({ again = false }: { again?: boolean } = {}) {
       if ('error' in r) {
         if (r.error === 'Sign in again.') return window.location.assign(`/x/start?next=${encodeURIComponent(path)}`);
         setError(r.error);
-        if (again) router.refresh();
+        if (!refused) return;
+        refused(r.error);
+        router.refresh();
         return;
       }
       done?.();

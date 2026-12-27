@@ -13,7 +13,7 @@ import { FORMAT } from '../ui/booking/format';
 import { FORMATS_ON_SALE } from '../../lib/formats';
 import { CopyButton } from '../ui/CopyButton';
 import { PaidTo, PayoutSheet } from '../ui/PayoutSheet';
-import { useEarlyText, useReady } from '../ui/use-ready';
+import { useEarlyText, useReady, wait } from '../ui/use-ready';
 import type { PriceSet } from '../../lib/prices';
 import { refreshNumbers, saveEmail, saveEmailBookings, savePayout, savePrices, saveTopics } from './actions';
 
@@ -22,9 +22,11 @@ const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
 /** Copies the creator's page link; shows "Copied" for a moment. */
 export function PageLink({ url, label, className }: { url: string; label: string; className?: string }) {
   const [done, setDone] = useState(false);
+  const ready = useReady();
   return (
     <button
       type="button"
+      {...wait(ready)}
       className={`btn ghost sm hlink ${className ?? ''}`}
       onClick={async () => {
         try {

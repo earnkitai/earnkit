@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, CaretRight, Check } from '@phosphor-icons/react';
 import {
   acceptCallAction, addCallNoteAction, agreeCallTimeAction, answerCallReportAction, callOffAction, callWentFineAction, counterCallAction, declineCallAction, hadCallAction,
@@ -10,7 +10,7 @@ import {
 import { saveEmailBookings, saveEmailOn } from '../../home/actions';
 import { ALSO_TAKE, askPath, priceDigits, TOPIC_LABEL } from '../../../lib/calls/choices';
 import type { CallPerson } from '../../../lib/calls/list';
-import { afterLine, answerLine, closeTime, decidedLine, notAgreed, payPromise, waitingLine } from '../../../lib/calls/says';
+import { afterLine, answerLine, closeTime, decidedLine, noTime, notAgreed, offLine, payPromise, reviewLine, waitingLine } from '../../../lib/calls/says';
 import type { CallView } from '../../../lib/calls/view';
 import type { EmailState } from '../../../lib/home';
 import { boxTime, boxValue, calendarFile } from '../../../lib/calls/when';
@@ -48,6 +48,9 @@ export type CallBookingProps = {
   finishing: string | null;
 };
 
+/** For a press that was refused because things changed meanwhile: the screen it was on may be gone with the refresh. */
+const Refused = createContext<(error: string) => void>(() => {});
+
 export function CallBooking(p: CallBookingProps) {
   const { v } = p;
   const s = v.screen;
@@ -55,8 +58,12 @@ export function CallBooking(p: CallBookingProps) {
   const box = useRef<HTMLDivElement>(null);
   const was = useRef(place);
   // After a tap the page says something new: a screen reader hears its title, and it starts at the top.
+  // What a refused press said, and where. Shown on the screen that took its place, until that one goes too.
+  const [refused, setRefused] = useState<{ place: string; at: string | null; error: string } | null>(null);
+  const gone = refused && refused.place !== place && ['pick', 'booked', 'after', 'pay', 'said_yes', 'suggested'].includes(s.is) ? refused : null;
   useEffect(() => {
     if (was.current === place) return;
+    if (refused && refused.place !== was.current) setRefused(null);
     was.current = place;
     box.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
     window.scrollTo(0, 0);
@@ -64,7 +71,10 @@ export function CallBooking(p: CallBookingProps) {
   return (
     <div ref={box} className="kbk">
       <RefreshAt iso={v.changes} />
-      <Screen key={place} {...p} />
+      <div role="alert">{gone && <p className="kglass kstill">{s.is === 'booked' && gone.at !== v.at ? 'Your call is still on. The time changed before you called it off.' : gone.error}</p>}</div>
+      <Refused.Provider value={(error) => setRefused({ place, at: v.at, error })}>
+        <Screen key={place} {...p} />
+      </Refused.Provider>
       {p.finishing && <p className="mut kfoot">{p.finishing}</p>}
     </div>
   );
@@ -183,7 +193,7 @@ function Panel({ title, lead, back = 'Back', onBack, children }: { title: string
 /** One question with one yes. */
 function Sure({ title, lead, yes, back, onBack, act }: { title: string; lead: ReactNode; yes: string; back: string; onBack: () => void; act: () => Promise<Sent> }) {
   // Refused (the refund time changed): the page is read again, so the lead above says what is true now.
-  const { run, pending, error } = useAct({ again: true });
+  const { run, pending, error } = useAct({ refused: useContext(Refused) });
   return (
     <Panel title={title} lead={lead} back={back} onBack={onBack}>
       <Err>{error}</Err>
@@ -787,7 +797,7 @@ function PickTime(p: CallBookingProps) {
       <p className="mut kfoot">
         {s.until && (
           <>
-            You have until <When iso={s.until} />. With no time by then, all {money(v.total!)} comes back to you.
+            <Says line={noTime('founder', first, v.total, s.until)} />
           </>
         )}
       </p>
@@ -826,7 +836,7 @@ function WaitForTime(p: CallBookingProps) {
           Enter the time myself
         </button>
       )}
-      <p className="mut kfoot">{s.until && <>With no time by <When iso={s.until} />, {first} gets the money back.</>}</p>
+      <p className="mut kfoot">{s.until && <Says line={noTime('creator', first, null, s.until)} />}</p>
       <Quiet v={v} go={setAt} />
       <Reach p={p} />
     </>
@@ -1006,7 +1016,7 @@ function Off(p: CallBookingProps) {
     return (
       <>
         <Big title="Your call is off">
-          Please don&apos;t join. All {money(v.total!)} comes back to you after <When iso={s.refunds} />, unless {first} tells us before then that you already had the call.
+          Please don&apos;t join. <Says line={offLine('founder', first, v.total, s.refunds)} />
         </Big>
         <SomeoneElse ghost />
         <Reach p={p} />
@@ -1015,7 +1025,7 @@ function Off(p: CallBookingProps) {
   return (
     <>
       <Big title={`${first} called it off`}>
-        Please don&apos;t join. {first} gets the money back after <When iso={s.refunds} />.
+        Please don&apos;t join. <Says line={offLine('creator', first, null, s.refunds)} />
       </Big>
       {v.can.had && (
         <button type="button" className="btn ghost kwide" onClick={() => setAt('had')}>
@@ -1123,7 +1133,7 @@ function Review(p: CallBookingProps) {
         {s.until && (
           <>
             {' '}
-            We decide by <When iso={s.until} />. If we haven&apos;t by then, {v.side === 'founder' ? `all ${money(v.total!)} comes back to you` : `${first} gets the money back`}.
+            <Says line={reviewLine(v.side, first, v.total, s.until)} />
           </>
         )}
       </Big>

@@ -249,6 +249,20 @@ test('the whole way: ask, another price, yes, pay, a time, the call, paid out', 
   await expect(founder.locator('.klines')).toContainText('You would pay$375');
   await expect(founder.getByText('This one needs some reading first.')).toBeVisible();
   await look(founder, '18-founder-suggested');
+  // The lists show the price on offer: $300, and $375 with the fee on /home (for a founder who takes calls too).
+  await founder.goto('/bookings');
+  await expect(founder.getByRole('list', { name: 'Needs you' })).toContainText('$300 · Pitch me your product · Maya ChenMaya suggests $300.');
+  await expect(founder.locator('main')).not.toContainText('$200');
+  await look(founder, '18-founder-bookings-suggested');
+  await db((sql) => sql`update kit.creators set live = true, call_on = true, call_price = 100, call_roles = '{founder}', call_for = '{advice}' where handle_lc = 'devtom'`);
+  await founder.goto('/home');
+  const waiting = founder.getByRole('list', { name: 'Needs you' });
+  await expect(waiting).toContainText('Maya suggests $300');
+  await expect(waiting).toContainText('$375');
+  await expect(waiting).not.toContainText('$250');
+  await look(founder, '18-founder-home-suggested');
+  await db((sql) => sql`update kit.creators set live = false, call_on = false where handle_lc = 'devtom'`);
+  await founder.goto(`/b/${code}`);
   await button(founder, 'Accept and pay').click();
   await title(founder, 'Your call with Maya');
   await expect(founder.locator('.klines')).toContainText('You pay$375');
@@ -393,6 +407,32 @@ test('called off by the founder: the money line first, then 24 hours for the per
   await button(founder, 'Send').click();
   await title(founder, 'EarnKit is looking at this');
   expect((await row(code)).state).toBe('flagged');
+  await t.close();
+});
+
+test('moved by the other side while "Call it off?" is open: refused, and the page says the call is still on', async ({ browser, baseURL }) => {
+  const t = await two(browser, baseURL!);
+  const { founder, person } = t;
+  const code = await paid(t);
+  await setTime(founder, 'When is your call?', 5 * D);
+  await title(founder, "You're booked with Maya");
+  await button(founder, 'Call it off').click();
+  await title(founder, 'Call it off?');
+  await person.reload();
+  await button(person, 'I need to move it').click();
+  await setTime(person, 'The new time', 30 * H);
+  await title(person, 'Booked with Tom Reyes');
+  await expect.poll(async () => new Date((await row(code)).call_at).getTime()).toBeLessThan(Date.now() + 31 * H);
+  await button(founder, 'Call it off').click();
+  await title(founder, 'Maya suggests a time');
+  await expect(alert(founder)).toHaveText('Your call is still on. The time changed before you called it off.');
+  expect((await row(code)).call_decision).toBeNull();
+  await look(founder, '48-founder-still-on');
+  // Pressing again on the new date works, and the message goes.
+  await button(founder, 'Call it off').click();
+  await button(founder, 'Call it off').click();
+  await title(founder, 'Your call is off');
+  await expect(alert(founder)).toHaveCount(0);
   await t.close();
 });
 
@@ -765,6 +805,19 @@ test('typed before the page is interactive: the search, the ask, the time and th
   await early(t.founder, '/@maya_builds/ask', 'textarea', 'Typed on a slow phone', 'Send to Maya');
   await title(t.founder, 'Sent to Maya');
   expect((await row(t.founder.url().split('/').pop()!)).brief).toBe('Typed on a slow phone');
+  // A tap on Copy before the page can copy is never lost: the button waits.
+  await t.person.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  for (const [path, name] of [['/calls/live', 'Copy link'], ['/home', /\/@maya_builds$/]] as const) {
+    const held = await slowScripts(t.person);
+    await t.person.goto(path, { waitUntil: 'commit' });
+    await expect(button(t.person, name)).toBeDisabled();
+    const tap = button(t.person, name).click();
+    held.release();
+    await tap;
+    await expect.poll(() => t.person.evaluate(() => navigator.clipboard.readText())).toMatch(/\/@maya_builds$/);
+    await t.person.evaluate(() => navigator.clipboard.writeText(''));
+    await t.person.unrouteAll({ behavior: 'ignoreErrors' });
+  }
   await early(t.person, '/home', '#hemail', 'maya@slow.example', 'Save email');
   await expect.poll(async () => (await db((sql) => sql`select email from kit.creators where handle_lc = 'maya_builds'`))[0].email).toBe('maya@slow.example');
   await early(t.person, '/home', '#hwont', 'No gambling', "Save I don't do");
