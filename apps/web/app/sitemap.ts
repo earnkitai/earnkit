@@ -21,7 +21,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: s.priority,
   }));
   try {
-    const rows = await sql`select handle, updated_at from kit.creators where live order by updated_at desc limit 50000`;
+    const rows = await sql`select handle, updated_at from kit.creators where live and handle_lc not like '~%' order by updated_at desc limit 50000`;
     for (const r of rows) {
       out.push({
         url: `${site}/@${encodeURIComponent(r.handle as string)}`,

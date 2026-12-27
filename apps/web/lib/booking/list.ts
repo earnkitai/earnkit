@@ -77,9 +77,9 @@ export const requestsToYou = (xId: string, now: Date = clockNow()) => listFor(xI
 /** Home shows "Launching something? Book creators on X." only from this many live creators (owner amendment). */
 export const FOUNDER_LINE_MIN = 10
 
-/** Live creators, not counting owner accounts (KIT_OWNER_X_IDS). */
+/** Live creators selling posts, not counting owner accounts (KIT_OWNER_X_IDS) or people who only take calls. */
 export async function liveCreatorCount(): Promise<number> {
   const owners = ownerXIds()
-  const [r] = await sql`select count(*)::int as n from creators where live = true and not (x_user_id = any(${owners}::text[]))`
+  const [r] = await sql`select count(*)::int as n from creators where live = true and cardinality(formats_on) > 0 and not (x_user_id = any(${owners}::text[]))`
   return Number(r.n)
 }
