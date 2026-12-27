@@ -22,6 +22,8 @@ import { getOperatorTx, resolveOperatorTx, sendOperatorTx } from './outbox'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { act, authorizeAndFund, getBooking, settle } from '../booking/store'
+import { returnExtras } from '../booking/payments'
+import type { Booking } from '../booking/machine'
 import { preparePayment, submitSignature } from '../booking/pay'
 import { fundFromLock, prepareLock, submitLock } from '../booking/lock'
 import { acceptRequest } from '../booking/request'
@@ -329,6 +331,34 @@ test('capture with a fee over 10% is refused by simulation, nothing sent', opts,
   await assert.rejects(capture(pi, 0n, 0n), (e: unknown) => e instanceof EscrowError && e.code === 'bad_amount')
   assert.equal(await pub().getTransactionCount({ address: operator.address }), nonceBefore)
   await voidIt(pi)
+})
+
+test('neverLanded: only a spent nonce without the payment proves it; an extra landed payment is returned in full', opts, async () => {
+  const never = await signed(10000)
+  const next = await pub().getTransactionCount({ address: operator.address })
+  assert.equal(await realEscrow.neverLanded(never.pi, next), false) // the nonce is open: it may still land
+  const extra = await signed(20000)
+  const payer0 = await usdc(payer.address)
+  const id = 990001
+  const first = await sendOperatorTx(id, { op: 'authorize', pi: extra.pi, signature: extra.signature }, await chainNow())
+  assert.deepEqual([first.status, first.nonce], ['landed', next])
+  assert.equal(await realEscrow.neverLanded(never.pi, next), true) // spent on something else
+  assert.equal(await realEscrow.neverLanded(extra.pi, next), false) // it took the money
+
+  // The booking points at another payment: the landed one goes back, once.
+  const b = { id, salt: never.pi.salt.toString(), authTx: null } as unknown as Booking
+  assert.equal(await usdc(payer.address), payer0 - 200_000000n)
+  await sql`alter table booking_events disable trigger all`
+  try {
+    assert.deepEqual(await returnExtras(sql, b, await chainNow()), { pending: false, failed: [] })
+    assert.equal(await usdc(payer.address), payer0)
+    assert.deepEqual(await returnExtras(sql, b, await chainNow()), { pending: false, failed: [] })
+    const voids = await sql`select nonce from operator_txs where booking_id = ${id} and op = 'void'`
+    assert.equal(voids.length, 1)
+  } finally {
+    await sql`delete from booking_events where booking_id = ${id}`
+    await sql`alter table booking_events enable trigger all`
+  }
 })
 
 test('a pi whose operator is not our key is refused', opts, async () => {

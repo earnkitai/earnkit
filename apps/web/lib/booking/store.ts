@@ -4,8 +4,9 @@ import { sql } from '../db'
 import { now as clockNow } from '../clock'
 import { chainConfig, currentChainId } from '../chain/config'
 import { getEscrow, type EscrowCall } from '../chain/escrow'
-import { IN_FLIGHT, landedWithIntent, resolveOperatorTx, sendOperatorTx, txsToResolve, type TxIntent } from '../chain/outbox'
+import { dropProven, IN_FLIGHT, landedWithIntent, resolveOperatorTx, sendOperatorTx, txsToResolve, type TxIntent } from '../chain/outbox'
 import { operatorSql } from '../db'
+import { currentMayHold, escrowFor, landedPayment, paymentOpen, returnExtras } from './payments'
 import { EscrowError } from '../chain/errors'
 import { MIN_FEE_BPS, usdcUnits, type PaymentInfo } from '../chain/payment-info'
 import {
@@ -43,6 +44,7 @@ import {
 import { CALL_TRIES_ALERT, callPickBy, openDecision, type CallNotes } from './call-rules'
 import { alertOwner, notify, type NotifyKind } from '../notify'
 import type { XProvider } from '../x/provider'
+import { alertTwoPayments } from '../notify'
 import { rereadPost } from './post-check'
 import { MAX_CALL_BRIEF } from '../formats'
 import { freeFirstUsed } from './quote'
@@ -77,6 +79,8 @@ type Row = Record<string, any>
 const EFFECT_ERROR = "The payment didn't go through. Try again in a minute."
 const NEEDS_CHECK = 'This payment is waiting on a manual check. Nothing can change until then.'
 const CONFIRMING = 'A payment is still confirming. Try again in a moment.'
+/** The founder's own payment, while they pay. */
+const STILL_CONFIRMING = 'Still confirming your payment.'
 const BUSY = 'Busy. Try again in a moment.'
 const NOT_FOUND = 'Booking not found.'
 const MISMATCH = "The payment doesn't match this booking."
@@ -398,7 +402,7 @@ async function write(bookingId: number, call: EscrowCall, now: Date, intent: TxI
  * `progress` records the write in flight (op) and a capture that landed.
  */
 async function runEffect(b: Booking, effect: RunEffect, now: Date, progress: Record<string, unknown>, intent: TxIntent): Promise<EffectResult> {
-  const escrow = getEscrow()
+  const escrow = escrowFor(b)
   const pi = b.paymentInfo
   const data: Record<string, unknown> = { effect }
   if (!pi) {
@@ -407,10 +411,6 @@ async function runEffect(b: Booking, effect: RunEffect, now: Date, progress: Rec
   }
   const patch: Patch = {}
   let s = await escrow.state(pi)
-  // The authorize landed (the booking is funded, or its hash is known), and the escrow says collected for good from then
-  // on, through a capture, a void or the payer's own reclaim. A node that says otherwise is behind: wait for a fresh read,
-  // or the void would be skipped and the refund recorded with the money still held.
-  if (!s.collected && (b.fundedAt || b.authTx || (b.salt && (await landedAuthorize(b.id, b.salt))))) throw new EscrowError('unknown', 'the chain read is behind: the payment is not there yet')
   if (effect === 'void' && s.refundable > 0n) throw new EscrowError('already_captured', 'nothing to void: the payment was already captured')
   if (effect === 'capture') {
     const total = usdcUnits(b.totalCents)
@@ -625,11 +625,18 @@ async function resolvePending(tx: Tx, b: Booking, now: Date): Promise<Resolved> 
     const info = { nonce: row.nonce, op: row.op, hashes: row.hashes }
     const mine = p !== null && b.pendingNonce === row.nonce
     if (IN_FLIGHT.includes(row.status)) return { status: 'pending' }
+    if (row.status === 'needs_owner' && row.op === 'authorize' && (await getEscrow().neverLanded(row.call.args[0], row.nonce).catch(() => false))) {
+      await dropProven(row.nonce)
+      row.status = 'dropped'
+    }
     if (row.status === 'needs_owner') {
       const [seen] = await tx`select 1 from booking_events where booking_id = ${b.id} and kind = 'needs_owner' and data->>'nonce' = ${String(row.nonce)}`
       if (!seen) await writeEvent(tx, b.id, 'needs_owner', now, { ...info, note: row.note })
       return { status: 'blocked' }
     }
+    // The payment landed and the chain can't show it yet: the booking waits on it, never lapses or takes another.
+    if (row.status === 'landed' && row.op === 'authorize' && b.state === 'accepted' && String(row.call.args[0].salt) === b.salt && !(await escrowFor({ ...b, authTx: row.landedHash }).state(b.paymentInfo!).catch(() => null)))
+      return { status: 'pending' }
     touched = true
     if (row.status === 'landed') {
       const col = TX_COLUMN[row.op]
@@ -662,6 +669,9 @@ async function resolvePending(tx: Tx, b: Booking, now: Date): Promise<Resolved> 
   }
   const rec = await reconcileLanded(tx, b.code, now)
   if (rec) return rec
+  const extras = await returnExtras(tx, b, now)
+  for (const x of extras.failed) await alertTwoPayments(b.id, x)
+  if (extras.pending) return { status: 'pending' }
   if (p && (b.pendingNonce === null || !rows.some((r) => r.nonce === b.pendingNonce))) {
     await clearPending(tx, b.id)
     return rerun(b, 'retry', p.attempts ?? 0)
@@ -723,6 +733,7 @@ export async function fundLanded(tx: Tx, b: Booking, now: Date, by: string): Pro
   } catch {
     return 'unreadable'
   }
+  if (!s.collected && (await currentMayHold(b))) return 'unreadable' // the read is behind
   if (!s.collected || s.capturable !== pi.maxAmount || s.refundable !== 0n) return 'no'
   const authTx = b.authTx ?? (await landedAuthorize(b.id, b.salt!))
   // I1: the pay clock is judged at the time our authorize was first sent (the outbox), not when it landed.
@@ -1170,7 +1181,7 @@ export async function authorizeAndFund(
       if (!b) return { error: NOT_FOUND }
       if (!(await hasRole(tx, b, founderXId, 'founder'))) return { error: "You can't do that on this booking." }
       const res = await resolvePending(tx, b, now)
-      if (res.status === 'pending') return { error: CONFIRMING }
+      if (res.status === 'pending') return { error: STILL_CONFIRMING }
       if (res.status === 'blocked') return { error: NEEDS_CHECK }
       if (res.status === 'resolved') b = (await lockRow(tx, code))!
       if (b.pendingTx) return { error: EFFECT_ERROR }
@@ -1206,6 +1217,9 @@ export async function authorizeAndFund(
         if (await freeFirstUsed(tx, b.founderId, b.id)) return { error: FREE_USED }
       }
 
+      // Another payment of this booking landed or may still land (a landed one is on its way back: returnExtras).
+      if (await paymentOpen(tx, b, 'other')) return { error: STILL_CONFIRMING }
+
       const escrow = getEscrow()
       let authTx: Hex | null = b.authTx
       const progress: Record<string, unknown> = { op: 'authorize' }
@@ -1217,13 +1231,18 @@ export async function authorizeAndFund(
           authTx = await write(b.id, { op: 'authorize', pi, signature }, now, { effect: 'authorize', to: null, kind: 'authorized', patch: {}, data: { sentAt: now.toISOString() } })
           s = await escrow.state(pi)
         }
-        if (!s.collected || s.capturable !== pi.maxAmount || s.refundable !== 0n) return { error: "The payment didn't go through." }
-      } catch (error) {
+        // write only returns once it landed, so a read without the payment is behind (the catch keeps waiting on it).
+        if (!s.collected) throw new EscrowError('unknown', 'the chain read is behind: the payment is not there yet')
+        if (s.capturable !== pi.maxAmount || s.refundable !== 0n) return { error: "The payment didn't go through." }
+      } catch (cause) {
+        // It landed: whatever failed after that, the booking waits for the chain to show it.
+        const landed = await landedPayment(b)
+        const error = landed ? new EscrowError('timeout', 'authorize landed; the chain does not show it yet', landed.hash, landed.nonce) : cause
         // Kept with its nonce: the founder's next try waits on that tx, never a second authorize.
         await keepAfterFailure(tx, b, error, { effect: 'authorize', to: null, kind: 'authorized', patch: {}, data: {} }, progress, false, 0, now)
         failure = { bookingId: b.id, effect: 'authorize', error, progress }
         if (isLockTimeout(error)) return { error: BUSY }
-        return { error: inFlight(error) ? CONFIRMING : EFFECT_ERROR }
+        return { error: inFlight(error) ? STILL_CONFIRMING : EFFECT_ERROR }
       }
 
       const r = apply({ ...b, payer: expected.payer }, 'authorized', now, { authTx: authTx ?? undefined })

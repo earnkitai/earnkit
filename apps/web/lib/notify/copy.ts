@@ -38,6 +38,8 @@ export type NoticeBooking = {
   /** Refunded: no flag and the post seen gone means the automatic refund at the payout re-read, not a review. */
   flagReason?: string | null
   postGoneAt?: Date | null
+  /** Owner alert: the booking was paid twice and this payment could not be returned yet. */
+  extraPayment?: { authorizeTx: string | null; keptTx: string | null } | null
   /** Owner alert: why the payout re-read won't pay (post-check.ts). Without it, the alert is a stuck chain write. */
   payoutBlocked?: string | null
   /** Owner alert (a call, v8.0): a dispute is theirs to decide. days: since their turn started; by: when it refunds by itself. */
@@ -181,6 +183,8 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
       }
       if (b.payoutBlocked)
         return { ...owner, subject: `${T} booking ${b.code} needs you`, amount: T, money: `${T} on hold`, headline: 'A payout is waiting on the post', note: `${b.payoutBlocked} It pays by itself if the post is right again. If not, settle it on the admin page from ${LIVE_OVERDUE_MS / 3600_000}h after the payout time.` }
+      if (b.extraPayment)
+        return { ...owner, subject: `Booking ${b.code} was paid twice`, amount: T, money: `${T} on hold`, headline: 'A booking was paid twice', note: `The extra payment could not be returned yet. It keeps trying. Kept: ${b.extraPayment.keptTx ?? 'none'}. To return: ${b.extraPayment.authorizeTx ?? 'unknown'}.` }
       return { ...owner, subject: `${T} booking ${b.code} needs you`, amount: T, money: `${T} on hold`, headline: 'A payment needs you', note: 'A chain write is stuck. Settle it on the admin page.' }
     case 'reminder':
       if (b.state === 'countered')
