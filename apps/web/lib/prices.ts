@@ -1,4 +1,4 @@
-import { FORMATS_ON_SALE, type Format, type SaleFormat } from './formats'
+import { FORMATS_ON_SALE, MIN_CALL_PRICE, type Format, type SaleFormat } from './formats'
 import { WORTH } from './worth/config'
 
 export const MAX_PRICE = 100_000
@@ -9,13 +9,14 @@ export type PriceSet = Partial<Record<SaleFormat, number>>
 /** Prices as a form sends them: any may be missing. */
 export type PriceInput = Partial<Record<Format, number | null>>
 
-/** The lowest price per format: post, video and podcast $20, a quote post $10, a reply $5. */
+/** The lowest price per format: post, video and podcast $20, a quote post $10, a reply $5, a call $50. */
 export const FORMAT_FLOOR: Record<Format, number> = {
   post: WORTH.minPostPrice,
   video: WORTH.minPostPrice,
   podcast: WORTH.minPostPrice,
   quote: WORTH.minQuotePrice,
   reply: WORTH.minReplyPrice,
+  call: MIN_CALL_PRICE,
 }
 
 /** Whole dollars between the format's floor and $100,000. Anything unreadable becomes the floor. */

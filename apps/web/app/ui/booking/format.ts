@@ -1,4 +1,4 @@
-import { ArrowBendUpLeft, ChatCenteredText, Microphone, Quotes, VideoCamera } from '@phosphor-icons/react/dist/ssr';
+import { ArrowBendUpLeft, ChatCenteredText, Microphone, Phone, Quotes, VideoCamera } from '@phosphor-icons/react/dist/ssr';
 
 export const FORMAT = {
   post: { label: 'Post', Icon: ChatCenteredText },
@@ -6,6 +6,7 @@ export const FORMAT = {
   podcast: { label: 'Podcast', Icon: Microphone },
   quote: { label: 'Quote post', Icon: Quotes },
   reply: { label: 'Reply', Icon: ArrowBendUpLeft },
+  call: { label: 'Call', Icon: Phone },
 } as const;
 
 export { money } from '../../../lib/money';

@@ -5,7 +5,7 @@
  * No em dash, no emoji. Only what needs the person or moves money (owner ruling 2026-12-21).
  */
 
-import { LIVE_OVERDUE_MS, type Format } from '../booking/machine'
+import { feeCents, LIVE_OVERDUE_MS, type Format } from '../booking/machine'
 
 /** The kinds a booking transition sends (store.ts noticeKind). */
 export const NOTIFY_KINDS = ['requested', 'countered', 'accepted', 'declined', 'expired', 'lapsed', 'cancelled', 'locked', 'live', 'paid', 'refunded', 'flagged_owner', 'locked_on_yes'] as const
@@ -65,7 +65,7 @@ export type Notice = {
 
 export const money = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`
 export const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-const LABEL: Record<Format, string> = { post: 'Post', video: 'Video', podcast: 'Podcast', quote: 'Quote post', reply: 'Reply' }
+const LABEL: Record<Format, string> = { post: 'Post', video: 'Video', podcast: 'Podcast', quote: 'Quote post', reply: 'Reply', call: 'Call' }
 const BRIEF_MAX = 200
 
 /** The brief, cut to 200 characters with "..." when longer. */
@@ -127,7 +127,7 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
   const prefer = b.preferredAt ? day(b.preferredAt) : null
   const nothing = 'Nothing was charged.'
   // What the founder would have owed: an unanswered counter changed the price, so show that total (fee 0 when waived).
-  const dueTotal = cn && cn.answer === null && cn.priceCents !== null ? cn.priceCents + (b.totalCents === b.priceCents ? 0 : Math.round(cn.priceCents / 10)) : b.totalCents
+  const dueTotal = cn && cn.answer === null && cn.priceCents !== null ? cn.priceCents + feeCents(cn.priceCents, b.totalCents === b.priceCents, b.format) : b.totalCents
   const TD = money(dueTotal)
   // What Pay will ask for (the free first booking has no fee), for the "said yes" email and its reminder.
   const PT = money(b.payTotalCents ?? b.totalCents)

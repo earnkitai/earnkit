@@ -8,11 +8,11 @@ import { erc20Abi } from '../chain/abi'
 import { fakeUsdcBalance } from '../chain/fake-escrow'
 import { redactedMessage } from '../chain/errors'
 import { IN_FLIGHT, txsToResolve } from '../chain/outbox'
-import { buildPaymentInfo, MAX_FEE_BPS, receiveAuthTypedData, withZeroPayer, type PaymentInfo } from '../chain/payment-info'
+import { buildPaymentInfo, receiveAuthTypedData, withZeroPayer, type PaymentInfo } from '../chain/payment-info'
 import { authorizeAndFund, freeFirstUsed, fundLanded, getBooking, lockRow, PAY_CLOSED, settle } from './store'
-import { feeCents, nextOnClock, PAY_MIN_DUE_MS } from './machine'
+import { feeCents, maxFeeBpsFor, nextOnClock, PAY_MIN_DUE_MS } from './machine'
 import { newSalt } from './code'
-import { keepsStored } from './quote'
+import { feeWaivedNow, keepsStored } from './quote'
 
 /**
  * Paying for an accepted request (v7.2 Task 5: request first, pay after yes).
@@ -62,7 +62,8 @@ const isLockTimeout = (e: unknown) => (e as { code?: string } | null)?.code === 
  * pay clock not run out, and the post date at least PAY_MIN_DUE_MS away. A stored PaymentInfo still signable
  * (2 minutes left at least, no payer set by a failed try) is returned as is, so a double tap signs the same thing; one the chain shows
  * collected funds the row (fundLanded) and answers PAID. Otherwise a new one: new salt, payer 0x0, payer
- * column cleared, fee waived only while the founder's free first booking is unused.
+ * column cleared, fee waived only while the founder's free first booking is unused (never for a call, which also
+ * has no date to check).
  */
 export async function preparePayment(code: string, founderXId: string, now: Date = clockNow()): Promise<Prepared | { error: string }> {
   if (typeof code !== 'string' || !/^[a-z2-7]{10}$/.test(code)) return { error: NOT_FOUND }
@@ -88,7 +89,8 @@ export async function preparePayment(code: string, founderXId: string, now: Date
       const open = await txsToResolve(b.id, null)
       if (open.some((r) => IN_FLIGHT.includes(r.status) || r.status === 'needs_owner')) return { error: CONFIRMING }
       if (nextOnClock(b, now)) return { error: PAY_CLOSED }
-      if (!b.dueAt || b.dueAt.getTime() < now.getTime() + PAY_MIN_DUE_MS) {
+      // A call has no date yet: the founder picks the time after paying.
+      if (b.format !== 'call' && (!b.dueAt || b.dueAt.getTime() < now.getTime() + PAY_MIN_DUE_MS)) {
         const [c] = await tx`select handle from creators where id = ${b.creatorId}`
         return { error: `The post date is too close. Ask @${c?.handle ?? 'them'} for a new one.` }
       }
@@ -104,17 +106,17 @@ export async function preparePayment(code: string, founderXId: string, now: Date
           return { error: CONFIRMING }
         }
         // A stored free booking whose free first booking got used meanwhile is rebuilt with the fee (quote.ts rule).
-        const waivedNow = !b.feeWaived || !(await freeFirstUsed(tx, b.founderId, b.id))
+        const waivedNow = !b.feeWaived || (await feeWaivedNow(tx, b))
         // A payer set by a failed try (nothing collected, nothing in flight: checked above) is not kept: the
         // payment is rebuilt with a new salt so the founder can switch wallet (M-4).
         if (!b.payer && keepsStored(stored, b.feeWaived, waivedNow, now)) return { pi: stored, b }
       }
 
-      const waived = !(await freeFirstUsed(tx, b.founderId, b.id))
-      const fee = feeCents(b.priceCents, waived)
+      const waived = await feeWaivedNow(tx, b)
+      const fee = feeCents(b.priceCents, waived, b.format)
       const total = b.priceCents + fee
       const salt = newSalt()
-      const pi = buildPaymentInfo({ payer: zeroAddress, receiver: getAddress(b.receiver), totalCents: total, salt, now, maxFeeBps: waived ? 0 : MAX_FEE_BPS })
+      const pi = buildPaymentInfo({ payer: zeroAddress, receiver: getAddress(b.receiver), totalCents: total, salt, now, maxFeeBps: maxFeeBpsFor(b.format, waived) })
       const row = { ...pi, maxAmount: pi.maxAmount.toString(), salt: pi.salt.toString() }
       await tx`
         update bookings set payment_info = ${tx.json(row as never)}, salt = ${salt.toString()}, fee_cents = ${fee}, total_cents = ${total},

@@ -16,8 +16,9 @@ import { alertsDue, remindDue, retryEmails } from '../notify'
  *    a post X would confirm;
  * 2. every booking that may need settling is settled, with expireSubmissions on: requested, countered and
  *    accepted past reply_by (no money: expire or lapse, never a capture), funded past due_at, live past
- *    flag_by (settle re-reads the post first: present captures, gone twice voids, unknown waits; flagged
- *    never moves on its own), plus, whatever the state, any booking with a write pending (pending_tx) or an
+ *    flag_by (settle re-reads the post first: present captures, gone twice voids, unknown waits; a flagged
+ *    post never moves on its own; a call (v8.0) pays out at flag_by with no read, and one flagged as a no-show
+ *    settles when nobody answered in 24h), plus, whatever the state, any booking with a write pending (pending_tx) or an
  *    open operator outbox row (a released booking that still owes its remainder void included);
  * 3. impressions are read once at day 7 after going live, on the reserved post lane;
  * 4. notifications (Task 9): reminders 12 to 36h before a reply or post deadline, the owner's alert for any
@@ -63,7 +64,7 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
   // 1. Waiting post links, before any clock.
   // Only the running chain's bookings: another chain's rows never move here (C1).
   const chainId = currentChainId()
-  const waiting = await sql`select id, code from bookings where chain_id = ${chainId} and state = 'funded' and post_submitted_url is not null order by id`
+  const waiting = await sql`select id, code from bookings where chain_id = ${chainId} and state = 'funded' and format <> 'call' and post_submitted_url is not null order by id`
   for (const r of waiting) {
     try {
       // One check per link at a time: a second sweep running now skips it (no second X charge).
@@ -86,6 +87,7 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
     where b.chain_id = ${chainId} and ((b.state in ('requested', 'countered', 'accepted') and b.reply_by <= ${now})
       or (b.state = 'funded' and b.due_at <= ${now})
       or (b.state = 'live' and b.flag_by <= ${now})
+      or (b.state = 'flagged' and b.format = 'call' and b.call_report->>'answer' is null and (b.call_report->>'answerBy')::timestamptz <= ${now})
       or b.pending_tx is not null
       or exists (select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner')))
     order by b.id`
@@ -103,7 +105,7 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
   // 3. Impressions at day 7.
   const posts = await sql`
     select id, post_id from bookings
-    where chain_id = ${chainId} and state in ('live', 'flagged', 'released') and post_id is not null and impressions_d7 is null
+    where chain_id = ${chainId} and state in ('live', 'flagged', 'released') and format <> 'call' and post_id is not null and impressions_d7 is null
       and live_at <= ${new Date(now.getTime() - IMPRESSIONS_AFTER_MS)} and live_at > ${new Date(now.getTime() - IMPRESSIONS_UNTIL_MS)}
     order by id`
   const provider = deps.provider ?? getProvider()

@@ -136,7 +136,7 @@ async function withPayTotal(kind: NoticeKind, src: NoticeSource): Promise<Notice
   if (!(kind === 'accepted' || (kind === 'reminder' && src.state === 'accepted'))) return src
   try {
     const [r] = await sql`
-      select id, founder_id, price_cents, fee_cents, total_cents, fee_waived, payment_info from bookings
+      select id, founder_id, format, price_cents, fee_cents, total_cents, fee_waived, payment_info from bookings
       where code = ${src.code} and chain_id = ${currentChainId()}`
     if (!r) return src
     const pi = r.payment_info as { preApprovalExpiry?: unknown } | null
@@ -145,6 +145,7 @@ async function withPayTotal(kind: NoticeKind, src: NoticeSource): Promise<Notice
       {
         id: Number(r.id),
         founderId: Number(r.founder_id),
+        format: r.format,
         priceCents: Number(r.price_cents),
         feeCents: Number(r.fee_cents),
         totalCents: Number(r.total_cents),
@@ -160,8 +161,15 @@ async function withPayTotal(kind: NoticeKind, src: NoticeSource): Promise<Notice
   }
 }
 
+/**
+ * The notices a call may send. Every other one is worded for a post ("Post by Dec 29"), so for a call nothing is
+ * written, not even the bell row, until it has its own words (v8.0 Task 3). The owner's stuck-payment alert names no post.
+ */
+const CALL_NOTICES: ReadonlySet<NoticeKind> = new Set<NoticeKind>(['owner_alert'])
+
 /** Writes the bell rows for one event, then sends their emails in the background. Returns the new row ids. */
 async function record(kind: NoticeKind, src: NoticeSource, key: string): Promise<number[]> {
+  if (src.format === 'call' && !CALL_NOTICES.has(kind)) return []
   const people = await sql`select id, x_user_id, handle, name, email, email_bookings, placeholder from creators where id in (${src.creatorId}, ${src.founderId})`
   const byId = new Map(people.map((p) => [Number(p.id), p]))
   const c = byId.get(src.creatorId)

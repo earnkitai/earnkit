@@ -6,11 +6,12 @@ import { chainConfig, currentChainId, fakeEscrowOn } from '../chain/config'
 import { getEscrow } from '../chain/escrow'
 import { redactedMessage } from '../chain/errors'
 import { IN_FLIGHT } from '../chain/outbox'
-import { buildPaymentInfo, MAX_FEE_BPS, receiveAuthTypedData, withZeroPayer, type PaymentInfo } from '../chain/payment-info'
+import { buildPaymentInfo, receiveAuthTypedData, withZeroPayer, type PaymentInfo } from '../chain/payment-info'
 import { authorizeAndFund, freeFirstUsed, getBooking, lockRow, storeLock } from './store'
-import { feeCents, nextOnClock, SIGN_MARGIN_MS, type Booking, type BookingLock } from './machine'
+import { feeCents, maxFeeBpsFor, nextOnClock, SIGN_MARGIN_MS, type Booking, type BookingLock } from './machine'
 import { newSalt } from './code'
 import { usdcBalance, wire, type Prepared } from './pay'
+import { feeWaivedNow } from './quote'
 
 /**
  * Lock it on yes (v7.3 Task 6). When the creator is live with a saved payout wallet, the founder may sign the
@@ -22,6 +23,7 @@ import { usdcBalance, wire, type Prepared } from './pay'
  * with window 'lock': the same outbox, fee assert, free-first lock and state reads as pay after yes. Anything that
  * no longer matches (a counter, a new price, a new wallet, an expiring signature, a used waiver, a short balance,
  * or any failure) falls back to pay after yes: the row stays accepted with its 48h pay clock.
+ * A call (v8.0) is never locked: it is always paid after the yes.
  */
 
 const NOT_FOUND = 'Booking not found.'
@@ -61,14 +63,14 @@ export async function prepareLock(code: string, founderXId: string, now: Date = 
       await tx`set local lock_timeout = '5s'`
       const b = await lockRow(tx, code)
       if (!b) return { error: NOT_FOUND }
-      if (b.state !== 'requested' || b.unclaimed || !b.replyBy || nextOnClock(b, now)) return { error: CANT }
+      if (b.format === 'call' || b.state !== 'requested' || b.unclaimed || !b.replyBy || nextOnClock(b, now)) return { error: CANT }
       if (b.lock?.signature) return { error: 'This request is already locked.' }
       const [c] = await tx`select live, payout_address from creators where id = ${b.creatorId}`
       if (!c || c.live !== true || !c.payout_address || !isAddress(String(c.payout_address), { strict: false })) return { error: CANT }
       const receiver = getAddress(String(c.payout_address))
       const pre = Math.floor(b.replyBy.getTime() / 1000)
       if (now.getTime() >= pre * 1000 - SIGN_MARGIN_MS) return { error: CANT }
-      const waived = !(await freeFirstUsed(tx, b.founderId, b.id))
+      const waived = await feeWaivedNow(tx, b)
 
       const stored = b.lock
       if (
@@ -80,10 +82,10 @@ export async function prepareLock(code: string, founderXId: string, now: Date = 
       )
         return { lock: stored }
 
-      const fee = feeCents(b.priceCents, waived)
+      const fee = feeCents(b.priceCents, waived, b.format)
       const total = b.priceCents + fee
       const salt = newSalt()
-      const pi = buildPaymentInfo({ payer: zeroAddress, receiver, totalCents: total, salt, now, maxFeeBps: waived ? 0 : MAX_FEE_BPS, preApprovalExpiry: pre })
+      const pi = buildPaymentInfo({ payer: zeroAddress, receiver, totalCents: total, salt, now, maxFeeBps: maxFeeBpsFor(b.format, waived), preApprovalExpiry: pre })
       const lock: BookingLock = {
         paymentInfo: pi,
         salt: salt.toString(),
@@ -140,7 +142,7 @@ export async function submitLock(code: string, founderXId: string, payer: Addres
   if (typeof signature !== 'string' || !isHex(signature) || signature.length < 132 || signature.length > MAX_SIGNATURE_HEX)
     return { error: "The signature isn't valid. Try again." }
   const lock = b.lock
-  if (b.state !== 'requested' || !b.replyBy || now.getTime() >= b.replyBy.getTime() || !lock || lock.signature) return { error: CANT }
+  if (b.format === 'call' || b.state !== 'requested' || !b.replyBy || now.getTime() >= b.replyBy.getTime() || !lock || lock.signature) return { error: CANT }
   const who = getAddress(payer)
 
   if (!fakeEscrowOn()) {
@@ -213,7 +215,7 @@ async function fundFromLockInner(code: string, now: Date): Promise<{ funded: tru
   if (!validCode(code)) return { fallback: 'none' }
   const b = await getBooking(code)
   const lock = b?.lock
-  if (!b || !lock?.signature || !lock.payer || b.unclaimed) return { fallback: 'none' }
+  if (!b || b.format === 'call' || !lock?.signature || !lock.payer || b.unclaimed) return { fallback: 'none' }
   if (b.fundedAt && b.salt === lock.salt) return { funded: true }
   if (b.state !== 'accepted') return { fallback: 'none' }
   const [seen] = await sql`select data from booking_events where booking_id = ${b.id} and kind = 'lock_fallback' order by id desc limit 1`

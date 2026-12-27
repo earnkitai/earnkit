@@ -7,6 +7,7 @@ const INFO: Record<Format, { label: string; description: string }> = {
   quote: { label: 'Quote post', description: 'A quote of your post, with their take' },
   reply: { label: 'Reply', description: 'A reply under your post' },
   podcast: { label: 'Podcast or Space', description: 'A mention on their show' },
+  call: { label: 'Call', description: 'A 15 minute video call' },
 }
 
 /** The formats on sale, in page order, as the pages show them. Icons live in app/ui/booking/format.ts. */

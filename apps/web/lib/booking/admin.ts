@@ -3,7 +3,7 @@ import { now as clockNow } from '../clock'
 import { currentChainId } from '../chain/config'
 import { dropEligible, markDropped } from '../chain/outbox'
 import { act, getBooking, ownerXIds } from './store'
-import { apply, type Booking, type BookingState, type Format } from './machine'
+import { apply, type Booking, type BookingState, type CallReport, type Format } from './machine'
 
 /**
  * The owner's desk (/admin, Task 5). Only KIT_OWNER_X_IDS may see or use any of it; the page answers 404
@@ -42,6 +42,8 @@ export type OwnerItem = {
   creator: string
   founder: string
   note: string | null
+  /** A call someone reported (v8.0): who, why, and the other side's answer, so the owner sees both sides. */
+  report?: CallReport
   /** tx only */
   nonce?: number
   op?: string
@@ -63,6 +65,8 @@ const REASON: Record<string, string> = {
   missing_must_have: 'Missing a must-have',
   wrong_account: 'Wrong account',
   broke_must_have: 'Broke a written must-have',
+  no_show: 'No-show',
+  other: 'Something went wrong',
 }
 
 /** The flag's reason, then the founder's note. */
@@ -92,7 +96,7 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
   const txs = await operatorSql`select nonce, booking_id, op, note from operator_txs where chain_id = ${chainId} and status = 'needs_owner' order by nonce`
   const txIds = txs.map((t) => Number(t.booking_id))
   const rows = await sql`
-    select b.id, b.code, b.state, b.total_cents, b.flag_note, b.flag_reason, b.due_at, b.pending_tx, b.post_reject_reason,
+    select b.id, b.code, b.state, b.total_cents, b.flag_note, b.flag_reason, b.due_at, b.pending_tx, b.post_reject_reason, b.format, b.call_report,
       (b.pending_tx is not null and coalesce((b.pending_tx->>'since')::timestamptz, b.updated_at) < ${dayAgo}) as stuck_write,
       ${stuckReconcile} as stuck_reconcile,
       ${overdueAt} < ${now} as overdue,
@@ -108,7 +112,7 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
     const state = r.state as BookingState
     const mine = txs.filter((x) => Number(x.booking_id) === Number(r.id))
     const can = ownerCan(await getBooking(String(r.code)), mine.length > 0, now)
-    const base = { code: r.code as string, state, totalCents: Number(r.total_cents), creator: String(r.creator), founder: String(r.founder), ...can }
+    const base = { code: r.code as string, state, totalCents: Number(r.total_cents), creator: String(r.creator), founder: String(r.founder), ...can, ...(r.call_report ? { report: r.call_report as CallReport } : {}) }
     if (state === 'flagged') out.push({ ...base, why: 'flagged', note: flagLine(r.flag_reason, r.flag_note) })
     for (const t of mine) {
       const canDrop = 'ok' in (await dropEligible(Number(t.nonce)))
@@ -118,9 +122,10 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
       const p = r.pending_tx as { effect?: string } | null
       out.push({ ...base, why: 'stuck', note: r.stuck_write ? `${p?.effect ?? 'write'} retrying` : 'reconciling a landed write' })
     }
-    if (r.overdue && state === 'live') out.push({ ...base, why: 'overdue', note: r.post_reject_reason ? `Payout waiting. ${r.post_reject_reason}` : 'Payout waiting on X' })
+    if (r.overdue && state === 'live') out.push({ ...base, why: 'overdue', note: r.format === 'call' ? 'Payout waiting. The sweep has not finished it.' : r.post_reject_reason ? `Payout waiting. ${r.post_reject_reason}` : 'Payout waiting on X' })
     else if (r.overdue && state === 'funded' && r.due_at)
-      out.push({ ...base, why: 'overdue', note: `Close was due ${day(new Date((r.due_at as Date).getTime() + D))}, more than a day ago. The sweep has not moved it.` })
+      // A post's hold runs a day past its due date; a call with no time picked closes on the day itself.
+      out.push({ ...base, why: 'overdue', note: `Close was due ${day(new Date((r.due_at as Date).getTime() + (r.format === 'call' ? 0 : D)))}, more than a day ago. The sweep has not moved it.` })
     else if (r.overdue && state === 'accepted')
       out.push({ ...base, why: 'overdue', note: 'Unpaid yes past its pay time by a day. The sweep has not closed it.' })
   }

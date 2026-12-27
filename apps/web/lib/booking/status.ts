@@ -1,13 +1,14 @@
-import type { BookingState } from './machine'
+import type { BookingState, Format } from './machine'
 
-export type StatusLabel = 'Requested' | 'Accepted' | 'Locked' | 'Live' | 'Paid' | 'Refunded' | 'Flagged' | 'Closed'
+export type StatusLabel = 'Requested' | 'Accepted' | 'Locked' | 'Live' | 'Scheduled' | 'Paid' | 'Refunded' | 'Flagged' | 'Closed'
 export type Status = { label: StatusLabel; step: 0 | 1 | 2 | 3 | 4; money: 'none' | 'held' | 'paid' | 'refunded' }
 
 /**
  * What a person sees for a state: one word, its step on the Requested, Accepted, Locked, Live, Paid track,
  * and where the money is. A counter is still a request; a request that ended with no money is Closed.
+ * A call (v8.0) with a time picked is Scheduled, never Live.
  */
-export function statusOf(state: BookingState): Status {
+export function statusOf(state: BookingState, format: Format = 'post'): Status {
   switch (state) {
     case 'requested':
     case 'countered':
@@ -17,7 +18,7 @@ export function statusOf(state: BookingState): Status {
     case 'funded':
       return { label: 'Locked', step: 2, money: 'held' }
     case 'live':
-      return { label: 'Live', step: 3, money: 'held' }
+      return { label: format === 'call' ? 'Scheduled' : 'Live', step: 3, money: 'held' }
     case 'flagged':
       return { label: 'Flagged', step: 3, money: 'held' }
     case 'released':

@@ -1,6 +1,6 @@
 import type { Sql, TransactionSql } from 'postgres'
 import { currentChainId } from '../chain/config'
-import { feeCents, SIGN_MARGIN_MS } from './machine'
+import { feeCents, SIGN_MARGIN_MS, type Format } from './machine'
 
 /**
  * What the founder pays for an accepted booking, and the free first booking rule behind it. One place for the
@@ -17,23 +17,29 @@ export { SIGN_MARGIN_MS }
  * True when another booking of this founder used the free first booking: it reached funded, or it is a waived
  * booking whose authorize may still land (pending_tx set, or an outbox row still signed, sent or waiting on
  * the owner). `except`: the booking asking. Only the running chain counts: a Sepolia booking never uses the
- * mainnet free booking.
+ * mainnet free booking. A call never counts (v8.0): it always carries its fee, so it uses nothing up.
  */
 export async function freeFirstUsed(db: Db, founderId: number, except: number | null = null): Promise<boolean> {
   const chainId = currentChainId()
   const [used] = await db`
     select 1 from bookings b
-    where b.chain_id = ${chainId} and b.founder_id = ${founderId} and b.id <> ${except ?? -1}
+    where b.chain_id = ${chainId} and b.founder_id = ${founderId} and b.id <> ${except ?? -1} and b.format <> 'call'
       and (b.funded_at is not null or (b.fee_waived and (b.pending_tx is not null or exists (
         select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner')))))
     limit 1`
   return !!used
 }
 
+/** Whether this booking has no fee now: never a call, else the founder's free first booking while it is unused. */
+export async function feeWaivedNow(db: Db, b: { id: number; founderId: number; format: Format }): Promise<boolean> {
+  return b.format !== 'call' && !(await freeFirstUsed(db, b.founderId, b.id))
+}
+
 export type Quote = { priceCents: number; feeCents: number; totalCents: number; feeWaived: boolean }
 export type QuoteBooking = {
   id: number
   founderId: number
+  format: Format
   priceCents: number
   feeCents: number
   totalCents: number
@@ -52,9 +58,9 @@ export function keepsStored(pi: { preApprovalExpiry: number }, feeWaived: boolea
  * under the lock.
  */
 export async function payQuote(db: Db, b: QuoteBooking, now: Date): Promise<Quote> {
-  const waived = !(await freeFirstUsed(db, b.founderId, b.id))
+  const waived = await feeWaivedNow(db, b)
   if (b.paymentInfo && keepsStored(b.paymentInfo, b.feeWaived, waived, now))
     return { priceCents: b.priceCents, feeCents: b.feeCents, totalCents: b.totalCents, feeWaived: b.feeWaived }
-  const fee = feeCents(b.priceCents, waived)
+  const fee = feeCents(b.priceCents, waived, b.format)
   return { priceCents: b.priceCents, feeCents: fee, totalCents: b.priceCents + fee, feeWaived: waived }
 }

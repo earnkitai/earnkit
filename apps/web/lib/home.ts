@@ -221,13 +221,13 @@ export type NeedsYouItem = {
 /**
  * What waits on this creator, soonest first: requests (reply by) and paid ones (post by). Each is settled first
  * (the read path; settle never waits), so a lapsed one is not listed. An accepted booking waits on the founder to
- * pay, so it is never listed; a paid one whose link is already submitted and waiting for its check needs nothing.
+ * pay, so it is never listed (nor is a paid call, where the founder picks the time); a paid one whose link is already submitted and waiting for its check needs nothing.
  */
 export async function creatorNeedsYou(xUserId: string, now: Date = new Date()): Promise<NeedsYouItem[]> {
   const list = () => sql`
     select b.code, b.state, b.reply_by, b.due_at, b.format, b.price_cents, coalesce(nullif(f.name, ''), f.handle) as founder
     from bookings b join creators c on c.id = b.creator_id join creators f on f.id = b.founder_id
-    where b.chain_id = ${currentChainId()} and c.x_user_id = ${xUserId} and (b.state = 'requested' or (b.state = 'funded' and b.post_submitted_url is null))
+    where b.chain_id = ${currentChainId()} and c.x_user_id = ${xUserId} and (b.state = 'requested' or (b.state = 'funded' and b.format <> 'call' and b.post_submitted_url is null))
     order by b.id limit 50`
   const first = await list()
   for (const r of first) await settle(String(r.code), now).catch(() => null)
