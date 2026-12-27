@@ -707,9 +707,10 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 ### v8.0 calls (Task 5)
 
 - `apps/web/lib/calls/view.ts`: `callView(view, side, now)`, `callScreen`, `callCan`, `yourTurn`, `CallView`, `CallScreen`; `lib/calls/when.ts`: `moment`, `oneLine`, `boxValue`, `boxTime`, `calendarFile`; `choices.ts`: `notForLine`, `ALSO_TAKE`
+- `apps/web/lib/calls/says.ts`: every sentence about money or a deadline (`payPromise`, `closeTime`, `notAgreed`, `waitingLine`, `answerLine`, `afterLine`, `decidedLine`, `turnLine`, `turnEnds`); `lib/calls/test-call.ts`: calls for tests, moved by the real machine; `lib/booking/call-rules.ts`: `refundShown`, `REFUND_CHANGED`
 - `apps/web/app/people/` (`page.tsx`, `FindPeople.tsx`, `actions.ts`), `apps/web/app/u/[handle]/ask/` (`page.tsx`, `AskForm.tsx`)
-- `apps/web/app/b/[code]/call.tsx`: `CallPage` (both sides and the owner); `apps/web/app/ui/calls/CallBooking.tsx` (every screen), `bits.tsx` (`When`, `Day`, `useMoment`, `useAct`, `RefreshAt`)
+- `apps/web/app/b/[code]/call.tsx`: `CallPage` (both sides and the owner); `apps/web/app/ui/calls/CallBooking.tsx` (every screen), `bits.tsx` (`When`, `Day`, `Says`, `useMoment`, `useAct`, `RefreshAt`)
 - `apps/web/app/ui/use-ready.ts`: `useReady`, `useEarlyText`, `wait`; `PayoutSheet.tsx`: `baseAddress`, `from`; `PayOnBase.tsx`: `call`
-- `apps/web/lib/booking/list.ts`: `ListedBooking.needsYou`, `call`; `lib/booking/admin.ts`: `OwnerItem.callPriceCents`; `lib/home.ts`: `emailsReach(xUserId)`; `lib/notify`: `reviewWhy`, `WHY_UNSENT`
+- `apps/web/lib/booking/list.ts`: `ListedBooking.needsYou`, `call`, `callsNeedingYou`, `byDeadline`; `lib/booking/admin.ts`: `OwnerItem.callPriceCents`; `lib/home.ts`: `emailState(xUserId)`; `app/home/actions.ts`: `saveEmailOn`; `lib/notify`: `reviewWhy`, `WHY_UNSENT`
 - `apps/web/app/admin/`: `forgetEmailAction`, `ForgetEmail`
-- Tests: `lib/calls/{view,when,private-link}.test.ts`, `e2e/calls-booking.spec.ts`, `e2e/helpers/look.ts` (`look`, `slowScripts`)
+- Tests: `lib/calls/{view,says,when,private-link}.test.ts`, `e2e/calls-booking.spec.ts`, `e2e/helpers/look.ts` (`look`, `slowScripts`)
