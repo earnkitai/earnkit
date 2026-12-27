@@ -1,3 +1,4 @@
+import { isOwner } from '../booking/admin'
 import { sql } from '../db'
 import { checkEmail, normaliseEmail } from '../home'
 import { makeLimiter } from '../rate-limit'
@@ -8,14 +9,21 @@ import { listCallPeople, MAX_WANTS, type CallPerson, type CallSearch } from './l
 export { MAX_WANTS }
 /** Saves an hour, per address and per signed-in person. */
 export const WANTS_PER_HOUR = 20
+/** Searches a minute, per address and per signed-in person. */
+export const SEARCHES_PER_MINUTE = 60
 const HOUR_MS = 3600_000
+const MAX_KEYS = 10_000
 
 /** Who is asking. ip: clientIp of the request; null when it isn't theirs (an assistant's server), then xUserId counts. */
 export type Asker = { ip: string | null; xUserId?: string | null }
 
-const limit = makeLimiter(WANTS_PER_HOUR, HOUR_MS)
+type Limiter = ReturnType<typeof makeLimiter>
+/** One store per process, even across route bundles (as allowColdLookup). A full one drops its oldest key, so it never blocks someone new. */
+const g = globalThis as { __kitCallWants?: Limiter; __kitCallSearches?: Limiter }
+const savesLeft: Limiter = (k) => (g.__kitCallWants ??= makeLimiter(WANTS_PER_HOUR, HOUR_MS, MAX_KEYS, { evict: true }))(k)
+const searchesLeft: Limiter = (k) => (g.__kitCallSearches ??= makeLimiter(SEARCHES_PER_MINUTE, 60_000, MAX_KEYS, { evict: true }))(k)
 
-function allowed(who: Asker): boolean {
+function allowed(limit: Limiter, who: Asker): boolean {
   const keys = [who.ip ? `ip:${who.ip}` : null, who.xUserId ? `x:${who.xUserId}` : null].filter((k) => k !== null)
   // Every key counts the try, even when another is used up.
   return (keys.length ? keys : ['ip:unknown']).map((k) => limit(k)).every(Boolean)
@@ -32,7 +40,7 @@ export async function saveWant(input: { text: string; email?: string }, who: Ask
   const raw = typeof input.email === 'string' ? input.email : ''
   if (checkEmail(raw)) return { error: "We couldn't read that email address." }
   const email = normaliseEmail(raw)
-  if (!allowed(who)) return { error: 'We have a lot from you already, thank you. You can add more in an hour.' }
+  if (!allowed(savesLeft, who)) return { error: 'We have a lot from you already, thank you. You can add more in an hour.' }
   const xUserId = who.xUserId || null
   if (email) {
     const joined = await sql`
@@ -48,16 +56,38 @@ export async function saveWant(input: { text: string; email?: string }, who: Ask
 }
 
 /**
- * A search someone sent (not one per key press). When nobody fits what they typed, the words are saved. The answer
- * never depends on the save: over the limit, or if it fails, saved is false.
+ * A search someone sent (not one per key press). When nobody fits what they typed, the words are saved, unless only
+ * their highest price ruled people out. The answer never depends on the save: over that limit, or if it fails, saved is false.
  */
-export async function findCallPeople(p: CallSearch, who: Asker): Promise<{ people: CallPerson[]; saved: boolean }> {
+export async function findCallPeople(p: CallSearch, who: Asker): Promise<{ people: CallPerson[]; saved: boolean } | { error: string }> {
+  if (!allowed(searchesLeft, who)) return { error: 'Search is taking a short break. It works again in a minute.' }
   const people = await listCallPeople(p)
   if (people.length || typeof p.q !== 'string' || !p.q.trim()) return { people, saved: false }
   try {
+    if (p.maxPrice !== undefined && (await listCallPeople({ ...p, maxPrice: undefined, limit: 1 })).length) return { people, saved: false }
     return { people, saved: 'ok' in (await saveWant({ text: p.q }, who)) }
   } catch (e) {
     console.error(`calls: want not saved ${e instanceof Error ? e.name : 'unknown'}`)
     return { people, saved: false }
   }
+}
+
+/** One thing people looked for, however they capitalised it. */
+export type SavedWant = { wants: string; count: number; emails: string[]; lastAt: Date }
+
+/** For /admin: what nobody fitted, newest first, with how often and who left an email. Null unless the owner asks. */
+export async function savedWants(ownerXId: string | null | undefined, limit = 200): Promise<SavedWant[] | null> {
+  if (!isOwner(ownerXId)) return null
+  const rows = await sql`
+    select (array_agg(wants order by id desc))[1] as wants, count(*)::int as n, max(at) as last_at,
+      coalesce(array_agg(distinct email) filter (where email is not null), '{}') as emails
+    from call_wants group by lower(wants) order by max(at) desc, max(id) desc limit ${limit}`
+  return rows.map((r) => ({ wants: r.wants as string, count: Number(r.n), emails: (r.emails as string[]).slice().sort(), lastAt: r.last_at as Date }))
+}
+
+/** Deletes an email from every saved search (someone asked us to). The searches stay, with nobody attached by email. */
+export async function deleteWantEmail(ownerXId: string | null | undefined, email: string): Promise<{ ok: true; removed: number } | { error: string }> {
+  if (!isOwner(ownerXId)) return { error: "You can't do that." }
+  const rows = await sql`update call_wants set email = null where lower(email) = ${String(email ?? '').trim().toLowerCase()} returning id`
+  return { ok: true, removed: rows.length }
 }

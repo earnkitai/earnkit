@@ -6,7 +6,7 @@ import { goLiveFor, liveCreatorByHandle } from '../creator'
 import { presetNotFor } from '../formats'
 import { creatorHome, savePricesFor, setFormatsFor } from '../home'
 import { searchCreators } from '../search'
-import { BAD_CALL_LINK, cleanCallLink, editCalls, goLiveWithCalls, myCallProfile, setCallLink, setCallsOn } from './profile'
+import { BAD_CALL_LINK, callLinkHost, cleanCallLink, editCalls, goLiveWithCalls, myCallProfile, setCallLink, setCallsOn } from './profile'
 
 const run = isTestDb()
 const db = { skip: !run }
@@ -43,9 +43,17 @@ test('a booking link on an allowed host, or a subdomain of one, is kept', () => 
     'https://calendar.google.com/calendar/u/0/appointments/schedules/abc',
     'https://savvycal.com/maya/chat',
     'https://tidycal.com/maya/15-minutes',
+    'https://calendar.google.com/calendar/appointments/schedules/AcZssZ0_x-Y=',
+    'https://cal.com/team/acme/intro',
+    'https://cal.com/maya+sam/15min',
+    'https://www.calendly.com/d/abc-123/chat',
   ])
     assert.equal(cleanCallLink(ok), ok)
   assert.equal(cleanCallLink('  HTTPS://Calendly.COM/Maya  '), 'https://calendly.com/Maya')
+  // Only what the booking page needs is kept.
+  assert.equal(cleanCallLink('https://calendly.com/maya/15min/?month=2027-01&redirect=https://evil.example#x'), 'https://calendly.com/maya/15min')
+  assert.equal(cleanCallLink('https://cal.com/maya?callbackUrl=//evil.example&duration=15'), 'https://cal.com/maya?duration=15')
+  assert.equal(cleanCallLink('https://cal.com/maya?duration=15%2f..'), 'https://cal.com/maya')
   // Pasted without the scheme, as people copy it.
   assert.equal(cleanCallLink('calendly.com/maya'), 'https://calendly.com/maya')
 })
@@ -63,9 +71,27 @@ test('any other booking link is refused', () => {
     unicode: ['https://c\u0430lendly.com/maya', 'https://calendly\u3002com/maya', 'https://calendly\uff0ecom/maya', 'https://\uff43alendly.com/maya', 'https://calendly.com\u2044.evil.example/maya', 'https://calendly.com/m\u202eaya', 'https://xn--clendly-2fg.com/maya'],
     dots: ['https://calendly.com./maya', 'https://calendly.com../maya', 'https://.calendly.com/maya', 'https://a..calendly.com/maya'],
     parserTricks: ['https://evil.example\\.calendly.com/maya', 'https://calendly.com\\@evil.example/maya', 'https://calen\tdly.com/maya', 'https://calendly.com/ma\nya', 'https://calendly%2ecom/maya', 'https://evil.example%2f.calendly.com/maya', 'https://calendly.com/a b', 'https://calendly.com/a\0'],
+    otherPages: [
+      'https://calendar.google.com/url?q=https://evil.example', 'https://calendar.google.com/calendar/u/0/r', 'https://calendar.google.com/calendar/render?action=TEMPLATE', 'https://calendar.google.com/calendar/appointments',
+      'https://calendar.google.com/calendar/appointments/schedules/', 'https://x.calendar.google.com/calendar/appointments/schedules/abc', 'https://calendar.app.google/a/b', 'https://x.calendar.app.google/abc',
+      'https://app.cal.com/router?form=1', 'https://app.cal.com/maya', 'https://cal.com/router', 'https://cal.com/ROUTER?x=1', 'https://cal.com/signup?callbackUrl=https://evil.example', 'https://cal.com/auth/login', 'https://cal.com/api/x',
+      'https://auth.calendly.com/maya', 'https://calendly.com/login', 'https://calendly.com/oauth/authorize', 'https://calendly.com/routing_forms/abc', 'https://savvycal.com/redirect/x', 'https://tidycal.com/maya/redirect', 'https://tidycal.com/a/b/c/d',
+    ],
+    slashesAndDots: [
+      'https://cal.com//evil.example', 'https://cal.com/maya//evil', 'https://cal.com/maya//', 'https://cal.com/../router', 'https://cal.com/./maya', 'https://cal.com/maya/..', 'https://cal.com/maya/../router', 'https://cal.com/%2e%2e/router',
+      'https://cal.com/maya/%2E%2E/router', 'https://cal.com/%2fevil.example', 'https://cal.com/r%6futer', 'https://cal.com/maya;x', 'https://cal.com/@evil.example', 'cal.com//evil.example',
+      'https://calendar.google.com/calendar/appointments/../../url?q=https://evil.example',
+    ],
     noPage: ['https://calendly.com', 'https://calendly.com/', 'https://cal.com/#x', '', '   ', null, undefined, 7, {}, ['https://cal.com/a'], `https://cal.com/${'a'.repeat(500)}`],
   }
   for (const [kind, list] of Object.entries(bad)) for (const b of list) assert.equal(cleanCallLink(b), null, `${kind}: ${JSON.stringify(b)}`)
+})
+
+test('callLinkHost names the service a link opens, and nothing for a bad one', () => {
+  assert.equal(callLinkHost('https://calendly.com/maya'), 'calendly.com')
+  assert.equal(callLinkHost('https://acme.cal.com/maya'), 'acme.cal.com')
+  assert.equal(callLinkHost('https://www.calendly.com/maya'), 'calendly.com')
+  for (const bad of [null, '', 'https://evil.example/x', 'https://cal.com/router']) assert.equal(callLinkHost(bad), null)
 })
 
 test('setCallLink saves a good link, and a bad or blank one leaves the saved one alone', db, async () => {
@@ -95,7 +121,7 @@ test('someone new goes live with calls and no post format on', db, async () => {
 
 test('a post creator who adds calls keeps their formats and prices', db, async () => {
   const before = await liveCreatorByHandle('poster')
-  assert.equal(before?.call, null)
+  assert.deepEqual([before?.call, before?.callsOff], [null, false], 'never set up is not turned off')
   assert.deepEqual(await goLiveWithCalls(POSTS, GOOD), { ok: true })
   const r = await row(POSTS)
   assert.deepEqual([r.live, r.formats_on, r.price_post, r.call_on], [true, ['post'], 180, true])
@@ -167,10 +193,11 @@ test('turning calls off hides them and keeps the rest; on again needs a saved pr
   await goLiveWithCalls(POSTS, GOOD)
   assert.deepEqual(await setCallsOn(POSTS, false), { ok: true })
   const page = await liveCreatorByHandle('poster')
-  assert.deepEqual([page?.call, page?.formats], [null, ['post']])
+  assert.deepEqual([page?.call, page?.callsOff, page?.formats], [null, true, ['post']])
   assert.deepEqual([(await myCallProfile(POSTS))?.on, (await myCallProfile(POSTS))?.price], [false, 200])
   assert.deepEqual(await setCallsOn(POSTS, true), { ok: true })
-  assert.equal((await liveCreatorByHandle('poster'))?.call?.price, 200)
+  const back = await liveCreatorByHandle('poster')
+  assert.deepEqual([back?.call?.price, back?.callsOff], [200, false])
 })
 
 test('home shows the call profile to its owner, null before there is one', db, async () => {

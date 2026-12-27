@@ -1,9 +1,10 @@
 /**
  * Fixed-window limiter in memory: `max` hits per `windowMs` per key. Returns true when allowed.
  * The map holds at most `maxKeys` keys; when full, expired keys are swept, and if it is still
- * full, new keys are refused (known keys keep counting normally).
+ * full, new keys are refused (known keys keep counting normally), or, with evict, the key whose window started
+ * first is dropped to make room.
  */
-export function makeLimiter(max: number, windowMs: number, maxKeys = 10_000) {
+export function makeLimiter(max: number, windowMs: number, maxKeys = 10_000, opts: { evict?: boolean } = {}) {
   const hits = new Map<string, { start: number; n: number }>()
   let lastSweep = 0
   const sweep = (now: number) => {
@@ -16,8 +17,13 @@ export function makeLimiter(max: number, windowMs: number, maxKeys = 10_000) {
     if (!cur || now - cur.start >= windowMs) {
       if (!cur && hits.size >= maxKeys) {
         sweep(now)
-        if (hits.size >= maxKeys) return false
+        if (hits.size >= maxKeys) {
+          if (!opts.evict) return false
+          hits.delete(hits.keys().next().value!)
+        }
       }
+      // Last in the map, so the first key is always the oldest window.
+      hits.delete(key)
       hits.set(key, { start: now, n: 1 })
       return true
     }

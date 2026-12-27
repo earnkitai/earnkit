@@ -22,6 +22,19 @@ test('rate limit: map is capped; new keys are limited when full, allowed after e
   assert.equal(allow('d', t0 + 60_001), true) // sweep frees room
 })
 
+test('rate limit: with evict, a full table drops the oldest key and never blocks a new one', () => {
+  const allow = makeLimiter(1, 60_000, 2, { evict: true })
+  const t0 = 1_000_000
+  assert.equal(allow('a', t0), true)
+  assert.equal(allow('b', t0 + 10), true)
+  // a's window restarts, so b is now the oldest.
+  assert.equal(allow('a', t0 + 60_001), true)
+  assert.equal(allow('c', t0 + 60_005), true)
+  assert.equal(allow('a', t0 + 60_006), false)
+  assert.equal(allow('c', t0 + 60_006), false)
+  assert.equal(allow('b', t0 + 60_007), true)
+})
+
 test('clientIp: right-most x-forwarded-for first; a client-sent x-real-ip never wins', () => {
   assert.equal(clientIp(new Headers({ 'x-real-ip': '9.9.9.9', 'x-forwarded-for': '1.2.3.4, 5.6.7.8' })), '5.6.7.8')
   assert.equal(clientIp(new Headers({ 'x-forwarded-for': ' 1.2.3.4 , 10.0.0.1 ' })), '10.0.0.1')

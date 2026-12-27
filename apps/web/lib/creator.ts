@@ -100,6 +100,8 @@ export type CreatorPage = {
   rule: RequestRule
   /** Their calls (v8.0); null when they take none. Never the booking link: this object reaches the browser. */
   call: PublicCall | null
+  /** They set up calls and turned them off: "Not taking calls right now". False when they never set them up. */
+  callsOff: boolean
 }
 
 /**
@@ -135,6 +137,7 @@ export async function liveCreatorByHandle(handle: string): Promise<CreatorPage |
     wontDo: (c.wont_do as string | null) ?? null,
     rule: ruleFromRow(c.request_rule, c.request_min_followers),
     call: publicCall(c),
+    callsOff: c.call_on !== true && c.call_price != null,
   }
 }
 

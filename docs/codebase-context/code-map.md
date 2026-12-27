@@ -675,9 +675,10 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 
 ### v8.0 calls (Task 2)
 
-- `apps/web/lib/calls/profile.ts`: `goLiveWithCalls`, `editCalls`, `setCallsOn`, `cleanCallLink`, `setCallLink`, `myCallProfile` (owner only, has the link), `publicCall(row)`, `PublicCall`, `MyCallProfile`, `CallProfileInput`
+- `apps/web/lib/calls/profile.ts`: `goLiveWithCalls`, `editCalls`, `setCallsOn`, `cleanCallLink`, `callLinkHost`, `setCallLink`, `myCallProfile` (owner only, has the link), `publicCall(row)`, `PublicCall`, `MyCallProfile`, `CallProfileInput`
 - `apps/web/lib/calls/list.ts`: `listCallPeople(CallSearch)`, `CallPerson`, `MAX_WANTS`
-- `apps/web/lib/calls/wants.ts`: `findCallPeople` (search, and save what nobody fits), `saveWant` (with an email), `Asker`, `WANTS_PER_HOUR`
+- `apps/web/lib/calls/wants.ts`: `findCallPeople` (search, and save what nobody fits), `saveWant` (with an email), `savedWants` and `deleteWantEmail` (owner only), `SavedWant`, `Asker`, `WANTS_PER_HOUR`, `SEARCHES_PER_MINUTE`
 - `apps/web/lib/formats.ts`: `CALL_ROLES`, `CALL_NOT_FOR`, `presetNotFor(roles)` (safe to import in the browser)
-- `apps/web/lib/creator.ts`: `CreatorPage.call`; `goLiveFor` turns priced formats on for someone live with none. `apps/web/lib/home.ts`: `CreatorHome.call`, `normaliseEmail`
+- `apps/web/lib/creator.ts`: `CreatorPage.call` and `callsOff`; `goLiveFor` turns priced formats on for someone live with none. `apps/web/lib/home.ts`: `CreatorHome.call`, `normaliseEmail`
+- `apps/web/lib/rate-limit.ts`: `makeLimiter(max, windowMs, maxKeys, { evict })`; `apps/web/lib/search.ts` `searchCreators` needs a post format on and skips parked rows
 - Tests: `lib/calls/{profile,list,private-link}.test.ts`

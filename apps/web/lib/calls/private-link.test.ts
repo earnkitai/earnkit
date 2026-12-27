@@ -2,35 +2,56 @@ import { test, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import sitemap from '../../app/sitemap'
+import { GET as creatorsApi } from '../../app/api/creators/route'
+import * as bookingList from '../booking/list'
+import * as bookingPublic from '../booking/public'
+import { seedRequest } from '../booking/test-seed'
+import * as bookingView from '../booking/view'
+import * as creator from '../creator'
+import * as creatorPage from '../creator-page'
 import { migrate, sql } from '../db'
+import * as lookups from '../lookup'
+import * as mcp from '../mcp/tools'
+import * as offers from '../offer-target'
+import * as search from '../search'
 import { isTestDb, resetKitForTests } from '../test-db'
-import { creatorByXUserId, liveCreatorByHandle } from '../creator'
-import { creatorJsonLd } from '../creator-page'
-import { lookup, lookupSelf } from '../lookup'
-import { findOffer, offerTarget } from '../offer-target'
-import { searchCreators } from '../search'
 import * as list from './list'
-import { goLiveWithCalls, myCallProfile, setCallLink } from './profile'
-import { findCallPeople } from './wants'
+import * as profile from './profile'
+import * as wants from './wants'
 
 /**
- * A person's booking link is for them and a founder who has paid. Two guards: what the public functions really return,
- * and which files may touch the column at all, so a new function can't leak it without this test being changed.
+ * A person's booking link is for them and a founder who has paid. The main guard: a marked link is saved, then every
+ * function a public page, the API, the MCP server or an unpaid founder reads is called, and its real output searched. Every
+ * function these modules export must be called here or named below with why it can't leak, so a new one can't be missed.
  */
 
 const run = isTestDb()
 const root = join(__dirname, '../..')
 const ID = 'x-linked'
-const SECRET = 'https://cal.com/private-marker-4711'
+const MARK = 'private-marker-4711'
+const LINK = `https://cal.com/${MARK}`
+
+/** Not called: pure text and number helpers, and writes that answer only ok or an error. */
+const NOT_READERS = new Set([
+  'creator.normalisePayout', 'creator.payoutVia', 'creator.goLiveFor', 'creator.orderedFormats', 'creator.syncCreatorFromX',
+  'creatorPage.creatorRoute', 'creatorPage.formatEngagement', 'creatorPage.bioLine', 'creatorPage.bookFormat',
+  'search.escapeLike', 'offers.ensurePlaceholder', 'mcp.registerTools', 'bookingList.byDate', 'bookingList.liveCreatorCount', 'bookingView.finishingLine',
+  'profile.goLiveWithCalls', 'profile.editCalls', 'profile.setCallsOn', 'profile.cleanCallLink', 'profile.callLinkHost', 'profile.setCallLink',
+  'wants.saveWant', 'wants.savedWants', 'wants.deleteWantEmail',
+  // The owner's own view, which has the link on purpose. The file check below says who may use it.
+  'profile.myCallProfile',
+])
 
 beforeEach(async () => {
   if (!run) return
   await migrate()
   await resetKitForTests()
   await sql`insert into creators (x_user_id, handle, handle_lc, name, live, price_post, formats_on) values (${ID}, 'linked', 'linked', 'Linked', true, 100, '{post}')`
+  await sql`insert into creators (x_user_id, handle, handle_lc, name) values ('x-founder', 'asker', 'asker', 'Asker')`
   await sql`insert into x_profiles (x_user_id, handle, handle_lc, name, typical_reach, engagement, fetched_at) values (${ID}, 'linked', 'linked', 'Linked', 10000, 0.01, now())`
-  await goLiveWithCalls(ID, { roles: ['founder'], for: ['advice'], price: 100 })
-  await setCallLink(ID, SECRET)
+  await profile.goLiveWithCalls(ID, { roles: ['founder'], for: ['advice'], price: 100 })
+  await profile.setCallLink(ID, LINK)
 })
 after(async () => {
   if (run) {
@@ -39,26 +60,51 @@ after(async () => {
   }
 })
 
-test('nothing a public page reads returns the booking link', { skip: !run }, async () => {
-  assert.equal((await myCallProfile(ID))?.link, SECRET, 'the link is there to leak')
-  const page = await liveCreatorByHandle('linked')
+test('nothing the public or an unpaid founder reads has the booking link', { skip: !run }, async () => {
+  assert.equal((await profile.myCallProfile(ID))?.link, LINK, 'the link is there to leak')
+  const ids = await sql`select id, x_user_id from creators`
+  const id = (x: string) => Number(ids.find((r) => r.x_user_id === x)!.id)
+  const now = new Date()
+  const ask = { creatorId: id(ID), founderId: id('x-founder'), now }
+  const call = await seedRequest({ ...ask, format: 'call', priceCents: 10_000 })
+  const post = await seedRequest({ ...ask, format: 'post', priceCents: 10_000 })
+  await sql`update bookings set state = 'released' where id = ${post.id}`
+  const founder = { xUserId: 'x-founder' }
+  const page = await creator.liveCreatorByHandle('linked')
+  const [whole] = await sql`select * from creators where x_user_id = ${ID}`
+
   const out: Record<string, unknown> = {
-    liveCreatorByHandle: page,
-    creatorJsonLd: creatorJsonLd(page!, 'https://example.com'),
-    creatorByXUserId: await creatorByXUserId(ID),
-    searchCreators: await searchCreators(),
-    lookup: await lookup('linked'),
-    lookupSelf: await lookupSelf(ID),
-    offerTarget: await offerTarget('linked'),
-    findOffer: await findOffer('linked', '10.9.9.9'),
-    listCallPeople: await list.listCallPeople(),
-    findCallPeople: await findCallPeople({ q: 'linked' }, { ip: '10.9.9.9' }),
+    'creator.liveCreatorByHandle': page,
+    'creator.creatorByXUserId': await creator.creatorByXUserId(ID),
+    'creatorPage.creatorJsonLd': creatorPage.creatorJsonLd(page!, 'https://example.com'),
+    'search.searchCreators': await search.searchCreators(),
+    'lookups.lookup': await lookups.lookup('linked'),
+    'lookups.lookupSelf': await lookups.lookupSelf(ID),
+    'offers.offerTarget': await offers.offerTarget('linked'),
+    'offers.findOffer': await offers.findOffer('linked', '10.9.9.9'),
+    'list.listCallPeople': await list.listCallPeople(),
+    'wants.findCallPeople': await wants.findCallPeople({ q: 'linked' }, { ip: '10.9.9.9' }),
+    // Even handed a whole row, it copies only named fields.
+    'profile.publicCall': { handle: 'linked', call: profile.publicCall(whole) },
+    'mcp.findCreatorsTool': await mcp.findCreatorsTool({}),
+    'bookingView.viewFor': await bookingView.viewFor(call.code, founder, now),
+    'bookingList.yourRequests': await bookingList.yourRequests('x-founder', now),
+    'bookingList.requestsToYou': await bookingList.requestsToYou(ID, now),
+    'bookingPublic.publicViewFor': await bookingPublic.publicViewFor(post.code, now),
+    'bookingPublic.receiptFor': await bookingPublic.receiptFor(post.code),
+    sitemap: await sitemap(),
+    creatorsApi: await (await creatorsApi(new Request('https://example.com/api/creators'))).json(),
   }
-  for (const f of Object.keys(list)) assert.ok(typeof (list as Record<string, unknown>)[f] !== 'function' || f in out, `add ${f} to this test`)
+  const modules = { creator, creatorPage, search, lookups, offers, list, wants, profile, mcp, bookingView, bookingList, bookingPublic }
+  for (const [m, exports] of Object.entries(modules))
+    for (const [name, v] of Object.entries(exports)) {
+      const key = `${m}.${name}`
+      if (typeof v === 'function') assert.ok(key in out || NOT_READERS.has(key), `call ${key} in this test, or say why it can't leak the booking link`)
+    }
   for (const [f, v] of Object.entries(out)) {
     const s = JSON.stringify(v)
-    assert.match(s, /linked/i, `${f} found the person`)
-    assert.doesNotMatch(s, /private-marker|call_?link/i, f)
+    assert.match(s, /linked|asker/i, `${f} read something`)
+    assert.ok(!s.includes(MARK), `${f} leaks the booking link`)
   }
 })
 
@@ -71,13 +117,30 @@ function sources(dir: string, out: string[] = []): string[] {
   return out
 }
 
-test('only these files may read the link or a whole creators row', () => {
+/** A query that would carry the link without naming it: any alias.*, select *, returning * or a row turned into json, with creators in it. */
+function wholeRow(query: string): boolean {
+  if (!/\bcreators\b/i.test(query)) return false
+  // Bookings alone, with creators only in a condition.
+  const q = query.replace(/select \* from bookings\s+where/gi, '')
+  return /\b\w+\.\*|\b(select|returning)\s+\*|\b(to_jsonb?|row_to_json|jsonb?_agg|jsonb?_build_object)\s*\(/i.test(q)
+}
+
+test('the whole-row check knows the ways to select one', () => {
+  for (const q of [
+    'select * from creators', 'select c.* from kit.creators c', 'select b.id, cr.* from bookings b join creators cr on true', 'select * from bookings b join creators c on true',
+    'select to_jsonb(c) from creators c', 'select row_to_json(p) from creators p', 'select json_agg(c) from creators c', 'update creators set live = true returning *',
+  ]) assert.ok(wholeRow(q), q)
+  for (const q of ['select count(*) from creators', 'select c.handle from creators c', 'select * from bookings where exists (select 1 from creators c)', 'select * from bookings']) assert.ok(!wholeRow(q), q)
+})
+
+test('only these files may name the link, and none selects a whole creators row', () => {
   const files = [...sources(join(root, 'app')), ...sources(join(root, 'lib'))].map((p) => ({ f: relative(root, p), src: readFileSync(p, 'utf8') }))
   const using = (re: RegExp) => files.filter((x) => re.test(x.src)).map((x) => x.f).sort()
   // Adding a file here means it gives the link to its owner or to a founder who has paid, and nobody else.
   assert.deepEqual(using(/\bcall_link\b/), ['lib/calls/profile.ts'])
   assert.deepEqual(using(/\bmyCallProfile\b/), ['lib/calls/profile.ts', 'lib/home.ts'])
   assert.deepEqual(using(/\bcreatorHome\b/), ['app/home/page.tsx', 'lib/home.ts'])
-  // `select *`, `c.*` or `returning *` on creators would carry it without naming it.
-  assert.deepEqual(using(/select\s+(\w+\.)?\*(?:(?!\bfrom\b)[^`])*\bfrom\s+(kit\.)?creators\b|\b(update|insert into)\s+(kit\.)?creators\b[^`]*returning\s+(\w+\.)?\*|\bc\.\*/i), [])
+  const queries = files.flatMap(({ f, src }) => [...src.matchAll(/\b(?:sql|operatorSql|tx|db|lock)(?:<[^>`]*>)?`([^`]*)`/g)].map((m) => ({ f, q: m[1] })))
+  assert.ok(queries.length > 100, 'the queries were found')
+  assert.deepEqual(queries.filter((x) => wholeRow(x.q)), [])
 })

@@ -16,7 +16,23 @@ const SIGN_IN = 'Sign in again.'
 const PICK_FROM_LIST = 'Pick from the list.'
 const NO_PROFILE = 'Set up your calls first.'
 const MAX_LINK = 500
-const LINK_HOSTS = ['calendly.com', 'cal.com', 'calendar.app.google', 'calendar.google.com', 'savvycal.com', 'tidycal.com']
+
+/** /name, /name/event and /team/name/event: one to three plain segments. No %, so nothing encoded gets through. */
+const PLAIN_PATH = /^(?:\/\w[\w.~+-]*){1,3}$/
+/** Booking pages, by host. Subdomains (acme.cal.com) are fine except where the service has none. */
+const LINK_SERVICES: { host: string; subdomains: boolean; path: RegExp }[] = [
+  { host: 'calendly.com', subdomains: true, path: PLAIN_PATH },
+  { host: 'cal.com', subdomains: true, path: PLAIN_PATH },
+  { host: 'savvycal.com', subdomains: true, path: PLAIN_PATH },
+  { host: 'tidycal.com', subdomains: true, path: PLAIN_PATH },
+  { host: 'calendar.app.google', subdomains: false, path: /^\/[\w-]+$/ },
+  { host: 'calendar.google.com', subdomains: false, path: /^\/calendar\/(?:u\/\d+\/)?appointments\/schedules\/[\w-]+=*$/ },
+]
+/** Pages of these services that sign in, forward or manage instead of booking: never a path segment, never a subdomain. */
+const NOT_BOOKING = new Set(
+  ('router routing routing-forms routing_forms forms auth oauth oauth2 sso saml login logout signin sign-in signout signup sign-up register ' +
+    'forgot-password reset-password verify redirect redirects url callback api app apps accounts settings admin integrations embed _next').split(' '),
+)
 
 type Result = { ok: true } | { error: string }
 
@@ -114,25 +130,33 @@ export async function setCallsOn(xUserId: string, on: boolean): Promise<Result> 
 }
 
 /**
- * A booking link we can hand to a founder: https, on one of the known calendars or a subdomain, no name, password or
- * port, and a page after the host. The host is read from the text as typed and must be exactly what the URL parser
- * sees, so nothing the parser would quietly fix (unicode, %2e, a backslash, a tab) gets through. Null when refused.
+ * A booking link we can hand to a founder: https, on one of the known calendars, no name, password or port, and a path
+ * with that calendar's booking shape. Host and path are read from the text as typed, before the URL parser could quietly
+ * fix anything (unicode, %2e, a backslash, a dot segment). The query and # are dropped, but for the length Cal.com
+ * reads (?duration=15). Null when refused.
  */
 export function cleanCallLink(raw: unknown): string | null {
   const typed = typeof raw === 'string' ? raw.trim() : ''
-  if (typed.length > MAX_LINK || !/^[\x21-\x7e]+$/.test(typed) || typed.includes('\\')) return null
+  if (typed.length > MAX_LINK || !/^[\x21-\x7e]+$/.test(typed)) return null
   // People copy "calendly.com/name" without the scheme.
   const s = /^[a-z0-9.-]+\//i.test(typed) ? `https://${typed}` : typed
-  const host = /^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?=[/?#]|$)/i.exec(s)?.[1].toLowerCase()
-  if (!host || !LINK_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) return null
-  let u: URL
-  try {
-    u = new URL(s)
-  } catch {
-    return null
-  }
-  if (u.protocol !== 'https:' || u.host !== host || u.username || u.password || u.pathname === '/') return null
-  return u.toString()
+  const m = /^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)+)(\/[^?#]*)(?:\?([^#]*))?(?:#.*)?$/i.exec(s)
+  if (!m) return null
+  const host = m[1].toLowerCase()
+  const service = LINK_SERVICES.find((x) => host === x.host || (x.subdomains && host.endsWith(`.${x.host}`)))
+  // One slash at the end is how some calendars copy it.
+  const path = m[2].replace(/([^/])\/$/, '$1')
+  if (!service || !service.path.test(path)) return null
+  const parts = [...host.slice(0, -service.host.length).split('.'), ...path.toLowerCase().split('/')]
+  if (parts.some((p) => NOT_BOOKING.has(p))) return null
+  const minutes = service.host === 'cal.com' ? new URLSearchParams(m[3] ?? '').get('duration') : null
+  return `https://${host}${path}${minutes && /^\d{1,3}$/.test(minutes) ? `?duration=${minutes}` : ''}`
+}
+
+/** Where a saved link goes, for "Opens calendly.com". Null for one we wouldn't open. */
+export function callLinkHost(link: string | null): string | null {
+  const url = cleanCallLink(link)
+  return url ? new URL(url).host.replace(/^www\./, '') : null
 }
 
 /** Saves the booking link. A blank one is refused: a founder who has paid may need it. */
