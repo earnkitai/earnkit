@@ -31,7 +31,7 @@ export const dynamic = 'force-dynamic';
 
 const CLAIM = '/x/start?next=/claim';
 const CARD = { width: 1200, height: 630 };
-// Same policy as /api/worth: a non-member page may cost an X read, so crawlers can't drain the budget.
+// A non-member page may cost an X read, so crawlers can't drain the budget.
 const allow = makeLimiter(20, 60_000);
 
 type Unclaimed = Extract<OfferTarget, { kind: 'unclaimed' }>;
@@ -65,7 +65,7 @@ const resolve = cache(async (raw: string): Promise<Resolved | null> => {
 
   const ip = clientIp(await headers());
   if (!allow(ip)) return busy;
-  // Cached answers are free; a cold miss spends one of the IP's daily lookups (shared with /api/worth and the /creators box).
+  // Cached answers are free; a cold miss spends one of the IP's daily lookups (shared with the /creators box).
   const t = await offerTarget(handle, { allowCold: () => allowColdLookup(ip) }).catch((e) => {
     console.error(`creator page: ${e instanceof Error ? e.message : 'offer target failed'}`);
     return null;
@@ -284,7 +284,7 @@ function Member({
       <AudienceLine input={{ followers: c.followers, typicalReach: c.reach, engagement: c.engagement, reachP90: c.reachP90 }} topics={c.topics} />
       <div className="offers g">
         {FORMATS.filter((f) => c.formats.includes(f.key)).map((f) => (
-          <OfferRow key={f.key} format={f.key} price={c.prices[f.key]} href={`/@${c.handle}?book=${f.key}`} />
+          <OfferRow key={f.key} format={f.key} price={c.prices[f.key]!} href={`/@${c.handle}?book=${f.key}`} />
         ))}
       </div>
       {(c.wontDo || ruleLine(c.rule)) && (

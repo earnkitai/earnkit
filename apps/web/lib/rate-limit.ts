@@ -77,8 +77,8 @@ type ColdLimiter = (key: string, now?: number) => boolean
 const g = globalThis as { __kitColdLookups?: ColdLimiter }
 
 /**
- * Spends one of the IP's daily cold lookups; false when they are used up. Shared by /api/worth and
- * non-member /@handle pages (one store per process, even across route bundles). Call it only on a
+ * Spends one of the IP's daily cold lookups; false when they are used up. Shared by the /creators box,
+ * offers and non-member /@handle pages (one store per process, even across route bundles). Call it only on a
  * cache miss: cached answers are free.
  */
 export function allowColdLookup(ip: string, now: number = Date.now()): boolean {

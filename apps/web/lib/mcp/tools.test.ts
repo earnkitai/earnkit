@@ -2,7 +2,7 @@ import { test, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql, migrate } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
-import { findCreatorsTool, worthTool } from './tools'
+import { findCreatorsTool } from './tools'
 
 process.env.KIT_FIXTURE_X = '1'
 const run = isTestDb()
@@ -56,33 +56,8 @@ test('find_creators with no match says so', db, async () => {
   assert.equal(r.text, 'No creators match yet.')
 })
 
-test('worth: a member gets prices and a booking link', db, async () => {
-  await add('fx-maya_builds', 'maya_builds', { reach: 38200, price: 180, topics: ['AI'], name: 'Maya Chen' })
-  const r = await worthTool({ handle: '@maya_builds' }, '1.1.1.1')
-  assert.equal(r.kind, 'member')
-  assert.equal((r.prices as { post: number }).post, 180)
-  assert.match(r.text, /@maya_builds: \$180 a post, 38,200 see a typical one\. Book: http:\/\/localhost:3107\/@maya_builds/)
-})
-
-test('worth: a non-member gets a range, not on EarnKit yet, and the claim url', db, async () => {
-  const r = await worthTool({ handle: 'maya_builds' }, '1.1.1.2')
-  assert.equal(r.kind, 'other')
-  assert.match(r.text, /about \$160 to \$200 a post/)
-  assert.match(r.text, /Not on EarnKit yet/)
-  assert.match(r.text, /http:\/\/localhost:3107\/claim/)
-  assert.equal(r.claimUrl, 'http://localhost:3107/claim')
-})
-
-test('worth: invalid handle', db, async () => {
-  const r = await worthTool({ handle: 'not a handle!!' }, '1.1.1.3')
-  assert.equal(r.kind, 'invalid')
-  assert.equal(r.text, "That isn't an X handle.")
-})
-
-test('worth: the per-IP cold limit applies like the site, cached answers stay free', db, async () => {
-  const ip = '9.9.9.9'
-  let last = await worthTool({ handle: 'cold_0' }, ip)
-  for (let i = 1; i < 12 && last.kind !== 'busy'; i++) last = await worthTool({ handle: `cold_${i}` }, ip)
-  assert.equal(last.kind, 'busy')
-  assert.match(last.text, /Lots of lookups today\. Try again tomorrow/)
+test('find_creators lists only the prices the creator set', db, async () => {
+  await add('1', 'postonly', { reach: 42000, price: 300, topics: ['AI'] })
+  await sql`update kit.creators set price_video = null, price_podcast = null, formats_on = '{post}' where x_user_id = '1'`
+  assert.deepEqual((await findCreatorsTool({})).creators[0].prices, { post: 300 })
 })

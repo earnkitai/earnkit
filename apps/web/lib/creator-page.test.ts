@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bioLine, bookFormat, creatorJsonLd, creatorRoute, formatEngagement, FORMATS, inviteHref } from './creator-page'
+import { bioLine, bookFormat, creatorJsonLd, creatorRoute, formatEngagement, FORMATS } from './creator-page'
 import { FORMATS_ON_SALE, SOLD_WORDS, UNCLAIMED_FORMATS } from './formats'
 
 test('creatorRoute rewrites /@handle and redirects /u/handle', () => {
@@ -40,17 +40,6 @@ test('bookFormat accepts only the formats on sale: reply is built but off', () =
   assert.equal(bookFormat('POST'), null)
   assert.equal(bookFormat(['post']), null)
   assert.equal(bookFormat(undefined), null)
-})
-
-test('inviteHref is an X post intent that tags the handle and links the page', () => {
-  const href = inviteHref('devtom', 190, 230, 'https://earnkit.com')
-  assert.ok(href.startsWith('https://x.com/intent/post?text='))
-  const text = new URL(href).searchParams.get('text') ?? ''
-  assert.match(text, /@devtom/)
-  assert.match(text, /\$190/)
-  assert.match(text, /https:\/\/earnkit\.com\/@devtom/)
-  assert.ok(!text.includes('\u2014'))
-  assert.ok(text.length < 200)
 })
 
 test('creatorJsonLd is a ProfilePage about a Person with a USD offer per format on sale, in page order', () => {

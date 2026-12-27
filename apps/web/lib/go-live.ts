@@ -10,7 +10,7 @@ const REFUSED: Record<string, string> = {
 }
 
 /**
- * Goes live only when X says this account can: 'claimable', 'too_few_posts' (starting prices) or an
+ * Goes live only when X says this account can: 'claimable', 'too_few_posts' or an
  * already live member. Protected, unknown, busy, paused or failed lookups never go live.
  */
 export async function goLiveChecked(

@@ -5,10 +5,9 @@ import { BAD_ADDRESS, normalisePayout, payoutVia, type PayoutVia } from './creat
 import { lookupSelf } from './lookup'
 import { orderedFormats } from './creator'
 import { ruleFromRow, MAX_MIN_FOLLOWERS, MAX_WONT_DO, type RequestRule } from './request-rules'
-import type { Format, SaleFormat } from './formats'
+import { NOUN, type Format, type SaleFormat } from './formats'
 import { clampPrices, pricesFromRow, type PriceInput, type PriceSet } from './prices'
 import { TOPICS } from './worth/topics'
-import { prices as defaultPrices } from './worth/worth'
 import type { XProvider } from './x/provider'
 
 export const UPDATED_TODAY = 'Updated today already'
@@ -35,11 +34,11 @@ export type CreatorHome = {
   fetchedAt: Date | null
 }
 
-/** Everything the creator home shows, keyed on x_user_id. Unset prices come from reach. */
+/** Everything the creator home shows, keyed on x_user_id. A price never set is absent. */
 export async function creatorHome(xUserId: string): Promise<CreatorHome | null> {
   const [c] = await sql`
     select c.handle, c.name, c.avatar_url, c.live, c.price_post, c.price_video, c.price_podcast, c.price_quote, c.price_reply,
-      c.topics, c.email, c.email_bookings, c.payout_address, c.payout_name, c.request_rule, c.request_min_followers, c.wont_do, c.formats_on, x.typical_reach, x.fetched_at
+      c.topics, c.email, c.email_bookings, c.payout_address, c.payout_name, c.request_rule, c.request_min_followers, c.wont_do, c.formats_on, x.fetched_at
     from creators c left join x_profiles x on x.x_user_id = c.x_user_id
     where c.x_user_id = ${xUserId}`
   if (!c) return null
@@ -48,7 +47,7 @@ export async function creatorHome(xUserId: string): Promise<CreatorHome | null> 
     name: (c.name as string | null) || (c.handle as string),
     avatarUrl: (c.avatar_url as string | null) ?? null,
     live: c.live === true,
-    prices: pricesFromRow(c, defaultPrices((c.typical_reach as number | null) ?? 0)),
+    prices: pricesFromRow(c),
     topics: (c.topics as string[] | null) ?? [],
     email: (c.email as string | null) ?? null,
     emailBookings: c.email_bookings !== false,
@@ -108,10 +107,18 @@ export async function setWontDoFor(xUserId: string, text: string): Promise<Resul
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }
 
-/** Which formats are offered. At least one; unknown values, repeats and formats not on sale are dropped. */
+/**
+ * Which formats are offered. At least one; unknown values, repeats and formats not on sale are dropped. Turning one on
+ * needs its price first: EarnKit never fills one in.
+ */
 export async function setFormatsFor(xUserId: string, formats: Format[]): Promise<Result> {
   const list = orderedFormats(Array.isArray(formats) ? formats : [])
   if (list.length === 0) return { error: 'Keep at least one format on.' }
+  const [c] = await sql`select formats_on, price_post, price_video, price_podcast, price_quote from creators where x_user_id = ${xUserId}`
+  if (!c) return { error: SIGN_IN }
+  const was = orderedFormats(c.formats_on)
+  const unpriced = list.find((f) => !was.includes(f) && c[`price_${f}`] == null)
+  if (unpriced) return { error: `Set your price for a ${NOUN[unpriced]} first.` }
   const rows = await sql`update creators set formats_on = ${list}, updated_at = now() where x_user_id = ${xUserId} returning id`
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }

@@ -40,10 +40,10 @@ test('creatorHome reads prices, topics, email, payout and when numbers were fetc
   assert.equal(await creatorHome('nobody'), null)
 })
 
-test('creatorHome fills unset prices from reach', db, async () => {
+test('creatorHome leaves unset prices unset, whatever the reach', db, async () => {
   await sql`update creators set price_video = null, price_podcast = null where x_user_id = ${ID}`
   const h = await creatorHome(ID)
-  assert.deepEqual(h?.prices, { post: 180, video: 540, podcast: 300, quote: 90 })
+  assert.deepEqual(h?.prices, { post: 180, quote: 90 })
 })
 
 test('savePricesFor clamps and saves; not live changes nothing', db, async () => {
@@ -53,12 +53,12 @@ test('savePricesFor clamps and saves; not live changes nothing', db, async () =>
   await savePricesFor(ID, { post: 180, video: 540, podcast: 300, quote: 12.4 })
   const [r] = await sql`select price_post, price_quote from creators where x_user_id = ${ID}`
   assert.deepEqual([r.price_post, r.price_quote], [180, 12])
-  // An absent price keeps the stored one; one never set stays null and reads as the reach default.
+  // An absent price keeps the stored one; one never set stays unset.
   await sql`update creators set price_podcast = null where x_user_id = ${ID}`
   assert.deepEqual(await savePricesFor(ID, { post: 200 }), { ok: true })
   const [k] = await sql`select price_post, price_video, price_podcast, price_quote from creators where x_user_id = ${ID}`
   assert.deepEqual([k.price_post, k.price_video, k.price_podcast, k.price_quote], [200, 540, null, 12])
-  assert.equal((await creatorHome(ID))?.prices.podcast, 300)
+  assert.equal((await creatorHome(ID))?.prices.podcast, undefined)
   await sql`update creators set live = false where x_user_id = ${ID}`
   assert.ok('error' in (await savePricesFor(ID, { post: 99, video: 99, podcast: 99, quote: 99 })))
 })
@@ -187,6 +187,18 @@ test('setFormatsFor needs one format, saves a valid set, drops unknown ones', db
   assert.deepEqual((await sql`select formats_on from creators where x_user_id = ${ID}`)[0].formats_on, ['post'])
   assert.deepEqual(await setFormatsFor(ID, ['reply']), { error: 'Keep at least one format on.' })
   assert.ok('error' in (await setFormatsFor('nobody', ['post'])))
+})
+
+test('setFormatsFor: turning a format on needs its price first; one already on can stay', db, async () => {
+  await sql`update creators set price_video = null, price_podcast = null, price_quote = null, formats_on = '{post,quote}' where x_user_id = ${ID}`
+  const on = async () => (await sql`select formats_on from creators where x_user_id = ${ID}`)[0].formats_on
+  assert.deepEqual(await setFormatsFor(ID, ['post', 'quote', 'video']), { error: 'Set your price for a video first.' })
+  assert.deepEqual(await setFormatsFor(ID, ['post', 'podcast']), { error: 'Set your price for a podcast mention first.' })
+  assert.deepEqual(await on(), ['post', 'quote'])
+  await savePricesFor(ID, { video: 600 })
+  // The quote post was on before it had its own price: it stays on.
+  assert.deepEqual(await setFormatsFor(ID, ['post', 'quote', 'video']), { ok: true })
+  assert.deepEqual(await on(), ['post', 'video', 'quote'])
 })
 
 test('setWontDoFor trims, keeps 280, refuses 281, clears on blank', db, async () => {

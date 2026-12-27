@@ -54,7 +54,7 @@ export function BioPanel({ url, shown }: { url: string; shown: string }) {
   );
 }
 
-/** Chips with icons plus Edit; Edit opens the steppers in place. */
+/** Chips with icons plus Edit; Edit opens the steppers in place. A price cleared in Edit keeps the saved one. */
 export function PricesPanel({ initial }: { initial: PriceSet }) {
   const router = useRouter();
   const [saved, setSaved] = useState(initial);
@@ -68,7 +68,10 @@ export function PricesPanel({ initial }: { initial: PriceSet }) {
       setError(null);
       const r = await savePrices(draft);
       if ('error' in r) return setError(r.error);
-      setSaved(draft);
+      const now = { ...saved };
+      for (const f of FORMATS_ON_SALE) now[f] = draft[f] ?? saved[f];
+      setSaved(now);
+      setDraft(now);
       setEditing(false);
       router.refresh();
     });
@@ -103,9 +106,10 @@ export function PricesPanel({ initial }: { initial: PriceSet }) {
         <div className="hchips">
           {FORMATS_ON_SALE.map((f) => {
             const { Icon, label } = FORMAT[f];
+            const price = saved[f];
             return (
               <span key={f} className="hchip">
-                <Icon size={16} /> {label} {usd(saved[f])}
+                <Icon size={16} /> {label} {price === undefined ? 'not set' : usd(price)}
               </span>
             );
           })}

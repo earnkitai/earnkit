@@ -7,7 +7,7 @@ import type { XProvider } from './x/provider'
 
 /**
  * Who a founder's offer goes to (v7.3): a live creator, or any public X account not on EarnKit (unclaimed). The
- * handle is checked with the worth lookup and its cache, in the public lane of the X spend cap; a live creator
+ * handle is checked with the X lookup and its cache, in the public lane of the X spend cap; a live creator
  * needs no X call. Sending to an unclaimed account makes a placeholder creators row (ensurePlaceholder), live
  * false, keyed on the X id, so when that person signs in with X it is their row.
  */
@@ -101,7 +101,7 @@ export async function ensurePlaceholder(tx: TransactionSql, xUserId: string): Pr
   return { id: Number(row.id), handle: row.handle as string }
 }
 
-// Same policy as /api/worth: 20 a minute per IP, and a cold X read spends one of the IP's daily lookups.
+// Same policy as the /@handle pages: 20 a minute per IP, and a cold X read spends one of the IP's daily lookups.
 const findLimit = makeLimiter(20, 60_000)
 
 /**

@@ -4,7 +4,7 @@ import { registerTools } from '../../lib/mcp/tools'
 import { clientIp, makeLimiter } from '../../lib/rate-limit'
 
 /**
- * EarnKit's public MCP server: find_creators and worth, read-only, no sign-in. Stateless: a new server and
+ * EarnKit's public MCP server: find_creators, read-only, no sign-in. Stateless: a new server and
  * transport per request. Only the exact path /mcp is served here; /mcp/brain and the rest still pass
  * through to the old app.
  */
@@ -17,7 +17,7 @@ const CORS = {
 }
 const NO_STORE = { 'Cache-Control': 'no-store', ...CORS }
 
-// Per client IP, shared by both tools. The cold-lookup limit for X calls sits on top of this (lib/mcp/tools.ts).
+// Per client IP.
 const allow = makeLimiter(20, 60_000)
 
 const rpcError = (status: number, message: string, headers: Record<string, string> = {}) =>
@@ -49,8 +49,8 @@ export async function POST(request: Request) {
   headers.set('accept', 'application/json, text/event-stream')
   const req = new Request(request.url, { method: 'POST', headers, body: text })
 
-  const server = new McpServer({ name: 'earnkit', version: '7.0.3' })
-  registerTools(server, ip)
+  const server = new McpServer({ name: 'earnkit', version: '7.4.2' })
+  registerTools(server)
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
   await server.connect(transport)
   const res = await transport.handleRequest(req, parsed === undefined ? undefined : { parsedBody: parsed })

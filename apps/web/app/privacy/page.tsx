@@ -13,7 +13,7 @@ export default function PrivacyPage() {
         {
           title: 'What we read from X',
           p: [
-            'Your public profile (name, handle, photo, bio) and the public numbers on your recent posts, such as views, likes and reposts. That is how your worth is worked out. When you deliver a booking, we read the post you link.',
+            'Your public profile (name, handle, photo, bio) and the public numbers on your recent posts, such as views, likes and reposts. That is how we work out how many people see a typical post of yours. When you deliver a booking, we read the post you link.',
             'We never post for you, never follow, like or repost for you, and never read your DMs.',
           ],
         },

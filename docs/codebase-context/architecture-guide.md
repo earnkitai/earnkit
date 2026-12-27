@@ -3417,7 +3417,7 @@ Tests: `lib/v5/docs.test.ts` (8 tests).
 
 ## v7: the new web app (apps/web), the creator marketplace
 
-**Agents (v7.0.3, 2026-12-21):** `earnkit.com/mcp` is now the v7 app's read-only MCP (`find_creators`, `worth`, no auth). It replaced the old grant-inbox MCP at that exact path; `/mcp/brain` (Chief) and `/.well-known/*` still reach the old app through the fallback rewrite. Booking tools come in v7.2.
+**Agents (v7.0.3, 2026-12-21):** `earnkit.com/mcp` is now the v7 app's read-only MCP (`find_creators`, no auth; `worth` was removed in v7.4.2). It replaced the old grant-inbox MCP at that exact path; `/mcp/brain` (Chief) and `/.well-known/*` still reach the old app through the fallback rewrite. Booking tools come in v7.2.
 
 `apps/web` is a separate Next 16.4.6 app (React 19, plain CSS, tsx tests, Playwright e2e on :3107). It replaces
 `apps/frontend` at earnkit.com; `apps/frontend` is not edited by v7 and keeps serving what it served.
@@ -3434,15 +3434,15 @@ holds the per-call cost (user read 0.010, post read 0.005 USD). `spend.ts` charg
 `KIT_X_MONTHLY_CAP_USD` (default 20); public lookups may use 70% (`PUBLIC_SHARE`), members 90%, and the booking post
 check the whole cap (scope `post`), so the last 10% is kept for post checks (v7.1 Task 6a). Public spend is
 also capped per UTC day at `cap * 0.7 / days in the month` (`kit.x_spend_day`, charged in one transaction with the
-month row), and each IP gets 10 cold lookups a day on `/api/worth` and non-member `/@handle` pages
+month row), and each IP gets 10 cold lookups a day across offers, the `/creators` box and non-member `/@handle` pages
 (`allowColdLookup` in `lib/rate-limit.ts`, spent only on a cache miss; cached answers are free). So one IP can't use
-up the month, and "Lots of lookups today. Try again tomorrow, or claim yours with X" is true. Member pages render from
+up the month. Member pages render from
 cache. `clientIp` trusts only the right-most `x-forwarded-for` entry (Railway's edge appends it), `x-real-ip` only
 when there is no forwarded header, and keys IPv6 by its /64. With `X_BEARER_TOKEN` unset or blank the real provider
 is not ready: lookups return `paused` before anything is charged ("Lookups are paused right now. Try again soon.").
 Going live (`app/claim/actions.ts` through `lib/go-live.ts`) is refused on the server unless `lookupSelf` says
 `claimable`, `too_few_posts` or `member`.
-Worth maths is in `lib/worth/` (constants in `config.ts`).
+Reach, engagement and topics are in `lib/worth/` (constants in `config.ts`). No price is worked out from them (v7.4.2).
 
 **Auth and session.** X OAuth 2.0 with PKCE: `/x/start` sets the short-lived `kit_x_oauth` state cookie and redirects
 to X; `/x/callback` checks it, reads the profile and sets `kit_session` (HMAC-signed with `KIT_AUTH_SECRET`, 30 days,
@@ -3728,7 +3728,7 @@ Branch `v7.3-offers`. A founder can offer to any public X account, the creator g
 
 **Offers to anyone on X (data and logic).**
 
-- A founder may request any public X account. No live creators row: `offerTarget` checks the handle with the worth lookup (cache first, public lane of the $20 X cap); protected, unknown, invalid, busy and paused are refused in plain words before any write. Sending makes a placeholder creators row (`ensurePlaceholder`, `live = false`, keyed on `x_user_id`), so the real person's later sign-in (`upsertCreatorFromX`, on conflict x_user_id) is the same row with its bookings and clears `placeholder`. An offer only ever parks another placeholder's handle; a row that ever signed in never loses its handle to an offer. A cold X read from `requestAction` spends the IP's daily cold lookups, like /api/worth.
+- A founder may request any public X account. No live creators row: `offerTarget` checks the handle with the X lookup (cache first, public lane of the $20 X cap); protected, unknown, invalid, busy and paused are refused in plain words before any write. Sending makes a placeholder creators row (`ensurePlaceholder`, `live = false`, keyed on `x_user_id`), so the real person's later sign-in (`upsertCreatorFromX`, on conflict x_user_id) is the same row with its bookings and clears `placeholder`. An offer only ever parks another placeholder's handle; a row that ever signed in never loses its handle to an offer. A cold X read from `requestAction` spends the IP's daily cold lookups.
 - `kit.bookings.unclaimed` is fixed at request time (`014_offers.sql`): 7 days to reply (`UNCLAIMED_REPLY_MS`) and the 5-open-offers cap (`MAX_OPEN_UNCLAIMED`, chain-scoped, counted on the booking flag, not the creator's current live flag). The 3-per-creator cap still applies. No creator rule, "I don't do" or formats-on check; post or video only.
 - A placeholder creator (never signed in) gets no bell, email or reply reminder (the founder's own post is the delivery); notify reads `creators.placeholder` when it writes, so a signed-in person who isn't live is told, and a placeholder who signs in before the reminder gets it. `bookings.unclaimed` still sets the 7-day window, the 5-cap and the teaser. Accept or counter by them saves the wallet (`setPayoutFor` `anyRow`) and never makes them live.
 
@@ -3763,9 +3763,17 @@ Shipped 2026-12-22: PR #253 (squash d6ae56d6), deployed to Railway `web` (deploy
 
 Branch `v7.4-reply-quote`. A creator can sell a quote of the founder's own post (0.5x the post price, floor $10). Migration `016_reply_quote.sql`: `creators.price_quote` and `price_reply`, `bookings.target_post_id` and `target_url`, five values in the bookings format check, `formats_on` default `{post,video,quote}`, and `quote` appended once for existing creators (turning it off later sticks).
 
-- **Reply is built but off.** X has no Paid partnership label on replies (owner, 2026-12-23). `lib/formats.ts` `FORMATS_ON_SALE` is the one list, in page order; pages, toggles, price rows, worth, lookup, search, MCP, JSON-LD and `createRequest` all read it. `PriceSet` holds only formats on sale. A request or offer for a reply is refused on the server and `formats_on` cannot store it. To turn it on: add `reply` to that list, write a `formats_on` migration, and update the prose in docs-copy, llms and Terms.
+- **Reply is built but off.** X has no Paid partnership label on replies (owner, 2026-12-23). `lib/formats.ts` `FORMATS_ON_SALE` is the one list, in page order; pages, toggles, price rows, search, MCP, JSON-LD and `createRequest` all read it. `PriceSet` holds only formats on sale. A request or offer for a reply is refused on the server and `formats_on` cannot store it. To turn it on: add `reply` to that list, write a `formats_on` migration, and update the prose in docs-copy, llms and Terms.
 - **The target post.** A quote post needs the link to the founder's post (`TARGET` in `lib/formats.ts`, `parsePostUrl` on the server); other formats refuse one. Both see it on the booking page (the creator with the request, once locked, live and flagged; the founder from the request on). The public teaser and receipt are allowlists and never carry it.
 - **Post check.** `formatError` in `lib/booking/post-check.ts` reads X's `referenced_tweets`: a quote must quote the target. It runs on the paste, in the sweep, and in the re-read before the payout. At the re-read, a visible post in the wrong format pays nobody, clears `post_gone_at` (so one later not_found is a first one again) and keeps the reason in `post_reject_reason`, which `/admin` shows as "Payout waiting. <reason>" from 6h after the payout time. A post by another author is held the same way. The first refusal writes one `needs_owner` event (`data.payoutReread`), and the sweep (`alertsDue`) sends the owner one alert with the reason (key `<code>:owner_alert:payout`, apart from the stuck-write alert). Nothing is captured, refunded or moved; a later matching re-read pays by itself.
-- **Prices.** `clampPrices` leaves out a price that was not sent, and the save keeps the stored one (`coalesce`); a price never set stays null and reads as the default from `pricesFromRow`: from reach, except a quote post, which is half the post price shown (stored or from reach), rounded with `niceRound`, floor $10. The creator page, home, lookup, search and MCP all read it, and the request sheet's offer starts there.
+- **Prices.** `clampPrices` leaves out a price that was not sent, and the save keeps the stored one (`coalesce`); a price never set stays null and is absent from `pricesFromRow` (v7.4.2), except a quote post that is on, which is half their post price, rounded with `niceRound`, floor $10. The creator page, home, search and MCP all read it, and the request sheet's offer starts there.
 - **Copy.** The label is "Quote post", never a bare "Quote". Creators are paid 24 hours after the post goes live, so no page says "once it's live" (`lib/copy-guard.test.ts`).
 - **Rollback.** Before rolling back to v7.3.1, check for bookings with `format = 'quote'` (`select code, state from kit.bookings where format = 'quote'`). If there are any, fix forward: the old post check does not know the format and would accept any post, and pay for it.
+
+### v7.4.2 no worth
+
+EarnKit never tells anyone what they are worth (owner, 2026-12-27). Design: `docs/design-docs-and-implementation-plans/v7.4.2-no-worth.md`.
+
+- No price is ever worked out from views. The home lookup, `/api/worth`, the MCP `worth` tool and the price maths are gone; views, engagement and the audience line stay.
+- The creator types their prices at `/claim`. The post price is required (`goLiveFor`, checked on the server). Going live sets `formats_on` to exactly the formats given a price; an account that is already live keeps its formats.
+- A format with no price is never shown: `liveCreatorByHandle` leaves it out, creator home says "not set", and `setFormatsFor` refuses to turn it on until it has a price.

@@ -18,7 +18,7 @@ async function db<T>(f: (sql: postgres.Sql) => Promise<T>): Promise<T> {
 async function liveMaya(page: Page) {
   await seed(false);
   await page.goto('/x/test-signin?handle=maya_builds&next=/claim');
-  await expect(page.getByText('A post from you is worth')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Set your prices' })).toBeVisible();
   await db(async (sql) => {
     await sql`update kit.creators set live = true, price_post = 180, price_video = 540, price_podcast = 300,
       payout_address = ${DEAD}, topics = ${['AI']} where handle_lc = 'maya_builds'`;

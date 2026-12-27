@@ -31,17 +31,19 @@ test('signed out /claim goes to X sign-in', async ({ page }) => {
   expect(res.headers()['location']).toContain('/x/start?next=/claim');
 });
 
-test('the reveal shows $180, the reach line and 180/540/90/300; plus on Post shows 190', async ({ page }) => {
+test('the prices start empty, with the views but no price of ours; the steppers and the floor work', async ({ page }) => {
   await signIn(page);
   await expect(page).toHaveURL(/\/claim$/);
-  await expect(page.getByText('A post from you is worth')).toBeVisible();
-  await expect(page.locator('.cworth')).toHaveText('$180');
+  await expect(page.getByRole('heading', { name: 'Set your prices' })).toBeVisible();
   await expect(page.getByText('38,200 people see a typical post of yours')).toBeVisible();
+  await expect(page.locator('main')).not.toContainText(/worth|\$\d/i);
   const post = page.getByRole('textbox', { name: 'Post price', exact: true });
-  await expect(post).toHaveValue('180');
-  await expect(page.getByRole('textbox', { name: 'Video price' })).toHaveValue('540');
-  await expect(page.getByRole('textbox', { name: 'Quote post price' })).toHaveValue('90');
-  await expect(page.getByRole('textbox', { name: 'Podcast or Space price' })).toHaveValue('300');
+  for (const name of ['Post price', 'Video price', 'Quote post price', 'Podcast or Space price']) {
+    await expect(page.getByRole('textbox', { name, exact: true })).toHaveValue('');
+  }
+  await expect(page.getByRole('button', { name: 'Lower Post price' })).toBeDisabled();
+  await post.fill('180');
+  await post.blur();
   await page.getByRole('button', { name: 'Raise Post price' }).click();
   await expect(post).toHaveValue('190');
   await page.getByRole('button', { name: 'Lower Post price' }).click();
@@ -50,11 +52,58 @@ test('the reveal shows $180, the reach line and 180/540/90/300; plus on Post sho
   await post.fill('5');
   await post.blur();
   await expect(post).toHaveValue('20');
+  await post.fill('');
+  await post.blur();
+  await expect(post).toHaveValue('');
+});
+
+test('Go live needs the post price', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('textbox', { name: 'Video price' }).fill('400');
+  await page.getByRole('button', { name: 'Go live' }).click();
+  await expect(page.locator('main').getByRole('alert')).toHaveText('Set your price for a post first.');
+  // Setting it clears the message.
+  await page.getByRole('button', { name: 'Raise Post price' }).click();
+  await expect(page.locator('main').getByRole('alert')).toHaveText('');
+  await expect(page).toHaveURL(/\/claim$/);
+  const row = await db(async (sql) => (await sql`select live from kit.creators where handle_lc = 'maya_builds'`)[0]);
+  expect(row.live).toBe(false);
+});
+
+test('a format left blank is off: not on the page, "not set" at home, and needs a price to turn on', async ({ page }) => {
+  await signIn(page);
+  await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('275');
+  await page.getByRole('textbox', { name: 'Podcast or Space price' }).fill('400');
+  await page.getByRole('button', { name: 'Go live' }).click();
+  await expect(page).toHaveURL(/\/live$/);
+  await page.goto('/@maya_builds');
+  await expect(page.locator('.offers .ofp')).toHaveText(['$275', '$400']);
+  await page.goto('/home');
+  await expect(page.getByText('Post $275')).toBeVisible();
+  await expect(page.getByText('Video not set')).toBeVisible();
+  const video = page.getByRole('button', { name: 'Video', exact: true });
+  await expect(video).toHaveAttribute('aria-pressed', 'false');
+  await video.click();
+  await expect(page.getByText('Set your price for a video first.')).toBeVisible();
+  await expect(video).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Edit prices' }).click();
+  await page.getByRole('textbox', { name: 'Video price' }).fill('800');
+  // A price cleared here keeps the saved one.
+  await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('');
+  await page.getByRole('button', { name: 'Save prices' }).click();
+  await expect(page.getByText('Video $800')).toBeVisible();
+  await expect(page.getByText('Post $275')).toBeVisible();
+  await video.click();
+  await expect(video).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForLoadState('networkidle');
+  await page.goto('/@maya_builds');
+  await expect(page.locator('.offers .ofp')).toHaveText(['$275', '$800', '$400']);
 });
 
 test('go live needs no wallet: prices then Go live lands on You\'re live, with no share step and no price', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('button', { name: 'Raise Post price' }).click();
+  await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('190');
+  await page.getByRole('textbox', { name: 'Video price' }).fill('500');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page).toHaveURL(/\/live$/);
@@ -68,7 +117,7 @@ test('go live needs no wallet: prices then Go live lands on You\'re live, with n
   await expect(page.getByRole('link', { name: 'See your page' })).toHaveAttribute('href', '/@maya_builds');
 
   const row = await db(async (sql) => (await sql`select live, payout_address, price_post, formats_on, request_rule from kit.creators where handle_lc = 'maya_builds'`)[0]);
-  expect(row).toEqual({ live: true, payout_address: null, price_post: 190, formats_on: ['post', 'video', 'quote'], request_rule: 'anyone' });
+  expect(row).toEqual({ live: true, payout_address: null, price_post: 190, formats_on: ['post', 'video'], request_rule: 'anyone' });
 
   // Live now: /claim goes home.
   const again = await page.request.get('/claim', { maxRedirects: 0 });
@@ -80,14 +129,16 @@ test('signed in but not live, /live goes back to /claim', async ({ page }) => {
   await expect(page).toHaveURL(/\/claim$/);
 });
 
-test('too few posts: set your prices for now, go live allowed', async ({ page }) => {
+test('too few posts: the prices are empty and going live is allowed', async ({ page }) => {
   await signIn(page, 'few_posts');
-  await expect(page.getByText('We need 5 recent posts to price you. Set your prices for now.')).toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Post price', exact: true })).toHaveValue('20');
-  await expect(page.getByRole('textbox', { name: 'Video price' })).toHaveValue('60');
-  await expect(page.getByRole('textbox', { name: 'Quote post price' })).toHaveValue('10');
-  await expect(page.getByRole('textbox', { name: 'Podcast or Space price' })).toHaveValue('35');
-  await expect(page.getByRole('button', { name: 'Go live' })).toBeVisible();
+  await expect(page.getByText('Your views show on your page once you have 5 recent posts.')).toBeVisible();
+  const post = page.getByRole('textbox', { name: 'Post price', exact: true });
+  await expect(post).toHaveValue('');
+  await post.fill('250');
+  await page.getByRole('button', { name: 'Go live' }).click();
+  await expect(page).toHaveURL(/\/live$/);
+  await page.goto('/@few_posts');
+  await expect(page.locator('.offers .ofp')).toHaveText(['$250']);
 });
 
 test('a private account is told to go public, with no Go live', async ({ page }) => {
@@ -98,6 +149,7 @@ test('a private account is told to go public, with no Go live', async ({ page })
 
 test('the share card is a 1200x630 PNG for a live creator and for anyone else', async ({ page }) => {
   await signIn(page);
+  await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('180');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
 

@@ -1,13 +1,12 @@
-/* Claim (reveal), payout sheet, you're live. Mock sections 2 and 3. */
+/* Claim, payout sheet, you're live. Mock sections 2 and 3. */
 .act{min-height:100svh}
 .claim,.live{flex:1;width:100%;max-width:520px;margin:0 auto;padding:140px 0 80px;text-align:center;display:flex;flex-direction:column;align-items:center}
-.ckick{font-size:15px}
-.cworth{font-size:120px;letter-spacing:-.055em;line-height:1;margin-top:14px}
+.ctitle{font-size:44px;letter-spacing:-.05em;line-height:1.05}
 .creach{font-size:14px;margin-top:16px}
 .cmsg{font-size:17px;line-height:1.5;color:var(--ink);max-width:420px;margin-top:40px}
 .cretry{margin-top:24px}
+.cblank{font-size:13.5px;line-height:1.5;margin-top:16px}
 .claim .offers{margin-top:44px;width:100%;text-align:left;border-radius:26px;padding:6px}
-.cmsg + .offers{margin-top:32px}
 .of{display:flex;align-items:center;justify-content:space-between;padding:18px;border-radius:20px;gap:12px}
 .of+.of{border-top:1px solid var(--hair);border-radius:0}
 .ofl{display:flex;align-items:center;gap:14px;min-width:0}
@@ -21,6 +20,8 @@
 .stpv{display:inline-flex;align-items:baseline;justify-content:center;min-width:72px;font-size:19px;cursor:text;border-radius:10px;padding:2px 4px}
 .stpv:focus-within{background:rgba(255,255,255,.8);box-shadow:0 0 0 2px rgba(143,168,255,.35)}
 .stpv input{font:inherit;letter-spacing:inherit;color:var(--ink);background:transparent;border:0;outline:0;padding:0;min-width:2ch;field-sizing:content;text-align:left}
+.stpv input::placeholder{color:var(--ink3);opacity:1}
+.stpv:has(input:placeholder-shown){color:var(--ink3)}
 .cgrow{flex:0 0 0}
 .cgo{margin-top:32px;padding:16px 34px}
 .btn:disabled{opacity:.6;cursor:default}
@@ -69,8 +70,7 @@
 
 @media (max-width:760px){
   .claim,.live{padding:96px 22px calc(26px + env(safe-area-inset-bottom));min-height:100svh}
-  .ckick{font-size:14.5px}
-  .cworth{font-size:80px;margin-top:10px}
+  .ctitle{font-size:32px}
   .creach{font-size:12.5px;margin-top:12px}
   .cmsg{font-size:15.5px;margin-top:24px}
   .claim .offers{margin-top:28px;padding:2px;border-radius:24px}

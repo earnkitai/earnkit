@@ -13,7 +13,7 @@ export const AUDIENCE = { minViews: 0.02, minEngagement: 0.002, maxSpike: 8 }
 
 const pct = (n: number) => `${Math.round(n * 1000) / 10}%`
 
-/** Whether a creator's audience looks real, from numbers the worth lookup already has. Any missing input: unknown. */
+/** Whether a creator's audience looks real, from numbers the X lookup already has. Any missing input: unknown. */
 export function audience(p: AudienceInput): Audience {
   const { followers, typicalReach, engagement, reachP90 } = p
   if (followers == null || typicalReach == null || engagement == null || reachP90 == null) return { verdict: 'unknown', checks: [] }

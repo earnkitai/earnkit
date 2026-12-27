@@ -1,4 +1,3 @@
-import { rangeWords } from './worth/worth'
 import { FORMATS_ON_SALE, type Format, type SaleFormat } from './formats'
 import type { PriceSet } from './prices'
 
@@ -44,12 +43,6 @@ export function bioLine(bio: string | null | undefined): string | null {
 /** The `book` search param, when it names a format on sale. */
 export function bookFormat(v: unknown): SaleFormat | null {
   return FORMATS.some((f) => f.key === v) ? (v as SaleFormat) : null
-}
-
-/** One-tap X post that tags the creator and links their page. EarnKit never posts. */
-export function inviteHref(handle: string, low: number, high: number, site: string): string {
-  const text = `@${handle} a post from you is worth ${rangeWords({ low, high })}. Get booked for it: ${site}/@${handle}`
-  return `https://x.com/intent/post?text=${encodeURIComponent(text)}`
 }
 
 /** schema.org ProfilePage > Person with an offer per format. */
