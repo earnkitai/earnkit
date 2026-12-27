@@ -68,6 +68,8 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
   const honest = r() < 0.7
   // What the rules need, from the history alone (ms after the payment).
   let call: number | null = null
+  /** Every time ever entered. */
+  const entered: number[] = []
   let callBy: Side = 'founder'
   let agreed = false
   /** The founder entered the current time less than 24h before it. */
@@ -180,8 +182,13 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
     }
     // These end the walk early, so they are tried less often.
     if ((e === 'call_off' || e === 'confirm') && !speakUp && r() < 0.5) continue
+    // A founder who moved a near call away and then cancels.
+    if (!speakUp && !flag && !going && call !== null && entered.some((x) => x !== call && x > now && x - now < 2 * D) && r() < 0.3) {
+      who = 'founder'
+      e = 'call_off'
+    }
 
-    const to: number = pick<number>([now, now + 1, now + 2 * H, now + D - 1, now + D, now + D + 1, now + 2 * D, now + 6 * D, 30 * D, 30 * D + 1, ...(call === null ? [] : [call])])
+    const to: number = pick<number>([now, now + 1, now + 2 * H, now + D - 1, now + D, now + D + 1, now + 30 * H, now + 40 * H, now + 2 * D, now + 6 * D, 30 * D, 30 * D + 1, ...(call === null ? [] : [call])])
     // They type a time soon, or keep what is there, often enough for the typo and same-time rules to come up.
     const shown = call !== null && r() < 0.8 ? call : to
     const why = r() < 0.85 ? ('no_show' as const) : ('other' as const)
@@ -219,14 +226,17 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
       if (fixing) count('typo corrected')
       fixBy = who === 'founder' && call === null ? now + 30 * M : null
       call = to
+      entered.push(to)
       callBy = who as Side
       agreed = who === 'founder'
       rushed = who === 'founder' && to < now + D
     } else if (e === 'agree_time') agreed = true
     else if (e === 'call_off') {
       if (who === 'creator') personGaveUp = true
-      if (who === 'founder' && call !== null && call - now < 2 * D) count('late cancel')
-      going = { to: 'refunded', due: who === 'creator' ? now : call !== null && call - now < 2 * D ? call + 15 * M + D : now + D, cancel: who === 'founder' }
+      const near = entered.filter((x) => x > now && x - now < 2 * D)
+      if (who === 'founder' && near.length) count('late cancel')
+      if (who === 'founder' && near.some((x) => x > call! || call! - now >= 2 * D)) count('late cancel after a move')
+      going = { to: 'refunded', due: who === 'creator' ? now : Math.max(now + D, ...near.map((x) => x + 15 * M + D), ...entered.filter((x) => x <= now && x + 15 * M > now).map((x) => x + 15 * M + D)), cancel: who === 'founder' }
     } else if (e === 'had_call') {
       personSpokeUp = true
       going = null
@@ -288,7 +298,7 @@ async function walk(seed: number, w: World, first: Booking, tally: Tally, faulty
 const PATHS = [
   'clock missed', 'clock released', 'clock refunded', 'clock flagged', 'creator set_time live', 'founder set_time live', 'creator set_time', 'founder set_time', 'founder agree_time',
   'creator call_off refunded', 'founder call_off refunded', 'creator had_call flagged', 'creator report flagged', 'founder report flagged', 'founder confirm released',
-  'no-show after a rushed time', 'typo corrected', 'late cancel', 'it went fine, over a dispute', 'creator add_note', 'founder add_note', 'refunded by the deadline', 'creator answer_report', 'founder answer_report', 'creator answer_report refunded', 'founder answer_report released', 'owner release released', 'owner refund refunded', 'late', 'real call, refunded by the owner or the person',
+  'no-show after a rushed time', 'typo corrected', 'late cancel', 'late cancel after a move', 'it went fine, over a dispute', 'creator add_note', 'founder add_note', 'refunded by the deadline', 'creator answer_report', 'founder answer_report', 'creator answer_report refunded', 'founder answer_report released', 'owner release released', 'owner refund refunded', 'late', 'real call, refunded by the owner or the person',
 ]
 
 test('60,000 random walks on the rules: the money moves at most once, and only the way the spec says', async () => {
@@ -298,7 +308,7 @@ test('60,000 random walks on the rules: the money moves at most once, and only t
   const paid = {
     id: 1, format: 'call', state: 'funded', priceCents: 20000, feeCents: 5000, totalCents: 25000, feeWaived: false, counter: null,
     fundedAt: T0, dueAt: at(14 * D), replyBy: null, flagBy: null, payer: PAYER, paymentInfo: pi, salt: '1', pendingTx: null,
-    callAt: null, callOffBy: null, callAgreed: false, callReport: null, callDecision: null, callTries: 0, callRetryAt: null, callFixBy: null, callOwnerSince: null, callNotes: null, postSubmittedAt: null,
+    callAt: null, callOffBy: null, callAgreed: false, callReport: null, callDecision: null, callTries: 0, callRetryAt: null, callFixBy: null, callTimes: null, callOwnerSince: null, callNotes: null, postSubmittedAt: null,
   } as unknown as Booking
   const tally: Tally = {}
   for (let seed = 1; seed <= 60_000; seed++) {

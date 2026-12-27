@@ -37,6 +37,8 @@ alter table kit.bookings add column if not exists call_agreed boolean not null d
 alter table kit.bookings add column if not exists call_decision jsonb;
 -- Until when the founder may correct the first time they entered, once.
 alter table kit.bookings add column if not exists call_fix_by timestamptz;
+-- Every time entered for the call that has not passed, moved ones too (ISO strings): a late cancel waits for them.
+alter table kit.bookings add column if not exists call_times jsonb;
 -- When a dispute became the owner's to decide: 7 days, then a refund. And {creator, founder: {note, at}}, one more note
 -- from each side meanwhile.
 alter table kit.bookings add column if not exists call_owner_since timestamptz;

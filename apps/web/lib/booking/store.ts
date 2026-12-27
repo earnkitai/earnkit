@@ -169,6 +169,7 @@ function toBooking(r: Row): Booking {
     callReport: (r.call_report ?? null) as CallReport | null,
     callDecision: (r.call_decision ?? null) as CallDecision | null,
     callFixBy: r.call_fix_by ?? null,
+    callTimes: (r.call_times ?? null) as string[] | null,
     callOwnerSince: r.call_owner_since ?? null,
     callNotes: (r.call_notes ?? null) as CallNotes | null,
     callTries: Number(r.call_tries ?? 0),
@@ -229,6 +230,7 @@ const COLUMN: Record<keyof Patch, string> = {
   callReport: 'call_report',
   callDecision: 'call_decision',
   callFixBy: 'call_fix_by',
+  callTimes: 'call_times',
   callOwnerSince: 'call_owner_since',
   callNotes: 'call_notes',
   callTries: 'call_tries',
@@ -241,7 +243,7 @@ function toColumns(db: Db, patch: Patch): Record<string, unknown> {
     if (v === undefined) continue
     const col = COLUMN[k]
     if (k === 'paymentInfo') out[col] = v === null ? null : db.json(storePaymentInfo(v as PaymentInfo) as never)
-    else if (k === 'counter' || k === 'pendingTx' || k === 'callReport' || k === 'callDecision' || k === 'callNotes') out[col] = v === null ? null : db.json(v as never)
+    else if (k === 'counter' || k === 'pendingTx' || k === 'callReport' || k === 'callDecision' || k === 'callNotes' || k === 'callTimes') out[col] = v === null ? null : db.json(v as never)
     else out[col] = v
   }
   return out

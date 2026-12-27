@@ -766,6 +766,18 @@ test('a call whose remainder void fails after the payout keeps trying it', db, a
   assert.deepEqual([money().person, money().fee, money().payer, money().voids], [usdc(10000), usdc(2500), -usdc(12500), 1])
 })
 
+test('moved far away, then cancelled: the refund still waits for the first time to pass', db, async () => {
+  const t = clockNow()
+  const b = await live(t)
+  const now = plus(t, CALL - 30 * H)
+  good(await doAt(now, b.code, BEN, 'set_time', { callAt: plus(t, CALL + 9 * D) }))
+  assert.equal(good(await doAt(plus(now, M), b.code, BEN, 'call_off')).callDecision!.dueAt, plus(t, PAYOUT).toISOString())
+  assert.equal((await settleAt(plus(t, PAYOUT - 1), b.code)).state, 'live')
+  assert.deepEqual(money(), HELD)
+  assert.equal((await settleAt(plus(t, PAYOUT), b.code)).state, 'refunded')
+  assert.deepEqual(money(), BACK)
+})
+
 // ---- the owner's 7 days ----
 
 const alerts = async (code: string) => (await sql`select title, dedupe_key, email->>'subject' as subject from notifications where booking_code = ${code} and kind = 'owner_alert' and user_x_id = ${OWNER.xUserId} order by id`).map((r) => String(r.dedupe_key).split(':').at(-1))
