@@ -190,6 +190,12 @@ export const fakeEscrow: Escrow = {
     const s = readKey(key(pi))
     return V.staleView ? V.staleView(s) : s
   },
+  async neverLanded(pi, nonce) {
+    const seen = await fakeEscrow.state(pi)
+    // A node that is behind on this payment is behind on the nonce too: it answers from an older block.
+    if (seen.collected !== readKey(key(pi)).collected) return false
+    return !seen.collected && V.confirmed > nonce
+  },
   async receipt(hash) {
     return receipts.get(hash) ?? 'pending'
   },

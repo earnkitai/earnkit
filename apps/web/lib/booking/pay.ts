@@ -7,6 +7,7 @@ import { getEscrow } from '../chain/escrow'
 import { erc20Abi } from '../chain/abi'
 import { fakeUsdcBalance } from '../chain/fake-escrow'
 import { redactedMessage } from '../chain/errors'
+import { paymentOpen } from './payments'
 import { IN_FLIGHT, txsToResolve } from '../chain/outbox'
 import { buildPaymentInfo, receiveAuthTypedData, withZeroPayer, type PaymentInfo } from '../chain/payment-info'
 import { authorizeAndFund, freeFirstUsed, fundLanded, getBooking, lockRow, PAY_CLOSED, settle } from './store'
@@ -25,7 +26,7 @@ import { feeWaivedNow, keepsStored } from './quote'
  */
 
 const NOT_FOUND = 'Booking not found.'
-const CONFIRMING = 'A payment is still confirming. Try again in a moment.'
+const CONFIRMING = 'Still confirming your payment.'
 const BUSY = 'Busy. Try again in a moment.'
 const NO_BASE = "Couldn't reach Base. Try again."
 export const PAID = 'Paid. Refresh.'
@@ -105,6 +106,8 @@ export async function preparePayment(code: string, founderXId: string, now: Date
           if (r === 'unreadable') return { error: NO_BASE }
           return { error: CONFIRMING }
         }
+        // Not collected, says one read. A new payment only once every one sent before is certain never to land.
+        if (await paymentOpen(tx, b, 'any')) return { error: CONFIRMING }
         // A stored free booking whose free first booking got used meanwhile is rebuilt with the fee (quote.ts rule).
         const waivedNow = !b.feeWaived || (await feeWaivedNow(tx, b))
         // A payer set by a failed try (nothing collected, nothing in flight: checked above) is not kept: the

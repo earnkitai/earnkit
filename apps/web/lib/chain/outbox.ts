@@ -346,6 +346,13 @@ export async function resolveOperatorTx(nonce: number, now: Date, depth = 0): Pr
   return reload()
 }
 
+/** A needs_owner tx the chain proved can never land (escrow.neverLanded): dropped without the owner. */
+export async function dropProven(nonce: number): Promise<void> {
+  await operatorSql`
+    update operator_txs set status = 'dropped', note = coalesce(note, '') || ' chain:dropped', updated_at = now()
+    where chain_id = ${currentChainId()} and nonce = ${nonce} and status = 'needs_owner'`
+}
+
 export type DropResult = { ok: true } | { error: 'not_waiting' | 'may_land' | 'landed' | 'unreachable' }
 
 /**

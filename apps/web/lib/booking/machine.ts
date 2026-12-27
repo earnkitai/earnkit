@@ -189,6 +189,8 @@ export type Booking = {
   callDecision?: CallDecision | null
   /** A call: until when the founder may correct the first time they entered. Null once it changed in any way. */
   callFixBy?: Date | null
+  /** A call: every time entered for it that has not passed, moved ones too. ISO. A cancel waits for the near ones. */
+  callTimes?: string[] | null
   /** A call: when a dispute became the owner's to decide (state flagged). */
   callOwnerSince?: Date | null
   /** A call: one more note from each side, while the owner decides. */
