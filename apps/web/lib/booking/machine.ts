@@ -1,12 +1,17 @@
 import type { Address, Hex } from 'viem'
 import { usdcUnits, type PaymentInfo } from '../chain/payment-info'
-import { feeRule, MIN_CALL_PRICE, type CallTopic, type Format } from '../formats'
+import type { CallTopic, Format } from '../formats'
+import { applyCall, callClock, callPickBy, callWindowEnd, isCallEvent, type CallDecision, type CallEvent, type CallInput, type CallReport } from './call-rules'
+import { CANT, clean, COUNTER_MS, LIVE_OVERDUE_MS, MAX_PRICE_CENTS, MIN_PRICE_CENTS, MOVED, NO_WALLET, NOTE_MAX, ONE_COUNTER, PAID_OUT, pastCaptureLimit, PAY_MS, plus, pricePatch, reached, validDate, validReceiver } from './rules'
 
+export type { CallDecision, CallEvent, CallReport, Side } from './call-rules'
 export type { CallTopic, Format }
+export { feeCents, MAX_PRICE_CENTS, maxFeeBpsFor, MIN_PRICE_CENTS, ONE_COUNTER, PAID_OUT, pastCaptureLimit } from './rules'
 
 /**
  * The booking state machine. Pure: no DB, no chain, no clock reads. The store (store.ts) locks the row,
- * asks this module what happens, runs the escrow effect, then persists the patch.
+ * asks this module what happens, runs the escrow effect, then persists the patch. What is different for a call (v8.0)
+ * lives in call-rules.ts; this file only hands over to it.
  */
 
 export type BookingState =
@@ -40,26 +45,13 @@ export type Counter = {
   answer: 'taken' | 'refused' | null
 }
 
-/** no_show and other are a call's (v8.0, event report); the rest are what a founder may flag on a post. */
-export type FlagReason = 'deleted' | 'missing_must_have' | 'wrong_account' | 'broke_must_have' | 'no_show' | 'other'
+/**
+ * What a founder may flag on a post, then a call's (call-rules.ts): its reports, and time_not_agreed (the payout came due on
+ * a time the founder never agreed to, so the owner decides).
+ */
+export type FlagReason = 'deleted' | 'missing_must_have' | 'wrong_account' | 'broke_must_have' | CallReport['reason'] | 'time_not_agreed'
 /** The reasons of the post flag. */
 export const FLAG_REASONS: readonly FlagReason[] = ['deleted', 'missing_must_have', 'wrong_account', 'broke_must_have']
-
-/** The two people on a booking. For a call, the creator is the person who takes it. */
-export type Side = 'creator' | 'founder'
-
-/** A reported problem on a call, and the other side's answer (v8.0). Times are ISO. */
-export type CallReport = {
-  by: Side
-  /** no_show: the other side has until answerBy. other: straight to the owner, no answer. */
-  reason: 'no_show' | 'other'
-  note: string | null
-  at: string
-  answerBy: string | null
-  answer: 'agree' | 'disagree' | null
-  answeredAt: string | null
-  answerNote: string | null
-}
 
 export type PendingTx = {
   /** The write this transition waits on (its tx is kit.operator_txs at the booking's pending_nonce). */
@@ -187,17 +179,22 @@ export type Booking = {
   callTopic?: CallTopic | null
   /** A call: the agreed time (state live). */
   callAt?: Date | null
-  /** A call: until when the founder may move it, or call it off for a full refund (setTime). */
+  /** A call: until when the founder may call it off. */
   callOffBy?: Date | null
-  /** A call: the problem someone reported (state flagged). */
+  /** A call: the founder entered or agreed to callAt, so silence may pay for it. */
+  callAgreed?: boolean
+  /** A call: what someone reported or claimed, and the other side's answer (state flagged). */
   callReport?: CallReport | null
+  /** A call: a refund or a payout that is decided, saved before anything is sent to the chain. */
+  callDecision?: CallDecision | null
+  /** A call: failed tries at moving the money for this decision, and no new one before callRetryAt (store.ts). */
+  callTries?: number
+  callRetryAt?: Date | null
   createdAt: Date
   updatedAt: Date
 }
 
 export type Event = 'accept' | 'counter' | 'take_counter' | 'refuse_counter' | 'withdraw' | 'decline' | 'authorized' | 'live' | 'flag' | 'release' | 'refund' | CallEvent
-/** Calls only (v8.0). Any other event but live and flag works for a call too. */
-export type CallEvent = 'set_time' | 'call_off' | 'confirm' | 'report' | 'answer_report'
 
 /** What each event reads. Unused fields are ignored. */
 export type EventInput = {
@@ -205,7 +202,7 @@ export type EventInput = {
   dueAt?: Date
   /** counter */
   priceCents?: number
-  /** counter, flag, report, answer_report */
+  /** counter, flag */
   note?: string
   /** decline */
   reason?: string
@@ -221,19 +218,12 @@ export type EventInput = {
   impressions?: number
   postText?: string
   postedAt?: Date
-  /** The call events: which side is acting. Set only by the store, from the signed-in person. */
-  by?: Side
-  /** set_time */
-  callAt?: Date
-  /** report */
-  report?: CallReport['reason']
-  /** answer_report */
-  answer?: 'agree' | 'disagree'
-}
+} & CallInput
 
 export type Effect = 'void' | 'capture'
 export type Patch = Partial<Omit<Booking, 'id' | 'code' | 'creatorId' | 'founderId' | 'targetPostId' | 'targetUrl' | 'unclaimed' | 'lock' | 'callTopic' | 'createdAt' | 'updatedAt'>>
-export type ClockStep = { state: BookingState; effect?: Effect; error?: 'escrow_expired' }
+/** patch (a call only): what to write down; nothing is sent in the same step, and the clocks run again after it is committed. */
+export type ClockStep = { state: BookingState; effect?: Effect; error?: 'escrow_expired'; patch?: Patch }
 export type Applied = { state: BookingState; patch: Patch; effect?: Effect }
 /** The payout re-read of a live post (Task 6), done outside the row lock. */
 export type Seen = { post?: 'present' | 'gone' }
@@ -245,16 +235,16 @@ export const REPLY_MS = 72 * H
 /** A creator who isn't live answers within this: they first have to find out (v7.3). */
 export const UNCLAIMED_REPLY_MS = 7 * D
 /** The founder answers a counter within this. */
-export const COUNTER_MS = 48 * H
+export { COUNTER_MS }
 /** The founder pays within this of the yes. */
-export const PAY_MS = 48 * H
+export { PAY_MS }
 /** A waiting post link holds the missed clock at most this long past due; the payout comes this long after live. */
 export const HOLD_MS = 24 * H
 /**
  * A live booking still live this long past its payout time (flag_by) is overdue on /admin ("Payout waiting
  * on X": the re-read can't decide). From then on the owner may release or refund it like a flagged one.
  */
-export const LIVE_OVERDUE_MS = 6 * H
+export { LIVE_OVERDUE_MS }
 /** A post date must be at least this long after the pay clock could start. */
 export const MIN_DUE_LEAD_MS = 72 * H
 /** A counter's date (or the preferred date it keeps): 48h to answer + 72h. */
@@ -271,23 +261,6 @@ export const MAX_OPEN_UNCLAIMED = 5
 export const CONFIRM_MARGIN_MS = H
 /** The suggested default post date per format (days from now). */
 export const DUE_DAYS: Record<Format, number> = { post: 7, video: 10, podcast: 21, reply: 3, quote: 3, call: 7 }
-
-// ---- calls (v8.0) ----
-/** A paid call with no time picked is refunded this long after the payment. */
-export const CALL_PICK_MS = 14 * D
-/** The latest time that can be picked, from the payment. */
-export const CALL_AHEAD_MS = 30 * D
-export const CALL_LENGTH_MS = 15 * 60_000
-/** The payout comes this long after the call ends. */
-export const CALL_PAYOUT_MS = 24 * H
-/** The other side answers a no-show report within this. */
-export const CALL_ANSWER_MS = 24 * H
-/** The founder can move it or call it off until this long before it starts; the person moves it at least this far out. */
-export const CALL_NOTICE_MS = 24 * H
-/** What the longest call path leaves the owner to decide a dispute before the authorization expires. */
-export const CALL_OWNER_MS = 7 * D
-
-const NOTE_MAX = 500
 
 /** The last millisecond of `d`'s day in UTC (23:59:59.999Z): a picked day means the end of that day. */
 export function endOfUtcDay(d: Date): Date {
@@ -334,19 +307,9 @@ export function paymentWindowOk(pi: PaymentInfo, builtAt: Date, dueAt: Date, now
   )
 }
 
-/**
- * What paymentWindowOk measures from: a post's due date (null: none yet). A call has no date when it is paid, so the
- * latest its call can end plus the owner's time: with the function's own two holds (the payout, then a report made at
- * the last moment and its answer), the authorization covers every path a call can take.
- */
+/** What paymentWindowOk measures from: a post's due date (null: none yet), or the end of the longest call path. */
 export function payWindowEnd(b: Booking, now: Date): Date | null {
-  return b.format === 'call' ? plus(now, CALL_AHEAD_MS + CALL_LENGTH_MS + CALL_OWNER_MS) : b.dueAt
-}
-
-/** The latest a call may start and still leave the payout, a report's answer and the owner their time (null: no payment). */
-function lastCallStart(b: Booking): number | null {
-  if (!b.paymentInfo) return null
-  return b.paymentInfo.authorizationExpiry * 1000 - (CALL_LENGTH_MS + CALL_PAYOUT_MS + CALL_ANSWER_MS + CALL_OWNER_MS)
+  return b.format === 'call' ? callWindowEnd(now) : b.dueAt
 }
 
 /** A stored payment stays signable (and a lock usable) until this long before its pre-approval expires. */
@@ -372,40 +335,6 @@ export function lockWindowOk(pi: PaymentInfo, signedAt: Date, replyBy: Date, due
   )
 }
 
-/** The lowest price a booking or a change may have ($1). Below it the rounded fee could pass 10% of the total. */
-export const MIN_PRICE_CENTS = 100
-/** The lowest price of a call ($50). */
-export const MIN_CALL_PRICE_CENTS = MIN_CALL_PRICE * 100
-/** The highest offer or counter price ($100,000). */
-export const MAX_PRICE_CENTS = 100_000_00
-
-/**
- * The fee on top of the price (formats.ts feeRule), to the cent: 10%, or 25% for a call. 0 when waived, which a call
- * never is. The escrow refuses a fee over maxFeeBps of the captured total. A call's 25% is exactly its cap, so
- * rounding up would be refused: the fee is never more than the cap allows (a part cent is dropped), and this asserts
- * it. A price under MIN_PRICE_CENTS is refused (M7).
- */
-export function feeCents(priceCents: number, waived = false, format: Format = 'post'): number {
-  if (waived && format !== 'call') return 0
-  if (!Number.isSafeInteger(priceCents) || priceCents < MIN_PRICE_CENTS) throw new Error(`feeCents: price ${priceCents} is under the minimum`)
-  const { feeBps, maxFeeBps } = feeRule(format)
-  const fee = Math.min(Math.round((priceCents * feeBps) / 10_000), Math.floor((priceCents * maxFeeBps) / (10_000 - maxFeeBps)))
-  if (fee * 10_000 > (priceCents + fee) * maxFeeBps) throw new Error(`feeCents: fee ${fee} is over the cap`)
-  return fee
-}
-
-/** The fee cap a booking's PaymentInfo carries: the format's, or 0 when the fee is waived (never for a call). */
-export function maxFeeBpsFor(format: Format, waived: boolean): number {
-  return waived && format !== 'call' ? 0 : feeRule(format).maxFeeBps
-}
-
-const plus = (d: Date, ms: number) => new Date(d.getTime() + ms)
-const reached = (now: Date, t: Date | null) => t !== null && now.getTime() >= t.getTime()
-/** Capture is refused by the contract from authorizationExpiry on, so we never try. */
-export function pastCaptureLimit(b: Booking, now: Date): boolean {
-  return b.paymentInfo !== null && now.getTime() >= b.paymentInfo.authorizationExpiry * 1000
-}
-
 /** A live booking more than LIVE_OVERDUE_MS past its payout time: the owner may decide it (owner override, Task 6 r1). */
 export function liveOverdue(b: Booking, now: Date): boolean {
   return b.state === 'live' && b.flagBy !== null && now.getTime() > b.flagBy.getTime() + LIVE_OVERDUE_MS
@@ -425,12 +354,12 @@ export function submissionHolds(b: Booking, now: Date): boolean {
 }
 
 /**
- * The clock step due at `now`, or null. Final bookings never move on their own, nor does a flagged post. A live post
- * moves at flag_by only on the payout re-read (`seen`, Task 6): present captures, gone voids, unknown waits. A call
- * (v8.0) reads nothing: live pays out at flag_by, and a no-show report nobody answered settles for whoever reported.
- * No clock from an unpaid state ever captures.
+ * The clock step due at `now`, or null. Flagged and final bookings never move on their own. A live booking
+ * moves at flag_by only on the payout re-read (`seen`, Task 6): present captures, gone voids, unknown waits.
+ * No clock from an unpaid state ever captures. A paid call has its own clocks (callClock) and never reads X.
  */
 export function nextOnClock(b: Booking, now: Date, seen: Seen = {}): ClockStep | null {
+  if (b.format === 'call' && !UNPAID_STATES.includes(b.state)) return callClock(b, now)
   switch (b.state) {
     case 'requested':
       return reached(now, b.replyBy) ? { state: 'expired' } : null
@@ -447,28 +376,15 @@ export function nextOnClock(b: Booking, now: Date, seen: Seen = {}): ClockStep |
       if (!reached(now, b.flagBy)) return null
       // Unreachable with a 45-day authorization; if it happens, the owner decides.
       if (pastCaptureLimit(b, now)) return { state: 'live', error: 'escrow_expired' }
-      if (b.format === 'call') return { state: 'released', effect: 'capture' }
       if (seen.post === 'present') return { state: 'released', effect: 'capture' }
       if (seen.post === 'gone') return { state: 'refunded', effect: 'void' }
       return null
-    case 'flagged': {
-      const r = b.format === 'call' ? b.callReport : null
-      if (!r?.answerBy || r.answer !== null || !reached(now, new Date(r.answerBy))) return null
-      return noShowStep(b, r, now)
-    }
     default:
       return null
   }
 }
 
-/** Where a no-show report leads when the other side agrees or never answers: a founder's refunds, a person's pays out. */
-function noShowStep(b: Booking, r: CallReport, now: Date): ClockStep {
-  if (r.by === 'founder') return { state: 'refunded', effect: 'void' }
-  if (pastCaptureLimit(b, now)) return { state: 'flagged', error: 'escrow_expired' }
-  return { state: 'released', effect: 'capture' }
-}
-
-const FROM: Record<Event, readonly BookingState[]> = {
+const FROM: Record<Exclude<Event, CallEvent>, readonly BookingState[]> = {
   accept: ['requested'],
   counter: ['requested'],
   take_counter: ['countered'],
@@ -480,54 +396,25 @@ const FROM: Record<Event, readonly BookingState[]> = {
   flag: ['live'],
   release: ['flagged', 'live'],
   refund: ['flagged', 'live'],
-  set_time: ['funded', 'live'],
-  call_off: ['funded', 'live'],
-  confirm: ['live'],
-  report: ['live'],
-  answer_report: ['flagged'],
 }
-const CALL_ONLY: ReadonlySet<Event> = new Set<Event>(['set_time', 'call_off', 'confirm', 'report', 'answer_report'])
-const POST_ONLY: ReadonlySet<Event> = new Set<Event>(['live', 'flag'])
 
-export const PAID_OUT = 'This booking was already paid out.'
-export const ONE_COUNTER = 'One counter per request.'
-const CANT = "This booking can't do that now."
-const MOVED = 'This booking has moved on. Refresh to see where it is.'
-const NO_WALLET = 'Add a payout wallet.'
 const BAD_PRICE = 'Pick a price of $1 or more.'
-const NOT_STARTED = "The call hasn't started yet."
-const STARTED = 'This call has already started.'
-const NOT_YOURS = "You can't do that on this booking."
-
-const clean = (s: string | undefined) => {
-  const t = typeof s === 'string' ? s.trim() : ''
-  return t ? t : null
-}
-const validDate = (d: unknown): d is Date => d instanceof Date && !Number.isNaN(d.getTime())
-const validReceiver = (a: unknown): a is Address => typeof a === 'string' && /^0x[0-9a-fA-F]{40}$/.test(a)
-
-/** Price, fee and total for an agreed price (provisional until pay decides the waiver). */
-function pricePatch(b: Booking, priceCents: number): Patch {
-  const fee = feeCents(priceCents, b.feeWaived, b.format)
-  return { priceCents, feeCents: fee, totalCents: priceCents + fee }
-}
 
 /** The result of `event` on `b` at `now`. Pure; refuses anything a clock has already overtaken. */
 export function apply(b: Booking, event: Event, now: Date, input: EventInput = {}): Applied | { error: string } {
   if (b.state === 'released') return { error: PAID_OUT }
+  if (b.format === 'call') {
+    const r = applyCall(b, event, now, input)
+    if (r) return r
+  }
+  if (isCallEvent(event)) return { error: CANT }
   if (!FROM[event].includes(b.state)) return { error: CANT }
-  const call = b.format === 'call'
-  if (call ? POST_ONLY.has(event) : CALL_ONLY.has(event)) return { error: CANT }
-  // The store runs a due clock first, so one still due here is one whose write keeps failing. Then only the owner may
-  // decide (their own checks are below).
   const due = nextOnClock(b, now)
-  if (due && !due.error && event !== 'release' && event !== 'refund') return { error: MOVED }
+  if (due && !due.error) return { error: MOVED }
 
   switch (event) {
     case 'accept': {
       if (!validReceiver(input.receiver)) return { error: NO_WALLET }
-      // A call's time is picked after the payment.
-      if (call) return { state: 'accepted', patch: { acceptedAt: now, receiver: input.receiver, replyBy: plus(now, PAY_MS) } }
       if (!validDate(input.dueAt)) return { error: 'Pick a date.' }
       const no = dueDateError(input.dueAt, now)
       if (no) return { error: no }
@@ -536,22 +423,17 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
     case 'counter': {
       if (b.counter) return { error: ONE_COUNTER }
       const hasPrice = input.priceCents !== undefined && input.priceCents !== null
-      // A call is countered with one other price and no date: a date sent with it is ignored.
-      const hasDate = !call && input.dueAt !== undefined && input.dueAt !== null
-      if (call && (!hasPrice || input.priceCents === b.priceCents)) return { error: 'Pick another price.' }
-      if (call && Number.isSafeInteger(input.priceCents) && input.priceCents! < MIN_CALL_PRICE_CENTS) return { error: 'Pick a price of $50 or more.' }
+      const hasDate = input.dueAt !== undefined && input.dueAt !== null
       if (!hasPrice && !hasDate) return { error: 'Change the price or the date.' }
       if (hasPrice && (!Number.isSafeInteger(input.priceCents) || input.priceCents! < MIN_PRICE_CENTS)) return { error: BAD_PRICE }
       if (hasPrice && input.priceCents! > MAX_PRICE_CENTS) return { error: 'Pick a price of $100,000 or less.' }
       if (hasDate && !validDate(input.dueAt)) return { error: 'Pick a date.' }
       if (!validReceiver(input.receiver)) return { error: NO_WALLET }
       // The founder has 48h to answer, then the 72h lead: a kept preferred date needs it too.
-      if (!call) {
-        const date = hasDate ? input.dueAt! : b.preferredAt
-        if (!date) return { error: 'Pick a date.' }
-        const no = dueDateError(date, now, COUNTER_DUE_LEAD_MS)
-        if (no) return { error: hasDate ? no : `The preferred date is too close. ${no}` }
-      }
+      const date = hasDate ? input.dueAt! : b.preferredAt
+      if (!date) return { error: 'Pick a date.' }
+      const no = dueDateError(date, now, COUNTER_DUE_LEAD_MS)
+      if (no) return { error: hasDate ? no : `The preferred date is too close. ${no}` }
       const note = clean(input.note)
       if (note && note.length > NOTE_MAX) return { error: `Keep the note under ${NOTE_MAX} characters.` }
       const counter: Counter = {
@@ -567,12 +449,10 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
       const c = b.counter
       if (!c) return { error: 'There is no counter to answer.' }
       if (!b.receiver) return { error: CANT }
-      const dueAt = call ? null : c.dueAt ? new Date(c.dueAt) : b.preferredAt
-      if (!call) {
-        if (!dueAt) return { error: 'Pick a date.' }
-        const no = dueDateError(dueAt, now)
-        if (no) return { error: no }
-      }
+      const dueAt = c.dueAt ? new Date(c.dueAt) : b.preferredAt
+      if (!dueAt) return { error: 'Pick a date.' }
+      const no = dueDateError(dueAt, now)
+      if (no) return { error: no }
       const price = c.priceCents !== null && c.priceCents !== b.priceCents ? pricePatch(b, c.priceCents) : {}
       return { state: 'accepted', patch: { ...price, acceptedAt: now, dueAt, replyBy: plus(now, PAY_MS), counter: { ...c, answer: 'taken' } } }
     }
@@ -599,7 +479,7 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
       if (!pi || !payer || !b.salt) return { error: 'The payment is missing.' }
       if (pi.salt.toString() !== b.salt || pi.maxAmount !== usdcUnits(b.totalCents) || pi.payer.toLowerCase() !== payer.toLowerCase())
         return { error: "The payment doesn't match this booking." }
-      return { state: 'funded', patch: { fundedAt: now, replyBy: null, payer, authTx: input.authTx ?? b.authTx, ...(call ? { dueAt: plus(now, CALL_PICK_MS) } : {}) } }
+      return { state: 'funded', patch: { fundedAt: now, replyBy: null, payer, authTx: input.authTx ?? b.authTx, ...(b.format === 'call' ? { dueAt: callPickBy(b, now) } : {}) } }
     }
     case 'live':
       return liveApplied(now, input)
@@ -619,91 +499,6 @@ export function apply(b: Booking, event: Event, now: Date, input: EventInput = {
     case 'refund':
       if (b.state === 'live' && !liveOverdue(b, now)) return { error: CANT }
       return { state: 'refunded', effect: 'void', patch: transitionPatch('refunded', now) }
-    case 'set_time':
-      return setTime(b, now, input)
-    case 'call_off': {
-      if (!input.by) return { error: CANT }
-      if (b.state === 'live') {
-        if (reached(now, b.callAt ?? null)) return { error: STARTED }
-        if (input.by === 'founder' && !founderWindowOpen(b, now)) return { error: "It's less than 24 hours away, so you can't call it off now." }
-      }
-      return { state: 'refunded', effect: 'void', patch: transitionPatch('refunded', now) }
-    }
-    case 'confirm':
-      if (!input.by) return { error: CANT }
-      if (!reached(now, b.callAt ?? null)) return { error: NOT_STARTED }
-      // The person's "it went fine" is kept as an event; only the founder's pays early.
-      if (input.by === 'creator') return { state: 'live', patch: {} }
-      return { state: 'released', effect: 'capture', patch: transitionPatch('released', now) }
-    case 'report': {
-      if (!input.by) return { error: CANT }
-      if (!reached(now, b.callAt ?? null)) return { error: NOT_STARTED }
-      if (input.report !== 'no_show' && input.report !== 'other') return { error: 'Pick what went wrong.' }
-      const note = clean(input.note)
-      if (note && note.length > NOTE_MAX) return { error: `Keep the note under ${NOTE_MAX} characters.` }
-      const callReport: CallReport = {
-        by: input.by,
-        reason: input.report,
-        note,
-        at: now.toISOString(),
-        answerBy: input.report === 'no_show' ? plus(now, CALL_ANSWER_MS).toISOString() : null,
-        answer: null,
-        answeredAt: null,
-        answerNote: null,
-      }
-      return { state: 'flagged', patch: { flagReason: input.report, flagNote: note, callReport } }
-    }
-    case 'answer_report': {
-      const r = b.callReport
-      if (!input.by || !r?.answerBy || r.answer !== null) return { error: CANT }
-      if (input.by === r.by) return { error: NOT_YOURS }
-      if (input.answer !== 'agree' && input.answer !== 'disagree') return { error: 'Pick an answer.' }
-      const answerNote = clean(input.note)
-      if (answerNote && answerNote.length > NOTE_MAX) return { error: `Keep the note under ${NOTE_MAX} characters.` }
-      const callReport: CallReport = { ...r, answer: input.answer, answeredAt: now.toISOString(), answerNote }
-      // They disagree: the owner decides, and no clock moves it.
-      if (input.answer === 'disagree') return { state: 'flagged', patch: { callReport } }
-      const s = noShowStep(b, r, now)
-      if (s.error) return { error: 'The escrow authorization has expired, so this can only be refunded.' }
-      return { state: s.state, effect: s.effect, patch: { ...transitionPatch(s.state, now), callReport } }
-    }
-  }
-}
-
-/** The founder's window to move a call or call it off is still open (it closes at callOffBy; no time picked: open). */
-function founderWindowOpen(b: Booking, now: Date): boolean {
-  return b.state === 'funded' || (!!b.callOffBy && now.getTime() <= b.callOffBy.getTime())
-}
-
-/**
- * The time of a call, always in the future and at most 30 days after the payment (and never so late that the payout, a
- * report and the owner's decision could outrun the authorization; only a payment noticed days late gets near that).
- *
- * - The founder picks the first one (they book it on the person's own calendar), at any notice, and may move it until
- *   callOffBy: the same cutoff as calling it off, so a move never reopens a refund that has closed. Their own time puts
- *   the cutoff 24h before it, which has already passed when they pick one sooner than that.
- * - The person may move it until it starts, to at least 24h from now, and the founder may then call it off until it
- *   starts. So a move never slips past the founder into a no-show.
- */
-function setTime(b: Booking, now: Date, input: EventInput): Applied | { error: string } {
-  if (!input.by || !b.fundedAt) return { error: CANT }
-  const person = input.by === 'creator'
-  if (b.state === 'funded' && person) return { error: 'The person who booked picks the first time.' }
-  if (b.state === 'live' && reached(now, b.callAt ?? null)) return { error: STARTED }
-  if (!person && !founderWindowOpen(b, now)) return { error: "It's less than 24 hours away, so you can't move it now." }
-  const t = input.callAt
-  if (!validDate(t)) return { error: 'Pick a time.' }
-  const latest = b.fundedAt.getTime() + CALL_AHEAD_MS
-  const last = Math.min(latest, lastCallStart(b) ?? latest)
-  const soonest = now.getTime() + CALL_NOTICE_MS
-  if (person && soonest > last) return { error: "There's no time left to move it. You can still call it off." }
-  if (t.getTime() <= now.getTime()) return { error: 'Pick a time in the future.' }
-  if (person && t.getTime() < soonest) return { error: 'Pick a time at least 24 hours from now.' }
-  if (t.getTime() > latest) return { error: 'Pick a time within 30 days of the payment.' }
-  if (t.getTime() > last) return { error: 'That is too late for this payment. Pick an earlier time.' }
-  return {
-    state: 'live',
-    patch: { callAt: t, liveAt: now, flagBy: plus(t, CALL_LENGTH_MS + CALL_PAYOUT_MS), callOffBy: person ? t : plus(t, -CALL_NOTICE_MS) },
   }
 }
 

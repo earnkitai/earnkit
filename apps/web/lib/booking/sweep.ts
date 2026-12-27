@@ -17,8 +17,8 @@ import { alertsDue, remindDue, retryEmails } from '../notify'
  * 2. every booking that may need settling is settled, with expireSubmissions on: requested, countered and
  *    accepted past reply_by (no money: expire or lapse, never a capture), funded past due_at, live past
  *    flag_by (settle re-reads the post first: present captures, gone twice voids, unknown waits; a flagged
- *    post never moves on its own; a call (v8.0) pays out at flag_by with no read, and one flagged as a no-show
- *    settles when nobody answered in 24h), plus, whatever the state, any booking with a write pending (pending_tx) or an
+ *    post never moves on its own; a call (v8.0) reads nothing: see callClock in call-rules.ts; a decision it saved is tried
+ *    again until it lands), plus, whatever the state, any booking with a write pending (pending_tx) or an
  *    open operator outbox row (a released booking that still owes its remainder void included);
  * 3. impressions are read once at day 7 after going live, on the reserved post lane;
  * 4. notifications (Task 9): reminders 12 to 36h before a reply or post deadline, the owner's alert for any
@@ -88,6 +88,7 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
       or (b.state = 'funded' and b.due_at <= ${now})
       or (b.state = 'live' and b.flag_by <= ${now})
       or (b.state = 'flagged' and b.format = 'call' and b.call_report->>'answer' is null and (b.call_report->>'answerBy')::timestamptz <= ${now})
+      or (b.state in ('funded', 'live', 'flagged') and (b.call_decision->>'dueAt')::timestamptz <= ${now} and coalesce(b.call_retry_at, ${now}) <= ${now})
       or b.pending_tx is not null
       or exists (select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner')))
     order by b.id`

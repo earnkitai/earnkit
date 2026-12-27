@@ -3,7 +3,8 @@ import { now as clockNow } from '../clock'
 import { currentChainId } from '../chain/config'
 import { dropEligible, markDropped } from '../chain/outbox'
 import { act, getBooking, ownerXIds } from './store'
-import { apply, type Booking, type BookingState, type CallReport, type Format } from './machine'
+import { apply, type Booking, type BookingState, type Format } from './machine'
+import { CALL_TRIES_ALERT, openDecision, ownerTurn } from './call-rules'
 
 /**
  * The owner's desk (/admin, Task 5). Only KIT_OWNER_X_IDS may see or use any of it; the page answers 404
@@ -42,8 +43,8 @@ export type OwnerItem = {
   creator: string
   founder: string
   note: string | null
-  /** A call someone reported (v8.0): who, why, and the other side's answer, so the owner sees both sides. */
-  report?: CallReport
+  /** A call (v8.0): what each side said, in order, one line each. */
+  sides?: string[]
   /** tx only */
   nonce?: number
   op?: string
@@ -67,6 +68,24 @@ const REASON: Record<string, string> = {
   broke_must_have: 'Broke a written must-have',
   no_show: 'No-show',
   other: 'Something went wrong',
+  had_call: 'Says the call already happened',
+  time_not_agreed: 'The payout is due, but the founder never agreed to the time',
+}
+
+/** What both sides of a call said, for the owner, and whether the founder ever agreed to the time. */
+function sidesOf(b: Booking): string[] {
+  const r = b.callReport
+  const out: string[] = []
+  if (r) {
+    const who = { creator: 'The person', founder: 'The founder' }
+    const said = (side: keyof typeof who, what: string, note: string | null) => out.push(`${who[side]}: ${what}${note ? `. "${note}"` : ''}`)
+    said(r.by, r.reason === 'no_show' ? "the other side didn't show up" : r.reason === 'had_call' ? 'we already had the call' : 'something went wrong', r.note)
+    const other = r.by === 'creator' ? 'founder' : 'creator'
+    if (r.answer) said(other, r.answer === 'agree' ? 'agrees' : 'disagrees', r.answerNote)
+    else if (r.answerBy) said(other, 'has not answered', null)
+  }
+  if (b.callAt && !b.callAgreed) out.push('The founder never agreed to the time.')
+  return out
 }
 
 /** The flag's reason, then the founder's note. */
@@ -93,10 +112,13 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
         when 'funded' then b.due_at + interval '48 hours'
         when 'accepted' then case when b.payment_info is not null then b.reply_by + interval '24 hours' end
       end`
+  // A call's saved refund or payout that keeps failing (call-rules.ts ownerTurn): the owner may push it.
+  const failing = sql`(b.format = 'call' and b.state in ('funded', 'live', 'flagged') and b.call_decision is not null
+        and (b.call_tries >= ${CALL_TRIES_ALERT} or (b.call_decision->>'dueAt')::timestamptz + interval '6 hours' < ${now}))`
   const txs = await operatorSql`select nonce, booking_id, op, note from operator_txs where chain_id = ${chainId} and status = 'needs_owner' order by nonce`
   const txIds = txs.map((t) => Number(t.booking_id))
   const rows = await sql`
-    select b.id, b.code, b.state, b.total_cents, b.flag_note, b.flag_reason, b.due_at, b.pending_tx, b.post_reject_reason, b.format, b.call_report,
+    select b.id, b.code, b.state, b.total_cents, b.flag_note, b.flag_reason, b.due_at, b.pending_tx, b.post_reject_reason, b.format, ${failing} as failing,
       (b.pending_tx is not null and coalesce((b.pending_tx->>'since')::timestamptz, b.updated_at) < ${dayAgo}) as stuck_write,
       ${stuckReconcile} as stuck_reconcile,
       ${overdueAt} < ${now} as overdue,
@@ -105,15 +127,20 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
     where b.chain_id = ${chainId} and (b.state = 'flagged' or b.id = any(${txIds}::bigint[])
       or (b.pending_tx is not null and coalesce((b.pending_tx->>'since')::timestamptz, b.updated_at) < ${dayAgo})
       or ${stuckReconcile}
-      or ${overdueAt} < ${now})
+      or ${overdueAt} < ${now} or ${failing})
     order by b.id`
   const out: OwnerItem[] = []
   for (const r of rows) {
     const state = r.state as BookingState
     const mine = txs.filter((x) => Number(x.booking_id) === Number(r.id))
-    const can = ownerCan(await getBooking(String(r.code)), mine.length > 0, now)
-    const base = { code: r.code as string, state, totalCents: Number(r.total_cents), creator: String(r.creator), founder: String(r.founder), ...can, ...(r.call_report ? { report: r.call_report as CallReport } : {}) }
-    if (state === 'flagged') out.push({ ...base, why: 'flagged', note: flagLine(r.flag_reason, r.flag_note) })
+    const b = await getBooking(String(r.code))
+    const can = ownerCan(b, mine.length > 0, now)
+    const call = b?.format === 'call' ? b : null
+    const sides = call ? sidesOf(call) : []
+    const saved = call ? openDecision(call) : null
+    const base = { code: r.code as string, state, totalCents: Number(r.total_cents), creator: String(r.creator), founder: String(r.founder), ...can, ...(sides.length ? { sides } : {}) }
+    // A flagged call is the owner's only once both sides had their say.
+    if (state === 'flagged' && (!call || (!saved && ownerTurn(call, now)))) out.push({ ...base, why: 'flagged', note: flagLine(r.flag_reason, r.flag_note) })
     for (const t of mine) {
       const canDrop = 'ok' in (await dropEligible(Number(t.nonce)))
       out.push({ ...base, why: 'tx', note: t.note ?? null, nonce: Number(t.nonce), op: String(t.op), canDrop })
@@ -122,7 +149,9 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
       const p = r.pending_tx as { effect?: string } | null
       out.push({ ...base, why: 'stuck', note: r.stuck_write ? `${p?.effect ?? 'write'} retrying` : 'reconciling a landed write' })
     }
-    if (r.overdue && state === 'live') out.push({ ...base, why: 'overdue', note: r.format === 'call' ? 'Payout waiting. The sweep has not finished it.' : r.post_reject_reason ? `Payout waiting. ${r.post_reject_reason}` : 'Payout waiting on X' })
+    if (saved) {
+      if (r.failing) out.push({ ...base, why: 'overdue', note: `The ${saved.to === 'released' ? 'payout' : 'refund'} is decided but has not gone through (${call?.callTries ?? 0} failed tries). It keeps trying on its own.` })
+    } else if (r.overdue && state === 'live') out.push({ ...base, why: 'overdue', note: r.format === 'call' ? 'Payout waiting. The sweep has not finished it.' : r.post_reject_reason ? `Payout waiting. ${r.post_reject_reason}` : 'Payout waiting on X' })
     else if (r.overdue && state === 'funded' && r.due_at)
       // A post's hold runs a day past its due date; a call with no time picked closes on the day itself.
       out.push({ ...base, why: 'overdue', note: `Close was due ${day(new Date((r.due_at as Date).getTime() + (r.format === 'call' ? 0 : D)))}, more than a day ago. The sweep has not moved it.` })

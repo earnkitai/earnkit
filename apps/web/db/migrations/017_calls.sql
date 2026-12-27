@@ -26,11 +26,17 @@ alter table kit.creators add constraint creators_call_not_for_check check (
 -- The booking. due_at is the last moment to pick a time (paid + 14 days), flag_by the payout (call_at + 15 min + 24h).
 alter table kit.bookings add column if not exists call_topic text;
 alter table kit.bookings add column if not exists call_at timestamptz;
--- The founder may move the call, or call it off for a full refund, until then: 24h before a time they picked, or the
--- start of a time the other person moved it to.
+-- The founder may call it off until then: 24h before a time they picked, or the start of a time the other person picked.
 alter table kit.bookings add column if not exists call_off_by timestamptz;
--- {by, reason, note, at, answerBy, answer, answeredAt, answerNote}: a report of a problem and the other side's answer.
+-- {by, reason, note, at, answerBy, answer, answeredAt, answerNote}: a report or a claim, and the other side's answer.
 alter table kit.bookings add column if not exists call_report jsonb;
+-- The founder entered or agreed to call_at. Without it silence never pays: the owner decides.
+alter table kit.bookings add column if not exists call_agreed boolean not null default false;
+-- {to, why, by, at, dueAt}: a refund or payout that is decided, committed before anything is sent to the chain, and how
+-- often moving the money failed since.
+alter table kit.bookings add column if not exists call_decision jsonb;
+alter table kit.bookings add column if not exists call_tries int not null default 0;
+alter table kit.bookings add column if not exists call_retry_at timestamptz;
 
 -- The format check gains 'call', whatever name it has.
 do $$
@@ -45,7 +51,7 @@ begin
 end $$;
 alter table kit.bookings add constraint bookings_format_check check (format in ('post', 'video', 'podcast', 'reply', 'quote', 'call'));
 
--- The flag reasons gain the two a call has (012 left the check unnamed).
+-- The flag reasons gain the four a call has (012 left the check unnamed).
 do $$
 declare c record;
 begin
@@ -57,15 +63,16 @@ begin
   end loop;
 end $$;
 alter table kit.bookings add constraint bookings_flag_reason_check check (flag_reason in (
-  'deleted', 'missing_must_have', 'wrong_account', 'broke_must_have', 'no_show', 'other'));
+  'deleted', 'missing_must_have', 'wrong_account', 'broke_must_have', 'no_show', 'other', 'had_call', 'time_not_agreed'));
 
--- A booking with a topic is a call (store.insertRequest always sets it): a short brief, never the free first booking.
+-- A call has a topic, a short brief, and is never the free first booking. Nothing else has a topic.
 alter table kit.bookings drop constraint if exists bookings_call_check;
-alter table kit.bookings add constraint bookings_call_check check (call_topic is null or (
-  call_topic in ('pitch', 'feedback', 'advice', 'hiring', 'partnerships')
-  and char_length(brief) <= 280 and not fee_waived));
+alter table kit.bookings add constraint bookings_call_check check (case when format = 'call' then
+  call_topic is not null and call_topic in ('pitch', 'feedback', 'advice', 'hiring', 'partnerships')
+  and char_length(brief) <= 280 and not fee_waived
+  else call_topic is null end);
 
--- What founders typed in the home page box, and an email if they left one.
+-- What founders typed in the box on /people, and an email if they left one.
 create table if not exists kit.call_wants (
   id bigserial primary key,
   wants text not null check (char_length(wants) <= 140),

@@ -69,7 +69,7 @@ test('016 turns quote on for creators from before it, once, and allows both new 
     and ((table_name = 'creators' and column_name in ('price_reply', 'price_quote')) or (table_name = 'bookings' and column_name in ('target_post_id', 'target_url')))
     order by table_name, column_name`
   assert.deepEqual(cols.map((c) => `${c.table_name}.${c.column_name}`), ['bookings.target_post_id', 'bookings.target_url', 'creators.price_quote', 'creators.price_reply'])
-  const checks = await sql`select pg_get_constraintdef(oid) as def from pg_constraint where conrelid = 'kit.bookings'::regclass and contype = 'c' and pg_get_constraintdef(oid) like '%format%'`
+  const checks = await sql`select pg_get_constraintdef(oid) as def from pg_constraint where conrelid = 'kit.bookings'::regclass and contype = 'c' and conname = 'bookings_format_check'`
   assert.equal(checks.length, 1)
   for (const f of ['post', 'video', 'podcast', 'reply', 'quote']) assert.match(checks[0].def, new RegExp(`'${f}'`))
   // 016 on its own puts back the check without 'call': run 017 again, as a deploy's order has it.
@@ -77,14 +77,14 @@ test('016 turns quote on for creators from before it, once, and allows both new 
   await resetKitForTests()
 })
 
-test('017 allows call bookings, their two flag reasons, and only a valid call profile', { skip: !runDb }, async () => {
+test('017 allows call bookings, their four flag reasons, and only a valid call profile', { skip: !runDb }, async () => {
   await migrate()
   await resetKitForTests()
   const checks = (await sql`select conname, pg_get_constraintdef(oid) as def from pg_constraint where conrelid = 'kit.bookings'::regclass and contype = 'c'`).map((c) => [c.conname as string, c.def as string])
   const def = (n: string) => checks.filter(([name]) => name === n).map(([, d]) => d)
   assert.equal(def('bookings_format_check').length, 1)
   for (const f of ['post', 'video', 'podcast', 'reply', 'quote', 'call']) assert.match(def('bookings_format_check')[0], new RegExp(`'${f}'`))
-  for (const f of ['deleted', 'missing_must_have', 'wrong_account', 'broke_must_have', 'no_show', 'other']) assert.match(def('bookings_flag_reason_check')[0], new RegExp(`'${f}'`))
+  for (const f of ['deleted', 'missing_must_have', 'wrong_account', 'broke_must_have', 'no_show', 'other', 'had_call', 'time_not_agreed']) assert.match(def('bookings_flag_reason_check')[0], new RegExp(`'${f}'`))
 
   const [a] = await sql`insert into kit.creators (x_user_id, handle, handle_lc) values ('c1', 'one', 'one') returning id, call_on, call_price`
   const [b] = await sql`insert into kit.creators (x_user_id, handle, handle_lc) values ('c2', 'two', 'two') returning id`
@@ -97,7 +97,7 @@ test('017 allows call bookings, their two flag reasons, and only a valid call pr
   const book = (o: { format?: string; topic?: string | null; brief?: string; waived?: boolean }) => sql`
     insert into kit.bookings (chain_id, code, creator_id, founder_id, format, brief, price_cents, fee_cents, total_cents, fee_waived, call_topic)
     values (84532, ${`c${Math.random()}`}, ${a.id}, ${b.id}, ${o.format ?? 'call'}, ${o.brief ?? 'x'}, 20000, 5000, 25000, ${o.waived ?? false}, ${o.topic === undefined ? 'pitch' : o.topic})`
-  for (const bad of [{ topic: 'chat' }, { brief: 'x'.repeat(281) }, { waived: true }, { format: 'lunch' }])
+  for (const bad of [{ topic: 'chat' }, { topic: null }, { topic: null, waived: true, brief: 'x'.repeat(900) }, { format: 'post' }, { brief: 'x'.repeat(281) }, { waived: true }, { format: 'lunch' }])
     await assert.rejects(Promise.resolve(book(bad)), { code: '23514' }, JSON.stringify(bad))
   await book({ brief: 'x'.repeat(280) })
   await book({ format: 'post', topic: null, brief: 'x'.repeat(900), waived: true })

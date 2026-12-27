@@ -10,7 +10,6 @@ import { EscrowError } from '../chain/errors'
 import { MIN_FEE_BPS, usdcUnits, type PaymentInfo } from '../chain/payment-info'
 import {
   apply,
-  CALL_PICK_MS,
   confirmSubmitted,
   feeCents,
   FINAL_STATES,
@@ -27,6 +26,7 @@ import {
   type Booking,
   type BookingLock,
   type BookingState,
+  type CallDecision,
   type CallReport,
   type CallTopic,
   type Counter,
@@ -40,6 +40,7 @@ import {
   type Seen,
   type Side,
 } from './machine'
+import { CALL_TRIES_ALERT, callPickBy, openDecision } from './call-rules'
 import { alertOwner, notify, type NotifyKind } from '../notify'
 import type { XProvider } from '../x/provider'
 import { rereadPost } from './post-check'
@@ -64,6 +65,9 @@ import { freeFirstUsed } from './quote'
  * Every write records its transition on its outbox row (intent). A landed row the booking lost track of
  * (its pending_tx cleared or never committed) is completed from chain state before anything else moves
  * (reconcileLanded); until that is possible the booking answers "A payment is still confirming".
+ *
+ * A paid call (v8.0) decides first: where its money goes is committed (callDecision) before anything is sent, and
+ * settle then carries it out, trying again (countTry) until it lands. See call-rules.ts.
  */
 
 type Tx = TransactionSql
@@ -157,7 +161,11 @@ function toBooking(r: Row): Booking {
     callTopic: (r.call_topic ?? null) as CallTopic | null,
     callAt: r.call_at ?? null,
     callOffBy: r.call_off_by ?? null,
+    callAgreed: r.call_agreed === true,
     callReport: (r.call_report ?? null) as CallReport | null,
+    callDecision: (r.call_decision ?? null) as CallDecision | null,
+    callTries: Number(r.call_tries ?? 0),
+    callRetryAt: r.call_retry_at ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   }
@@ -210,7 +218,11 @@ const COLUMN: Record<keyof Patch, string> = {
   impressionsD7: 'impressions_d7',
   callAt: 'call_at',
   callOffBy: 'call_off_by',
+  callAgreed: 'call_agreed',
   callReport: 'call_report',
+  callDecision: 'call_decision',
+  callTries: 'call_tries',
+  callRetryAt: 'call_retry_at',
 }
 
 function toColumns(db: Db, patch: Patch): Record<string, unknown> {
@@ -219,7 +231,7 @@ function toColumns(db: Db, patch: Patch): Record<string, unknown> {
     if (v === undefined) continue
     const col = COLUMN[k]
     if (k === 'paymentInfo') out[col] = v === null ? null : db.json(storePaymentInfo(v as PaymentInfo) as never)
-    else if (k === 'counter' || k === 'pendingTx' || k === 'callReport') out[col] = v === null ? null : db.json(v as never)
+    else if (k === 'counter' || k === 'pendingTx' || k === 'callReport' || k === 'callDecision') out[col] = v === null ? null : db.json(v as never)
     else out[col] = v
   }
   return out
@@ -327,7 +339,7 @@ export const POST_USED = 'That post is already used for another booking.'
 
 // ---- patches kept in pending_tx (JSON) ----
 
-const DATE_KEYS = ['paymentBuiltAt', 'postRecheckedAt', 'postGoneAt', 'preferredAt', 'fundedAt', 'replyBy', 'dueAt', 'acceptedAt', 'liveAt', 'flagBy', 'releasedAt', 'closedAt', 'postedAt', 'postSubmittedAt', 'dueBeforeGrace', 'callAt', 'callOffBy'] as const
+const DATE_KEYS = ['paymentBuiltAt', 'postRecheckedAt', 'postGoneAt', 'preferredAt', 'fundedAt', 'replyBy', 'dueAt', 'acceptedAt', 'liveAt', 'flagBy', 'releasedAt', 'closedAt', 'postedAt', 'postSubmittedAt', 'dueBeforeGrace', 'callAt', 'callOffBy', 'callRetryAt'] as const
 
 /** Patches kept in pending_tx never carry a PaymentInfo (bigints): only transitions without one wait on a tx. */
 function storePatch(p: Patch): Record<string, unknown> {
@@ -444,6 +456,22 @@ async function clearPending(tx: Tx, bookingId: number) {
   await tx`update bookings set pending_tx = null, pending_nonce = null, updated_at = now() where id = ${bookingId}`
 }
 
+/** Between tries at a call's settlement: 5 minutes, doubling, at most 30 (so every hourly sweep tries). */
+const CALL_RETRY_MS = 5 * 60_000
+const CALL_RETRY_MAX_MS = 30 * 60_000
+
+/**
+ * A call's settlement failed, or reverted. Its decision stays saved and is tried again after a pause, for as long as it
+ * takes: no limit to run out of, and a page view inside the pause tries (and counts) nothing. The owner is alerted once.
+ */
+async function countTry(tx: Tx, b: Booking, now: Date) {
+  if (b.callRetryAt && now.getTime() < b.callRetryAt.getTime()) return
+  const tries = (b.callTries ?? 0) + 1
+  const retryAt = new Date(now.getTime() + Math.min(CALL_RETRY_MS * 2 ** Math.min(tries - 1, 10), CALL_RETRY_MAX_MS))
+  await tx`update bookings set call_tries = ${tries}, call_retry_at = ${retryAt}, updated_at = now() where id = ${b.id}`
+  if (tries === CALL_TRIES_ALERT) await writeEvent(tx, b.id, 'needs_owner', now, { ...b.callDecision, attempts: tries })
+}
+
 /**
  * After a failed effect: a write in flight keeps the intent with its nonce. Otherwise (nothing signed)
  * the intent is kept only for transient errors and only for `retryable` (or void_rest) intents, at most
@@ -465,6 +493,11 @@ async function keepAfterFailure(
   base = { ...base, since: base.since ?? now.toISOString() }
   if (sent) {
     await setPending(tx, b.id, { ...base, op, attempts }, sent.nonce)
+    return
+  }
+  // A call's decision is saved on the booking itself: nothing to keep here.
+  if (openDecision(b)) {
+    if (!isLockTimeout(error)) await countTry(tx, b, now)
     return
   }
   // The outbox lock was busy (55P03): nothing was signed and nothing failed. A queued intent stays as it was
@@ -603,6 +636,11 @@ async function resolvePending(tx: Tx, b: Booking, now: Date): Promise<Resolved> 
     else await writeEvent(tx, b.id, 'tx_dropped', now, info)
     if (!mine) continue
     await clearPending(tx, b.id)
+    if (openDecision(b)) {
+      // The clock carries the decision out again: after a pause if this write reverted, now if the owner dropped it.
+      if (row.status === 'reverted') await countTry(tx, b, now)
+      return { status: 'resolved' }
+    }
     const attempts = (p.attempts ?? 0) + (row.status === 'reverted' ? 1 : 0)
     if (attempts > MAX_RETRIES) {
       await writeEvent(tx, b.id, 'needs_owner', now, { effect: p.effect, to: p.to, kind: p.kind, attempts: p.attempts ?? 0 })
@@ -686,7 +724,7 @@ export async function fundLanded(tx: Tx, b: Booking, now: Date, by: string): Pro
   const a = apply(b, 'authorized', at, { authTx: authTx ?? undefined })
   if ('error' in a) return 'no'
   // A call's 14 days to pick a time count from the payment as recorded, like its 30 days.
-  const pickBy = b.format === 'call' ? { dueAt: new Date(now.getTime() + CALL_PICK_MS) } : {}
+  const pickBy = b.format === 'call' ? { dueAt: callPickBy(b, now) } : {}
   const patch = { ...a.patch, ...pickBy, fundedAt: now, pendingTx: null, pendingNonce: null }
   await persist(tx, b, a.state, patch, 'authorized', now, { by, authTx, ...(at !== now ? { sentAt: at.toISOString() } : {}) })
   // Lock it on yes (v7.3): the authorize from the founder's pre-signed lock landed late, so acceptRequest said
@@ -840,7 +878,6 @@ export async function settle(code: string, now: Date = clockNow(), opts: SettleO
 /** settle, also saying how many state moves it made (0 when the row was busy: concurrent settles skip it). */
 export async function settleCounted(code: string, now: Date = clockNow(), opts: SettleOptions = {}): Promise<{ booking: Booking; moved: number }> {
   const failures: Failure[] = []
-  const log: TxLog = { moved: 0, notices: [], alerts: new Set() }
   if (!opts.seen) {
     // A call (v8.0) has no post: nothing is read, and its payout never waits on X.
     // The payout re-read (Task 6): read X before the row lock, never under it. A booking with a write in
@@ -851,8 +888,15 @@ export async function settleCounted(code: string, now: Date = clockNow(), opts: 
       opts = { ...opts, seen: post === 'unknown' ? {} : { post } }
     }
   }
+  let moved = 0
   try {
-    await settleLocked(code, now, failures, opts, log)
+    // Again only after a call wrote something down (its decision): that is committed before anything is sent.
+    for (let i = 0; i < MAX_CLOCK_STEPS; i++) {
+      const log: TxLog = { moved: 0, notices: [], alerts: new Set() }
+      const again = await settleLocked(code, now, failures, opts, log)
+      moved += log.moved
+      if (!again) break
+    }
   } catch (e) {
     // An outbox lock held past 5s: nothing was signed (or it is recorded); the row is read as it stands.
     if (!isLockTimeout(e)) throw e
@@ -860,11 +904,12 @@ export async function settleCounted(code: string, now: Date = clockNow(), opts: 
   for (const f of failures) await recordFailure(f, now)
   const b = await getBooking(code)
   if (!b) throw new Error(`booking not found: ${code}`)
-  return { booking: b, moved: log.moved }
+  return { booking: b, moved }
 }
 
-/** settle's transaction: resolve, then the clocks. */
-async function settleLocked(code: string, now: Date, failures: Failure[], opts: SettleOptions, log: TxLog): Promise<void> {
+/** settle's transaction: resolve, then the clocks. True when something was only written down, so the clocks run again. */
+async function settleLocked(code: string, now: Date, failures: Failure[], opts: SettleOptions, log: TxLog): Promise<boolean> {
+  let again = false
   await begin(async (tx) => {
     const [r] = await tx`select * from bookings where chain_id = ${currentChainId()} and code = ${code} for update skip locked`
     if (!r) return // unknown, or busy: read below
@@ -880,9 +925,9 @@ async function settleLocked(code: string, now: Date, failures: Failure[], opts: 
     }
     for (let i = 0; i < MAX_CLOCK_STEPS; i++) {
       if (i > 0) {
-        const again = await lockRow(tx, code)
-        if (!again) return
-        b = again
+        const next = await lockRow(tx, code)
+        if (!next) return
+        b = next
       }
       // Something still in flight or queued for retry: clocks wait. A definite failure was cleared, so they run.
       if (b.pendingTx) return
@@ -893,6 +938,11 @@ async function settleLocked(code: string, now: Date, failures: Failure[], opts: 
         if (!seen) await writeEvent(tx, b.id, step.error, now, { state: b.state })
         return
       }
+      if (step.patch) {
+        await persist(tx, b, step.state, step.patch, 'clock', now, step.patch.callDecision ? { decision: step.patch.callDecision } : {})
+        again = true
+        return
+      }
       if (step.state === 'missed' && b.postSubmittedUrl) {
         // The waiting link held the clock as long as it may (due + 24h). Only the sweep, after checking the
         // link with X, lets it expire: recorded, then missed as usual.
@@ -900,11 +950,12 @@ async function settleLocked(code: string, now: Date, failures: Failure[], opts: 
         const [seen] = await tx`select 1 from booking_events where booking_id = ${b.id} and kind = 'submission_expired'`
         if (!seen) await writeEvent(tx, b.id, 'submission_expired', now, { url: b.postSubmittedUrl, submittedAt: b.postSubmittedAt?.toISOString() ?? null })
       }
-      const m = await transition(tx, b, step.state, step.effect, transitionPatch(step.state, now), 'clock', now, {})
+      const m = await transition(tx, b, step.state, step.effect, transitionPatch(step.state, now), 'clock', now, openDecision(b) ? { decision: b.callDecision } : {})
       if (m.failure) failures.push(m.failure)
       if (!m.moved) return
     }
   }, log)
+  return again
 }
 
 type Role = 'creator' | 'founder' | 'owner' | 'either'
@@ -926,6 +977,8 @@ const ROLE: Record<Event, Role> = {
   confirm: 'either',
   report: 'either',
   answer_report: 'either',
+  agree_time: 'founder',
+  had_call: 'creator',
 }
 
 export function ownerXIds(): string[] {
@@ -952,6 +1005,8 @@ async function hasRole(tx: Tx, b: Booking, xUserId: string, need: Role): Promise
  * One person's action on a booking. Settles first, then under the row lock (5s at most): checks the role,
  * resolves a timed-out write, applies the event, runs its effect and persists. `authorized` is not an
  * action: only authorizeAndFund moves a booking to funded. input.by is always set here, from who is signed in.
+ * On a paid call an action that moves money saves the decision, then settle carries it out. If the chain can't be
+ * reached the booking comes back in its old state with callDecision set: the action counted, and the sweep finishes it.
  */
 export async function act(
   code: string,
@@ -985,7 +1040,7 @@ export async function act(
       const side = await sideOf(tx, b, who.xUserId)
       const r = apply(b, event, now, { ...input, by: side ?? undefined })
       if ('error' in r) return r
-      const m = await transition(tx, b, r.state, r.effect, r.patch, event, now, { by: who.xUserId })
+      const m = await transition(tx, b, r.state, r.effect, r.patch, event, now, { by: who.xUserId, ...(r.patch.callDecision ? { decision: r.patch.callDecision } : {}) })
       if (m.failure) failures.push(m.failure)
       if (!m.moved) {
         const e = m.failure?.error
@@ -1003,7 +1058,8 @@ export async function act(
   }
   for (const f of failures) await recordFailure(f, now)
   if (refused) return refused
-  return (await getBooking(code))!
+  const after = (await getBooking(code))!
+  return openDecision(after) ? settle(code, now) : after
 }
 
 /** True when every PaymentInfo field equals the expected one (addresses case-insensitive). */

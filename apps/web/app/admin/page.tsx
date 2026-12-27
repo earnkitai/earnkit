@@ -58,6 +58,11 @@ export default async function AdminPage() {
                     {money(it.totalCents)} · @{it.founder} booked @{it.creator} · {it.state}
                     {it.note ? ` · ${it.note}` : ''}
                   </div>
+                  {it.sides?.map((s) => (
+                    <div key={s} className="mut bkrs">
+                      {s}
+                    </div>
+                  ))}
                 </div>
                 <OwnerButtons item={{ code: it.code, why: it.why, nonce: it.nonce, canDrop: it.canDrop, canRelease: it.canRelease, canRefund: it.canRefund }} />
               </li>
