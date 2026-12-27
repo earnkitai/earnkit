@@ -318,6 +318,7 @@ const DAY_MS = 24 * 3600_000
  * - a call (v8.0) whose dispute is the owner's to decide: when their turn starts, then on days 3, 5 and 6 of the 7. The
  *   same days count for a call whose decided refund or payout keeps failing, from its last alert;
  * - every live post whose payout re-read refused it (from the sweep only).
+ * A finished booking alerts only for the last day's writes (it may still owe a remainder), never for old ones.
  * Up to v7 a booking had one alert for good (key `<code>:owner_alert`): what that one covered is not sent again.
  */
 export async function alertsDue(now: Date, bookingId: number | null = null): Promise<number> {
@@ -335,19 +336,20 @@ export async function alertsDue(now: Date, bookingId: number | null = null): Pro
 
   const writes = await sql`
     select distinct d.id, d.key from (
-      select b.id, b.code, e.at, case
+      select b.id, b.code, b.state, e.at, case
           when e.data ? 'nonce' then 'tx:' || (e.data->>'nonce')
           when b.format = 'call' then 'event:' || e.id
           else 'retries:' || coalesce(e.data->>'effect', '') || ':' || coalesce(e.data->>'to', '') end as key
         from bookings b join booking_events e on e.booking_id = b.id and e.kind = 'needs_owner' and not e.data ? 'payoutReread'
         where b.chain_id = ${chainId} ${one}
       union all
-      select b.id, b.code, o.updated_at, 'tx:' || o.nonce
+      select b.id, b.code, b.state, o.updated_at, 'tx:' || o.nonce
         from bookings b join operator_txs o on o.chain_id = ${chainId} and o.booking_id = b.id and o.status = 'needs_owner'
         where b.chain_id = ${chainId} ${one}
     ) d
     where not exists (select 1 from notifications n where n.dedupe_key = d.code || ':owner_alert:' || d.key)
       and not exists (select 1 from notifications n where n.dedupe_key = d.code || ':owner_alert' and n.created_at >= d.at)
+      and (d.state in ('accepted', 'funded', 'live', 'flagged') or d.at > ${new Date(now.getTime() - DAY_MS)})
     order by d.id`
   for (const r of writes) await send(Number(r.id), String(r.key))
 
