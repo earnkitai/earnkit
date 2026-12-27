@@ -703,3 +703,13 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `apps/web/app/ui/calls/`: `Pills.tsx` (`Pills`, `PricePills`, `ROLE_OPTIONS`, `TOPIC_OPTIONS`, `NOT_FOR_OPTIONS`), `CallProfile.tsx` (`CallProfile`, `CallsOffProfile`), `calls.css`
 - `apps/web/lib/creator-page.ts`: `pageKind`, `creatorJsonLd` with the call; `apps/web/lib/creator.ts`: `CreatorState.calls`, `posts`, `email`, `CreatorPage.verified`; `apps/web/app/ui/CopyButton.tsx`: `className`, `plain`
 - Tests: `lib/calls/choices.test.ts`, `lib/creator-page.test.ts`, `e2e/calls-join.spec.ts`
+
+### v8.0 calls (Task 5)
+
+- `apps/web/lib/calls/view.ts`: `callView(view, side, now)`, `callScreen`, `callCan`, `yourTurn`, `CallView`, `CallScreen`; `lib/calls/when.ts`: `moment`, `oneLine`, `boxValue`, `boxTime`, `calendarFile`; `choices.ts`: `notForLine`, `ALSO_TAKE`
+- `apps/web/app/people/` (`page.tsx`, `FindPeople.tsx`, `actions.ts`), `apps/web/app/u/[handle]/ask/` (`page.tsx`, `AskForm.tsx`)
+- `apps/web/app/b/[code]/call.tsx`: `CallPage` (both sides and the owner); `apps/web/app/ui/calls/CallBooking.tsx` (every screen), `bits.tsx` (`When`, `Day`, `useMoment`, `useAct`, `RefreshAt`)
+- `apps/web/app/ui/use-ready.ts`: `useReady`, `useEarlyText`, `wait`; `PayoutSheet.tsx`: `baseAddress`, `from`; `PayOnBase.tsx`: `call`
+- `apps/web/lib/booking/list.ts`: `ListedBooking.needsYou`, `call`; `lib/booking/admin.ts`: `OwnerItem.callPriceCents`; `lib/home.ts`: `emailsReach(xUserId)`; `lib/notify`: `reviewWhy`, `WHY_UNSENT`
+- `apps/web/app/admin/`: `forgetEmailAction`, `ForgetEmail`
+- Tests: `lib/calls/{view,when,private-link}.test.ts`, `e2e/calls-booking.spec.ts`, `e2e/helpers/look.ts` (`look`, `slowScripts`)
