@@ -5,6 +5,7 @@ import { currentChainId } from '../chain/config'
 import { X_COSTS } from '../x/costs'
 import { chargeX } from '../x/spend'
 import { getProvider, type XProvider } from '../x/provider'
+import { extrasLeft } from './payments'
 import { verifySubmitted } from './post-check'
 import { settleCounted } from './store'
 import { alertsDue, remindDue, retryEmails } from '../notify'
@@ -87,7 +88,8 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
       or (b.state = 'funded' and b.due_at <= ${now})
       or (b.state = 'live' and b.flag_by <= ${now})
       or b.pending_tx is not null
-      or exists (select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner')))
+      or exists (select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner'))
+      or b.code = any(${(await extrasLeft()).map((x) => x.code)}))
     order by b.id`
   for (const r of due) {
     try {

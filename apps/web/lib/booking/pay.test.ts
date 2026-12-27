@@ -312,7 +312,7 @@ test('authorize in flight at the deadline funds when it lands (clocks wait on pe
   const code = await accepted(t)
   await prepared(code, t)
   fakeEscrowControl.slowNext('authorize')
-  assert.deepEqual(await submitSignature(code, TOM, PAYER, SIG), { error: 'A payment is still confirming. Try again in a moment.' })
+  assert.deepEqual(await submitSignature(code, TOM, PAYER, SIG), { error: 'Still confirming your payment.' })
   const late = new Date(t.getTime() + 49 * H)
   const mid = await settle(code, late)
   assert.equal(mid.state, 'accepted')

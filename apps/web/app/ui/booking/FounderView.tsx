@@ -78,7 +78,7 @@ export function FounderView({ v, now, pay, lockMissed = false }: { v: BookingVie
         <div className="cbspin" aria-hidden="true">
           <CircleNotch size={28} />
         </div>
-        <h1 className="bkdt">Confirming on Base</h1>
+        <h1 className="bkdt">{b.state === 'accepted' ? 'Still confirming your payment' : 'Confirming on Base'}</h1>
         <p className="mut bkdn">This takes a moment.</p>
         <AutoRefresh every={4000} />
       </div>

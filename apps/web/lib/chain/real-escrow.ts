@@ -103,6 +103,21 @@ export const realEscrow: Escrow = {
   state(pi) {
     return readState(pi)
   },
+  async neverLanded(pi, nonce) {
+    const { cfg, pub } = clients()
+    const h = await readHash(pi)
+    try {
+      // Everything at one block: a node that does not have it fails, it can't answer from an older one.
+      const { number: blockNumber } = await pub.getBlock({ blockTag: 'latest' })
+      const [[collected], next] = await Promise.all([
+        pub.readContract({ address: cfg.escrow, abi: escrowAbi, functionName: 'paymentState', args: [h], blockNumber }),
+        pub.getTransactionCount({ address: pi.operator, blockNumber }),
+      ])
+      return !collected && next > nonce
+    } catch (e) {
+      throw asEscrowError(e, 'payment check failed')
+    }
+  },
   async receipt(hash): Promise<TxReceiptStatus> {
     const { pub } = clients()
     try {

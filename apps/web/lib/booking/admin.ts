@@ -2,6 +2,7 @@ import { sql, operatorSql } from '../db'
 import { now as clockNow } from '../clock'
 import { currentChainId } from '../chain/config'
 import { dropEligible, markDropped } from '../chain/outbox'
+import { extrasLeft } from './payments'
 import { act, getBooking, ownerXIds } from './store'
 import { apply, type Booking, type BookingState, type Format } from './machine'
 
@@ -123,6 +124,13 @@ export async function bookingsNeedingOwner(now: Date = clockNow()): Promise<Owne
       out.push({ ...base, why: 'overdue', note: `Close was due ${day(new Date((r.due_at as Date).getTime() + D))}, more than a day ago. The sweep has not moved it.` })
     else if (r.overdue && state === 'accepted')
       out.push({ ...base, why: 'overdue', note: 'Unpaid yes past its pay time by a day. The sweep has not closed it.' })
+  }
+  // Two payments landed for one booking and the extra one is not back with its payer yet (payments.ts).
+  for (const x of await extrasLeft()) {
+    const b = await getBooking(x.code)
+    if (!b || !x.failed) continue
+    const [c] = await sql`select (select handle from creators where id = ${b.creatorId}) as creator, (select handle from creators where id = ${b.founderId}) as founder`
+    out.push({ code: b.code, state: b.state, totalCents: b.totalCents, creator: String(c.creator), founder: String(c.founder), canRelease: false, canRefund: false, why: 'stuck', note: `Paid twice. Kept: ${x.keptTx ?? 'none'}. Still to return: ${x.authorizeTx}. It keeps trying on its own.` })
   }
   return out
 }
