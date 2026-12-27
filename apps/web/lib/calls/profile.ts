@@ -1,6 +1,8 @@
 import { sql } from '../db'
+import { currentChainId } from '../chain/config'
 import { CALL_NOT_FOR, CALL_ROLES, CALL_TOPICS, MIN_CALL_PRICE, type CallNotFor, type CallRole, type CallTopic } from '../formats'
 import { MAX_PRICE } from '../prices'
+import { now as clockNow } from '../clock'
 
 /**
  * A person's call profile (v8.0), on their creators row. Every rule about it is here, for the web and for assistants
@@ -165,6 +167,27 @@ export async function setCallLink(xUserId: string, link: string): Promise<Result
   if (!url) return { error: BAD_CALL_LINK }
   const rows = await sql`update creators set call_link = ${url}, updated_at = now() where x_user_id = ${xUserId} and not placeholder returning id`
   return rows.length ? { ok: true } : { error: SIGN_IN }
+}
+
+/** Whether this person has a booking link we would open: the yes asks for one when they don't. */
+export async function hasCallLink(xUserId: string): Promise<boolean> {
+  const [c] = await sql`select call_link from creators where x_user_id = ${xUserId}`
+  return cleanCallLink(c?.call_link) !== null
+}
+
+/**
+ * The booking link for the founder of a paid call, the only way it leaves its owner. Null for anyone else, before the
+ * payment, once a refund or a payout is decided (a cancel counts from the moment it is pressed) or due, and in a dispute.
+ * Read on the row as it stands: nothing settles here.
+ */
+export async function paidCallLink(code: string, founderXId: string, now: Date = clockNow()): Promise<string | null> {
+  if (typeof code !== 'string' || typeof founderXId !== 'string' || !founderXId) return null
+  const [r] = await sql`
+    select c.call_link from bookings b join creators c on c.id = b.creator_id join creators f on f.id = b.founder_id
+    where b.code = ${code} and b.chain_id = ${currentChainId()} and b.format = 'call' and f.x_user_id = ${founderXId}
+      and b.funded_at is not null and b.call_decision is null
+      and ((b.state = 'funded' and b.due_at > ${now}) or (b.state = 'live' and b.flag_by > ${now}))`
+  return r ? cleanCallLink(r.call_link) : null
 }
 
 /** The owner's own view, link included: never for a public page. Null before a profile is set up. */

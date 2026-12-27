@@ -41,7 +41,7 @@ import {
   type Side,
 } from './machine'
 import { CALL_TRIES_ALERT, callPickBy, openDecision, type CallNotes } from './call-rules'
-import { alertOwner, notify, type NotifyKind } from '../notify'
+import { alertOwner, notify, notifyCall, type NotifyKind } from '../notify'
 import type { XProvider } from '../x/provider'
 import { rereadPost } from './post-check'
 import { MAX_CALL_BRIEF } from '../formats'
@@ -262,6 +262,8 @@ async function persist(tx: Tx, b: Booking, to: BookingState, patch: Patch, kind:
   const log = txLogs.get(tx)
   // A dispute on a call became the owner's: they are told once this commits.
   if (patch.callOwnerSince) log?.alerts.set(b.id, now)
+  // A call: its notices follow from the row as it is now (notify/call-copy.ts), whether or not the state moved.
+  if (log && b.format === 'call') (log.calls ??= []).push([{ ...b, ...patch, state: to }, now])
   if (log && to !== b.state) {
     log.moved++
     const k = noticeKind(kind, b.state, to, b.format)
@@ -275,7 +277,7 @@ async function persist(tx: Tx, b: Booking, to: BookingState, patch: Patch, kind:
  * What one transaction moved, and the notifications to send once it commits. mute: the event whose own notice
  * the caller sends itself (act's notify: false), never written to the log.
  */
-type TxLog = { moved: number; notices: [NotifyKind, Booking][]; alerts: Map<number, Date>; mute?: string }
+type TxLog = { moved: number; notices: [NotifyKind, Booking][]; alerts: Map<number, Date>; calls?: [Booking, Date][]; mute?: string }
 const txLogs = new WeakMap<object, TxLog>()
 
 /**
@@ -283,7 +285,7 @@ const txLogs = new WeakMap<object, TxLog>()
  * answers go to whoever is waiting; the clock's moves are `expired` (a request nobody answered, no money) and
  * `lapsed` (a counter or a yes that went nowhere, told to both). Only `authorized` (the money is in) says locked.
  * A move to released is `paid`, to refunded or missed `refunded` (both people).
- * A call sends none yet: these are all worded for a post (v8.0 Task 3 adds the call's own).
+ * A call sends none of these, they are worded for a post: notifyCall works out its own from the row.
  */
 export function noticeKind(kind: string, from: BookingState, to: BookingState, format?: Format): NotifyKind | null {
   if (format === 'call') return null
@@ -329,10 +331,12 @@ async function begin<T>(fn: (tx: Tx) => Promise<T>, log: TxLog = { moved: 0, not
   } catch (e) {
     log.moved = 0
     log.notices = []
+    log.calls = []
     log.alerts.clear()
     throw e
   }
   for (const [k, b] of log.notices) await notify(k, b)
+  for (const [b, at] of log.calls ?? []) await notifyCall(b, at)
   for (const [id, at] of log.alerts) await alertOwner(id, at)
   return r
 }
@@ -860,6 +864,7 @@ export async function insertRequest(n: NewRequest, inTx?: Db): Promise<Booking> 
   // A placeholder creator has neither (notify skips it): the founder's own post is the delivery.
   const kind = noticeKind('created', made.state, made.state, made.format)
   if (kind) await notify(kind, made)
+  if (call) await notifyCall(made, now)
   return made
 }
 

@@ -95,7 +95,7 @@ const NOT_YOURS = "You can't do that on this booking."
 const PAID_STATES: readonly Booking['state'][] = ['funded', 'live', 'flagged']
 
 /** The saved decision that has not finished yet, or null. */
-export function openDecision(b: Booking): CallDecision | null {
+export function openDecision(b: Pick<Booking, 'format' | 'state' | 'callDecision'>): CallDecision | null {
   return b.format === 'call' && PAID_STATES.includes(b.state) ? (b.callDecision ?? null) : null
 }
 
@@ -138,12 +138,12 @@ export function callWindowEnd(now: Date): Date {
  * The current time was entered less than 24h before it, which only the founder's first time can be (liveAt is when the
  * current time was entered). A no-show on it can't refund on silence: they could have had the call already.
  */
-export function rushed(b: Booking): boolean {
+export function rushed(b: Pick<Booking, 'callAt' | 'liveAt'>): boolean {
   return !!b.callAt && !!b.liveAt && b.callAt.getTime() - b.liveAt.getTime() < CALL_NOTICE_MS
 }
 
 /** Where an unanswered report leads. Null: silence settles nothing, so the owner decides. */
-function onSilence(b: Booking, r: CallReport): 'released' | 'refunded' | null {
+export function onSilence(b: Pick<Booking, 'callAt' | 'liveAt' | 'callAgreed'>, r: CallReport): 'released' | 'refunded' | null {
   if (r.reason !== 'no_show') return null
   if (r.by === 'founder') return rushed(b) ? null : 'refunded'
   return b.callAgreed ? 'released' : null
@@ -188,7 +188,7 @@ export function callClock(b: Booking, now: Date): ClockStep | null {
 }
 
 /** When an undecided dispute refunds by itself (null: not the owner's turn yet, or already decided). */
-export function ownerDecidesBy(b: Booking): Date | null {
+export function ownerDecidesBy(b: Pick<Booking, 'format' | 'state' | 'callDecision' | 'callOwnerSince'>): Date | null {
   return b.state === 'flagged' && b.callOwnerSince && !openDecision(b) ? plus(b.callOwnerSince, CALL_OWNER_MS) : null
 }
 

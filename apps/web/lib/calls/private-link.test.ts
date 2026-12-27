@@ -6,7 +6,7 @@ import sitemap from '../../app/sitemap'
 import { GET as creatorsApi } from '../../app/api/creators/route'
 import * as bookingList from '../booking/list'
 import * as bookingPublic from '../booking/public'
-import { seedRequest } from '../booking/test-seed'
+import { seedPayment, seedRequest } from '../booking/test-seed'
 import * as bookingView from '../booking/view'
 import * as creator from '../creator'
 import * as creatorPage from '../creator-page'
@@ -16,8 +16,12 @@ import * as mcp from '../mcp/tools'
 import * as offers from '../offer-target'
 import * as search from '../search'
 import { isTestDb, resetKitForTests } from '../test-db'
+import { fakeEscrowControl } from '../chain/fake-escrow'
+import { authorizeAndFund } from '../booking/store'
+import { listNotifications, notificationsIdle, unsentCallNotices } from '../notify'
 import * as list from './list'
 import * as profile from './profile'
+import * as request from './request'
 import * as wants from './wants'
 
 /**
@@ -38,6 +42,10 @@ const NOT_READERS = new Set([
   'creatorPage.creatorRoute', 'creatorPage.formatEngagement', 'creatorPage.bioLine', 'creatorPage.bookFormat',
   'search.escapeLike', 'offers.ensurePlaceholder', 'mcp.registerTools', 'bookingList.byDate', 'bookingList.liveCreatorCount', 'bookingView.finishingLine',
   'profile.goLiveWithCalls', 'profile.editCalls', 'profile.setCallsOn', 'profile.cleanCallLink', 'profile.callLinkHost', 'profile.setCallLink',
+  'profile.hasCallLink',
+  // Each answers with the booking row or an error, exactly as acceptCall does, which is called below.
+  'request.counterCall', 'request.declineCall', 'request.takeCallPrice', 'request.refuseCallPrice', 'request.withdrawCall', 'request.setCallTime', 'request.agreeCallTime',
+  'request.callOff', 'request.hadCall', 'request.callWentFine', 'request.reportCall', 'request.answerCallReport', 'request.addCallNote',
   'wants.saveWant', 'wants.savedWants', 'wants.deleteWantEmail',
   // The owner's own view, which has the link on purpose. The file check below says who may use it.
   'profile.myCallProfile',
@@ -92,10 +100,15 @@ test('nothing the public or an unpaid founder reads has the booking link', { ski
     'bookingList.requestsToYou': await bookingList.requestsToYou(ID, now),
     'bookingPublic.publicViewFor': await bookingPublic.publicViewFor(post.code, now),
     'bookingPublic.receiptFor': await bookingPublic.receiptFor(post.code),
+    'request.askForCall': { handle: 'linked', ...(await request.askForCall('x-founder', { handle: 'linked', topic: 'advice', note: 'Hi' }, now)) },
+    // The answer of the very yes that saves the link.
+    'request.acceptCall': { handle: 'linked', booking: await request.acceptCall(call.code, ID, { payout: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC', link: LINK }, now) },
+    'profile.paidCallLink': { founder: 'asker', link: await profile.paidCallLink(call.code, 'x-founder', now) },
+    bell: [await listNotifications(ID), await listNotifications('x-founder'), 'linked'],
     sitemap: await sitemap(),
     creatorsApi: await (await creatorsApi(new Request('https://example.com/api/creators'))).json(),
   }
-  const modules = { creator, creatorPage, search, lookups, offers, list, wants, profile, mcp, bookingView, bookingList, bookingPublic }
+  const modules = { creator, creatorPage, search, lookups, offers, list, wants, profile, request, mcp, bookingView, bookingList, bookingPublic }
   for (const [m, exports] of Object.entries(modules))
     for (const [name, v] of Object.entries(exports)) {
       const key = `${m}.${name}`
@@ -106,6 +119,42 @@ test('nothing the public or an unpaid founder reads has the booking link', { ski
     assert.match(s, /linked|asker/i, `${f} read something`)
     assert.ok(!s.includes(MARK), `${f} leaks the booking link`)
   }
+})
+
+test('paid: the founder reads the link in one place, and nobody else anywhere', { skip: !run || process.env.KIT_FAKE_ESCROW !== '1' }, async () => {
+  const now = new Date()
+  const asked = await request.askForCall('x-founder', { handle: 'linked', topic: 'advice', note: 'Hi' }, now)
+  assert.ok('code' in asked)
+  const { code } = asked
+  const WALLET = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC'
+  assert.ok(!('error' in (await request.acceptCall(code, ID, { payout: WALLET }, now))))
+  await seedPayment(code, now, { payer: WALLET })
+  fakeEscrowControl.setClock(() => now)
+  assert.ok(!('error' in (await authorizeAndFund(code, 'x-founder', '0x1234', WALLET, now))))
+  assert.equal(await profile.paidCallLink(code, 'x-founder', now), LINK)
+  assert.equal(await profile.paidCallLink(code, ID, now), null)
+  assert.equal(await profile.paidCallLink(code, 'x-stranger', now), null)
+  await notificationsIdle()
+  const owner = process.env.KIT_OWNER_X_IDS
+  process.env.KIT_OWNER_X_IDS = 'x-owner'
+  const read = JSON.stringify(
+    [
+      await bookingView.viewFor(code, { xUserId: 'x-founder' }, now),
+      await bookingView.viewFor(code, { xUserId: 'x-owner' }, now),
+      await bookingList.yourRequests('x-founder', now),
+      await sql`select title, body, email from notifications`,
+      await unsentCallNotices('x-owner', new Date(now.getTime() + 60_000)),
+      await request.setCallTime(code, 'x-founder', new Date(now.getTime() + 72 * 3600_000).toISOString(), now),
+    ],
+    (_k, v) => (typeof v === 'bigint' ? String(v) : v),
+  )
+  if (owner === undefined) delete process.env.KIT_OWNER_X_IDS
+  else process.env.KIT_OWNER_X_IDS = owner
+  assert.match(read, /call_|asker/)
+  assert.ok(!read.includes(MARK))
+  assert.ok(!('error' in (await request.callOff(code, ID, now))))
+  assert.equal(await profile.paidCallLink(code, 'x-founder', now), null)
+  fakeEscrowControl.reset()
 })
 
 function sources(dir: string, out: string[] = []): string[] {
@@ -138,6 +187,8 @@ test('only these files may name the link, and none selects a whole creators row'
   const using = (re: RegExp) => files.filter((x) => re.test(x.src)).map((x) => x.f).sort()
   // Adding a file here means it gives the link to its owner or to a founder who has paid, and nobody else.
   assert.deepEqual(using(/\bcall_link\b/), ['lib/calls/profile.ts'])
+  // The page of a paid booking joins it (Task 5): nothing else may.
+  assert.deepEqual(using(/\bpaidCallLink\b/), ['lib/calls/profile.ts'])
   assert.deepEqual(using(/\bmyCallProfile\b/), ['lib/calls/profile.ts', 'lib/home.ts'])
   assert.deepEqual(using(/\bcreatorHome\b/), ['app/home/page.tsx', 'lib/home.ts'])
   const queries = files.flatMap(({ f, src }) => [...src.matchAll(/\b(?:sql|operatorSql|tx|db|lock)(?:<[^>`]*>)?`([^`]*)`/g)].map((m) => ({ f, q: m[1] })))

@@ -882,7 +882,7 @@ test('a call has no public receipt', db, async () => {
   assert.equal(await receiptFor(b.code), null)
 })
 
-test('a call sends no notice yet: every one is worded for a post', db, async () => {
+test('a call never sends a notice worded for a post: only its own', db, async () => {
   const t = clockNow()
   const a = await reported(t, BEN)
   await settleAt(plus(t, CALL + 26 * H), a.code)
@@ -897,7 +897,8 @@ test('a call sends no notice yet: every one is worded for a post', db, async () 
   await notificationsIdle()
   assert.deepEqual(sent.filter((k) => k !== 'requested'), [])
   assert.equal(sent.length, 1, 'only the direct call above')
-  assert.equal((await sql`select 1 from notifications`).length, 0)
+  const all = await sql`select kind, title, body from notifications`
+  assert.ok(all.length > 5 && all.every((n) => /^call_/.test(n.kind) && !/\bpost\b/i.test(n.title)), JSON.stringify(all))
   assert.equal(noticeKind('clock', 'live', 'released', 'call'), null)
   assert.equal(noticeKind('clock', 'live', 'released', 'post'), 'paid')
   // The founder's side of an unanswered counter states the call's own total.

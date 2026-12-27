@@ -12,6 +12,8 @@ import { pastePost } from '../../../lib/booking/post-check'
 import { allowColdLookup, clientIp, makeLimiter } from '../../../lib/rate-limit'
 import { acceptRequest, bookPerMinute, counterRequest, createRequest, declineRequest, refuseCounter, takeCounter, withdrawRequest, type RequestInput } from '../../../lib/booking/request'
 import { TOO_MANY as PAYOUT_TOO_MANY, payoutAllowed } from '../../../lib/payout'
+import * as calls from '../../../lib/calls/request'
+import type { AnswerInput, AskInput, DeclineReason } from '../../../lib/calls/request'
 
 /**
  * The creator's and the founder's actions on /b/<code>. Each one starts with viewFor (which settles first) and goes on only
@@ -260,4 +262,72 @@ export async function balanceAction(address: string): Promise<string | null> {
     logged('balance', e)
     return null
   }
+}
+
+// ---- calls (v8.0): each one only says who is signed in; the rules, the limits and "not found" are in lib/calls/request.ts ----
+
+async function call(what: string, run: (xUserId: string) => Promise<object>): Promise<Result> {
+  try {
+    const s = await getSession()
+    return s ? done(await run(s.xUserId)) : { error: SIGN_IN }
+  } catch (e) {
+    logged(what, e)
+    return { error: WRONG }
+  }
+}
+
+/** The founder asks for a call: free. The price is the person's own, read on the server. */
+export async function askCallAction(input: AskInput): Promise<{ code: string } | { error: string }> {
+  try {
+    const s = await getSession()
+    return s ? await calls.askForCall(s.xUserId, input) : { error: SIGN_IN }
+  } catch (e) {
+    logged('ask call', e)
+    return { error: WRONG }
+  }
+}
+
+export async function acceptCallAction(code: string, input: AnswerInput): Promise<Result> {
+  return call('accept call', (x) => calls.acceptCall(code, x, input))
+}
+export async function counterCallAction(code: string, input: AnswerInput & { price: number; note?: string }): Promise<Result> {
+  return call('counter call', (x) => calls.counterCall(code, x, input))
+}
+export async function declineCallAction(code: string, input: { reason: DeclineReason; note?: string }): Promise<Result> {
+  return call('decline call', (x) => calls.declineCall(code, x, input))
+}
+export async function takeCallPriceAction(code: string): Promise<Result> {
+  return call('take call price', (x) => calls.takeCallPrice(code, x))
+}
+export async function refuseCallPriceAction(code: string): Promise<Result> {
+  return call('refuse call price', (x) => calls.refuseCallPrice(code, x))
+}
+export async function withdrawCallAction(code: string): Promise<Result> {
+  return call('withdraw call', (x) => calls.withdrawCall(code, x))
+}
+/** at: a full ISO time with its zone. Enters, corrects or moves the time. */
+export async function setCallTimeAction(code: string, at: string): Promise<Result> {
+  return call('set call time', (x) => calls.setCallTime(code, x, at))
+}
+/** "That works". at: the time shown on the page. */
+export async function agreeCallTimeAction(code: string, at: string): Promise<Result> {
+  return call('agree call time', (x) => calls.agreeCallTime(code, x, at))
+}
+export async function callOffAction(code: string): Promise<Result> {
+  return call('call off', (x) => calls.callOff(code, x))
+}
+export async function hadCallAction(code: string, note?: string): Promise<Result> {
+  return call('had call', (x) => calls.hadCall(code, x, { note }))
+}
+export async function callWentFineAction(code: string): Promise<Result> {
+  return call('call went fine', (x) => calls.callWentFine(code, x))
+}
+export async function reportCallAction(code: string, input: { what: 'no_show' | 'other'; note?: string }): Promise<Result> {
+  return call('report call', (x) => calls.reportCall(code, x, input))
+}
+export async function answerCallReportAction(code: string, input: { answer: 'agree' | 'disagree'; note?: string }): Promise<Result> {
+  return call('answer call report', (x) => calls.answerCallReport(code, x, input))
+}
+export async function addCallNoteAction(code: string, note: string): Promise<Result> {
+  return call('add call note', (x) => calls.addCallNote(code, x, note))
 }

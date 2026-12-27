@@ -8,7 +8,7 @@ import { getProvider, type XProvider } from '../x/provider'
 import { verifySubmitted } from './post-check'
 import { settleCounted } from './store'
 import { CALL_OWNER_MS } from './call-rules'
-import { alertsDue, remindDue, retryEmails } from '../notify'
+import { alertsDue, callNoticesDue, remindDue, retryEmails } from '../notify'
 
 /**
  * The sweep, the driver for money safety. POST /api/sweep runs it every hour (GitHub workflow
@@ -24,7 +24,7 @@ import { alertsDue, remindDue, retryEmails } from '../notify'
  * 3. impressions are read once at day 7 after going live, on the reserved post lane;
  * 4. notifications (Task 9): reminders 12 to 36h before a reply or post deadline, the owner's alert for any
  *    booking that reached needs_owner and was not alerted yet, or a call that waits for their decision (again on days
- *    3, 5 and 6), and the one retry of a failed email.
+ *    3, 5 and 6), every notice a call is due that was not written yet (callNoticesDue), and the retries of failed emails.
  *
  * Idempotent, and safe to run twice at once: settle skips a row another settle holds, verifySubmitted and
  * the impressions read each work under a row-level guard. Returns counts.
@@ -43,7 +43,7 @@ export type SweepCounts = {
   impressions: number
   /** Bookings whose step threw (logged by class name; the next run tries again). */
   errors: number
-  /** Task 9: reminder rows written, owner alert rows written, failed emails tried again. */
+  /** Task 9: reminder rows written (and any call notice the store could not), owner alert rows written, failed emails tried again. */
   reminders: number
   alerts: number
   emailRetries: number
@@ -125,7 +125,7 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
 
   // 4. Notifications: reminders, owner alerts, the one email retry. Each never blocks the steps above.
   for (const [step, f] of [
-    ['reminders', () => remindDue(now)],
+    ['reminders', async () => (await remindDue(now)) + (await callNoticesDue(now))],
     ['alerts', () => alertsDue(now)],
     ['emailRetries', () => retryEmails(now)],
   ] as const) {

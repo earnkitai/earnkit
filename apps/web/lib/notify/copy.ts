@@ -6,6 +6,7 @@
  */
 
 import { feeCents, LIVE_OVERDUE_MS, type Format } from '../booking/machine'
+import type { CallNoticeKind } from './call-copy'
 
 /** The kinds a booking transition sends (store.ts noticeKind). */
 export const NOTIFY_KINDS = ['requested', 'countered', 'accepted', 'declined', 'expired', 'lapsed', 'cancelled', 'locked', 'live', 'paid', 'refunded', 'flagged_owner', 'locked_on_yes'] as const
@@ -47,7 +48,8 @@ export type Person = { name: string; handle: string }
 export type NoticeContext = { booking: NoticeBooking; founder: Person; creator: Person }
 
 export type Notice = {
-  kind: NoticeKind
+  /** call_unsent: the owner hears that a call's email did not reach someone (index.ts unsentDue). */
+  kind: NoticeKind | CallNoticeKind | 'call_unsent'
   to: Audience
   subject: string
   /** The amount alone, for the bell ("$540"). */
