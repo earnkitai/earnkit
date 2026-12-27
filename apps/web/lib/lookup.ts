@@ -1,20 +1,17 @@
 import { sql } from './db'
 import { syncCreatorFromX } from './creator'
 import { normaliseHandle } from './handle'
-import { pricesFromRow, type PriceSet } from './prices'
 import { WORTH } from './worth/config'
-import { engagement, inferTopics, p90, priceRange, prices, selectRecent, typicalReach } from './worth/worth'
+import { engagement, inferTopics, p90, selectRecent, typicalReach } from './worth/worth'
 import { X_COSTS } from './x/costs'
 import { getProvider, type XProvider } from './x/provider'
 import { chargeX, hasHeadroom, type SpendScope } from './x/spend'
 
-type Prices = PriceSet
 type Who = { handle: string; name: string; avatarUrl: string | null }
 
 export type LookupResult =
-  | ({ kind: 'member'; reach: number; engagement: number | null; prices: Prices } & Who)
-  | ({ kind: 'claimable'; reach: number; engagement: number | null; prices: Prices } & Who)
-  | ({ kind: 'other'; reach: number; range: { low: number; high: number } } & Who)
+  | ({ kind: 'member' | 'claimable'; reach: number; engagement: number | null } & Who)
+  | ({ kind: 'other'; reach: number } & Who)
   | { kind: 'too_few_posts' | 'protected' | 'not_found' | 'invalid' | 'busy' | 'paused' }
 
 type Profile = {
@@ -56,18 +53,8 @@ async function fromProfile(p: Profile): Promise<LookupResult> {
   const reach = p.typical_reach
   const eng = p.engagement == null ? null : Number(p.engagement)
   const [c] = await sql`
-    select price_post, price_video, price_podcast, price_quote, price_reply from creators
-    where x_user_id = ${p.x_user_id} and live = true`
-  if (c) {
-    return {
-      kind: 'member',
-      ...who,
-      reach,
-      engagement: eng,
-      prices: pricesFromRow(c, prices(reach)),
-    }
-  }
-  return { kind: 'other', ...who, reach, range: priceRange(prices(reach).post) }
+    select 1 from creators where x_user_id = ${p.x_user_id} and live = true`
+  return c ? { kind: 'member', ...who, reach, engagement: eng } : { kind: 'other', ...who, reach }
 }
 
 /** Stale cache for a live member still renders; anything else is busy (or paused, when X is switched off). */
@@ -177,7 +164,7 @@ async function cachedById(xUserId: string): Promise<Profile | undefined> {
   return row
 }
 
-type SelfCreator = { handle: string; handle_lc: string; live: boolean; price_post: number | null; price_video: number | null; price_podcast: number | null; price_quote: number | null; price_reply: number | null }
+type SelfCreator = { handle: string; handle_lc: string; live: boolean }
 
 function selfFromProfile(p: Profile, c: SelfCreator): LookupResult {
   if (p.protected) return { kind: 'protected' }
@@ -185,22 +172,12 @@ function selfFromProfile(p: Profile, c: SelfCreator): LookupResult {
   const who = whoOf(p, c.handle)
   const reach = p.typical_reach
   const eng = p.engagement == null ? null : Number(p.engagement)
-  const d = prices(reach)
-  if (c.live) {
-    return {
-      kind: 'member',
-      ...who,
-      reach,
-      engagement: eng,
-      prices: pricesFromRow(c, d),
-    }
-  }
-  return { kind: 'claimable', ...who, reach, engagement: eng, prices: d }
+  return { kind: c.live ? 'member' : 'claimable', ...who, reach, engagement: eng }
 }
 
 /**
- * The signed-in creator's own worth. Keyed on x_user_id, charged with the member budget.
- * Not live: 'claimable' with prices from reach. Live: 'member' with stored prices.
+ * The signed-in creator's own numbers. Keyed on x_user_id, charged with the member budget.
+ * Not live: 'claimable'. Live: 'member'.
  * A stale cache still answers when X is busy or down.
  */
 export async function lookupSelf(
@@ -211,7 +188,7 @@ export async function lookupSelf(
   let creator: SelfCreator | undefined
   try {
     ;[creator] = await sql<SelfCreator[]>`
-      select handle, handle_lc, live, price_post, price_video, price_podcast, price_quote, price_reply from creators where x_user_id = ${xUserId}`
+      select handle, handle_lc, live from creators where x_user_id = ${xUserId}`
     if (!creator) return { kind: 'not_found' }
     cached = await cachedById(xUserId)
     const fresh = cached && Date.now() - cached.fetched_at.getTime() < WORTH.cacheDays * DAY_MS

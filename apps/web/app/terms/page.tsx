@@ -14,7 +14,7 @@ export default function TermsPage() {
         {
           title: 'What EarnKit is',
           p: [
-            'EarnKit shows creators on X what a post from them is worth and lets founders book them for posts, videos, quote posts and podcast mentions. EarnKit is a marketplace. It is not a party to the deal between a founder and a creator.',
+            'EarnKit lets founders book creators on X for posts, videos, quote posts and podcast mentions, at prices the creators set. EarnKit is a marketplace. It is not a party to the deal between a founder and a creator.',
           ],
         },
         {
@@ -48,7 +48,7 @@ export default function TermsPage() {
         {
           title: 'No guarantees',
           p: [
-            'Worth is an estimate from public numbers, not a promise of results. EarnKit is provided as is, and to the extent the law allows, EarnKit is not liable for indirect losses or for what creators and founders do.',
+            'View and engagement numbers come from public posts on X and are not a promise of results. EarnKit is provided as is, and to the extent the law allows, EarnKit is not liable for indirect losses or for what creators and founders do.',
           ],
         },
         {

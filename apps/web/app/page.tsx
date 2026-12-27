@@ -1,10 +1,9 @@
-import { headers } from 'next/headers';
 import Link from 'next/link';
 import { ArrowRight } from '@phosphor-icons/react/dist/ssr';
 import { Nav } from './ui/Nav';
 import { Footer } from './ui/Footer';
-import { HandleBox } from './ui/HandleBox';
 import { HowItWorks } from './ui/HowItWorks';
+import { XGlyph } from './ui/XGlyph';
 import { getSignedInNav } from '../lib/auth/session';
 import { FOUNDER_LINE_MIN, liveCreatorCount } from '../lib/booking/list';
 
@@ -17,19 +16,21 @@ async function founderLine(): Promise<boolean> {
   }
 }
 
-async function siteUrl(): Promise<string> {
-  const fixed = process.env.KIT_SITE_URL?.replace(/\/$/, '');
-  if (fixed) return fixed;
-  const h = await headers();
-  const host = h.get('x-forwarded-host') ?? h.get('host') ?? 'localhost:3107';
-  const proto = h.get('x-forwarded-proto') ?? (/^(localhost|127\.)/.test(host) ? 'http' : 'https');
-  return `${proto}://${host}`;
+/** Signs in with X, then sets prices. */
+function ContinueWithX() {
+  return (
+    <div className="hcta">
+      <a href="/x/start?next=/claim" className="btn" aria-label="Continue with X">
+        Continue with <XGlyph />
+      </a>
+    </div>
+  );
 }
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
 export default async function Home({ searchParams }: Props) {
-  const [signedIn, site, sp, founders] = await Promise.all([getSignedInNav(), siteUrl(), searchParams, founderLine()]);
+  const [signedIn, sp, founders] = await Promise.all([getSignedInNav(), searchParams, founderLine()]);
   // /x/start and /x/callback send a failed sign-in here with ?signin=failed.
   const signinFailed = sp.signin === 'failed';
   return (
@@ -37,14 +38,14 @@ export default async function Home({ searchParams }: Props) {
       <Nav active="home" signedIn={signedIn} />
       <main>
         <section className="hhero">
-          <h1 className="ext">Know your worth.</h1>
-          <p className="mut hsub">See what a post from you is worth, then get booked for it.</p>
+          <h1 className="ext">You set your price.</h1>
+          <p className="mut hsub">Founders book you for posts on X, at your price.</p>
           {signinFailed && (
             <p className="hfail" role="alert">
               Sign-in didn&apos;t work. Try again.
             </p>
           )}
-          <HandleBox id="hero" site={site} label="Look up your worth" />
+          <ContinueWithX />
           {founders && (
             <Link href="/creators" className="hfound">
               Launching something? Book creators on X. <ArrowRight size={14} aria-hidden="true" />
@@ -54,11 +55,11 @@ export default async function Home({ searchParams }: Props) {
         <HowItWorks />
         <section className="hclose">
           <h2 className="ext">
-            Your audience is <br className="dbr" />
-            already worth something.
+            Name your price. <br className="dbr" />
+            Get booked for it.
           </h2>
-          <p className="mut hsub2">Find out how much, then let founders pay you for it.</p>
-          <HandleBox id="closing" site={site} label="Look up your worth again" />
+          <p className="mut hsub2">Founders pay the fee. You keep all of your price.</p>
+          <ContinueWithX />
         </section>
       </main>
       <Footer />

@@ -5,13 +5,11 @@ import { ClaimForm } from './ClaimForm';
 import { getSession } from '../../lib/auth/session';
 import { creatorByXUserId } from '../../lib/creator';
 import { lookupSelf } from '../../lib/lookup';
-import { prices as defaultPrices } from '../../lib/worth/worth';
 import '../ui/activate.css';
 
-export const metadata: Metadata = { title: 'Your worth', robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: 'Set your prices', robots: { index: false, follow: false } };
 
 const PAUSED = 'Lookups are paused right now. Try again soon.';
-const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
 
 export default async function ClaimPage() {
   const session = await getSession();
@@ -28,17 +26,17 @@ export default async function ClaimPage() {
   if (r.kind === 'claimable') {
     body = (
       <>
-        <p className="mut ckick">A post from you is worth</p>
-        <div className="ext cworth">{usd(r.prices.post)}</div>
+        <h1 className="ext ctitle">Set your prices</h1>
         <p className="mut creach">{r.reach.toLocaleString('en-US')} people see a typical post of yours</p>
-        <ClaimForm initial={r.prices} />
+        <ClaimForm />
       </>
     );
   } else if (r.kind === 'too_few_posts') {
     body = (
       <>
-        <p className="cmsg">We need 5 recent posts to price you. Set your prices for now.</p>
-        <ClaimForm initial={defaultPrices(0)} />
+        <h1 className="ext ctitle">Set your prices</h1>
+        <p className="mut creach">Your views show on your page once you have 5 recent posts.</p>
+        <ClaimForm />
       </>
     );
   } else if (r.kind === 'protected') {

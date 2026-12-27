@@ -118,7 +118,7 @@ test('lock it on yes: devtom locks his request to maya_builds; her yes funds it 
 test('lock it on yes: a cancelled sign still sends the request, not locked', async ({ page }) => {
   await signIn(page, 'maya_builds', '/');
   await signIn(page, 'devtom', '/');
-  await db((sql) => sql`update kit.creators set live = true, payout_address = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC' where handle_lc = 'maya_builds'`);
+  await db((sql) => sql`update kit.creators set live = true, price_post = 180, price_video = 540, payout_address = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC' where handle_lc = 'maya_builds'`);
   await page.addInitScript(() => {
     (window as unknown as Record<string, unknown>).__kitTestSigner = {
       address: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',

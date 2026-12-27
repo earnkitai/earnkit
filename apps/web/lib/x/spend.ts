@@ -16,7 +16,7 @@ export function daysInMonth(now: Date = new Date()): number {
 }
 
 /**
- * Lanes of the monthly cap. public: worth lookups, 70%. member: refreshes and sign-in, all but the post
+ * Lanes of the monthly cap. public: lookups of accounts not on EarnKit, 70%. member: refreshes and sign-in, all but the post
  * reserve. post: the booking post check (money waits on it), the whole cap: the last 10% ($2 of $20) is
  * only ever spent on post checks.
  */

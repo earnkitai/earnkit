@@ -33,7 +33,14 @@ test('a JSON-RPC batch is a 400 JSON-RPC error', async () => {
 test('a single request still works after the body is read once', async () => {
   const r = await call('7.7.7.10', list)
   assert.equal(r.status, 200)
-  assert.equal((await r.json()).result.tools.length, 2)
+  assert.deepEqual((await r.json()).result.tools.map((t: { name: string }) => t.name), ['find_creators'])
+})
+
+test('the removed worth tool is an error, never an answer', async () => {
+  const r = await call('7.7.7.11', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'worth', arguments: { handle: 'maya_builds' } } })
+  const b = await r.json()
+  assert.ok(b.error || b.result?.isError)
+  assert.doesNotMatch(JSON.stringify(b), /\$\d/)
 })
 
 test('GET is 405', async () => {

@@ -11,7 +11,7 @@ test.beforeAll(async () => {
   await seed(true);
 });
 
-test('initialize, tools/list has exactly two tools, find_creators answers', async ({ request }) => {
+test('initialize, tools/list has exactly one tool, find_creators answers', async ({ request }) => {
   const init = await request.post('/mcp', {
     headers: HEADERS,
     data: rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e', version: '1' } }),
@@ -21,7 +21,7 @@ test('initialize, tools/list has exactly two tools, find_creators answers', asyn
 
   const list = await request.post('/mcp', { headers: HEADERS, data: rpc('tools/list') });
   const tools = (await list.json()).result.tools as { name: string }[];
-  expect(tools.map((t) => t.name).sort()).toEqual(['find_creators', 'worth']);
+  expect(tools.map((t) => t.name).sort()).toEqual(['find_creators']);
 
   const call = await request.post('/mcp', {
     headers: HEADERS,
@@ -30,15 +30,6 @@ test('initialize, tools/list has exactly two tools, find_creators answers', asyn
   const body = await call.json();
   expect(body.result.structuredContent.creators.map((c: { handle: string }) => c.handle)).toEqual(['devtom']);
   expect(body.result.content[0].text).toContain('@devtom: $210 a post, 42,000 see a typical one. Book: ');
-});
-
-test('worth answers for a member', async ({ request }) => {
-  const call = await request.post('/mcp', {
-    headers: HEADERS,
-    data: rpc('tools/call', { name: 'worth', arguments: { handle: 'maya_builds' } }),
-  });
-  const body = await call.json();
-  expect(body.result.structuredContent.kind).toBe('member');
 });
 
 test('a client that sends only Accept: application/json is still served', async ({ request }) => {
@@ -57,7 +48,7 @@ test('/mcp/brain still passes through to the old app, /mcp does not', async ({ r
   const brain = await request.post('/mcp/brain', { headers: HEADERS, data: rpc('tools/list') });
   expect(await brain.text()).toBe('legacy-brain');
   const mine = await request.post('/mcp', { headers: HEADERS, data: rpc('tools/list') });
-  expect((await mine.json()).result.tools).toHaveLength(2);
+  expect((await mine.json()).result.tools).toHaveLength(1);
 });
 
 test('/mcp has no OAuth metadata (404); the bare form and the /mcp/brain form still reach the old app', async ({ request }) => {

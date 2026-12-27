@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  engagement, formatReach, inferTopics, priceFor, priceRange, prices, typicalReach,
+  engagement, formatReach, inferTopics, typicalReach,
   type PostMetrics,
 } from "./worth";
 import { niceRound } from "../prices";
@@ -12,25 +12,10 @@ const post = (impressions: number, daysAgo = 1, likes = 0): PostMetrics => ({
   createdAt: new Date(now.getTime() - daysAgo * 86_400_000),
 });
 
-test("prices", () => {
-  assert.deepEqual(prices(38200), { post: 180, video: 540, podcast: 300, quote: 90 });
-  assert.deepEqual(prices(1000), { post: 20, video: 60, podcast: 35, quote: 10 });
-});
-
-test("priceFor prices a reply too, though it is not on sale", () => {
-  assert.equal(priceFor("reply", 38200), 45);
-  assert.equal(priceFor("reply", 1000), 5);
-  assert.equal("reply" in prices(38200), false);
-});
-
 test("niceRound", () => {
   assert.equal(niceRound(97.4), 95);
   assert.equal(niceRound(538.6), 540);
   assert.equal(niceRound(1234), 1250);
-});
-
-test("priceRange", () => {
-  assert.deepEqual(priceRange(180), { low: 160, high: 200 });
 });
 
 test("typicalReach needs 5 posts", () => {
@@ -61,11 +46,6 @@ test("inferTopics", () => {
   assert.deepEqual(inferTopics("", ["he said the database is fine"]), []);
   assert.deepEqual(inferTopics("I love Open Source", []), ["Dev tools"]);
   assert.deepEqual(inferTopics("founder, design, figma, ui", []), ["Design", "Startups"]);
-});
-
-test("non-finite and negative reach give minimum prices", () => {
-  const min = { post: 20, video: 60, podcast: 35, quote: 10 };
-  for (const r of [NaN, Infinity, -Infinity, -5, 0]) assert.deepEqual(prices(r), min);
 });
 
 test("non-finite impressions are dropped", () => {

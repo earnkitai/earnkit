@@ -2,9 +2,10 @@ import { FORMATS_ON_SALE, type Format, type SaleFormat } from './formats'
 import { WORTH } from './worth/config'
 
 export const MAX_PRICE = 100_000
+export const NEED_POST_PRICE = 'Set your price for a post first.'
 
-/** A price for each format on sale. */
-export type PriceSet = Record<SaleFormat, number>
+/** The prices a creator has set. A format with none is absent: it is never filled in for them. */
+export type PriceSet = Partial<Record<SaleFormat, number>>
 /** Prices as a form sends them: any may be missing. */
 export type PriceInput = Partial<Record<Format, number | null>>
 
@@ -50,22 +51,30 @@ export function stepDown(format: Format, n: number): number {
 }
 
 /**
- * Prices from a form, clamped. A price that isn't there is left out, so the caller keeps the stored one (never the
- * floor); a format not on sale is dropped.
+ * Prices from a form, clamped. A price that isn't there, or isn't a number, is left out, so the caller keeps the stored
+ * one (never the floor); a format not on sale is dropped.
  */
 export function clampPrices(p: PriceInput): Partial<Record<Format, number>> {
   const out: Partial<Record<Format, number>> = {}
-  for (const f of FORMATS_ON_SALE) if (p?.[f] != null) out[f] = clampPrice(f, Number(p[f]))
+  for (const f of FORMATS_ON_SALE) {
+    const v = p?.[f]
+    if (typeof v === 'number' && !Number.isNaN(v)) out[f] = clampPrice(f, v)
+  }
   return out
 }
 
 /**
- * The prices on sale from a creators row (price_post, price_quote, ...). An unset one is its default from reach,
- * except the quote post: half the post price shown (stored or from reach), rounded, never under its floor.
+ * The prices from a creators row (price_post, price_quote, ..., formats_on): only what the creator set. One exception,
+ * from before quote posts had their own price (v7.4): a quote post that is on with no price is half their own post
+ * price, rounded, never under its floor.
  */
-export function pricesFromRow(row: Record<string, unknown>, defaults: PriceSet): PriceSet {
-  const stored = (f: SaleFormat) => row[`price_${f}`] as number | null | undefined
-  const out = Object.fromEntries(FORMATS_ON_SALE.map((f) => [f, stored(f) ?? defaults[f]])) as PriceSet
-  out.quote = stored('quote') ?? clampPrice('quote', niceRound(out.post * WORTH.quoteMultiplier))
+export function pricesFromRow(row: Record<string, unknown>): PriceSet {
+  const out: PriceSet = {}
+  for (const f of FORMATS_ON_SALE) {
+    const v = row[`price_${f}`] as number | null | undefined
+    if (v != null) out[f] = v
+  }
+  const quoteOn = Array.isArray(row.formats_on) && row.formats_on.includes('quote')
+  if (out.quote === undefined && out.post !== undefined && quoteOn) out.quote = clampPrice('quote', niceRound(out.post * WORTH.quoteMultiplier))
   return out
 }

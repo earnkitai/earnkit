@@ -48,7 +48,7 @@ export function BookSheet({
 }) {
   const page = `/@${creator.handle}`;
   const offer = creator.prices === null;
-  const price = creator.prices === null ? null : creator.prices[format];
+  const price = creator.prices?.[format] ?? null;
   const next = `${page}?book=${format}`;
   const body = (
     <>

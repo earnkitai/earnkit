@@ -173,7 +173,7 @@ const requestLimit = makeLimiter(bookPerMinute(), 60_000)
 /**
  * The founder's request. createRequest checks the format, the creator's rule and the open-request cap again on
  * the server. An offer to a handle not on EarnKit may read X: a cold read spends one of the IP's daily lookups,
- * the same policy as /api/worth. Errors are logged by name only: never the session, the brief or the link.
+ * the same policy as the /@handle pages. Errors are logged by name only: never the session, the brief or the link.
  */
 export async function requestAction(input: RequestInput): Promise<{ code: string } | { error: string }> {
   const s = await getSession()

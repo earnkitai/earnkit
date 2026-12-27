@@ -7,7 +7,7 @@ test('home renders the nav on desktop', async ({ page }) => {
   await expect(nav.getByRole('link', { name: 'Find creators' })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Docs' })).toBeVisible();
   await expect(nav.getByRole('link', { name: /Continue with/ })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Know your worth.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'You set your price.' })).toBeVisible();
 });
 
 test('nav collapses to logo plus menu icon at 390x844', async ({ page }) => {

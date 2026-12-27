@@ -31,9 +31,9 @@ test('each format has its own floor: post, video, podcast $20, quote $10, reply 
   assert.equal(clampPrice('quote', Number.NaN), 10)
 })
 
-test('clampPrices leaves an absent price out (never the floor); an unreadable one is the floor; reply is dropped', () => {
+test('clampPrices leaves an absent price out (never the floor); so is anything not a number; reply is dropped', () => {
   assert.deepEqual(clampPrices({ post: 180 }), { post: 180 })
-  assert.deepEqual(clampPrices({ post: undefined, quote: null, video: NaN }), { video: 20 })
+  assert.deepEqual(clampPrices({ post: undefined, quote: null, video: NaN, podcast: '50' as never }), {})
   assert.deepEqual(clampPrices({ reply: 45 }), {})
 })
 
@@ -70,15 +70,14 @@ test('stepDown mirrors stepUp and never goes under the format floor', () => {
   assert.equal(stepDown('quote', 10), 10)
 })
 
-test('pricesFromRow: an unset quote price is half the effective post price, rounded, at least $10', () => {
-  const d = { post: 20, video: 60, podcast: 35, quote: 10 }
-  const quote = (row: Record<string, unknown>, defaults = d) => pricesFromRow(row, defaults).quote
+test('pricesFromRow: only what the creator set; a quote post that is on with no price is half their post price, at least $10', () => {
+  const on = { formats_on: ['post', 'video', 'quote'] }
+  const quote = (row: Record<string, unknown>) => pricesFromRow({ ...on, ...row }).quote
   assert.equal(quote({ price_post: 100, price_quote: null }), 50)
   assert.equal(quote({ price_post: 195 }), 100)
   assert.equal(quote({ price_post: 20 }), 10)
   assert.equal(quote({ price_post: 100, price_quote: 12 }), 12)
-  // No stored post price: the reach one.
-  assert.equal(quote({}, { ...d, post: 180, quote: 90 }), 90)
-  // The others still come from reach.
-  assert.deepEqual(pricesFromRow({ price_post: 100 }, d), { post: 100, video: 60, podcast: 35, quote: 50 })
+  assert.deepEqual(pricesFromRow({ ...on, price_post: 100 }), { post: 100, quote: 50 })
+  assert.deepEqual(pricesFromRow({ price_post: 100, formats_on: ['post'] }), { post: 100 })
+  assert.deepEqual(pricesFromRow({ ...on, typical_reach: 38200 }), {})
 })

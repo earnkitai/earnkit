@@ -1,4 +1,3 @@
-import { EXAMPLE } from './docs-copy';
 import { WORTH } from './worth/config';
 import { ESCROW_ADDRESS, ESCROW_BASESCAN, X_URL } from './site';
 
@@ -6,21 +5,21 @@ import { ESCROW_ADDRESS, ESCROW_BASESCAN, X_URL } from './site';
 export function llmsTxt(site: string): string {
   return `# EarnKit
 
-> Know your worth. EarnKit shows creators on X what a sponsored post from them is worth, based on how many people see their posts, and lets founders request them for it. Payment is USDC on Base, locked in an audited escrow contract until 24h after the post goes live. Creators pay no fees; founders pay 10% on top, and a founder's first booking has no fee.
+> Creators on X set their price, and founders request them for sponsored posts at that price. Payment is USDC on Base, locked in an audited escrow contract until 24h after the post goes live. Creators pay no fees; founders pay 10% on top, and a founder's first booking has no fee.
 
-## How worth is worked out
+## Reach and prices
 
 - Typical reach: the median views of a creator's last ${WORTH.postsConsidered} original posts from the past ${WORTH.windowDays} days (no replies or reposts). Fewer than ${WORTH.minPosts} posts means not enough data yet.
-- Price of a post: typical reach / 1,000 x $${WORTH.cpm.toFixed(2)}, rounded to $5 under $100, $10 under $1,000 and $50 above that. Minimum $${WORTH.minPostPrice}, or $${WORTH.minQuotePrice} for a quote post.
-- Example: ${EXAMPLE}
-- Creators can set their own prices after that. Creators not on EarnKit show a rough range only, never a bookable price.
+- Prices: each creator sets their own for each format. EarnKit never sets or suggests one. Minimum $${WORTH.minPostPrice}, or $${WORTH.minQuotePrice} for a quote post.
+- A format with no price is off. Only the price of a post is needed to go live.
+- Someone not on EarnKit has no price: a founder makes them an offer.
 
 ## Formats and fees
 
 - Post: a post on the creator's timeline.
-- Video: the creator records and posts a video. ${WORTH.videoMultiplier} x the post price.
-- Quote post: a quote of the founder's post on X, with the creator's take. ${WORTH.quoteMultiplier} x the post price, minimum $${WORTH.minQuotePrice}. The founder pastes the link to their post.
-- Podcast or Space: a mention on their show. ${WORTH.podcastMultiplier} x the post price. Off unless the creator turns it on.
+- Video: the creator records and posts a video.
+- Quote post: a quote of the founder's post on X, with the creator's take. The founder pastes the link to their post.
+- Podcast or Space: a mention on their show.
 - Post date: the founder picks one, 3 to 30 days out. The creator can accept it or counter once with another.
 - Creators pay 0%. Founders pay 10% on top, taken only when the money is released, so every refund is 100%. Your first paid booking has no fee.
 - Posts carry X's Paid partnership label. X does not allow crypto paid partnerships in the EU, the UK or Australia.
@@ -45,7 +44,7 @@ export function llmsTxt(site: string): string {
 
 ## For agents
 
-- MCP server: ${site}/mcp (no sign-in, read-only). find_creators(query, topic, max_price) lists live creators with prices and a page URL. worth(handle) returns a member's prices or an "about $X" for anyone else. Booking through agents is coming in v7.2.
+- MCP server: ${site}/mcp (no sign-in, read-only). find_creators(query, topic, max_price) lists live creators with prices and a page URL. Booking through agents is coming in v7.2.
 
 ## Optional
 

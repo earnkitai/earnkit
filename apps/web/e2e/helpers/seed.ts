@@ -40,8 +40,8 @@ export async function seed(withCreators = true): Promise<void> {
     await sql`truncate kit.creators, kit.x_profiles, kit.notifications, kit.operator_txs restart identity cascade`;
     if (!withCreators) return;
     for (const c of SEED) {
-      await sql`insert into kit.creators (x_user_id, handle, handle_lc, name, avatar_url, topics, price_post, live)
-        values (${c.id}, ${c.handle}, ${c.handle.toLowerCase()}, ${c.name}, ${`/fixtures/${c.handle.toLowerCase()}.png`}, ${c.topics}, ${c.price}, ${c.live ?? true})`;
+      await sql`insert into kit.creators (x_user_id, handle, handle_lc, name, avatar_url, topics, price_post, price_video, price_podcast, live)
+        values (${c.id}, ${c.handle}, ${c.handle.toLowerCase()}, ${c.name}, ${`/fixtures/${c.handle.toLowerCase()}.png`}, ${c.topics}, ${c.price}, ${c.price * 3}, ${Math.round((c.price * 1.67) / 10) * 10}, ${c.live ?? true})`;
       await sql`insert into kit.x_profiles (x_user_id, handle_lc, typical_reach, fetched_at)
         values (${c.id}, ${c.handle.toLowerCase()}, ${c.reach}, now())`;
     }

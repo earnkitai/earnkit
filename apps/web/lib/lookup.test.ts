@@ -49,7 +49,7 @@ test('cold lookup of maya_builds is other and writes x_profiles', db, async () =
   assert.equal(r.kind, 'other')
   if (r.kind !== 'other') return
   assert.equal(r.reach, 38200)
-  assert.deepEqual(r.range, { low: 160, high: 200 })
+  assert.equal('range' in r || 'prices' in r, false)
   assert.equal(r.name, 'Maya Chen')
   assert.equal(r.avatarUrl, '/fixtures/maya_builds.png')
   const [p] = await sql`select * from x_profiles where handle_lc = 'maya_builds'`
@@ -83,14 +83,13 @@ test('stale cache refetches', db, async () => {
   assert.equal(p.users, 2)
 })
 
-test('live creator row makes the result a member with stored prices', db, async () => {
+test('live creator row makes the result a member', db, async () => {
   await lookup('maya_builds')
   await sql`insert into creators (x_user_id, handle, handle_lc, live, price_post, price_video, price_podcast)
     values ('fx-maya_builds', 'maya_builds', 'maya_builds', true, 250, 700, 400)`
   const r = await lookup('maya_builds')
   assert.equal(r.kind, 'member')
   if (r.kind !== 'member') return
-  assert.deepEqual(r.prices, { post: 250, video: 700, podcast: 400, quote: 130 })
   assert.equal(r.reach, 38200)
   assert.ok(r.engagement !== null && r.engagement > 0)
 })
@@ -270,7 +269,7 @@ async function addCreator(id: string, handle: string, live = false) {
     values (${id}, ${handle}, ${handle}, ${live}, ${live ? 250 : null}, ${live ? 700 : null}, ${live ? 400 : null})`
 }
 
-test('lookupSelf: a not-yet-live creator is claimable with prices from reach, charged as member', db, async () => {
+test('lookupSelf: a not-yet-live creator is claimable with their reach and no price, charged as member', db, async () => {
   await addCreator('fx-maya_builds', 'maya_builds')
   process.env.KIT_X_MONTHLY_CAP_USD = '0.15' // public scope would only get 70% (0.105) and refuse the 0.11 read
   const r = await lookupSelf('fx-maya_builds', { provider: fixtureProvider })
@@ -279,16 +278,16 @@ test('lookupSelf: a not-yet-live creator is claimable with prices from reach, ch
   assert.equal(r.handle, 'maya_builds')
   assert.equal(r.name, 'Maya Chen')
   assert.equal(r.reach, 38200)
-  assert.deepEqual(r.prices, { post: 180, video: 540, podcast: 300, quote: 90 })
+  assert.equal('prices' in r, false)
 })
 
-test('lookupSelf: a live creator gets stored prices; cache is reused', db, async () => {
+test('lookupSelf: a live creator is a member; cache is reused', db, async () => {
   await addCreator('fx-maya_builds', 'maya_builds', true)
   const p = spy()
   const r = await lookupSelf('fx-maya_builds', { provider: p })
   assert.equal(r.kind, 'member')
   if (r.kind !== 'member') return
-  assert.deepEqual(r.prices, { post: 250, video: 700, podcast: 400, quote: 130 })
+  assert.equal(r.reach, 38200)
   await lookupSelf('fx-maya_builds', { provider: p })
   assert.deepEqual([p.users, p.posts], [1, 1])
 })

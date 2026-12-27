@@ -7,7 +7,7 @@ test('empty database shows the first-creators copy', async ({ page }) => {
   await seed(false);
   await page.goto('/creators');
   await expect(page.getByText('The first creators are joining now.')).toBeVisible();
-  await page.getByRole('link', { name: 'See what yours is worth' }).click();
+  await page.getByRole('link', { name: 'Set your price' }).click();
   await expect(page).toHaveURL('/');
 });
 

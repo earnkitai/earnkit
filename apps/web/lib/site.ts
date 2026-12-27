@@ -10,4 +10,4 @@ export const ESCROW_BASESCAN = `https://basescan.org/address/${ESCROW_ADDRESS}`;
 
 /** The site card (app/opengraph-image): size and alt text, shared with the root metadata. */
 export const SITE_CARD_SIZE = { width: 1200, height: 630 };
-export const SITE_CARD_ALT = 'EarnKit: Know your worth.';
+export const SITE_CARD_ALT = 'EarnKit: You set your price.';

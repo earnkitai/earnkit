@@ -8,14 +8,14 @@ export function HowItWorks() {
         <div className="tile">
           <div className="stg stg1" aria-hidden="true">
             <div className="flt f1">
-              <div className="mut" style={{ fontSize: 12 }}>A post from you is worth</div>
+              <div className="mut" style={{ fontSize: 12 }}>Your price for a post</div>
               <div className="ext fbig">$180</div>
             </div>
           </div>
           <div className="tcopy">
             <div className="tnum">01</div>
-            <h3>See your worth</h3>
-            <p>Worked out from who actually sees your posts.</p>
+            <h3>Set your price</h3>
+            <p>You pick the number for each format. Change it any time.</p>
           </div>
         </div>
         <div className="tile">

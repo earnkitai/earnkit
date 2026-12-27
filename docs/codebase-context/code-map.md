@@ -390,7 +390,7 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 
 ## v7.0.3 agents (apps/web), read-only MCP
 - `apps/web/app/mcp/route.ts`: stateless Streamable HTTP MCP at exactly `/mcp` (POST only; GET/DELETE 405; 20 req/min per IP via `makeLimiter`; JSON-RPC batches 400). `/mcp/brain` and other legacy paths still fall through to the old app.
-- `apps/web/lib/mcp/tools.ts`: `find_creators(query?, topic?, max_price?)` over `searchCreators`; `worth(handle)` over `lookup()` with the same per-IP cold limit and X spend guard as `/api/worth`; fixed error text, never DB messages.
+- `apps/web/lib/mcp/tools.ts`: `find_creators(query?, topic?, max_price?)` over `searchCreators`, the only tool (`worth` was removed in v7.4.2); fixed error text, never DB messages.
 - `apps/web/app/.well-known/oauth-protected-resource/mcp/route.ts`: 404, so clients don't think `/mcp` needs OAuth.
 - `apps/web/lib/test-db-url.ts`: `isTestDb` = local host + `earnkit_test` or `earnkit_test_<name>` (one private test DB per worktree).
 
@@ -410,8 +410,8 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 
 - `apps/web/lib/prices.ts`: `FORMAT_FLOOR`, `clampPrice(format, n)` (whole dollars, the format's floor to $100,000, unreadable becomes the floor), `pricesFromRow`, `stepUp`/`stepDown` (niceRound step of the current value, snapped to the grid), `clampPrices`
 - `apps/web/lib/creator.ts`: `creatorByXUserId`, `normalisePayout` (viem `isAddress` strict + `getAddress`, zero address refused), `goLiveFor(xUserId, prices, address)` (clamped prices, checksummed payout, live, updated_at, topics copied from x_profiles when empty; returns `{ok}` or `{error}`)
-- `apps/web/lib/lookup.ts` `lookupSelf(xUserId)`: the signed-in creator's own worth, keyed on x_user_id, member budget; `claimable` (prices from reach) or `member` (stored prices); stale cache answers when X is busy
-- `apps/web/app/claim/page.tsx` + `ClaimForm.tsx` + `actions.ts` (`goLive` server action, redirects to /live): the reveal; signed out to /x/start, live to /home; busy, too few posts (20/60/35) and private states
+- `apps/web/lib/lookup.ts` `lookupSelf(xUserId)`: the signed-in creator's own numbers, keyed on x_user_id, member budget; `claimable` or `member`, no prices (v7.4.2); stale cache answers when X is busy
+- `apps/web/app/claim/page.tsx` + `ClaimForm.tsx` + `actions.ts` (`goLive` server action, redirects to /live): empty price rows, the post price required (v7.4.2); signed out to /x/start, live to /home; busy, too few posts and private states
 - `apps/web/app/ui/PriceStepper.tsx` (minus, tap-to-type number, plus), `app/ui/PayoutSheet.tsx` (bottom sheet on phones, centred card on desktop; Base Account `eth_requestAccounts` via dynamic import of `@base-org/account`, or "Use my own wallet"); styles in `app/ui/activate.css`
 - `apps/web/app/live/page.tsx`: You're live, copyable page URL, Go to home, See your page. No share step and no price (v7.4.1)
 - `apps/web/app/u/[handle]/opengraph-image.tsx`: the black link preview card (1200x630, nodejs): avatar, handle, "Open for paid posts", no price (v7.4.1); avatar fetched only from pbs.twimg.com as a data URI; not a live creator gives the site card. Also served at `/@handle/opengraph-image` through the proxy rewrite
@@ -421,9 +421,9 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 
 - `apps/web/proxy.ts` (Next 16 proxy, not middleware): `/@handle` and anything under it (also `%40`) is rewritten to `/u/handle`; a bare `/u/handle` is a 308 to `/@handle`; `/u/handle/opengraph-image` is left alone. Rule lives in `lib/creator-page.ts` `creatorRoute` v7.0.4: every page view also sends one first-party hit to jenil.ai through `sendHit` (after the response, `event.waitUntil`); a third matcher entry covers page paths (not /api, /_next or files) with `missing` header conditions (`next-action`, `next-router-prefetch`, `purpose`), so the proxy now runs on page GETs only; the hit is sent only on plain next and creator rewrites, never on redirects or /x/callback; ref is the origin only, UA cut to 200, body kept under 1000 bytes
 - `apps/web/lib/hit.ts` (+ `hit.test.ts`): v7.0.4 first-party visit hit. `sendHit(req, wait, env, now, fetch)` POSTs `{site:'earnkit', path, ref?, ua, hash}` to `HIT_URL` with `Bearer HIT_KEY`; `hash` = sha256(daySalt + ip + ua), daySalt = HMAC(`HIT_SALT_SECRET`, IST date); the IP never leaves; GET html page loads only (no /api, /_next, files, prefetch); 1.5s timeout, never throws; no-op unless all three env vars are set
-- `apps/web/lib/creator-page.ts`: `FORMATS` (labels and descriptions of the formats on sale, from `lib/formats.ts`), `creatorRoute`, `formatEngagement` (1 decimal %), `bioLine`, `bookFormat` (the `?book=` param), `inviteHref` (X post intent tagging the handle, linking `/@handle`), `creatorJsonLd` (ProfilePage > Person, a USD Offer per format on sale)
-- `apps/web/lib/creator.ts` `liveCreatorByHandle(handle)`: a live creator from the DB only (never X), any case, stored handle case kept; unset video/podcast prices from reach
-- `apps/web/app/u/[handle]/page.tsx`: member view (head, stats, an `OfferRow` per format, `?book=<format>` opens `BookSheet`), non-members are the v7.3 offer page via `offerTarget` (see v7.3 Task 3 below; the old range/Invite claim view is gone) rate-limited 20/min per IP like /api/worth; busy, private and paused show the `REFUSAL` line; invalid, reserved or unknown handles are `notFound()`. `generateMetadata` sets the absolute title, canonical `/@handle`, og/twitter image `/@handle/opengraph-image`. One `resolve` per request via React `cache`
+- `apps/web/lib/creator-page.ts`: `FORMATS` (labels and descriptions of the formats on sale, from `lib/formats.ts`), `creatorRoute`, `formatEngagement` (1 decimal %), `bioLine`, `bookFormat` (the `?book=` param), `creatorJsonLd` (ProfilePage > Person, a USD Offer per format on sale)
+- `apps/web/lib/creator.ts` `liveCreatorByHandle(handle)`: a live creator from the DB only (never X), any case, stored handle case kept; a format with no price is left out
+- `apps/web/app/u/[handle]/page.tsx`: member view (head, stats, an `OfferRow` per format, `?book=<format>` opens `BookSheet`), non-members are the v7.3 offer page via `offerTarget` (see v7.3 Task 3 below; the old range/Invite claim view is gone) rate-limited 20/min per IP; busy, private and paused show the `REFUSAL` line; invalid, reserved or unknown handles are `notFound()`. `generateMetadata` sets the absolute title, canonical `/@handle`, og/twitter image `/@handle/opengraph-image`. One `resolve` per request via React `cache`
 - `apps/web/app/ui/OfferRow.tsx`, `BookSheet.tsx` (v7.1: signed out shows Continue with X first with `next=/@handle?book=<format>`, then price, 10% fee, total; signed in renders `PayOnBase`; on your own page a note instead), `CreatorAvatar.tsx`; styles in `app/ui/creator.css`, scoped under `.cp`
 - `apps/web/e2e/creator-page.spec.ts`
 
@@ -432,7 +432,7 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - Display always uses the stored `handle` (X's casing, e.g. `Maya_Builds`); `handle_lc` is only the match key. `kit.x_profiles.handle` (migration `003_x_profiles_handle.sql`) holds X's casing for non-members; `lib/lookup.ts` `whoOf` prefers creator handle, then x_profiles.handle, then handle_lc
 - `apps/web/lib/x/avatar.ts` `largerAvatar` (`_normal` to `_400x400`), used by `lib/x/real.ts` `parseUser` and re-exported from `lib/auth/x-oauth.ts`. `parseUser` keeps X's casing
 - `apps/web/lib/creator.ts` `syncCreatorFromX(user)`: after every fresh X read (`fetchAndStore`, so `lookup` and `lookupSelf`), a creator's handle, name and photo follow X (handle moved from another creator parks that one, as at sign-in); no-op for non-creators; failures are logged, never fail the lookup
-- `apps/web/app/ui/Avatar.tsx` (client): every avatar `<img>` (Nav, WorthResult, CreatorSearch, creator page via `CreatorAvatar`) falls back to the initial circle on a dead URL, including errors before hydration
+- `apps/web/app/ui/Avatar.tsx` (client): every avatar `<img>` (Nav, CreatorSearch, creator page via `CreatorAvatar`) falls back to the initial circle on a dead URL, including errors before hydration
 - Fixture mode: `lib/x/fixture.ts` and `e2e/helpers/seed.ts` use local `public/fixtures/<handle>.png` (written by `scripts/fixture-avatars.mts`); `few_posts` has none so the fallback stays covered
 
 ## v7 web app (apps/web), Payout wallet names, confirm and change
@@ -453,12 +453,12 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/next.config.ts`: `rewrites()` returns `legacyRewrites(process.env)`; `experimental.proxyTimeout` 120000. Fallback runs after every apps/web page, route and file, so the new app's own paths always win
 - `apps/web/proxy.ts`: matcher also covers `/x/callback`; unless the `kit_x_oauth` cookie's state equals `?state`, and with `KIT_LEGACY_ORIGIN` set, it rewrites to `${KIT_LEGACY_ORIGIN}/x/callback` with the query intact
 - `apps/web/package.json`: `engines.node >=20`
-- Foundation files (Tasks 2 to 5, listed here for one place to look): `db/migrations/001..006` (006: `x_spend_day`, public spend per UTC day) (schema `kit`), `scripts/migrate.mts` (`pnpm --filter web migrate`), `lib/db.ts`, `lib/auth/session.ts` (signed `kit_session` cookie, 30 days), `lib/auth/x-oauth.ts` (PKCE start and callback, `kit_x_oauth` state cookie), `app/x/{start,callback,signout}/route.ts`, `lib/x/{provider,real,fixture,costs,spend,avatar}.ts`, `lib/worth/{config,worth,topics}.ts`, `lib/handle.ts`, `lib/rate-limit.ts`, `app/api/worth/route.ts`, `app/page.tsx` (home with the handle box)
+- Foundation files (Tasks 2 to 5, listed here for one place to look): `db/migrations/001..006` (006: `x_spend_day`, public spend per UTC day) (schema `kit`), `scripts/migrate.mts` (`pnpm --filter web migrate`), `lib/db.ts`, `lib/auth/session.ts` (signed `kit_session` cookie, 30 days), `lib/auth/x-oauth.ts` (PKCE start and callback, `kit_x_oauth` state cookie), `app/x/{start,callback,signout}/route.ts`, `lib/x/{provider,real,fixture,costs,spend,avatar}.ts`, `lib/worth/{config,worth,topics}.ts`, `lib/handle.ts`, `lib/rate-limit.ts`, `app/page.tsx` (home)
 
 ## v7.0 fix wave (before merge)
 
 - `apps/web/lib/x/spend.ts`: `currentDay`, `daysInMonth`, `publicDailyLimit` (cap * 0.7 / days in month); `hasHeadroom` and `chargeX` (optional `now`) check the daily slice for the public scope, atomically with the month row; scopes (6a): public 70%, member 90%, post (the booking post check) the full cap, so the last 10% (`POST_RESERVE_SHARE`, $2 of $20) is only for post checks
-- `apps/web/lib/rate-limit.ts`: `ipKey` (IPv6 /64, IPv4-mapped forms as IPv4), `clientIp` (right-most `x-forwarded-for`, `x-real-ip` only without it), `allowColdLookup(ip)` (10 cold lookups per IP per 24h, shared by `/api/worth` and `/@handle`; `KIT_IP_DAILY_LOOKUPS` overrides for e2e)
+- `apps/web/lib/rate-limit.ts`: `ipKey` (IPv6 /64, IPv4-mapped forms as IPv4), `clientIp` (right-most `x-forwarded-for`, `x-real-ip` only without it), `allowColdLookup(ip)` (10 cold lookups per IP per 24h, shared by offers, the `/creators` box and `/@handle`; `KIT_IP_DAILY_LOOKUPS` overrides for e2e)
 - `apps/web/lib/lookup.ts`: `lookup(..., { allowCold })` spends the IP allowance only on a cache miss; `paused` result when the provider is not `ready()` (real provider: `X_BEARER_TOKEN` unset or blank), before any charge
 - `apps/web/lib/go-live.ts`: `goLiveChecked` (used by `app/claim/actions.ts`): refuses unless `lookupSelf` is `claimable`, `too_few_posts` or `member`
 - `apps/web/app/page.tsx`: `?signin=failed` shows "Sign-in didn't work. Try again."
@@ -657,9 +657,8 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 ## v7.4 quote posts
 
 - `lib/formats.ts`: `Format`, `FORMATS_ON_SALE` (the one list; reply is off), `SaleFormat`, `UNCLAIMED_FORMATS`, `NOUN`, `orList`, `SOLD_WORDS`, `TARGET` (field label and missing-link line). `lib/booking/machine.ts` re-exports the `Format` type
-- `lib/worth/worth.ts` `priceFor(format, reach)` (all five) and `prices(reach)` (on sale); `lib/prices.ts` `PriceSet`, `PriceInput`, `clampPrices` (absent stays absent), `pricesFromRow` (an unset quote price is half the post price), `niceRound`
+- `lib/prices.ts` `PriceSet` (partial: only what the creator set), `PriceInput`, `clampPrices` (absent stays absent), `pricesFromRow` (a quote post that is on with no price is half the post price), `NEED_POST_PRICE`, `niceRound`
 - `app/ui/PriceStepper.tsx` `PriceRows` (claim and home); `app/ui/booking/format.ts` `FORMAT` (short label and icon, used by every list)
 - `app/ui/RequestForm.tsx` "Post to quote" above the brief; `BookSheet` passes `Prefill` (`requestAgain`, target included); `app/ui/booking/TargetPost.tsx` (creator, founder and Locked views)
 - `lib/booking/post-check.ts` `formatError`, `rereadPost`, `recordReread` (one `needs_owner` event per refused payout; `lib/notify/index.ts` `alertsDue` sends the one owner alert); `lib/booking/admin.ts` the waiting reason
-- `lib/docs-copy.ts` `EXAMPLE`, shared with `lib/llms.ts`
 - `db/migrations/016_reply_quote.sql`; `e2e/quote.spec.ts`; shots `shots/v74-*`

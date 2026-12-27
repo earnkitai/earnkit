@@ -9,11 +9,11 @@ const inter = Inter({ subsets: ['latin'], weight: ['400', '500', '600'], variabl
 const unbounded = Unbounded({ subsets: ['latin'], weight: ['400', '500'], variable: '--font-unbounded', display: 'swap' });
 
 const SITE_IMAGE = (url: string) => ({ url, width: SITE_CARD_SIZE.width, height: SITE_CARD_SIZE.height, alt: SITE_CARD_ALT });
-const DESCRIPTION = 'See what a post from you is worth, then get booked for it.';
+const DESCRIPTION = 'You set your price. Founders book you for posts on X.';
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl()),
-  title: { default: 'EarnKit: Know your worth', template: '%s · EarnKit' },
+  title: { default: 'EarnKit: You set your price', template: '%s · EarnKit' },
   description: DESCRIPTION,
   applicationName: 'EarnKit',
   // './' resolves against each page's own path, so every page gets its own canonical.

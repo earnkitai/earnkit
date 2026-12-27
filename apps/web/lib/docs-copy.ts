@@ -9,13 +9,9 @@ export type DocBlock = { h?: string; p: string[] };
 export type DocSection = { id: string; title: string; blocks: DocBlock[] };
 export type Faq = { q: string; a: string };
 
-const cpm = WORTH.cpm.toFixed(2);
-
-/** The pricing example, the same words on the docs and llms.txt (docs-copy.test.ts checks it against the engine). */
-export const EXAMPLE = '38,200 people see a typical post, so a post is $180, a video $540, a quote post $90 and a podcast mention $300.';
 
 export const DOCS_INTRO =
-  'EarnKit shows creators on X what a post from them is worth, then lets founders request them for it. Know your worth.';
+  'Creators on X set their price, and founders request them for posts at that price.';
 
 export const DOCS_SECTIONS: DocSection[] = [
   {
@@ -25,7 +21,7 @@ export const DOCS_SECTIONS: DocSection[] = [
       {
         h: 'For creators',
         p: [
-          'Continue with X and see what a post from you is worth, based on how many people see your recent posts. Your prices start there and you can change them any time.',
+          'Continue with X and set your prices. Only the price of a post is needed: leave another format blank and it stays off until you give it a price. You can change them any time.',
           'A founder sends you a request. You accept, counter once or decline. Say yes and tell us where to pay you: a Base Account or your own wallet. The founder then pays and the money is locked. Post it on X with Paid partnership turned on, and paste the link. You are paid in USDC on Base 24 hours after the post goes live.',
         ],
       },
@@ -85,10 +81,9 @@ export const DOCS_SECTIONS: DocSection[] = [
     blocks: [
       {
         p: [
-          `Your reach is how many people see a typical post of yours: the middle value of views across your last ${WORTH.postsConsidered} original posts from the past ${WORTH.windowDays} days. Replies and reposts don't count. With fewer than ${WORTH.minPosts} posts, we wait until you have more.`,
-          `A post is worth your reach divided by 1,000, times $${cpm}. For example: ${EXAMPLE} Prices round to $5 under $100, $10 under $1,000 and $50 above that, and never go below $${WORTH.minPostPrice}, or $${WORTH.minQuotePrice} for a quote post.`,
-          `A video is ${WORTH.videoMultiplier} times a post. A quote post is half a post. A podcast or Space mention is ${WORTH.podcastMultiplier} times a post. You can change any price after that.`,
-          `Numbers refresh at most every ${WORTH.cacheDays} days. Creators who aren't on EarnKit yet show a rough range only, never a price you can book.`,
+          `Your reach is how many people see a typical post of yours: the middle value of views across your last ${WORTH.postsConsidered} original posts from the past ${WORTH.windowDays} days. Replies and reposts don't count. With fewer than ${WORTH.minPosts} posts, we wait until you have more. You can go live without them, but founders won't find you in Find creators until your views show.`,
+          `You set your own price for each format. EarnKit never sets or suggests one. The lowest is $${WORTH.minPostPrice}, or $${WORTH.minQuotePrice} for a quote post.`,
+          `Numbers refresh at most every ${WORTH.cacheDays} days.`,
         ],
       },
     ],
@@ -125,7 +120,7 @@ export const DOCS_SECTIONS: DocSection[] = [
     blocks: [
       {
         p: [
-          'Any agent can find creators and check a worth at https://earnkit.com/mcp. No sign-in. Two read-only tools: find_creators (query, topic, max_price) lists live creators with reach, prices and a page URL; worth (handle) returns a member\'s prices or a rough "about $X" for anyone else.',
+          'Any agent can find creators at https://earnkit.com/mcp. No sign-in. One read-only tool: find_creators (query, topic, max_price) lists live creators with reach, prices and a page URL.',
           'Claude Code: claude mcp add --transport http earnkit https://earnkit.com/mcp',
           'Other clients: {"mcpServers": {"earnkit": {"type": "http", "url": "https://earnkit.com/mcp"}}}',
           'Booking through agents is coming next. Until then, [llms.txt](/llms.txt) and [llms-full.txt](/llms-full.txt) describe EarnKit for answer engines.',
@@ -138,7 +133,7 @@ export const DOCS_SECTIONS: DocSection[] = [
 export const FAQ: Faq[] = [
   {
     q: 'How much should I charge for a sponsored post on X?',
-    a: `Start from your reach. EarnKit takes how many people see a typical post of yours, divides by 1,000 and multiplies by $${cpm}. For example: ${EXAMPLE} You can change it any time.`,
+    a: "That is up to you. You set your own price for each format, and EarnKit never sets or suggests one. If you already do paid posts, start with what you charge now. You can change it any time.",
   },
   {
     q: 'Is it safe to pay a creator on EarnKit?',
@@ -165,8 +160,8 @@ export const FAQ: Faq[] = [
     a: 'Payments on Base settle in seconds and cost cents, and the escrow contract that holds the money is audited and public. Creators are paid in USDC to a Base Account or any wallet.',
   },
   {
-    q: 'How is my worth worked out?',
-    a: `From the views on your last ${WORTH.postsConsidered} original posts in the past ${WORTH.windowDays} days. We take the middle value, divide by 1,000 and multiply by $${cpm}, then round. A video is ${WORTH.videoMultiplier} times a post, a quote post half a post and a podcast mention ${WORTH.podcastMultiplier} times.`,
+    q: 'How do you count who sees my posts?',
+    a: `From the views on your last ${WORTH.postsConsidered} original posts in the past ${WORTH.windowDays} days. We take the middle value, so one viral post doesn't change it. Founders see that number on your page, next to the prices you set.`,
   },
 ];
 

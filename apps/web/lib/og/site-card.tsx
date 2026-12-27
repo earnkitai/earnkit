@@ -11,7 +11,7 @@ const SKY = [
   'radial-gradient(ellipse 1100px 600px at 50% 115%, #D9F3E8 0%, rgba(217,243,232,0) 62%)',
 ].join(', ');
 
-/** The site card: "Know your worth." on the sky, with the wordmark. */
+/** The site card: "You set your price." on the sky, with the wordmark. */
 export async function siteCard() {
   return new ImageResponse(
     (
@@ -38,10 +38,10 @@ export async function siteCard() {
           <OgWordmark width={210} />
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             <div style={{ fontFamily: 'Unbounded', fontWeight: 500, fontSize: 112, letterSpacing: '-0.05em', lineHeight: 1 }}>
-              Know your worth.
+              You set your price.
             </div>
             <div style={{ fontFamily: 'Inter', fontWeight: 400, fontSize: 36, color: '#565B68', marginTop: 34 }}>
-              See what a post from you is worth, then get booked for it.
+              Founders book you for posts on X, at your price.
             </div>
           </div>
         </div>

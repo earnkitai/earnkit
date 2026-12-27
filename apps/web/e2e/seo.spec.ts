@@ -35,7 +35,8 @@ test('llms.txt and llms-full.txt are plain text', async ({ request }) => {
     expect(res.headers()['content-type']).toContain('text/plain');
     expect(res.headers()['cache-control']).toContain('max-age=3600');
     const txt = await res.text();
-    expect(txt).toContain('Know your worth');
+    expect(txt).toContain('Creators on X set their price');
+    expect(txt).not.toMatch(/\bworth\b/i);
     expect(txt).not.toContain('\u2014');
   }
   const short = await (await request.get('/llms.txt')).text();

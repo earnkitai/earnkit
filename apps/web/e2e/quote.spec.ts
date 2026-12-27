@@ -19,7 +19,7 @@ test('quote post: book with a target, accept, pay, paste the quote, live', async
   const shot = (n: string) => page.screenshot({ path: join(SHOTS, `v74-${n}-1280.png`), animations: 'disabled' });
   await spendFreeBooking('devtom');
   await signIn(page, 'maya_builds', '/');
-  await db((sql) => sql`update kit.creators set live = true, price_post = 180, price_quote = 90, payout_address = ${MAYA_WALLET}, payout_via = 'base' where handle_lc = 'maya_builds'`);
+  await db((sql) => sql`update kit.creators set live = true, price_post = 180, price_video = 540, price_quote = 90, payout_address = ${MAYA_WALLET}, payout_via = 'base' where handle_lc = 'maya_builds'`);
   await page.addInitScript((address) => {
     (window as unknown as Record<string, unknown>).__kitTestSigner = { address, signTypedData: async () => `0x${'11'.repeat(65)}` };
   }, PAYER);
@@ -114,7 +114,8 @@ test('the creator page lists Quote post with its price and no Reply; ?book=reply
 test('home: the quote price goes down to $10 and refuses $9; the formats are on without Reply', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await signIn(page, 'maya_builds', '/claim');
-  await expect(page.getByText('A post from you is worth')).toBeVisible();
+  await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('180');
+  await page.getByRole('textbox', { name: 'Quote post price' }).fill('90');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
   await page.goto('/home');

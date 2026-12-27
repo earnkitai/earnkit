@@ -11,7 +11,7 @@ import type { PriceInput } from '../../lib/prices'
 const EMAIL_AFTER_LIVE = "You're live. Email didn't save, add it on Home."
 
 /**
- * Sets the prices (clamped) and live = true. A payout address is optional (checksummed; a basename or ENS name is resolved
+ * Sets the prices (clamped; the post price is required, a blank format goes live off) and live = true. A payout address is optional (checksummed; a basename or ENS name is resolved
  * here again, never trusted from the client), then goes to /live.
  * Refused unless X says the account can go live (never protected, unknown, busy or paused).
  * An optional email (the email ask) is saved to creators.email once live.

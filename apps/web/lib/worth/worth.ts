@@ -1,5 +1,3 @@
-import { FORMATS_ON_SALE, type Format } from "../formats";
-import { FORMAT_FLOOR, niceRound, type PriceSet } from "../prices";
 import { WORTH } from "./config";
 import { TOPICS, TOPIC_KEYWORDS } from "./topics";
 
@@ -55,45 +53,6 @@ export function p90(impressions: number[]): number | null {
   const lo = Math.floor(pos)
   const hi = Math.ceil(pos)
   return Math.round(s[lo] + (s[hi] - s[lo]) * (pos - lo))
-}
-
-const MULTIPLIER: Record<Format, number> = {
-  post: 1,
-  video: WORTH.videoMultiplier,
-  podcast: WORTH.podcastMultiplier,
-  quote: WORTH.quoteMultiplier,
-  reply: WORTH.replyMultiplier,
-};
-
-/** One format's price from reach: a multiple of the post's raw value, rounded, never under the format's floor. */
-export function priceFor(format: Format, reach: number): number {
-  const safe = Number.isFinite(reach) && reach > 0 ? reach : 0;
-  const raw = Math.max((safe / 1000) * WORTH.cpm, WORTH.minPostPrice);
-  return Math.max(niceRound(raw * MULTIPLIER[format]), FORMAT_FLOOR[format]);
-}
-
-/** The price of every format on sale, from reach. */
-export function prices(reach: number): PriceSet {
-  return Object.fromEntries(FORMATS_ON_SALE.map((f) => [f, priceFor(f, reach)])) as PriceSet;
-}
-
-export function priceRange(post: number): { low: number; high: number } {
-  return {
-    low: Math.max(niceRound(post * (1 - WORTH.range)), WORTH.minPostPrice),
-    high: niceRound(post * (1 + WORTH.range)),
-  };
-}
-
-const usd = (n: number) => `$${n.toLocaleString("en-US")}`;
-
-/** The rough price shown for a non-member: "$280–340", or "About $20" when both ends round to the same number. */
-export function rangeLabel(r: { low: number; high: number }): string {
-  return r.low >= r.high ? `About ${usd(r.low)}` : `${usd(r.low)}–${r.high.toLocaleString("en-US")}`;
-}
-
-/** The same price inside a sentence: "about $20" or "about $280 to $340". */
-export function rangeWords(r: { low: number; high: number }): string {
-  return r.low >= r.high ? `about ${usd(r.low)}` : `about ${usd(r.low)} to ${usd(r.high)}`;
 }
 
 function escapeRe(s: string): string {

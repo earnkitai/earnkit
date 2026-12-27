@@ -104,6 +104,7 @@ test("a stranger's call to the notifications API gets 401", async ({ request }) 
 test('signup has no email ask: go live leaves the email empty', async ({ page }) => {
   await seed(false);
   await page.goto('/x/test-signin?handle=maya_builds&next=/claim');
+  await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('180');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
   const email = await db(async (sql) => (await sql`select email from kit.creators where handle_lc = 'maya_builds'`)[0].email);
@@ -113,6 +114,7 @@ test('signup has no email ask: go live leaves the email empty', async ({ page })
 test('a saved email shows in creator home with Edit', async ({ page }) => {
   await seed(false);
   await page.goto('/x/test-signin?handle=maya_builds&next=/claim');
+  await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('180');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
   await page.goto('/home');

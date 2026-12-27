@@ -2,6 +2,7 @@ import { test, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { migrate, sql } from './db'
 import { isTestDb, resetKitForTests } from './test-db'
+import { NEED_POST_PRICE } from './prices'
 import { creatorByXUserId, goLiveFor, liveCreatorByHandle, orderedFormats } from './creator'
 
 const run = isTestDb()
@@ -34,7 +35,6 @@ test('goLiveFor sets clamped prices, checksummed payout, live, and copies topics
   const s = await creatorByXUserId('u1')
   assert.equal(s?.live, true)
   assert.equal(s?.handle, 'Maya_Builds')
-  assert.equal(s?.pricePost, 181)
 })
 
 test('goLiveFor keeps the stored price of a format that is not sent, and an unset one stays unset', db, async () => {
@@ -44,13 +44,31 @@ test('goLiveFor keeps the stored price of a format that is not sent, and an unse
   assert.deepEqual({ ...c }, { price_post: 200, price_video: 540, price_podcast: null, price_quote: 45, price_reply: 7 })
 })
 
-test('creatorByXUserId: an unset post price is the default from reach, not a flat $20', db, async () => {
-  assert.equal((await creatorByXUserId('u1'))?.pricePost, 180)
-  await sql`update creators set price_post = 250 where x_user_id = 'u1'`
-  assert.equal((await creatorByXUserId('u1'))?.pricePost, 250)
-  await sql`update creators set price_post = null where x_user_id = 'u1'`
-  await sql`delete from x_profiles where x_user_id = 'u1'`
-  assert.equal((await creatorByXUserId('u1'))?.pricePost, 20)
+test('goLiveFor needs a post price: blank or not a number is refused and nothing is saved', db, async () => {
+  for (const bad of [{}, { video: 540 }, { post: null, video: 540 }, { post: NaN }, { post: '180' }, { post: '' }, null] as never[]) {
+    assert.deepEqual(await goLiveFor('u1', bad), { error: NEED_POST_PRICE }, JSON.stringify(bad))
+  }
+  const [c] = await sql`select live, price_post, price_video from creators where x_user_id = 'u1'`
+  assert.deepEqual({ ...c }, { live: false, price_post: null, price_video: null })
+})
+
+test('going live turns on exactly the formats given a price; a blank one is off, unset and not on the page', db, async () => {
+  assert.deepEqual(await goLiveFor('u1', { post: 275, podcast: 400, video: null, quote: undefined }), { ok: true })
+  const [c] = await sql`select formats_on, price_post, price_video, price_podcast, price_quote from creators where x_user_id = 'u1'`
+  assert.deepEqual({ ...c }, { formats_on: ['post', 'podcast'], price_post: 275, price_video: null, price_podcast: 400, price_quote: null })
+  const page = await liveCreatorByHandle('maya_builds')
+  assert.deepEqual(page?.formats, ['post', 'podcast'])
+  assert.deepEqual(page?.prices, { post: 275, podcast: 400 })
+  // Already live: prices change, the formats they have on do not.
+  assert.deepEqual(await goLiveFor('u1', { post: 300, video: 900 }), { ok: true })
+  assert.deepEqual((await sql`select formats_on from creators where x_user_id = 'u1'`)[0].formats_on, ['post', 'podcast'])
+})
+
+test('a format that is on with no price never shows on the page, whatever the reach', db, async () => {
+  await sql`update creators set live = true, price_post = 250, formats_on = '{post,video,podcast}' where x_user_id = 'u1'`
+  const c = await liveCreatorByHandle('maya_builds')
+  assert.deepEqual(c?.formats, ['post'])
+  assert.deepEqual(c?.prices, { post: 250 })
 })
 
 test('goLiveFor keeps topics the creator already has', db, async () => {
@@ -88,8 +106,8 @@ test('liveCreatorByHandle reads a live creator from the DB, any case, stored han
   assert.equal(c.bio, 'Building AI tools in public\nmore')
   assert.equal(c.reach, 38200)
   assert.equal(c.engagement, 0.0312)
-  // Unset video, podcast and quote prices come from reach.
-  assert.deepEqual(c.prices, { post: 180, video: 540, podcast: 300, quote: 90 })
+  // Unset video and podcast prices stay unset; the quote post that is on is half their own post price.
+  assert.deepEqual(c.prices, { post: 180, quote: 90 })
   assert.equal(await liveCreatorByHandle('nobody'), null)
 })
 
@@ -120,14 +138,13 @@ test('a new creator offers post, video and quote post by default', db, async () 
 test('liveCreatorByHandle reads the stored quote price, and never shows a reply price', db, async () => {
   await sql`update creators set live = true, price_post = 180, price_quote = 12, price_reply = 6 where x_user_id = 'u1'`
   const c = await liveCreatorByHandle('maya_builds')
-  assert.deepEqual(c?.prices, { post: 180, video: 540, podcast: 300, quote: 12 })
+  assert.deepEqual(c?.prices, { post: 180, quote: 12 })
 })
 
 test('an unset quote price is half the post price on every surface, and that is what a booking charges', db, async () => {
   const { creatorHome } = await import('./home')
   const { searchCreators } = await import('./search')
-  const { lookup, lookupSelf } = await import('./lookup')
-  const { findCreatorsTool, worthTool } = await import('./mcp/tools')
+  const { findCreatorsTool } = await import('./mcp/tools')
   const { createRequest } = await import('./booking/request')
   const { payQuote } = await import('./booking/quote')
   const { getBooking } = await import('./booking/store')
@@ -136,15 +153,11 @@ test('an unset quote price is half the post price on every surface, and that is 
   // [post, stored quote, shown quote]
   for (const [post, stored, want] of [[100, null, 50], [210, null, 110], [20, null, 10], [100, 45, 45]] as const) {
     await sql`update creators set live = true, price_post = ${post}, price_quote = ${stored} where x_user_id = 'u1'`
-    const page = (await liveCreatorByHandle('maya_builds'))!.prices.quote
+    const page = (await liveCreatorByHandle('maya_builds'))!.prices.quote!
     const home = (await creatorHome('u1'))!.prices.quote
     const [found] = await searchCreators()
-    const pub = await lookup('maya_builds')
-    const self = await lookupSelf('u1')
-    const mcp = await worthTool({ handle: 'maya_builds' }, '1.1.1.1')
-    assert.ok(pub.kind === 'member' && self.kind === 'member' && 'prices' in mcp && mcp.prices)
     const [tool] = (await findCreatorsTool({})).creators
-    assert.deepEqual([page, home, found.prices.quote, pub.prices.quote, self.prices.quote, tool.prices.quote, (mcp.prices as { quote: number }).quote], Array(7).fill(want), `post ${post}`)
+    assert.deepEqual([page, home, found.prices.quote, tool.prices.quote], Array(4).fill(want), `post ${post}`)
     // The sheet's Offer starts at the page price; the booking is charged exactly that.
     const r = await createRequest('u2', {
       handle: 'maya_builds', format: 'quote', brief: 'Say it', offerCents: page * 100, targetUrl: 'https://x.com/devtom/status/123',
