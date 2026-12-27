@@ -39,7 +39,7 @@ const LINK = `https://cal.com/${MARK}`
 /** Not called: pure text and number helpers, and writes that answer only ok or an error. */
 const NOT_READERS = new Set([
   'creator.normalisePayout', 'creator.payoutVia', 'creator.goLiveFor', 'creator.orderedFormats', 'creator.syncCreatorFromX',
-  'creatorPage.creatorRoute', 'creatorPage.formatEngagement', 'creatorPage.bioLine', 'creatorPage.bookFormat',
+  'creatorPage.creatorRoute', 'creatorPage.formatEngagement', 'creatorPage.bioLine', 'creatorPage.bookFormat', 'creatorPage.pageKind',
   'search.escapeLike', 'offers.ensurePlaceholder', 'mcp.registerTools', 'bookingList.byDate', 'bookingList.liveCreatorCount', 'bookingView.finishingLine',
   'profile.goLiveWithCalls', 'profile.editCalls', 'profile.setCallsOn', 'profile.cleanCallLink', 'profile.callLinkHost', 'profile.setCallLink',
   'profile.hasCallLink',
@@ -190,6 +190,9 @@ test('only these files may name the link, and none selects a whole creators row'
   // The page of a paid booking joins it (Task 5): nothing else may.
   assert.deepEqual(using(/\bpaidCallLink\b/), ['lib/calls/profile.ts'])
   assert.deepEqual(using(/\bmyCallProfile\b/), ['lib/calls/profile.ts', 'lib/home.ts'])
+  // The shape with the link in it: only the owner's own panel on /home may be handed one.
+  assert.deepEqual(using(/\bMyCallProfile\b/), ['app/home/CallsPanel.tsx', 'lib/calls/profile.ts', 'lib/home.ts'])
+  assert.deepEqual(using(/\bCallsPanel\b/), ['app/home/CallsPanel.tsx', 'app/home/page.tsx'])
   assert.deepEqual(using(/\bcreatorHome\b/), ['app/home/page.tsx', 'lib/home.ts'])
   const queries = files.flatMap(({ f, src }) => [...src.matchAll(/\b(?:sql|operatorSql|tx|db|lock)(?:<[^>`]*>)?`([^`]*)`/g)].map((m) => ({ f, q: m[1] })))
   assert.ok(queries.length > 100, 'the queries were found')

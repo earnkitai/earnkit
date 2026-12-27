@@ -2,7 +2,7 @@ import { test, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
-import { goLiveFor, liveCreatorByHandle } from '../creator'
+import { creatorByXUserId, goLiveFor, liveCreatorByHandle } from '../creator'
 import { presetNotFor } from '../formats'
 import { creatorHome, savePricesFor, setFormatsFor } from '../home'
 import { searchCreators } from '../search'
@@ -215,4 +215,16 @@ test('followers show from 1,000 up', db, async () => {
     await sql`update creators set x_followers = ${n} where x_user_id = ${NEW}`
     assert.equal((await liveCreatorByHandle('new_one'))?.call?.followers, shown)
   }
+})
+
+test('creatorByXUserId says where someone is: no calls, on, off, and whether a post format is on', db, async () => {
+  const at = async (id: string) => {
+    const c = (await creatorByXUserId(id))!
+    return [c.live, c.calls, c.posts]
+  }
+  assert.deepEqual(await at(POSTS), [true, null, true])
+  await goLiveWithCalls(NEW, GOOD)
+  assert.deepEqual(await at(NEW), [true, 'on', false])
+  await setCallsOn(NEW, false)
+  assert.deepEqual(await at(NEW), [true, 'off', false])
 })

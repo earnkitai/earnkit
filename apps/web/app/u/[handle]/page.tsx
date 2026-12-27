@@ -8,12 +8,13 @@ import { Footer } from '../../ui/Footer';
 import { JsonLd } from '../../ui/JsonLd';
 import { OfferRow } from '../../ui/OfferRow';
 import { BookSheet } from '../../ui/BookSheet';
+import { CallProfile, CallsOffProfile } from '../../ui/calls/CallProfile';
 import { AudienceLine } from '../../ui/AudienceLine';
 import { CreatorAvatar } from '../../ui/CreatorAvatar';
 import { getSession, getSignedInNav } from '../../../lib/auth/session';
 import { sql } from '../../../lib/db';
 import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
-import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement } from '../../../lib/creator-page';
+import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement, pageKind } from '../../../lib/creator-page';
 import { canRequest, ruleLine } from '../../../lib/request-rules';
 import { DUE_DAYS, dueDayBounds } from '../../../lib/booking/machine';
 import { SOLD_WORDS, UNCLAIMED_FORMATS, type SaleFormat } from '../../../lib/formats';
@@ -92,11 +93,18 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const c = r.creator;
     const path = `/@${c.handle}`;
     const title = `${c.name} (@${c.handle}) on EarnKit`;
+    const kind = pageKind(c);
     const description =
-      c.reach != null
-        ? `${formatReach(c.reach)} people see a typical post. Book a ${SOLD_WORDS}.`
-        : `Book a ${SOLD_WORDS}.`;
-    const images = [{ url: `${path}/opengraph-image`, ...CARD, alt: `@${c.handle} is open for paid posts on EarnKit` }];
+      kind === 'calls'
+        ? `Ask ${c.name} for a 15 minute video call. Free to ask. Pay if they say yes.`
+        : kind === 'calls_off'
+          ? `${c.name} isn't taking calls right now.`
+          : c.reach != null
+            ? `${formatReach(c.reach)} people see a typical post. Book a ${SOLD_WORDS}.`
+            : `Book a ${SOLD_WORDS}.`;
+    const alt = kind === 'calls' ? `Book a call with @${c.handle} on EarnKit` : kind === 'calls_off' ? `@${c.handle} on EarnKit` : `@${c.handle} is open for paid posts on EarnKit`;
+    // X keeps a card by its address: someone who adds calls gets a new one, so the card with paid posts isn't shown again.
+    const images = [{ url: `${path}/opengraph-image${kind === 'posts' ? '' : `?${kind}`}`, ...CARD, alt }];
     return {
       title: { absolute: title },
       description,
@@ -135,11 +143,14 @@ export default async function CreatorPageView({ params, searchParams }: Props) {
         ? await bookViewer({ handle: r.target.handle, rule: null, xUserId: r.target.xUserId }, book, briefCode)
         : null;
 
+  const kind = r.kind === 'member' ? pageKind(r.creator) : null;
+  const self = r.kind === 'member' && signedIn?.handle.toLowerCase() === r.creator.handle.toLowerCase();
+
   return (
-    <div className="sky page cp">
+    <div className={`sky page cp ${kind && kind !== 'posts' ? 'kc' : ''}`}>
       <Nav signedIn={signedIn} />
-      <main>
-        {r.kind === 'member' && <Member creator={r.creator} site={site} book={book} viewer={viewer} briefCode={briefCode} />}
+      <main className={kind === 'calls' ? 'kpage' : undefined}>
+        {r.kind === 'member' && <Member self={self} creator={r.creator} site={site} book={book} viewer={viewer} briefCode={briefCode} />}
         {r.kind === 'unclaimed' && book && <Unclaimed target={r.target} book={book} viewer={viewer} briefCode={briefCode} />}
         {r.kind === 'message' && (
           <>
@@ -240,13 +251,26 @@ function Member({
   book,
   viewer,
   briefCode,
+  self,
 }: {
   creator: CreatorPage;
+  self: boolean;
   site: string;
   book: ReturnType<typeof bookFormat>;
   viewer: Viewer | null;
   briefCode: string | null;
 }) {
+  const kind = pageKind(c);
+  const sheet = book && <BookSheet creator={c} format={book} viewer={viewer} briefCode={briefCode} />;
+  if (kind !== 'posts') {
+    return (
+      <>
+        <JsonLd data={creatorJsonLd(c, site)} />
+        {c.call ? <CallProfile creator={c} call={c.call} site={site} self={self} /> : <CallsOffProfile creator={c} self={self} />}
+        {sheet}
+      </>
+    );
+  }
   const bio = bioLine(c.bio);
   const eng = formatEngagement(c.engagement);
   return (
@@ -294,7 +318,8 @@ function Member({
           {c.wontDo && <>I don&apos;t do: {c.wontDo}</>}
         </p>
       )}
-      {book && <BookSheet creator={c} format={book} viewer={viewer} briefCode={briefCode} />}
+      {c.callsOff && <p className="mut cpnote kcallsoff">Not taking calls right now.</p>}
+      {sheet}
     </>
   );
 }

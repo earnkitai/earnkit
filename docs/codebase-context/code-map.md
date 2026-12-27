@@ -693,3 +693,12 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `apps/web/lib/booking/request.ts`: `openRequestsFull` (shared with posts), `answer` (exported, `actOpts.save`); `store.ts` `TxLog.calls`
 - `apps/web/db/migrations/018_call_notices.sql`: `notifications.email_tried_at`
 - Tests: `lib/calls/request.test.ts`, `lib/notify/calls.test.ts`, `lib/calls/private-link.test.ts`
+
+### v8.0 calls (Task 4)
+
+- `apps/web/lib/calls/choices.ts`: `ROLE_LABEL`, `TOPIC_LABEL`, `TOPIC_LINE`, `NOT_FOR_LABEL`, `PRICE_PICKS`, `askPath(handle)`, and the unsaved picks: `Picks`, `NO_PICKS`, `toggle`, `shownNotFor`, `lastStep`, `toProfile`, `readPicks`
+- `apps/web/app/calls/start/` (`page.tsx`, `StartCalls.tsx`), `apps/web/app/calls/live/` (`page.tsx`, `LiveEmail.tsx`), `apps/web/app/calls/actions.ts` (`goLiveCalls`)
+- `apps/web/app/home/CallsPanel.tsx`; `apps/web/app/home/actions.ts`: `saveCalls`, `saveCallsOn`, `saveCallLink`
+- `apps/web/app/ui/calls/`: `Pills.tsx` (`Pills`, `PricePills`, `ROLE_OPTIONS`, `TOPIC_OPTIONS`, `NOT_FOR_OPTIONS`), `CallProfile.tsx` (`CallProfile`, `CallsOffProfile`), `calls.css`
+- `apps/web/lib/creator-page.ts`: `pageKind`, `creatorJsonLd` with the call; `apps/web/lib/creator.ts`: `CreatorState.calls`, `posts`, `email`, `CreatorPage.verified`; `apps/web/app/ui/CopyButton.tsx`: `className`, `plain`
+- Tests: `lib/calls/choices.test.ts`, `lib/creator-page.test.ts`, `e2e/calls-join.spec.ts`

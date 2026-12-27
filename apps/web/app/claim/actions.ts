@@ -3,7 +3,7 @@
 import { redirect } from 'next/navigation'
 import { getSession } from '../../lib/auth/session'
 import { goLiveChecked } from '../../lib/go-live'
-import { payoutVia } from '../../lib/creator'
+import { creatorByXUserId, payoutVia } from '../../lib/creator'
 import { checkEmail, setEmailFor } from '../../lib/home'
 import { TOO_MANY, payoutAllowed, resolvePayout } from '../../lib/payout'
 import type { PriceInput } from '../../lib/prices'
@@ -12,7 +12,8 @@ const EMAIL_AFTER_LIVE = "You're live. Email didn't save, add it on Home."
 
 /**
  * Sets the prices (clamped; the post price is required, a blank format goes live off) and live = true. A payout address is optional (checksummed; a basename or ENS name is resolved
- * here again, never trusted from the client), then goes to /live.
+ * here again, never trusted from the client), then goes to /live,
+ * or back to /home for someone already live for calls who is adding posts.
  * Refused unless X says the account can go live (never protected, unknown, busy or paused).
  * An optional email (the email ask) is saved to creators.email once live.
  * Problems come back as a message; nothing is thrown to the client.
@@ -24,7 +25,9 @@ export async function goLive(prices: PriceInput, payout?: string, via?: string, 
   const mail = typeof email === 'string' ? email.trim() : ''
   const bad = checkEmail(mail)
   if (bad) return { error: bad }
+  let adding = false
   try {
+    adding = (await creatorByXUserId(session.xUserId))?.live === true
     // The payout is optional: a wallet given here is resolved and saved, none given leaves it for Accept to ask.
     let w: { address: string; name: string | null } | null = null
     if (typeof payout === 'string' && payout.trim() !== '') {
@@ -49,5 +52,5 @@ export async function goLive(prices: PriceInput, payout?: string, via?: string, 
     }
     if (!saved) return { error: EMAIL_AFTER_LIVE }
   }
-  redirect('/live')
+  redirect(adding ? '/home' : '/live')
 }

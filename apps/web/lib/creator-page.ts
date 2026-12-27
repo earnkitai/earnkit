@@ -1,5 +1,6 @@
 import { FORMATS_ON_SALE, type Format, type SaleFormat } from './formats'
 import type { PriceSet } from './prices'
+import type { PublicCall } from './calls/profile'
 
 const INFO: Record<Format, { label: string; description: string }> = {
   post: { label: 'Post', description: 'A post on their timeline' },
@@ -46,9 +47,18 @@ export function bookFormat(v: unknown): SaleFormat | null {
   return FORMATS.some((f) => f.key === v) ? (v as SaleFormat) : null
 }
 
-/** schema.org ProfilePage > Person with an offer per format. */
+/**
+ * What /@handle is: their calls first when they take them (posts sit in one quiet row), their posts, or the page of someone
+ * who turned calls off and does no posts.
+ */
+export function pageKind(c: { call: PublicCall | null; callsOff: boolean; formats: SaleFormat[] }): 'calls' | 'posts' | 'calls_off' {
+  if (c.call) return 'calls'
+  return c.callsOff && c.formats.length === 0 ? 'calls_off' : 'posts'
+}
+
+/** schema.org ProfilePage > Person with an offer for a call and one per format. */
 export function creatorJsonLd(
-  c: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet; formats?: Format[] },
+  c: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet; formats?: Format[]; call?: PublicCall | null },
   site: string,
 ): object {
   const url = `${site}/@${c.handle}`
@@ -63,14 +73,17 @@ export function creatorJsonLd(
       sameAs: `https://x.com/${c.handle}`,
       url,
       ...(c.avatarUrl ? { image: c.avatarUrl } : {}),
-      makesOffer: FORMATS.filter((f) => !c.formats || c.formats.includes(f.key)).map((f) => ({
-        '@type': 'Offer',
-        name: f.label,
-        description: f.description,
-        price: c.prices[f.key],
-        priceCurrency: 'USD',
-        url: `${url}?book=${f.key}`,
-      })),
+      makesOffer: [
+        ...(c.call ? [{ '@type': 'Offer', name: INFO.call.label, description: INFO.call.description, price: c.call.price, priceCurrency: 'USD', url }] : []),
+        ...FORMATS.filter((f) => !c.formats || c.formats.includes(f.key)).map((f) => ({
+          '@type': 'Offer',
+          name: f.label,
+          description: f.description,
+          price: c.prices[f.key],
+          priceCurrency: 'USD',
+          url: `${url}?book=${f.key}`,
+        })),
+      ],
     },
   }
 }

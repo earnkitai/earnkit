@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bioLine, bookFormat, creatorJsonLd, creatorRoute, formatEngagement, FORMATS } from './creator-page'
-import { FORMATS_ON_SALE, SOLD_WORDS, UNCLAIMED_FORMATS } from './formats'
+import { bioLine, bookFormat, creatorJsonLd, creatorRoute, formatEngagement, FORMATS, pageKind } from './creator-page'
+import { FORMATS_ON_SALE, SOLD_WORDS, UNCLAIMED_FORMATS, type Format } from './formats'
+import type { PriceSet } from './prices'
 
 test('creatorRoute rewrites /@handle and redirects /u/handle', () => {
   assert.deepEqual(creatorRoute('/@maya_builds'), { rewrite: '/u/maya_builds' })
@@ -75,4 +76,23 @@ test('formats on sale: one list, in page order, and no podcast for someone not o
   // A quote post is its own row, so the Post row no longer names it.
   assert.doesNotMatch(FORMATS.find((f) => f.key === 'post')!.description, /quote/i)
   assert.equal(SOLD_WORDS, 'post, video, quote post or podcast mention')
+})
+
+test('pageKind: calls lead when they are on; the calls page stays up when they are off, unless posts are there', () => {
+  const call = { price: 200, roles: ['founder' as const], for: ['pitch' as const], notFor: [], followers: null }
+  assert.equal(pageKind({ call, callsOff: false, formats: [] }), 'calls')
+  assert.equal(pageKind({ call, callsOff: false, formats: ['post'] }), 'calls')
+  assert.equal(pageKind({ call: null, callsOff: true, formats: [] }), 'calls_off')
+  assert.equal(pageKind({ call: null, callsOff: true, formats: ['post'] }), 'posts')
+  assert.equal(pageKind({ call: null, callsOff: false, formats: ['post'] }), 'posts')
+})
+
+test('creatorJsonLd offers the call first, and only the call when there are no posts', () => {
+  const call = { price: 200, roles: ['founder' as const], for: ['pitch' as const], notFor: [], followers: null }
+  const offers = (formats: Format[], prices: PriceSet) => {
+    const ld = creatorJsonLd({ handle: 'maya', name: 'Maya', avatarUrl: null, prices, formats, call }, 'https://earnkit.com') as { mainEntity: { makesOffer: { name: string; price: number; url: string }[] } }
+    return ld.mainEntity.makesOffer.map((o) => [o.name, o.price, o.url])
+  }
+  assert.deepEqual(offers([], {}), [['Call', 200, 'https://earnkit.com/@maya']])
+  assert.deepEqual(offers(['post'], { post: 60 }), [['Call', 200, 'https://earnkit.com/@maya'], ['Post', 60, 'https://earnkit.com/@maya?book=post']])
 })

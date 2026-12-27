@@ -1,5 +1,6 @@
 import { ImageResponse } from 'next/og';
-import { sql } from '../../../lib/db';
+import { liveCreatorByHandle } from '../../../lib/creator';
+import { pageKind } from '../../../lib/creator-page';
 import { normaliseHandle } from '../../../lib/handle';
 import { OgWordmark, ogFonts } from '../../../lib/og/fonts';
 import { siteCard } from '../../../lib/og/site-card';
@@ -11,16 +12,20 @@ export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 export const alt = 'A creator open for paid posts on EarnKit';
 
-type Card = { handle: string; avatar: string | null };
+type Card = { handle: string; avatar: string | null; lines: [string, string] };
+
+/** What the card says. Someone who takes calls has a card about calls only, whatever else they do. */
+const LINES: Record<ReturnType<typeof pageKind>, [string, string]> = {
+  calls: ['Book a call', 'with me'],
+  posts: ['Open for', 'paid posts'],
+  calls_off: ['Find me on', 'EarnKit'],
+};
 
 async function liveCreator(raw: string): Promise<Card | null> {
   const handle = normaliseHandle(decodeURIComponent(raw));
   if (!handle) return null;
-  const [c] = await sql`
-    select handle, avatar_url from creators
-    where handle_lc = ${handle} and live = true`;
-  if (!c) return null;
-  return { handle: c.handle as string, avatar: (c.avatar_url as string | null) ?? null };
+  const c = await liveCreatorByHandle(handle);
+  return c && { handle: c.handle, avatar: c.avatarUrl, lines: LINES[pageKind(c)] };
 }
 
 export default async function Image({ params }: { params: Promise<{ handle: string }> }) {
@@ -99,8 +104,8 @@ export default async function Image({ params }: { params: Promise<{ handle: stri
             lineHeight: 1.08,
           }}
         >
-          <div style={{ display: 'flex' }}>Open for</div>
-          <div style={{ display: 'flex' }}>paid posts</div>
+          <div style={{ display: 'flex' }}>{card.lines[0]}</div>
+          <div style={{ display: 'flex' }}>{card.lines[1]}</div>
         </div>
         <div style={{ position: 'absolute', right: 84, bottom: 66, display: 'flex' }}>
           <OgWordmark width={190} color="white" />

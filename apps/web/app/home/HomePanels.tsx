@@ -55,7 +55,7 @@ export function BioPanel({ url, shown }: { url: string; shown: string }) {
 }
 
 /** Chips with icons plus Edit; Edit opens the steppers in place. A price cleared in Edit keeps the saved one. */
-export function PricesPanel({ initial }: { initial: PriceSet }) {
+export function PricesPanel({ initial, title = 'Your prices' }: { initial: PriceSet; title?: string }) {
   const router = useRouter();
   const [saved, setSaved] = useState(initial);
   const [draft, setDraft] = useState(initial);
@@ -78,7 +78,7 @@ export function PricesPanel({ initial }: { initial: PriceSet }) {
 
   return (
     <section aria-labelledby="h-prices">
-      <h2 id="h-prices" className="hh">Your prices</h2>
+      <h2 id="h-prices" className="hh">{title}</h2>
       {editing ? (
         <>
           <div className="g offers hcard">
