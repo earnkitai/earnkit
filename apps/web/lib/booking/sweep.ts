@@ -7,6 +7,7 @@ import { chargeX } from '../x/spend'
 import { getProvider, type XProvider } from '../x/provider'
 import { verifySubmitted } from './post-check'
 import { settleCounted } from './store'
+import { CALL_OWNER_MS } from './call-rules'
 import { alertsDue, remindDue, retryEmails } from '../notify'
 
 /**
@@ -22,7 +23,8 @@ import { alertsDue, remindDue, retryEmails } from '../notify'
  *    open operator outbox row (a released booking that still owes its remainder void included);
  * 3. impressions are read once at day 7 after going live, on the reserved post lane;
  * 4. notifications (Task 9): reminders 12 to 36h before a reply or post deadline, the owner's alert for any
- *    booking that reached needs_owner and was not alerted yet, and the one retry of a failed email.
+ *    booking that reached needs_owner and was not alerted yet, or a call that waits for their decision (again on days
+ *    3, 5 and 6), and the one retry of a failed email.
  *
  * Idempotent, and safe to run twice at once: settle skips a row another settle holds, verifySubmitted and
  * the impressions read each work under a row-level guard. Returns counts.
@@ -89,6 +91,7 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
       or (b.state = 'live' and b.flag_by <= ${now})
       or (b.state = 'flagged' and b.format = 'call' and b.call_report->>'answer' is null and (b.call_report->>'answerBy')::timestamptz <= ${now})
       or (b.state in ('funded', 'live', 'flagged') and (b.call_decision->>'dueAt')::timestamptz <= ${now} and coalesce(b.call_retry_at, ${now}) <= ${now})
+      or (b.state = 'flagged' and b.format = 'call' and b.call_owner_since <= ${new Date(now.getTime() - CALL_OWNER_MS)})
       or b.pending_tx is not null
       or exists (select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status in ('signed', 'sent', 'needs_owner')))
     order by b.id`
@@ -123,7 +126,7 @@ export async function sweep(now: Date = clockNow(), deps: Deps = {}): Promise<Sw
   // 4. Notifications: reminders, owner alerts, the one email retry. Each never blocks the steps above.
   for (const [step, f] of [
     ['reminders', () => remindDue(now)],
-    ['alerts', () => alertsDue()],
+    ['alerts', () => alertsDue(now)],
     ['emailRetries', () => retryEmails(now)],
   ] as const) {
     try {

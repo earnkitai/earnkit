@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { sql } from '../db'
 import { currentChainId } from '../chain/config'
+import { CALL_OWNER_MS } from '../booking/call-rules'
 import { payQuote } from '../booking/quote'
 import { now as clockNow } from '../clock'
 import { authSecret } from '../auth/session'
@@ -15,8 +16,8 @@ export type { OutgoingEmail, EmailSender } from './send'
  * Notifications (Task 9): the bell (kit.notifications) and the branded email, from the same words (copy.ts).
  *
  * The store calls notify(kind, booking) once per committed transition (store.ts begin); the daily sweep adds
- * deadline reminders (remindDue), the owner's alert for a needs_owner booking (alertOwner, also sent right
- * after the transaction that wrote the needs_owner event), and one retry of a failed email (retryEmails).
+ * deadline reminders (remindDue), the owner's alerts (alertsDue, also sent by alertOwner right after the transaction
+ * that made one due), and one retry of a failed email (retryEmails).
  *
  * Each person gets one row per event (dedupe_key). The row is written first, so the bell never depends on
  * mail; then the email goes in the background (never blocking or undoing a money move). Without an address,
@@ -257,15 +258,10 @@ export async function notify(kind: NotifyKind, booking: NoticeSource): Promise<v
   }
 }
 
-/**
- * The owner's alert for a booking that reached needs_owner: once per booking (bell for owners, one email).
- * payoutBlocked: the payout re-read refused the post. It has its own key, so neither alert hides the other.
- */
-export async function alertOwner(bookingId: number, payoutBlocked: string | null = null): Promise<number> {
+/** The owner's alerts due for one booking now: the store calls it right after the transaction that made one due. */
+export async function alertOwner(bookingId: number, now: Date): Promise<number> {
   try {
-    const [r] = await sql`select * from bookings where chain_id = ${currentChainId()} and id = ${bookingId}`
-    if (!r) return 0
-    return (await record('owner_alert', { ...sourceFromRow(r), payoutBlocked }, `${r.code}:owner_alert${payoutBlocked ? ':payout' : ''}`)).length
+    return await alertsDue(now, bookingId)
   } catch (e) {
     logged('owner_alert', e)
     return 0
@@ -302,27 +298,74 @@ export async function remindDue(now: Date): Promise<number> {
   return n
 }
 
+/** The owner is told when a call's dispute becomes theirs, and again this many days later. */
+export const OWNER_ALERT_DAYS = [0, 3, 5, 6] as const
+const DAY_MS = 24 * 3600_000
+
 /**
- * Owner alerts not sent yet: every booking with a needs_owner outbox row or event (the backstop for the
- * transaction hook), then every live one whose payout re-read refused the post (sent only from here).
+ * Owner alerts not sent yet (the backstop for the transaction hook, which passes one booking), each once:
+ * - every write that needs the owner: one per transaction (nonce), one per decision whose retries ran out;
+ * - a call (v8.0) whose dispute is the owner's to decide: when their turn starts, then on days 3, 5 and 6 of the 7. The
+ *   same days count for a call whose decided refund or payout keeps failing, from its last alert;
+ * - every live post whose payout re-read refused it (from the sweep only).
+ * Up to v7 a booking had one alert for good (key `<code>:owner_alert`): what that one covered is not sent again.
  */
-export async function alertsDue(): Promise<number> {
+export async function alertsDue(now: Date, bookingId: number | null = null): Promise<number> {
   const chainId = currentChainId()
-  const rows = await sql`
-    select b.id from bookings b
-    where b.chain_id = ${chainId} and (exists (select 1 from operator_txs o where o.chain_id = ${chainId} and o.booking_id = b.id and o.status = 'needs_owner')
-        or exists (select 1 from booking_events e where e.booking_id = b.id and e.kind = 'needs_owner' and not e.data ? 'payoutReread'))
-      and not exists (select 1 from notifications n where n.dedupe_key = b.code || ':owner_alert')
-    order by b.id`
+  const one = bookingId === null ? sql`` : sql`and b.id = ${bookingId}`
   let n = 0
-  for (const r of rows) n += await alertOwner(Number(r.id))
+  const send = async (id: number, key: string, more: Partial<NoticeSource> = {}) => {
+    try {
+      const [r] = await sql`select * from bookings where id = ${id}`
+      n += (await record('owner_alert', { ...sourceFromRow(r), ...more }, `${r.code}:owner_alert:${key}`)).length
+    } catch (e) {
+      logged('owner_alert', e)
+    }
+  }
+
+  const writes = await sql`
+    select distinct d.id, d.key from (
+      select b.id, b.code, e.at, case
+          when e.data ? 'nonce' then 'tx:' || (e.data->>'nonce')
+          when b.format = 'call' then 'event:' || e.id
+          else 'retries:' || coalesce(e.data->>'effect', '') || ':' || coalesce(e.data->>'to', '') end as key
+        from bookings b join booking_events e on e.booking_id = b.id and e.kind = 'needs_owner' and not e.data ? 'payoutReread'
+        where b.chain_id = ${chainId} ${one}
+      union all
+      select b.id, b.code, o.updated_at, 'tx:' || o.nonce
+        from bookings b join operator_txs o on o.chain_id = ${chainId} and o.booking_id = b.id and o.status = 'needs_owner'
+        where b.chain_id = ${chainId} ${one}
+    ) d
+    where not exists (select 1 from notifications n where n.dedupe_key = d.code || ':owner_alert:' || d.key)
+      and not exists (select 1 from notifications n where n.dedupe_key = d.code || ':owner_alert' and n.created_at >= d.at)
+    order by d.id`
+  for (const r of writes) await send(Number(r.id), String(r.key))
+
+  const calls = await sql`
+    select b.id, b.call_owner_since as since, null::bigint as event from bookings b
+      where b.chain_id = ${chainId} and b.format = 'call' and b.state = 'flagged' and b.call_owner_since is not null and b.call_decision is null ${one}
+    union all
+    select b.id, e.at, e.id from bookings b
+      join lateral (select id, at from booking_events where booking_id = b.id and kind = 'needs_owner' order by id desc limit 1) e on true
+      where b.chain_id = ${chainId} and b.format = 'call' and b.state in ('funded', 'live', 'flagged') and b.call_decision is not null ${one}
+    order by id`
+  for (const r of calls) {
+    const since = r.since as Date
+    // Only the latest day reached: after a stopped cron the owner gets one alert, not four.
+    const days = OWNER_ALERT_DAYS.filter((d) => since.getTime() + d * DAY_MS <= now.getTime()).at(-1)
+    if (days === undefined || (r.event !== null && days === 0)) continue // a failing one's first alert is above
+    if (r.event !== null) await send(Number(r.id), `event:${r.event}:day${days}`)
+    else await send(Number(r.id), `turn:${since.getTime()}:day${days}`, { ownerTurn: { days, by: new Date(since.getTime() + CALL_OWNER_MS) } })
+  }
+  if (bookingId !== null) return n
+
   const blocked = await sql`
     select b.id, e.data->>'reason' as reason from bookings b
     join booking_events e on e.booking_id = b.id and e.kind = 'needs_owner' and e.data ? 'payoutReread'
     where b.chain_id = ${chainId} and b.state = 'live'
       and not exists (select 1 from notifications n where n.dedupe_key = b.code || ':owner_alert:payout')
     order by b.id`
-  for (const r of blocked) n += await alertOwner(Number(r.id), String(r.reason))
+  for (const r of blocked) await send(Number(r.id), 'payout', { payoutBlocked: String(r.reason) })
   return n
 }
 

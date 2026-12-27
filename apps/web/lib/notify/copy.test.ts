@@ -248,3 +248,17 @@ test('owner alert: a payout the re-read refused says why, and says no chain writ
   assert.doesNotMatch(n.note!, /stuck/)
   assert.match(noticeCopy('owner_alert', ctx({ state: 'live' })).note!, /A chain write is stuck/)
 })
+
+test("owner alert for a call's dispute: decide by when, what happens otherwise, and how many days are left", () => {
+  const by = new Date('2027-01-09T14:05:00Z')
+  const first = noticeCopy('owner_alert', ctx({ format: 'call', state: 'flagged', ownerTurn: { days: 0, by } }))
+  assert.match(first.subject, /^\$\d+ call \S+ needs your decision$/)
+  assert.match(first.note!, /by .*Jan.* 14:05 UTC\. After that .+ is refunded in full\.$/)
+  assert.match(noticeCopy('owner_alert', ctx({ format: 'call', state: 'flagged', ownerTurn: { days: 3, by } })).subject, /^4 days left: /)
+  assert.match(noticeCopy('owner_alert', ctx({ format: 'call', state: 'flagged', ownerTurn: { days: 6, by } })).subject, /^1 day left: /)
+  for (const days of [0, 3, 5, 6]) {
+    const n = noticeCopy('owner_alert', ctx({ format: 'call', state: 'flagged', ownerTurn: { days, by } }))
+    assert.ok(n.subject.length <= 70)
+    for (const x of [n.subject, n.headline, n.money, n.note!]) assert.doesNotMatch(x, BANNED)
+  }
+})

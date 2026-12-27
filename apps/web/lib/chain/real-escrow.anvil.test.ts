@@ -10,11 +10,11 @@ import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
-import { createPublicClient, domainSeparator, encodeAbiParameters, parseAbi, http, keccak256, pad, toHex, type Address, type Hex } from 'viem'
+import { createPublicClient, createWalletClient, domainSeparator, encodeAbiParameters, parseAbi, http, keccak256, pad, toHex, type Address, type Hex } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { base, baseSepolia } from 'viem/chains'
 import { chainConfig, currentChainId } from './config'
-import { erc20Abi } from './abi'
+import { erc20Abi, escrowAbi } from './abi'
 import { buildPaymentInfo, paymentInfoHash, receiveAuthTypedData, usdcUnits, withZeroPayer, type PaymentInfo } from './payment-info'
 import { EscrowError, type EscrowCall } from './escrow'
 import { realEscrow } from './real-escrow'
@@ -582,4 +582,30 @@ test('lock on yes: accept after the window falls back and the chain shows nothin
   assert.deepEqual(await realEscrow.state({ ...b.lock!.paymentInfo, payer: payer.address }), { collected: false, capturable: 0n, refundable: 0n })
   assert.equal(await usdc(payer.address), payer0)
   assert.equal((await sql`select count(*)::int as n from operator_txs where booking_id = ${b.id}`)[0].n, 0)
+})
+
+// Last: it moves the fork's clock 45 days on.
+test('after a capture, a void or the payer\'s own reclaim the escrow still says collected; only a payment it never saw does not', opts, async () => {
+  const captured = await signed(10000)
+  assert.deepEqual(await realEscrow.state(captured.pi), { collected: false, capturable: 0n, refundable: 0n })
+  await authorize(captured.pi, captured.signature)
+  await capture(captured.pi, usdcUnits(10000), 0n)
+  assert.equal((await realEscrow.state(captured.pi)).collected, true)
+  const voided = await signed(10000)
+  await authorize(voided.pi, voided.signature)
+  await voidIt(voided.pi)
+  assert.deepEqual(await realEscrow.state(voided.pi), { collected: true, capturable: 0n, refundable: 0n })
+
+  const { pi, signature } = await signed(10000)
+  const payer0 = await usdc(payer.address)
+  await authorize(pi, signature)
+  assert.equal(await usdc(payer.address), payer0 - 100_000000n)
+  await rpcCall('evm_setNextBlockTimestamp', [pi.authorizationExpiry + 1])
+  await rpcCall('evm_mine', [])
+  const wallet = createWalletClient({ account: payer, chain: FORK_CHAIN, transport: http(rpc) })
+  const reclaim = [{ ...escrowAbi.find((x) => x.type === 'function' && x.name === 'void')!, name: 'reclaim' }] as unknown as typeof escrowAbi
+  const hash = await wallet.writeContract({ address: chainConfig().escrow, abi: reclaim, functionName: 'reclaim' as 'void', args: [pi] })
+  assert.equal((await pub().waitForTransactionReceipt({ hash })).status, 'success')
+  assert.equal(await usdc(payer.address), payer0)
+  assert.deepEqual(await realEscrow.state(pi), { collected: true, capturable: 0n, refundable: 0n })
 })

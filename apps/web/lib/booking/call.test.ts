@@ -108,9 +108,9 @@ async function funded(t: Date, priceCents = 20000): Promise<Booking> {
 /** Paid at `t`, the call at t + 3d. */
 const CALL = 3 * D
 const PAYOUT = CALL + 15 * M + 24 * H
-async function live(t: Date, priceCents = 20000): Promise<Booking> {
+async function live(t: Date, priceCents = 20000, call = CALL): Promise<Booking> {
   const b = await funded(t, priceCents)
-  return good(await doAt(plus(t, H), b.code, BEN, 'set_time', { callAt: plus(t, CALL) }))
+  return good(await doAt(plus(t, H), b.code, BEN, 'set_time', { callAt: plus(t, call) }))
 }
 async function reported(t: Date, by: { xUserId: string }, report: 'no_show' | 'other' = 'no_show'): Promise<Booking> {
   const b = await live(t)
@@ -126,6 +126,9 @@ function money() {
 const PAID = { person: usdc(20000), fee: usdc(5000), payer: -usdc(25000), captures: 1, voids: 0 }
 const BACK = { person: 0n, fee: 0n, payer: 0n, captures: 0, voids: 1 }
 const HELD = { person: 0n, fee: 0n, payer: -usdc(25000), captures: 0, voids: 0 }
+/** /admin's last line for a dispute whose turn started at `since`. */
+const decideBy = (since: Date) =>
+  `Decide by ${plus(since, 7 * D).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })} UTC, or the founder is refunded in full.`
 /** Every later action and clock leaves the money where it is. */
 async function closed(code: string, t: Date) {
   const was = money()
@@ -334,11 +337,12 @@ test('no time picked in 14 days: the full total goes back', db, async () => {
 
 test('called off: the person until it starts, the founder until 24h before and a day later, before a time is picked too', db, async () => {
   const t = clockNow()
-  for (const [who, make, ms] of [
-    [ANA, funded, H],
-    [BEN, funded, H],
-    [ANA, live, CALL - 1],
-    [BEN, live, CALL - 24 * H],
+  for (const [who, make, ms, due] of [
+    [ANA, funded, H, H],
+    [BEN, funded, H, H + D],
+    [ANA, live, CALL - 1, CALL - 1],
+    [BEN, live, CALL - 48 * H, CALL - 24 * H],
+    [BEN, live, CALL - 24 * H, PAYOUT],
   ] as const) {
     fakeEscrowControl.reset()
     await sql`delete from operator_txs`
@@ -346,16 +350,16 @@ test('called off: the person until it starts, the founder until 24h before and a
     assert.deepEqual(await doAt(plus(t, ms), b.code, EVE, 'call_off'), NOT_YOU)
     const r = good(await doAt(plus(t, ms), b.code, who, 'call_off'))
     if (who === BEN) {
-      // Saved, not sent: the person has 24 hours to say the call already happened.
-      assert.deepEqual([r.state, r.callDecision!.by, r.callDecision!.dueAt], [b.state, 'founder', plus(t, ms + D).toISOString()])
+      // Saved, not sent: the person has 24 hours, or until the call has passed, to say it happened.
+      assert.deepEqual([r.state, r.callDecision!.by, r.callDecision!.dueAt], [b.state, 'founder', plus(t, due).toISOString()])
       assert.deepEqual(money(), HELD)
-      assert.equal((await settleAt(plus(t, ms + D - 1), b.code)).state, b.state)
-      fakeEscrowControl.setClock(() => plus(t, ms + D))
-      await sweep(plus(t, ms + D), { provider: noX })
+      assert.equal((await settleAt(plus(t, due - 1), b.code)).state, b.state)
+      fakeEscrowControl.setClock(() => plus(t, due))
+      await sweep(plus(t, due), { provider: noX })
     }
     assert.equal((await getBooking(b.code))!.state, 'refunded')
     assert.deepEqual(money(), BACK)
-    await closed(b.code, plus(t, ms + D))
+    await closed(b.code, plus(t, due))
   }
   fakeEscrowControl.reset()
   await sql`delete from operator_txs`
@@ -385,7 +389,7 @@ test("the founder's no-show report: agreed or unanswered refunds the full total"
 
 // ---- disputed ----
 
-test('disputed: no clock moves it, the owner sees both sides and releases or refunds once', db, async () => {
+test('disputed: no clock moves it for 7 days, the owner sees both sides and releases or refunds once', db, async () => {
   const t = clockNow()
   for (const [decide, want, state] of [
     [ownerRelease, PAID, 'released'],
@@ -395,14 +399,14 @@ test('disputed: no clock moves it, the owner sees both sides and releases or ref
     await sql`delete from operator_txs`
     const b = await reported(t, BEN)
     good(await doAt(plus(t, CALL + 2 * H), b.code, ANA, 'answer_report', { answer: 'disagree', note: 'I was there' }))
-    const late = plus(t, CALL + 10 * D)
+    const late = plus(t, CALL + 7 * D)
     fakeEscrowControl.setClock(() => late)
     await sweep(late, { provider: noX })
     assert.equal((await getBooking(b.code))!.state, 'flagged')
     assert.deepEqual(money(), HELD)
     const [item] = await bookingsNeedingOwner(late)
     assert.deepEqual([item.code, item.why, item.note, item.canRelease, item.canRefund], [b.code, 'flagged', 'No-show: Waited 10 minutes', true, true])
-    assert.deepEqual(item.sides, ['The founder: the other side didn\'t show up. "Waited 10 minutes"', 'The person: disagrees. "I was there"'])
+    assert.deepEqual(item.sides, ['The founder: the other side didn\'t show up. "Waited 10 minutes"', 'The person: disagrees. "I was there"', decideBy(plus(t, CALL + 2 * H))])
     assert.deepEqual(await decide(b.code, BEN.xUserId, late), { error: "You can't do that." })
     assert.deepEqual(await decide(b.code, OWNER.xUserId, late), { ok: true })
     assert.equal((await getBooking(b.code))!.state, state)
@@ -415,9 +419,9 @@ test('something else went wrong goes straight to the owner and waits for them', 
   const t = clockNow()
   const b = await reported(t, ANA, 'other')
   assert.deepEqual([b.state, b.flagReason, b.callReport!.answerBy], ['flagged', 'other', null])
-  assert.equal((await settleAt(plus(t, 20 * D), b.code)).state, 'flagged')
-  fakeEscrowControl.setClock(() => plus(t, 20 * D))
-  assert.deepEqual(await ownerRefund(b.code, OWNER.xUserId, plus(t, 20 * D)), { ok: true })
+  const last = plus(t, CALL + H + 7 * D - 1)
+  assert.equal((await settleAt(last, b.code)).state, 'flagged')
+  assert.deepEqual(await ownerRefund(b.code, OWNER.xUserId, last), { ok: true })
   assert.deepEqual(money(), BACK)
 })
 
@@ -428,7 +432,7 @@ test('the longest path still pays on chain: last time, last report, last answer,
   const last = plus(t, 30 * D + 15 * M + 24 * H - 1)
   good(await doAt(last, b.code, ANA, 'report', { report: 'no_show' }))
   good(await doAt(plus(last, 24 * H - 1), b.code, BEN, 'answer_report', { answer: 'disagree' }))
-  const end = plus(last, 8 * D)
+  const end = plus(last, 8 * D - 2)
   fakeEscrowControl.setClock(() => end)
   assert.deepEqual(await ownerRelease(b.code, OWNER.xUserId, end), { ok: true })
   assert.deepEqual(money(), PAID)
@@ -537,10 +541,12 @@ test('the time: either picks it, either moves it, the payout follows', db, async
   assert.ok('error' in (await doAt(plus(t, D + 1), b.code, ANA, 'set_time', { callAt: plus(t, D + 5 * M) })))
   const m = good(await doAt(plus(t, D + H), b.code, ANA, 'set_time', { callAt: plus(t, 6 * D) }))
   assert.deepEqual([m.callAt, m.flagBy, m.callOffBy], [plus(t, 6 * D), plus(t, 7 * D + 15 * M), plus(t, 6 * D)])
+  assert.deepEqual(await doAt(plus(t, D + H), b.code, ANA, 'set_time', { callAt: plus(t, 6 * D) }), { error: "That's already the time." })
   assert.equal((await settleAt(plus(t, 3 * D + H), b.code)).state, 'live')
   assert.deepEqual(money(), HELD)
   assert.equal(good(await doAt(plus(t, 6 * D - 1), b.code, BEN, 'call_off')).state, 'live')
-  assert.equal((await settleAt(plus(t, 7 * D), b.code)).state, 'refunded')
+  assert.equal((await settleAt(plus(t, 7 * D), b.code)).state, 'live')
+  assert.equal((await settleAt(plus(t, 7 * D + 15 * M), b.code)).state, 'refunded')
   assert.deepEqual(money(), BACK)
 })
 
@@ -565,15 +571,15 @@ test("the founder took the call and never said so: cancelling or waiting no long
       assert.ok('error' in (await ownerRefund(b.code, OWNER.xUserId, plus(due, -1))))
       assert.deepEqual(await bookingsNeedingOwner(plus(due, -1)), [])
       if (answer) good(await doAt(plus(due, -2), b.code, BEN, 'answer_report', { answer }))
-      fakeEscrowControl.setClock(() => plus(t, 30 * D))
-      await sweep(plus(t, 30 * D), { provider: noX })
+      fakeEscrowControl.setClock(() => plus(t, 21 * D))
+      await sweep(plus(t, 21 * D), { provider: noX })
       assert.equal((await getBooking(b.code))!.state, state)
       assert.deepEqual(money(), want)
       if (state === 'released') continue
       const items = (await bookingsNeedingOwner(due)).filter((i) => i.code === b.code)
       assert.deepEqual(items.map((i) => [i.why, i.canRelease, i.canRefund]), [['flagged', true, true]])
-      assert.deepEqual(items[0].sides, ['The person: we already had the call. "We spoke on Tuesday"', `The founder: ${answer ? 'disagrees' : 'has not answered'}`])
-      assert.deepEqual(await ownerRelease(b.code, OWNER.xUserId, plus(t, 30 * D)), { ok: true })
+      assert.deepEqual(items[0].sides!.slice(0, 2), ['The person: we already had the call. "We spoke on Tuesday"', `The founder: ${answer ? 'disagrees' : 'has not answered'}`])
+      assert.deepEqual(await ownerRelease(b.code, OWNER.xUserId, plus(t, 21 * D)), { ok: true })
       assert.deepEqual(money(), PAID)
     }
 })
@@ -581,7 +587,7 @@ test("the founder took the call and never said so: cancelling or waiting no long
 test("a time only the person picked never pays on the founder's silence: the owner gets it straight away", db, async () => {
   const t = clockNow()
   const entered = async () => good(await doAt(plus(t, H), (await funded(t)).code, ANA, 'set_time', { callAt: plus(t, CALL) }))
-  const moved = async () => good(await doAt(plus(t, 2 * H), (await live(t)).code, ANA, 'set_time', { callAt: plus(t, CALL) }))
+  const moved = async () => good(await doAt(plus(t, 2 * H), (await live(t, 20000, CALL + H)).code, ANA, 'set_time', { callAt: plus(t, CALL) }))
   for (const make of [entered, moved]) {
     const reset = async () => {
       fakeEscrowControl.reset()
@@ -597,7 +603,7 @@ test("a time only the person picked never pays on the founder's silence: the own
     assert.deepEqual([f.state, f.flagReason], ['flagged', 'time_not_agreed'])
     assert.deepEqual(money(), HELD)
     const [item] = (await bookingsNeedingOwner(plus(t, PAYOUT))).filter((i) => i.code === b.code)
-    assert.deepEqual([item.why, item.note, item.sides, item.canRelease, item.canRefund], ['flagged', 'The payout is due, but the founder never agreed to the time', ['The founder never agreed to the time.'], true, true])
+    assert.deepEqual([item.why, item.note, item.sides, item.canRelease, item.canRefund], ['flagged', 'The payout is due, but the founder never agreed to the time', ['The founder never agreed to the time.', decideBy(plus(t, PAYOUT))], true, true])
     assert.deepEqual(await ownerRefund(b.code, OWNER.xUserId, plus(t, PAYOUT)), { ok: true })
     assert.deepEqual(money(), BACK)
     // The person's own no-show report, unanswered.
@@ -626,7 +632,7 @@ test('a founder who enters a time a minute away and reports a no-show is not ref
   assert.equal((await getBooking(b.code))!.state, 'flagged')
   assert.deepEqual(money(), HELD)
   const [item] = await bookingsNeedingOwner(due)
-  assert.deepEqual(item.sides, ["The founder: the other side didn't show up", 'The person: has not answered', 'The founder entered the time less than 24 hours before the call.'])
+  assert.deepEqual(item.sides, ["The founder: the other side didn't show up", 'The person: has not answered', 'The founder entered the time less than 24 hours before the call.', decideBy(due)])
   assert.deepEqual(await ownerRelease(b.code, OWNER.xUserId, due), { ok: true })
   assert.deepEqual(money(), PAID)
 })
@@ -705,6 +711,133 @@ test('a refund that landed but can\'t be read back counts one try, however many 
   fakeEscrowControl.clearFailures()
   assert.equal((await settleAt(plus(off, H), b.code)).state, 'refunded')
   assert.deepEqual(money(), BACK)
+})
+
+/** The node has not seen the payment yet. */
+const BEHIND = () => ({ collected: false, capturable: 0n, refundable: 0n })
+
+test('a node that has not seen the payment yet never turns into a refund that did not happen', db, async () => {
+  const t = clockNow()
+  const b = await funded(t)
+  fakeEscrowControl.staleReads(BEHIND)
+  const off = good(await doAt(plus(t, M), b.code, ANA, 'call_off'))
+  assert.deepEqual([off.state, off.callDecision!.to, off.callTries], ['funded', 'refunded', 1])
+  assert.deepEqual(money(), HELD)
+  fakeEscrowControl.staleReads(null)
+  assert.equal((await settleAt(plus(t, H), b.code)).state, 'refunded')
+  assert.deepEqual(money(), BACK)
+  // The same for a post, on the owner's refund.
+  const p = await seedRequest({ creatorId: ana, founderId: ben, format: 'post', priceCents: 20000, now: t })
+  await seedAccept(p.code, ANA.xUserId, WALLET, t)
+  await seedPayment(p.code, t, { payer: PAYER })
+  fakeEscrowControl.setClock(() => t)
+  good(await authorizeAndFund(p.code, BEN.xUserId, SIG, PAYER, t))
+  const due = plus((await getBooking(p.code))!.dueAt!, D)
+  fakeEscrowControl.staleReads(BEHIND)
+  assert.equal((await settleAt(due, p.code)).state, 'funded')
+  fakeEscrowControl.staleReads(null)
+  assert.equal((await settleAt(due, p.code)).state, 'missed')
+  assert.deepEqual([money().payer, money().voids], [0n, 2])
+})
+
+test('a payment that landed but was never recorded is not lapsed on a read that is behind', db, async () => {
+  const t = clockNow()
+  const b = await accepted(t)
+  await seedPayment(b.code, t, { payer: PAYER })
+  fakeEscrowControl.setClock(() => t)
+  fakeEscrowControl.slowNext('authorize')
+  assert.ok('error' in (await authorizeAndFund(b.code, BEN.xUserId, SIG, PAYER, t)))
+  fakeEscrowControl.mineNext()
+  fakeEscrowControl.staleReads(BEHIND)
+  assert.equal((await settleAt(plus(t, 3 * D), b.code)).state, 'accepted')
+  fakeEscrowControl.staleReads(null)
+  assert.equal((await settleAt(plus(t, 3 * D + H), b.code)).state, 'funded')
+})
+
+test('a call whose remainder void fails after the payout keeps trying it', db, async () => {
+  const t = clockNow()
+  const b = await live(t)
+  // A call never pays less than it holds; a lower total is seeded so the remainder exists.
+  await sql`update bookings set price_cents = 10000, fee_cents = 2500, total_cents = 12500 where id = ${b.id}`
+  fakeEscrowControl.failNext('void', RPC(), 1)
+  const r = await settleAt(plus(t, PAYOUT), b.code)
+  assert.deepEqual([r.state, r.pendingTx?.effect], ['released', 'void_rest'])
+  assert.equal((await settleAt(plus(t, PAYOUT + H), b.code)).pendingTx, null)
+  assert.deepEqual([money().person, money().fee, money().payer, money().voids], [usdc(10000), usdc(2500), -usdc(12500), 1])
+})
+
+// ---- the owner's 7 days ----
+
+const alerts = async (code: string) => (await sql`select title, dedupe_key, email->>'subject' as subject from notifications where booking_code = ${code} and kind = 'owner_alert' and user_x_id = ${OWNER.xUserId} order by id`).map((r) => String(r.dedupe_key).split(':').at(-1))
+
+test('a turn that starts only by time passing: alerts at once and on days 3, 5 and 6, then a full refund', db, async () => {
+  const t = clockNow()
+  const b = await funded(t)
+  good(await doAt(plus(t, H), b.code, ANA, 'set_time', { callAt: plus(t, CALL) }))
+  good(await doAt(plus(t, CALL), b.code, ANA, 'report', { report: 'no_show' }))
+  const turn = plus(t, CALL + D)
+  const at = async (ms: number) => {
+    fakeEscrowControl.setClock(() => plus(turn, ms))
+    // Twice, as a rerun cron would.
+    await sweep(plus(turn, ms), { provider: noX })
+    await sweep(plus(turn, ms), { provider: noX })
+    return alerts(b.code)
+  }
+  assert.deepEqual(await at(-1), [])
+  assert.deepEqual(await at(0), ['day0'])
+  assert.deepEqual(await at(3 * D - 1), ['day0'])
+  assert.deepEqual(await at(3 * D), ['day0', 'day3'])
+  assert.deepEqual(await at(5 * D), ['day0', 'day3', 'day5'])
+  assert.deepEqual(await at(6 * D), ['day0', 'day3', 'day5', 'day6'])
+  good(await doAt(plus(turn, 6 * D), b.code, ANA, 'add_note', { note: 'I waited' }))
+  assert.deepEqual(await doAt(plus(turn, 6 * D), b.code, EVE, 'add_note', { note: 'Me too' }), NOT_YOU)
+  assert.ok((await bookingsNeedingOwner(plus(turn, 6 * D)))[0].sides!.includes('The person added: "I waited"'))
+  assert.equal((await settleAt(plus(turn, 7 * D - 1), b.code)).state, 'flagged')
+  assert.deepEqual(money(), HELD)
+  assert.equal((await at(7 * D)).length, 4)
+  assert.equal((await getBooking(b.code))!.state, 'refunded')
+  assert.deepEqual(money(), BACK)
+})
+
+test('a page view can start the turn too, and the owner is told right then; after a stopped cron, once', db, async () => {
+  const t = clockNow()
+  const b = await reported(t, ANA, 'other')
+  assert.deepEqual(await alerts(b.code), ['day0'])
+  const c = await funded(t)
+  good(await doAt(plus(t, D), c.code, ANA, 'had_call'))
+  // The answer time passed days ago and nothing ran: the owner still gets their whole 7 days.
+  const late = plus(t, 9 * D)
+  const seen = await settleAt(late, c.code)
+  assert.deepEqual([seen.state, seen.callOwnerSince], ['flagged', late])
+  assert.deepEqual(await alerts(c.code), ['day0'])
+  fakeEscrowControl.setClock(() => plus(late, 5 * D + H))
+  await sweep(plus(late, 5 * D + H), { provider: noX })
+  assert.deepEqual(await alerts(c.code), ['day0', 'day5'])
+})
+
+test('each decision that keeps failing alerts the owner again, not once per booking for good', db, async () => {
+  const t = clockNow()
+  const b = await reported(t, ANA, 'other')
+  fakeEscrowControl.failNext('capture', RPC(), 999)
+  fakeEscrowControl.failNext('void', RPC(), 999)
+  const from = plus(t, CALL + 2 * H)
+  const fail = async (start: Date) => {
+    for (let h = 0; h < 6; h++) {
+      fakeEscrowControl.setClock(() => plus(start, h * H))
+      await sweep(plus(start, h * H), { provider: noX })
+    }
+  }
+  fakeEscrowControl.setClock(() => from)
+  assert.deepEqual(await ownerRelease(b.code, OWNER.xUserId, from), { ok: true })
+  await fail(plus(from, H))
+  assert.equal((await alerts(b.code)).length, 2)
+  // They refund it instead: a new decision, and its failures are told too.
+  assert.deepEqual(await ownerRefund(b.code, OWNER.xUserId, plus(from, 8 * H)), { ok: true })
+  await fail(plus(from, 9 * H))
+  assert.equal((await alerts(b.code)).length, 3)
+  await fail(plus(from, 15 * H + 3 * D))
+  assert.deepEqual((await alerts(b.code)).at(-1), 'day3')
+  assert.deepEqual(money(), HELD)
 })
 
 test('the decision is committed before anything is sent', db, async () => {

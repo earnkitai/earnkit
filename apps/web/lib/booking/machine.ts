@@ -1,7 +1,7 @@
 import type { Address, Hex } from 'viem'
 import { usdcUnits, type PaymentInfo } from '../chain/payment-info'
 import type { CallTopic, Format } from '../formats'
-import { applyCall, callClock, callPickBy, callWindowEnd, isCallEvent, type CallDecision, type CallEvent, type CallInput, type CallReport } from './call-rules'
+import { applyCall, callClock, callPickBy, callWindowEnd, isCallEvent, type CallDecision, type CallEvent, type CallInput, type CallNotes, type CallReport } from './call-rules'
 import { CANT, clean, COUNTER_MS, LIVE_OVERDUE_MS, MAX_PRICE_CENTS, MIN_PRICE_CENTS, MOVED, NO_WALLET, NOTE_MAX, ONE_COUNTER, PAID_OUT, pastCaptureLimit, PAY_MS, plus, pricePatch, reached, validDate, validReceiver } from './rules'
 
 export type { CallDecision, CallEvent, CallReport, Side } from './call-rules'
@@ -187,6 +187,12 @@ export type Booking = {
   callReport?: CallReport | null
   /** A call: a refund or a payout that is decided, saved before anything is sent to the chain. */
   callDecision?: CallDecision | null
+  /** A call: until when the founder may correct the first time they entered. Null once it changed in any way. */
+  callFixBy?: Date | null
+  /** A call: when a dispute became the owner's to decide (state flagged). */
+  callOwnerSince?: Date | null
+  /** A call: one more note from each side, while the owner decides. */
+  callNotes?: CallNotes | null
   /** A call: failed tries at moving the money for this decision, and no new one before callRetryAt (store.ts). */
   callTries?: number
   callRetryAt?: Date | null
