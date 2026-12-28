@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { db, signIn } from '../helpers/booking';
 import { look, slowScripts } from '../helpers/look';
@@ -201,6 +202,7 @@ test('settings: shown, emails off and on again with a code, and signing out', as
   await expect(page.locator('nav').getByRole('link', { name: 'Your intros' })).toBeVisible();
   await look(page, 'intros');
   const show = page.getByRole('switch', { name: /Show me/ });
+  await expect(page.locator('main')).toContainText('once we’ve had a look');
   await show.click();
   await expect.poll(async () => (await db((sql) => sql`select shown from kit.intro_people where id = ${id.founder}`))[0].shown).toBe(true);
   const emails = page.getByRole('switch', { name: /Emails/ });
@@ -228,13 +230,29 @@ test('the home page: nobody at all, then only who turned it on, with nothing abo
   await expect(page.locator('nav .btn, nav .navbtn').filter({ hasNotText: 'Get an intro' })).toHaveCount(0);
   await look(page, 'home-0');
   const id = await pair({ x: true });
-  await db((sql) => sql`update kit.intro_people set photo_url = '/fixtures/maya_builds.png', shown = (id = ${id.founder}), other = '{"needs":"marker words"}'`);
+  const logo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  await db((sql) => sql`update kit.intro_people set photo_url = '/fixtures/maya_builds.png', shown = (id = ${id.founder}), other = '{"needs":"marker words"}', logo = ${logo}, logo_type = 'image/png'`);
+  await page.goto('/');
+  await expect(page.locator('.wk'), 'not before the owner had a look').toHaveCount(0);
+  const theLogo = async () => (await page.request.get(`/intro/logo/${id.founder}`)).status();
+  expect(await theLogo()).toBe(404);
+  await signIn(page, 'samokoro', '/admin');
+  await button(page, 'Show them').click();
+  await page.locator('.dsure').getByRole('button', { name: 'Show them' }).click();
+  await expect(page.locator('.dtold')).toHaveText('They can be on the home page now.');
+  expect(await theLogo()).toBe(200);
+  await page.context().clearCookies();
   await page.goto('/');
   await expect(page.locator('.wk')).toHaveCount(1);
   await expect(page.locator('.wk')).toContainText('First name');
   await expect(page.locator('.wk')).toContainText('Startup founder, one.example');
   expect(await page.content()).not.toMatch(/marker words|Second name|founder\d/);
   await look(page, 'home-1');
+  // A new photo from X, and they are gone until the owner looks again.
+  await db((sql) => sql`update kit.intro_people set photo_url = '/fixtures/devtom.png' where id = ${id.founder}`);
+  await page.goto('/');
+  await expect(page.locator('.wk')).toHaveCount(0);
+  expect(await theLogo()).toBe(404);
 });
 
 test('everything can be reached and pressed: 44 px, by keyboard, with less motion', async ({ page }) => {
@@ -289,6 +307,24 @@ test('the rest of the site knows: nav, sitemap, robots, the creators’ page, an
   expect(new URL(page.url()).pathname).toBe('/home');
   await expect(page.getByRole('link', { name: 'Your intros' })).toBeVisible();
   await expect(page.getByText('People can now pay to talk to you')).toHaveCount(0);
+});
+
+test('nobody can ask for a new call: not on a profile, not at its address, not by the request itself', async ({ page }) => {
+  await signIn(page, 'maya_builds', '/');
+  await db((sql) => sql`update kit.creators set live = true, call_on = true, call_price = 100, call_roles = '{founder}', call_for = '{advice}', call_not_for = '{}' where handle_lc = 'maya_builds'`);
+  await page.goto('/@maya_builds');
+  await expect(page.locator('main')).toContainText('Not taking calls right now');
+  await look(page, 'profile-calls-off');
+  expect(await page.content()).not.toMatch(/Ask for a call|Book a call|15 minute video call|maya_builds\/ask/);
+  await page.goto('/@maya_builds/ask');
+  expect(new URL(page.url()).pathname).toBe('/@maya_builds');
+  // The page with the form can't be opened, so the action's id comes from what the server built for it.
+  const built = JSON.parse(readFileSync('.next/dev/server/app/u/[handle]/ask/page/server-reference-manifest.json', 'utf8')) as { node: Record<string, { exportedName: string }> };
+  const id = Object.entries(built.node).find(([, a]) => a.exportedName === 'askCallAction')![0];
+  await signIn(page, 'devtom', '/');
+  const res = await page.request.post('/@maya_builds', { headers: { 'next-action': id, 'content-type': 'text/plain;charset=UTF-8', origin: new URL(page.url()).origin }, data: JSON.stringify([{ handle: 'maya_builds', topic: 'advice', note: 'Would love 15 minutes.' }]) });
+  expect(await res.text()).toContain('booked any more');
+  expect((await db((sql) => sql`select 1 from kit.bookings`)).length).toBe(0);
 });
 
 /** A link of theirs (at: for one intro), and what this browser keeps of links. */

@@ -5,6 +5,7 @@ import { DAY_MS, isStuck, OWNER_SAYS, type Asker, type OwnerWhy } from './base'
 import { OPEN } from './match'
 import { MAIL, UNUSED_DAYS } from './owner-mail'
 import { stoppedOf } from './people'
+import { askToBeShown, shownNow, type Asks } from './shown'
 import { introsForOwner, side, someone, type OwnerView, type Side } from './view'
 
 /**
@@ -14,10 +15,10 @@ import { introsForOwner, side, someone, type OwnerView, type Side } from './view
 
 /** A payment only the owner can solve. what: how settleByHand knows it. byHand: whether it may be closed there now. */
 export type StuckMoney = { what: { code: string } | { paymentId: string }; code: string; founder: string; cents: number; payment: string | null; says: string; since: Date; byHand: boolean }
-export type UnsentEmail = { key: string; code: string | null; what: string; to: string; why: string; since: Date; /** An earlier try may have arrived. */ maybe: boolean }
+export type UnsentEmail = { key: string; code: string | null; what: string; to: string; why: string; since: Date; /** A code is of no use any more: they ask for a new one. */ again: boolean; /** An earlier try may have arrived. */ maybe: boolean }
 /** open: their intros that have not ended. */
 export type DeskPerson = Side & { stopped: boolean; away: boolean; open: string[] }
-export type IntroDesk = { matches: OwnerView[]; refunds: OwnerView[]; stuck: StuckMoney[]; unsent: UnsentEmail[]; unused: OwnerView[]; people: DeskPerson[]; /** Newer people who are not in the list. */ more: number }
+export type IntroDesk = { matches: OwnerView[]; /** Who asked to be on the home page. */ faces: Asks[]; /** Ids of who is there now. */ front: number[]; refunds: OwnerView[]; stuck: StuckMoney[]; unsent: UnsentEmail[]; unused: OwnerView[]; people: DeskPerson[]; /** Newer people who are not in the list. */ more: number }
 
 /** More than this many people at once make the page slow on a phone. */
 const PEOPLE = 500
@@ -25,7 +26,9 @@ const PEOPLE = 500
 /** Null for anyone but the owner. */
 export async function introDesk(who: Asker, now: Date = clockNow()): Promise<IntroDesk | null> {
   if (!isOwner(who.xUserId)) return null
-  const [matches, refunds, paid, money, mail, rows, [{ n }]] = await Promise.all([
+  const [faces, front, matches, refunds, paid, money, mail, rows, [{ n }]] = await Promise.all([
+    askToBeShown(),
+    shownNow(),
     introsForOwner(who, 'found'),
     introsForOwner(who, 'refund_asked'),
     sql`select code from intros where state = 'paid' and paid_at <= ${new Date(now.getTime() - UNUSED_DAYS * DAY_MS)}`,
@@ -46,14 +49,14 @@ export async function introDesk(who: Asker, now: Date = clockNow()): Promise<Int
   const stopped = await stoppedOf(rows.map((r) => r.p.email))
   const waiting = new Set(paid.map((r) => r.code))
   return {
-    matches, refunds,
+    faces, front, matches, refunds,
     unused: waiting.size ? (await introsForOwner(who, 'paid')).filter((i) => waiting.has(i.code)) : [],
     stuck: money.map((r) => ({
       what: r.back ? { paymentId: r.back } : { code: r.code }, code: r.code, founder: r.founder, cents: r.cents, payment: r.payment, says: OWNER_SAYS[r.why as OwnerWhy], since: r.since,
       byHand: r.state === 'refunding' && isStuck(r.why),
     })),
     unsent: mail.map((r) => ({
-      key: r.key, code: r.code, what: MAIL[r.kind], why: r.error ?? 'no answer', since: r.gave_up_at, maybe: r.maybe_at !== null,
+      key: r.key, code: r.code, what: MAIL[r.kind], why: r.error ?? 'no answer', since: r.gave_up_at, maybe: r.maybe_at !== null, again: r.kind !== 'confirm',
       to: r.newcomer ?? (r.kind === 'ask' ? r.person : r.kind === 'meet' ? `${r.founder} and ${r.person}` : r.founder),
     })),
     people: rows.map((r) => ({ ...side(r.p), stopped: stopped.has(r.p.email.toLowerCase()), away: r.away, open: r.open })),

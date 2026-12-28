@@ -28,7 +28,9 @@ create table if not exists kit.intro_people (
   approved text, -- what the owner last let others see of them, as lookOf in lib/intros/people.ts writes it: the person sees this, whatever changed since
   look_again boolean not null default false, -- the owner has to look again, also when it is all back as it was approved
   turned_away_at timestamptz, -- the owner wants no new intros for them (turnAway in lib/intros/match.ts); they are not told
-  shown boolean not null default false,
+  shown boolean not null default false, -- they want to be on the home page; they are once the owner said yes to how they look there
+  front_look text, -- the look on the home page the owner last decided about, as lib/intros/shown.ts writes it, and what they said:
+  front_ok boolean not null default false,
   logo bytea check (octet_length(logo) <= 262144),
   logo_type text check (char_length(logo_type) <= 40),
   created_at timestamptz not null default now(),

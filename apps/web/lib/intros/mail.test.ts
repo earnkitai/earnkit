@@ -235,11 +235,24 @@ test('the owner can have one that was given up tried again', db, async () => {
   assert.equal((await run()).sent, 1)
   assert.ok('error' in (await sendAgain(key, { xUserId: OWNER }, NOW)), 'it was sent')
 })
-test('intros off, or no key: nothing is sent and nothing is touched', db, async () => {
-  await due('ask')
+test('a code is not sent again: by then it no longer works', db, async () => {
+  await sql`insert into intro_emails (dedupe_key, kind, person_id, address, nonce, gave_up_at) select 'confirm:x', 'confirm', id, ${'a'.repeat(22)}, 'nonce', ${NOW} from intro_people limit 1`
+  assert.ok('error' in (await sendAgain('confirm:x', { xUserId: OWNER }, NOW)))
+})
+test('intros off: only the news about money that goes back', db, async () => {
   process.env.KIT_INTROS = '0'
-  assert.equal((await run()).off, true)
-  delete process.env.KIT_INTROS
+  try {
+    for (const kind of ['ask', 'yes', 'meet', 'remind_1', 'remind_5', 'did_you_meet'] as const) {
+      await due(kind)
+      assert.deepEqual(await run(), { off: false, sent: 0, closed: 0, failed: 0, gaveUp: 0 }, kind)
+    }
+    await fresh('refunded')
+    await due('refund')
+    assert.equal((await run()).sent, 1)
+  } finally { delete process.env.KIT_INTROS }
+})
+test('no key: nothing is sent and nothing is touched', db, async () => {
+  await due('ask')
   delete process.env.KIT_FAKE_MAIL
   assert.equal((await run()).off, true, 'KIT_FAKE_ESCROW is on, so no real email either')
   process.env.KIT_FAKE_MAIL = '1'

@@ -174,7 +174,8 @@ export async function pairByHand(who: Asker, founderId: number, personId: number
 
 /**
  * The owner wants no new intros for them, on either side, or takes that back (away: false). Pairs nobody was asked about are
- * dropped, and stay so: a pair is made once, ever. Whoever was asked already, or paid, goes on as before. They are not told.
+ * dropped, and stay so: a pair is made once, ever. Whoever was asked already, or paid, goes on as before. They leave the
+ * home page, and need a new yes to be there again. They are not told.
  */
 export async function turnAway(who: Asker, personId: number, away: boolean, now: Date = clockNow()): Promise<{ ok: true } | { error: string }> {
   if (!isOwner(who.xUserId)) return { error: NOT_YOU }
@@ -183,7 +184,7 @@ export async function turnAway(who: Asker, personId: number, away: boolean, now:
     await oneAtATime(tx, 'people')
     // Before their row, as every move of an intro does.
     if (away) await tx`update intros set state = 'dropped', ended_at = ${now} where state = 'found' and (founder_id = ${personId} or person_id = ${personId})`
-    const [r] = await tx`update intro_people set turned_away_at = ${away ? now : null} where id = ${personId} returning 1`
+    const [r] = await tx`update intro_people set turned_away_at = ${away ? now : null}, front_look = null, front_ok = false where id = ${personId} returning 1`
     return r ? { ok: true as const } : { error: 'Pick someone.' }
   })
 }

@@ -8,7 +8,7 @@ import {
 import { MailError, resendKey, resendSender, type EmailSender, type OutgoingEmail } from '../notify/send'
 import { isOwner, NOT_YOU } from '../booking/admin'
 import { siteUrl } from '../site'
-import { introsOn, isStuck, type Asker } from './base'
+import { introsOn, isStuck, MONEY_MAIL, type Asker } from './base'
 import { fakeMailOn, fakeSend } from './fake-mail'
 import { askLater, COLUMNS, MOVED_ON, notIntroduced, overdue, toIntro, type IntroRow } from './intro'
 import { offUrl, openUrl, signLink } from './links'
@@ -47,7 +47,10 @@ type Row = Record<string, any>
 /** close: its moment has passed. up: give up. gone: the row was dealt with already. */
 type Next = { mail: Pick<OutgoingEmail, 'to' | 'subject' | 'html' | 'text' | 'headers' | 'replyTo'> } | { close: string } | { up: string } | { gone: true }
 
-export type MailCounts = { /** Intros are off, or there is no mail key. */ off: boolean; sent: number; closed: number; /** Failed, and tried again later. */ failed: number; gaveUp: number }
+/** These go out while intros are off, too. */
+const ANY_TIME = [...MONEY_MAIL, 'owner']
+
+export type MailCounts = { /** There is no mail key. */ off: boolean; sent: number; closed: number; /** Failed, and tried again later. */ failed: number; gaveUp: number }
 
 function logged(step: string, e: unknown) {
   console.error(`intros: ${step} failed ${e instanceof MailError ? `${e.status} ${e.code ?? ''}`.trim() : e instanceof Error ? e.name : 'unknown'}`)
@@ -171,7 +174,7 @@ async function unmeet(i: IntroRow, e: Row, now: Date): Promise<Next> {
 async function take(now: Date): Promise<Row | null> {
   const [e] = await sql`with due as (
       select dedupe_key from intro_emails
-      where sent_at is null and closed_at is null and gave_up_at is null and coalesce(next_at, created_at) <= ${now}
+      where sent_at is null and closed_at is null and gave_up_at is null and coalesce(next_at, created_at) <= ${now} ${introsOn() ? sql`` : sql`and kind in ${sql(ANY_TIME)}`}
       order by kind = 'confirm' desc, coalesce(next_at, created_at), dedupe_key limit 1 for update skip locked)
     update intro_emails e set tries = e.tries + 1, next_at = ${new Date(now.getTime() + LEASE_MS)}
     from due where e.dedupe_key = due.dedupe_key returning e.*`
@@ -230,7 +233,7 @@ async function sendOne(send: EmailSender, e: Row, now: Date): Promise<{ is: 'sen
 /** Sends what is due, for at most ms. Any number of these may run at once. now: also how a test moves the time while it runs. */
 export async function sendDue(o: { ms?: number; now?: () => Date } = {}): Promise<MailCounts> {
   const c: MailCounts = { off: false, sent: 0, closed: 0, failed: 0, gaveUp: 0 }
-  const send = introsOn() ? getSender() : null
+  const send = getSender()
   if (!send) return { ...c, off: true }
   const [end, now] = [performance.now() + (o.ms ?? 45_000), o.now ?? clockNow]
   for (let quiet = 0; quiet < FAILS && performance.now() < end; ) {
@@ -267,9 +270,9 @@ export async function sendNow(o: { now?: () => Date; pauses?: number[] } = {}): 
   }
 }
 
-/** The owner has one that was given up tried again, from the start (Task 5). If an earlier try did go out more than a day ago, it goes twice: that is theirs to judge. */
+/** The owner has one that was given up tried again, from the start. Not a code, which is long over by then. If an earlier try did go out more than a day ago, it goes twice: that is theirs to judge. */
 export async function sendAgain(dedupeKey: string, who: Asker, now: Date = clockNow()): Promise<{ ok: true } | { error: string }> {
   if (!isOwner(who.xUserId)) return { error: NOT_YOU }
-  const done = await sql`update intro_emails set gave_up_at = null, tries = 0, maybe_at = null, next_at = ${now}, error = null where dedupe_key = ${dedupeKey} and gave_up_at is not null and kind <> 'owner' returning 1`
+  const done = await sql`update intro_emails set gave_up_at = null, tries = 0, maybe_at = null, next_at = ${now}, error = null where dedupe_key = ${dedupeKey} and gave_up_at is not null and kind not in ('owner', 'confirm') returning 1`
   return done.length ? { ok: true } : { error: 'There is nothing to send again.' }
 }

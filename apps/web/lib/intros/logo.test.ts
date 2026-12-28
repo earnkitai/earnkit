@@ -5,8 +5,9 @@ import type { Answer, Web } from '../safe-fetch'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { asLogo, findLogo, iconsIn, keepLogo, logoResponse } from './logo'
 import { savePerson, setShown } from './people'
-import { shownLogo, shownPeople } from './shown'
-import { linkTo, seedIntro, seedNeeder, seedPerson } from './test-people'
+import { turnAway } from './match'
+import { askToBeShown, decideShown, shownLogo, shownNow, shownPeople } from './shown'
+import { linkTo, OWNER, seedIntro, seedNeeder, seedPerson } from './test-people'
 import { logoOfOther } from './view'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
@@ -14,6 +15,7 @@ before(async () => { if (!db.skip) await migrate() })
 beforeEach(async () => { if (!db.skip) await resetKitForTests() })
 after(async () => { if (!db.skip) await sql.end() })
 
+process.env.KIT_OWNER_X_IDS = OWNER
 const NOW = new Date('2027-02-01T10:00:00Z')
 function png(w = 180, h = 180, extra = 0): Buffer {
   const b = Buffer.alloc(40 + extra)
@@ -108,44 +110,88 @@ test('is served as an image that can do nothing', async () => {
   assert.equal(logoResponse(null).status, 404)
 })
 
-test('on the home page: only who turned it on, with a confirmed address and a photo, and nothing about what they look for', db, async () => {
+const owner = { xUserId: OWNER }
+/** The owner says yes to everyone who asks, as they look now. */
+const showAll = async () => { for (const p of await askToBeShown()) assert.deepEqual(await decideShown(owner, p.id, p.look, true), { ok: true }) }
+const there = async (id: number) => [(await shownPeople()).length, !!(await shownLogo(id)), (await shownNow()).includes(id)]
+const wanted = async () => (await askToBeShown()).map((p) => p.id)
+
+test('on the home page: only who asked, with a confirmed address and a photo, and nothing about what they look for', db, async () => {
   const yes = await seedPerson({ name: 'First name', site: 'https://www.acme.example/x', needs: ['ai'], other: { builds: 'secret thing' } })
   const off = await seedPerson()
-  await sql`update intro_people set shown = true where id <> ${off}`
   await seedPerson({ confirmed: false })
   await seedPerson({ x: null })
-  await sql`update intro_people set shown = true where id <> ${off}`
-  await sql`update intro_people set logo = ${png()}, logo_type = 'image/png'`
+  await sql`update intro_people set shown = (id <> ${off}), logo = ${png()}, logo_type = 'image/png'`
+  assert.deepEqual(await there(yes), [0, false, false], 'not before the owner had a look')
+  assert.deepEqual(await wanted(), [yes])
+  assert.doesNotMatch(JSON.stringify(await askToBeShown()), /secret thing|@example/)
+  await showAll()
   const all = await shownPeople()
-  assert.equal(all.length, 1)
-  assert.deepEqual({ ...all[0], logo: all[0].logo?.split('?')[0], photo: 0 }, { name: 'First name', photo: 0, role: 'Startup founder', company: 'acme.example', logo: `/intro/logo/${yes}` })
-  assert.ok(await shownLogo(yes))
-  assert.equal(await shownLogo(off), null)
+  assert.deepEqual(all.map((p) => ({ ...p, photo: 0 })), [{ name: 'First name', photo: 0, role: 'Startup founder', company: 'acme.example', logo: `/intro/logo/${yes}` }])
+  assert.deepEqual([await there(yes), await there(off), await wanted()], [[1, true, true], [1, false, false], []])
   await setShown({ link: await linkTo('person', yes) }, false)
-  assert.deepEqual(await shownPeople(), [])
-  assert.equal(await shownLogo(yes), null)
+  assert.deepEqual(await there(yes), [0, false, false])
 })
 
-test('nobody stands on a tower while a founder is asked to guess: asked, or said yes and not paid for', db, async () => {
-  const f = await seedPerson({ x: null })
-  const p = await seedNeeder({ name: 'First name' })
+test('any change of what is shown takes them away at once, until the owner looked again', db, async () => {
+  const id = await seedPerson()
   await sql`update intro_people set shown = true, logo = ${png()}, logo_type = 'image/png'`
-  const code = await seedIntro(f, p, 'asked', NOW)
-  const there = async () => [(await shownPeople()).length, !!(await shownLogo(p))]
-  assert.deepEqual(await there(), [0, false])
-  await sql`update intros set state = 'yes', answered_at = ${NOW}, kind = 'developers', team = 'small', timing = 'month' where code = ${code}`
-  assert.deepEqual(await there(), [0, false])
-  await sql`update intros set state = 'passed', ended_at = ${NOW} where code = ${code}`
-  assert.deepEqual(await there(), [1, true])
-  // The founder, who is not the one to be guessed, stays.
-  await sql`update intro_people set photo_url = 'https://img.example/f.jpg' where id = ${f}`
-  await sql`update intros set state = 'asked' where code = ${code}`
-  assert.equal((await shownPeople()).length, 1)
+  for (const [what, change] of Object.entries({
+    name: sql`name = 'Someone else'`, photo: sql`photo_url = 'https://img.example/new.jpg'`, kind: sql`kind = 'ai'`, site: sql`site = 'https://new.example'`,
+    logo: sql`logo = ${png(200, 200)}`, 'no logo': sql`logo = null, logo_type = null`, 'a logo': sql`logo = ${png()}, logo_type = 'image/png'`,
+  })) {
+    await showAll()
+    assert.equal((await shownPeople()).length, 1, what)
+    await sql`update intro_people set ${change}`
+    assert.deepEqual(await there(id), [0, false, false], what)
+    assert.deepEqual(await wanted(), [id], what)
+  }
+  await showAll()
+  await sql`update intro_people set needs = '{ai}', builds = 'design', approved = null, look_again = true`
+  assert.equal((await shownPeople()).length, 1, 'what is not shown changes nothing, nor does the yes for matches')
+})
+
+test('"Not now" holds until they look different; turned away, they are gone, and need a new yes once back', db, async () => {
+  const id = await seedPerson()
+  await sql`update intro_people set shown = true`
+  const [p] = await askToBeShown()
+  assert.deepEqual(await decideShown(owner, id, p.look, false), { ok: true })
+  assert.deepEqual([await wanted(), await there(id)], [[], [0, false, false]])
+  await sql`update intro_people set name = 'New name'`
+  assert.deepEqual(await wanted(), [id])
+  assert.ok('error' in (await decideShown(owner, id, p.look, true)), 'what the page showed is not what they look like now')
+  await showAll()
+  await turnAway(owner, id, true, NOW)
+  assert.deepEqual([await wanted(), await there(id)], [[], [0, false, false]])
+  await turnAway(owner, id, false, NOW)
+  assert.deepEqual([await wanted(), await there(id)], [[id], [0, false, false]])
+})
+
+test('only the owner decides who is shown', db, async () => {
+  const id = await seedPerson({ x: 'x-me' })
+  await sql`update intro_people set shown = true`
+  const [p] = await askToBeShown()
+  for (const who of [{}, { xUserId: 'x-me' }, { link: await linkTo('person', id) }]) assert.ok('error' in (await decideShown(who, id, p.look, true)))
+  assert.ok('error' in (await decideShown(owner, NaN, p.look, true)))
+  assert.deepEqual(await there(id), [0, false, false])
+})
+
+test('who is shown never reacts to an intro, so nobody can tell from it who was asked', db, async () => {
+  const f = await seedPerson({ x: null })
+  const p = await seedNeeder()
+  await sql`update intro_people set shown = true, logo = ${png()}, logo_type = 'image/png'`
+  await showAll()
+  for (const state of ['found', 'asked', 'yes', 'passed', 'paid', 'introduced', 'refunded']) {
+    await sql`delete from intros`
+    await seedIntro(f, p, state, NOW)
+    assert.deepEqual(await there(p), [1, true, true], state)
+  }
 })
 
 test('never more people than the city has places for', db, async () => {
   for (let i = 0; i < 6; i++) await seedPerson()
   await sql`update intro_people set shown = true`
+  await showAll()
   assert.equal((await shownPeople()).length, 4)
 })
 

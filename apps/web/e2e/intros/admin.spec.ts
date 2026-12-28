@@ -200,6 +200,57 @@ test('two people paired by hand, one turned away and back, and emails on again',
   await expect(off).toHaveCount(0);
 });
 
+test('a code that never went out is not offered again', async ({ page }) => {
+  const id = await pair();
+  await db((sql) => sql`insert into kit.intro_emails (dedupe_key, kind, person_id, address, nonce, gave_up_at, error) values ('confirm:x', 'confirm', ${id.person}, ${'a'.repeat(22)}, 'nonce', now(), 'timeout')`);
+  await admin(page);
+  const unsent = part(page, 'Emails that didn’t arrive');
+  await expect(unsent).toContainText('They have to ask for a new one.');
+  await expect(unsent.getByRole('button')).toHaveCount(0);
+});
+
+test('who asked to be on the home page: "Not now", and a match says when the person is there', async ({ page }) => {
+  await waits('cccccccccc');
+  const logo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  await db((sql) => sql`update kit.intro_people set shown = true, photo_url = '/fixtures/maya_builds.png', logo = ${logo}, logo_type = 'image/png'`);
+  await admin(page);
+  const faces = part(page, /^Asked to be on the home page/);
+  await expect(faces.locator('.drow')).toHaveCount(2);
+  await expect(faces).toContainText('Startup founder');
+  await look(page, 'admin-faces');
+  await tap(page, faces.locator('.drow', { hasText: 'First name' }), 'Not now', 'Not now');
+  await expect(faces.locator('.drow')).toHaveCount(1);
+  await expect(page.locator('.dnote')).toHaveCount(0);
+  await tap(page, faces, 'Show them', 'Show them');
+  await expect(faces).toHaveCount(0);
+  await expect(page.locator('.dnote')).toHaveText('Second name is on the home page right now, so First name could guess who it is.');
+  await look(page, 'admin-guess');
+  await page.reload();
+  await expect(faces).toHaveCount(0);
+});
+
+test('with a link of somebody else open, the owner still gets the owner’s view, and no other account its own', async ({ page }) => {
+  const id = await waits('dddddddddd');
+  const third = await db(async (sql) => Number((await sql`insert into kit.intro_people (name, kind, meets, builds, needs, other, site, email) values ('Third name', 'ai', '{shops}', 'design', '{}', '{}', 'https://three.example', 'third@three.example') returning id`)[0].id));
+  await db((sql) => sql`update kit.intro_people set x_user_id = 'fx-maya_builds' where id = ${id.founder}`);
+  await db((sql) => sql`update kit.intros set state = 'yes', asked_at = now(), answered_at = now(), kind = 'developers', team = 'small', timing = 'month'`);
+  // The link first, then X in the same browser: signing in ends an opened link, so its cookie is put back.
+  for (const [handle, sees] of [['samokoro', true], ['maya_builds', false]] as const) {
+    await be(page, third, 'third@three.example');
+    const opened = (await page.context().cookies()).filter((c) => c.name === 'kit_intro');
+    expect(opened).toHaveLength(1);
+    await signIn(page, handle, '/');
+    await page.context().addCookies(opened);
+    const res = await page.goto('/i/dddddddddd');
+    expect(res!.status(), handle).toBe(sees ? 200 : 404);
+    if (sees) {
+      await expect(page.locator('.iperson')).toHaveCount(2);
+      // Nor does it say that it is the page of the one whose link it was.
+      await expect(page.locator('main :is(form, button):visible')).toHaveCount(0);
+    } else expect(await page.content()).not.toMatch(/Second name|\$400/);
+  }
+});
+
 test('the owner reads an intro, and nothing on it can be pressed', async ({ page }) => {
   await waits();
   await admin(page);

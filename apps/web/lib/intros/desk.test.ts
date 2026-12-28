@@ -6,6 +6,7 @@ import { introDesk } from './desk'
 import { logoForOwner } from './logo'
 import { turnAway } from './match'
 import { hasStopped, lookOf, startEmails } from './people'
+import { decideShown } from './shown'
 import { later, lookNow, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
@@ -77,9 +78,10 @@ test('emails we gave up on, to whom, and whether one may have arrived', db, asyn
   const code = await seedIntro(f, p, 'introduced', NOW)
   for (const [kind, maybe] of [['ask', null], ['yes', NOW], ['meet', null]] as const)
     await sql`insert into intro_emails (dedupe_key, kind, intro_id, gave_up_at, maybe_at, error) select ${`${kind}:${code}`}, ${kind}, id, ${NOW}, ${maybe}, 'refused' from intros`
+  await sql`insert into intro_emails (dedupe_key, kind, person_id, address, nonce, gave_up_at) values ('confirm:x', 'confirm', ${p}, ${'a'.repeat(22)}, 'nonce', ${NOW})`
   await sql`insert into intro_emails (dedupe_key, kind, gave_up_at) values ('owner:match:x', 'owner', ${NOW})`
   const d = (await introDesk(owner, NOW))!
-  assert.deepEqual(d.unsent.map((e) => [e.key.split(':')[0], e.to, e.maybe]).sort(), [['ask', 'Pat', false], ['meet', 'Fay and Pat', false], ['yes', 'Fay', true]])
+  assert.deepEqual(d.unsent.map((e) => [e.key.split(':')[0], e.to, e.maybe, e.again]).sort(), [['ask', 'Pat', false, true], ['confirm', 'Pat', false, false], ['meet', 'Fay and Pat', false, true], ['yes', 'Fay', true, true]])
 })
 
 test('emails on again, for the one address, and once', db, async () => {
@@ -90,6 +92,15 @@ test('emails on again, for the one address, and once', db, async () => {
   assert.deepEqual((await introDesk(owner, NOW))!.people.map((x) => x.stopped), [true, false])
   assert.ok('error' in (await startEmails(owner, p)))
   assert.ok('error' in (await startEmails(owner, NaN)))
+})
+
+test('who asked to be on the home page, and who is there', db, async () => {
+  await sql`update intro_people set shown = true`
+  const { faces } = (await introDesk(owner, NOW))!
+  assert.deepEqual(faces.map((x) => x.name), ['Fay', 'Pat'])
+  await decideShown(owner, p, faces[1].look, true)
+  const d = (await introDesk(owner, NOW))!
+  assert.deepEqual([d.faces.map((x) => x.name), d.front], [['Fay'], [p]])
 })
 
 test('turned away, and back', db, async () => {

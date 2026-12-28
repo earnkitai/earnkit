@@ -11,6 +11,7 @@ import { sendAgain, sendNow } from '../../lib/intros/mail'
 import { pairByHand, turnAway } from '../../lib/intros/match'
 import { doRefund, settleByHand } from '../../lib/intros/pay'
 import { startEmails } from '../../lib/intros/people'
+import { decideShown } from '../../lib/intros/shown'
 import { makeLimiter } from '../../lib/rate-limit'
 
 /**
@@ -85,6 +86,10 @@ export async function pairThem(founderId: number, personId: number, look: string
 }
 export async function turnThemAway(personId: number, away: boolean): Promise<Done> {
   return owned('turn away', async (who) => say(await turnAway(who, Number(personId), away === true), away === true ? 'No new intros for them. They weren’t told.' : 'They can get intros again.'))
+}
+/** look: as the page showed them (shown.ts). */
+export async function showThem(personId: number, look: string, yes: boolean): Promise<Done> {
+  return owned('show', async (who) => say(await decideShown(who, Number(personId), String(look), yes === true), yes === true ? 'They can be on the home page now.' : 'Not shown. You’ll see them here again if they change something.'))
 }
 export async function emailsBackOn(personId: number): Promise<Done> {
   return owned('emails on', async (who) => say(await startEmails(who, Number(personId)), 'Our emails to them are on again.'))

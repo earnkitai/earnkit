@@ -8,6 +8,6 @@ export const dynamic = 'force-dynamic'
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const logo = introsOn() && /^[1-9]\d{0,14}$/.test(id) ? await shownLogo(Number(id)) : null
-  // Short, so that turning it off takes effect.
-  return logoResponse(logo, 'public, max-age=300')
+  // Kept nowhere, so that it is gone when they are.
+  return logoResponse(logo)
 }

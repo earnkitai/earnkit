@@ -8,7 +8,7 @@ import type { Side } from '../../lib/intros/view';
 import { buildsLine, dollars, needsList, oneOf } from '../(intros)/says';
 import { Avatar } from '../ui/Avatar';
 import { day } from '../ui/booking/format';
-import { askThem, closeByHand, emailsBackOn, giveBack, notAFit, pairThem, sendOnceMore, turnThemAway, type Done } from './intro-actions';
+import { askThem, closeByHand, emailsBackOn, giveBack, notAFit, pairThem, sendOnceMore, showThem, turnThemAway, type Done } from './intro-actions';
 
 /** Intros on the owner's page: what waits for a yes first, then everyone. Every button takes a second tap, as an email or money can't be taken back. */
 
@@ -77,7 +77,7 @@ export function IntroDeskView({ desk: d, looks }: { desk: IntroDesk; looks: Reco
   const here = d.people.filter((p) => !p.away && !p.stopped);
   const free = here.filter((p) => !p.open.length);
   const matched = here.filter((p) => p.open.length);
-  const waits = d.matches.length + d.refunds.length + d.stuck.length + d.unsent.length + d.unused.length;
+  const waits = d.matches.length + d.faces.length + d.refunds.length + d.stuck.length + d.unsent.length + d.unused.length;
   return (
     <Tell value={tell}>
       <div className="desk">
@@ -90,10 +90,29 @@ export function IntroDeskView({ desk: d, looks }: { desk: IntroDesk; looks: Reco
                 <Who p={m.founder} title="Wants to meet" />
                 <Who p={m.person} title={m.need ? 'Needs it' : 'You picked them'} needs />
               </div>
+              {d.front.includes(m.person.id) && <p className="dnote">{m.person.name} is on the home page right now, so {m.founder.name} could guess who it is.</p>}
               <div className="adbtns">
                 <Tap label="Ask them" sure={`We email ${m.person.name} and ask if they’d like to meet ${m.founder.name}.`} yes="Ask them" run={() => askThem(m.code, looks[m.founder.id])} />
                 <Tap quiet label="Not a fit" sure="These two are never paired again." yes="Drop it" run={() => notAFit(m.code)} />
                 <Away p={m.founder} label="Turn the founder away" />
+              </div>
+            </li>
+          ))}
+        </Part>
+
+        <Part title="Asked to be on the home page" note="Nobody is shown until you say so. This is all that people see of them." all={d.faces}>
+          {d.faces.map((p) => (
+            <li key={p.id} className="drow">
+              <div className="dtop">
+                <Avatar url={p.photo} label={p.name} size={44} />
+                <div><b>{p.name}</b>{p.role && <span className="mut">{p.role}</span>}</div>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {p.logo && <img src={`/admin/logo/${p.id}`} alt="Their logo" width={36} height={36} />}
+              </div>
+              <p className="dlinks"><a href={p.site} target="_blank" rel="noopener noreferrer">{p.company}</a></p>
+              <div className="adbtns">
+                <Tap label="Show them" sure={`Anyone can see ${p.name} on the home page then.`} yes="Show them" run={() => showThem(p.id, p.look, true)} />
+                <Tap quiet label="Not now" sure="You’ll see them here again if they change something. They aren’t told." yes="Not now" run={() => showThem(p.id, p.look, false)} />
               </div>
             </li>
           ))}
@@ -125,7 +144,9 @@ export function IntroDeskView({ desk: d, looks }: { desk: IntroDesk; looks: Reco
             <li key={e.key} className="drow">
               <p>To <b>{e.to}</b>: {e.what}</p>
               <p className="mut">{e.code ? <>Intro <At code={e.code} /> · </> : null}since {day(e.since)} · {e.why}</p>
-              <Tap label="Send again" sure={e.maybe ? 'An earlier try may have arrived, so they could get it twice.' : `We send it to ${e.to} once more.`} yes="Send it" run={() => sendOnceMore(e.key)} />
+              {e.again
+                ? <Tap label="Send again" sure={e.maybe ? 'An earlier try may have arrived, so they could get it twice.' : `We send it to ${e.to} once more.`} yes="Send it" run={() => sendOnceMore(e.key)} />
+                : <p>This code no longer works. They have to ask for a new one.</p>}
             </li>
           ))}
         </Part>

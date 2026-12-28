@@ -84,11 +84,10 @@ export async function keepLogo(who: Asker, via?: Web): Promise<void> {
 export function toLogo(r: Record<string, any> | undefined): Logo | null {
   return r?.logo && (r.logo_type === 'image/png' || r.logo_type === 'image/jpeg') ? { type: r.logo_type, bytes: r.logo } : null
 }
-/** cache: only for a logo that anyone may see. */
-export function logoResponse(logo: Logo | null, cache = 'private, no-store'): Response {
+export function logoResponse(logo: Logo | null): Response {
   const safe = { 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" }
   if (!logo) return new Response(null, { status: 404, headers: { ...safe, 'Cache-Control': 'no-store' } })
-  return new Response(new Uint8Array(logo.bytes), { headers: { ...safe, 'Content-Type': logo.type, 'Cache-Control': cache } })
+  return new Response(new Uint8Array(logo.bytes), { headers: { ...safe, 'Content-Type': logo.type, 'Cache-Control': 'private, no-store' } })
 }
 /** Anyone's, for the owner: they look at it before others do. */
 export async function logoForOwner(who: Asker, personId: number): Promise<Logo | null> {

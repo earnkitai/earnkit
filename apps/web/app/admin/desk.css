@@ -27,3 +27,5 @@
 .dtold:not(:empty){position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:15;width:max-content;max-width:calc(100% - 32px);padding:14px 20px;border-radius:16px;background:#14161B;color:#fff}
 .dtold[data-bad]{background:#B42318}
 @media (max-width:640px){.dtwo{grid-template-columns:1fr}}
+.drow>.dtop{width:100%}
+.dnote{padding:12px 14px;border-radius:14px;background:#FFF3D6}
