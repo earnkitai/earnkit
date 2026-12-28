@@ -6,7 +6,8 @@ export const dynamic = 'force-dynamic';
 
 const STATIC: { path: string; priority: number; changeFrequency: 'daily' | 'weekly' | 'monthly' }[] = [
   { path: '/', priority: 1, changeFrequency: 'weekly' },
-  { path: '/creators', priority: 0.9, changeFrequency: 'daily' },
+  { path: '/people', priority: 0.9, changeFrequency: 'daily' },
+  { path: '/creators', priority: 0.7, changeFrequency: 'daily' },
   { path: '/docs', priority: 0.7, changeFrequency: 'monthly' },
   { path: '/brand', priority: 0.4, changeFrequency: 'monthly' },
   { path: '/terms', priority: 0.2, changeFrequency: 'monthly' },
@@ -21,7 +22,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: s.priority,
   }));
   try {
-    const rows = await sql`select handle, updated_at from kit.creators where live order by updated_at desc limit 50000`;
+    const rows = await sql`select handle, updated_at from kit.creators where live and handle_lc not like '~%' order by updated_at desc limit 50000`;
     for (const r of rows) {
       out.push({
         url: `${site}/@${encodeURIComponent(r.handle as string)}`,

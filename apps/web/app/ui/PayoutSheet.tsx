@@ -25,6 +25,19 @@ export function PaidTo({ name, short, children }: { name: string | null; short: 
   );
 }
 
+/** Opens Base Account and gives the address picked there; null when they close it. Throws when Base can't be reached. */
+export async function baseAddress(): Promise<string | null> {
+  try {
+    const { createBaseAccountSDK } = await import('@base-org/account');
+    const provider = createBaseAccountSDK({ appName: 'EarnKit' }).getProvider();
+    const accounts = (await provider.request({ method: 'eth_requestAccounts' })) as string[];
+    return accounts?.[0] ?? null;
+  } catch (e) {
+    if ((e as { code?: number })?.code === 4001) return null;
+    throw e;
+  }
+}
+
 /**
  * "Where should founders pay you?" Bottom sheet on phones, centred card on desktop.
  * Pick: get paid on Base (Base Account), or type a wallet, basename or ENS name.
@@ -32,6 +45,8 @@ export function PaidTo({ name, short, children }: { name: string | null; short: 
  * (address or name, checked again on the server) and returns an error message or nothing.
  * askEmail (Task 9): the confirm step also asks "Where should we tell you about bookings?" (optional);
  * `confirmLabel` sends what was typed, Skip sends nothing (email undefined).
+ * from (v8.0): the first choice was made on the page behind it: an address from Base Account to check, or 'wallet' to type one.
+ * typed (v8.0): keeps an address typed here while the sheet is closed, so Escape never loses it.
  */
 export function PayoutSheet({
   open,
@@ -40,6 +55,8 @@ export function PayoutSheet({
   confirmLabel,
   note,
   askEmail,
+  from,
+  typed,
 }: {
   open: boolean;
   onClose: () => void;
@@ -50,10 +67,12 @@ export function PayoutSheet({
   note?: string;
   /** Ask for an email for booking notifications beside the address (optional, Skip allowed). */
   askEmail?: boolean;
+  from?: { base: string } | 'wallet';
+  typed?: { current: string };
 }) {
   const [email, setEmail] = useState('');
-  const [own, setOwn] = useState(false);
-  const [addr, setAddr] = useState('');
+  const [own, setOwn] = useState(from === 'wallet');
+  const [addr, setAddr] = useState(typed?.current ?? '');
   const [picked, setPicked] = useState<Picked | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -61,6 +80,10 @@ export function PayoutSheet({
   const first = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const go = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (typed) typed.current = addr;
+  }, [typed, addr]);
 
   useEffect(() => {
     setCanPaste(typeof navigator !== 'undefined' && !!navigator.clipboard?.readText);
@@ -89,8 +112,6 @@ export function PayoutSheet({
     if (picked) go.current?.focus();
   }, [picked]);
 
-  if (!open) return null;
-
   const check = async (input: string, via: 'base' | 'wallet') => {
     setBusy(true);
     setError(null);
@@ -105,6 +126,13 @@ export function PayoutSheet({
       setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (typeof from === 'object') void check(from.base, 'base');
+    // Once, as it opens.
+  }, []);
+
+  if (!open) return null;
 
   const confirm = async (skip = false) => {
     if (!picked) return;
@@ -124,15 +152,11 @@ export function PayoutSheet({
   const base = async () => {
     setError(null);
     setBusy(true);
-    let account: string | undefined;
+    let account: string | null = null;
     try {
-      const { createBaseAccountSDK } = await import('@base-org/account');
-      const provider = createBaseAccountSDK({ appName: 'EarnKit' }).getProvider();
-      const accounts = (await provider.request({ method: 'eth_requestAccounts' })) as string[];
-      account = accounts?.[0];
-    } catch (e) {
-      const code = (e as { code?: number })?.code;
-      if (code !== 4001) setError("Couldn't reach Base. Try again, or use your own wallet.");
+      account = await baseAddress();
+    } catch {
+      setError("Couldn't reach Base. Try again, or use your own wallet.");
     }
     setBusy(false);
     if (account) await check(account, 'base');

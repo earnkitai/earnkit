@@ -47,6 +47,23 @@ test('excludes not live, no price, no reach', db, async () => {
   assert.deepEqual((await searchCreators()).map((c) => c.handle), ['ok'])
 })
 
+test('someone who only takes calls is not sold at a post price; any format on is enough', db, async () => {
+  await add('1', 'calls')
+  await add('2', 'video')
+  await add('3', 'before')
+  await sql`update kit.creators set formats_on = '{}', call_on = true, call_price = 100, call_roles = '{founder}', call_for = '{advice}' where handle = 'calls'`
+  await sql`update kit.creators set formats_on = '{video}' where handle = 'video'`
+  // As 013 and 016 left a creator from before them.
+  await sql`update kit.creators set formats_on = '{reply,quote}' where handle = 'before'`
+  assert.deepEqual((await searchCreators()).map((c) => c.handle).sort(), ['before', 'video'])
+})
+
+test('a parked account, whose handle now belongs to someone else, is not listed', db, async () => {
+  await add('1', 'taken')
+  await sql`update kit.creators set handle_lc = '~1' where x_user_id = '1'`
+  assert.deepEqual(await searchCreators(), [])
+})
+
 test('q matches name, handle, bio, topics and escapes wildcards', db, async () => {
   await add('1', 'devtom', { name: 'Tom Reyes', topics: ['Dev tools'] })
   await add('2', 'maya', { name: 'Maya', bio: 'ships rust crates', topics: ['AI'] })

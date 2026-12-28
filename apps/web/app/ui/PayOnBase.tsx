@@ -24,8 +24,9 @@ const changed = (from: Quote, to: Quote) =>
  * server prepares the payment on the accepted row (the same one again while it is signable), connect Base
  * Account, check USDC, sign the USDC authorization, submit it (the server authorizes into escrow and funds the
  * booking), then refresh into the Locked screen. The server decides the fee again at prepare and at pay.
+ * call (v8.0): the first name of the person whose 15 minutes these are; the same money in that page's own words.
  */
-export function PayOnBase({ code, chainId, quote }: { code: string; chainId: number; quote: Quote }) {
+export function PayOnBase({ code, chainId, quote, call }: { code: string; chainId: number; quote: Quote; call?: string }) {
   const router = useRouter();
   const [q, setQ] = useState<Quote>(quote);
   const [error, setError] = useState<string | null>(null);
@@ -109,18 +110,18 @@ export function PayOnBase({ code, chainId, quote }: { code: string; chainId: num
 
   return (
     <div className="fpay">
-      <div className="ext cbprice">{money(q.totalCents)}</div>
-      <div className="cbrows fprows">
+      {!call && <div className="ext cbprice">{money(q.totalCents)}</div>}
+      <div className={call ? 'kglass klines' : 'cbrows fprows'}>
         <div className="cbrowi">
-          <span className="mut">Price</span>
+          <span className={call ? undefined : 'mut'}>{call ? `15 minutes with ${call}` : 'Price'}</span>
           <span>{money(q.priceCents)}</span>
         </div>
         <div className="cbrowi">
-          <span className="mut">Fee</span>
+          <span className={call ? undefined : 'mut'}>{call ? 'EarnKit fee' : 'Fee'}</span>
           <span>{q.feeWaived ? '$0 · first booking' : money(q.feeCents)}</span>
         </div>
         <div className="cbrowi fptot">
-          <span>Total</span>
+          <span>{call ? 'You pay' : 'Total'}</span>
           <span>{money(q.totalCents)}</span>
         </div>
       </div>

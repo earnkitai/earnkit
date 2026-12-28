@@ -1,6 +1,8 @@
 # EarnKit v7.2 bookings: the hourly sweep (apps/web lib/booking/sweep.ts). Checks waiting post links with X,
 # settles every booking with a clock due (payouts after the re-read at live + 24h, expiries, voids, open
-# writes) and reads day-7 impressions. Hourly keeps the 24h payout promise; GitHub Actions minutes are free. Idempotent, so a manual run or a late schedule is safe. Needs the repo secret
+# writes) and reads day-7 impressions. Hourly keeps the 24h payout promise; GitHub Actions minutes are free. Idempotent, so a manual run or a late schedule is safe. 
+# A Railway cron posts the same request every hour; this is the spare, because GitHub often starts it hours late.
+# Needs the repo secret
 # KIT_CRON_SECRET (same value as on the Railway web service).
 name: Kit sweep
 on:

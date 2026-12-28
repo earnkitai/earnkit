@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { zeroAddress, type Address } from 'viem'
 import { sql } from '../db'
-import { buildPaymentInfo, MAX_FEE_BPS } from '../chain/payment-info'
+import { buildPaymentInfo } from '../chain/payment-info'
 import { act, getBooking, insertRequest } from './store'
 import { newCode, newSalt } from './code'
-import { feeCents, type Booking, type Format } from './machine'
+import { feeCents, maxFeeBpsFor, type Booking, type Format } from './machine'
 
 /**
  * Test seeds for the request-first flow (tests only). A request goes through insertRequest and the creator's
@@ -43,6 +43,7 @@ export async function seedRequest(o: RequestSeed): Promise<Booking> {
     link: o.link ?? null,
     mustTag: o.mustTag ?? null,
     target: o.target,
+    callTopic: o.format === 'call' ? 'feedback' : undefined,
     now: o.now,
     unclaimed: o.unclaimed,
   })
@@ -68,7 +69,7 @@ export async function seedPayment(
   const b = (await getBooking(code))!
   assert.equal(b.state, 'accepted')
   const waived = o.feeWaived === true
-  const fee = feeCents(b.priceCents, waived)
+  const fee = feeCents(b.priceCents, waived, b.format)
   const payer = o.payer ?? zeroAddress
   const salt = newSalt()
   const pi = buildPaymentInfo({
@@ -77,7 +78,7 @@ export async function seedPayment(
     totalCents: b.priceCents + fee,
     salt,
     now,
-    maxFeeBps: waived ? 0 : MAX_FEE_BPS,
+    maxFeeBps: maxFeeBpsFor(b.format, waived),
   })
   const stored = { ...pi, maxAmount: pi.maxAmount.toString(), salt: pi.salt.toString() }
   await sql`

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState, useTransition } from 'react';
+import { useCallback, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowsClockwise,
@@ -13,6 +13,7 @@ import { FORMAT } from '../ui/booking/format';
 import { FORMATS_ON_SALE } from '../../lib/formats';
 import { CopyButton } from '../ui/CopyButton';
 import { PaidTo, PayoutSheet } from '../ui/PayoutSheet';
+import { useEarlyText, useReady, wait } from '../ui/use-ready';
 import type { PriceSet } from '../../lib/prices';
 import { refreshNumbers, saveEmail, saveEmailBookings, savePayout, savePrices, saveTopics } from './actions';
 
@@ -21,9 +22,11 @@ const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
 /** Copies the creator's page link; shows "Copied" for a moment. */
 export function PageLink({ url, label, className }: { url: string; label: string; className?: string }) {
   const [done, setDone] = useState(false);
+  const ready = useReady();
   return (
     <button
       type="button"
+      {...wait(ready)}
       className={`btn ghost sm hlink ${className ?? ''}`}
       onClick={async () => {
         try {
@@ -55,7 +58,7 @@ export function BioPanel({ url, shown }: { url: string; shown: string }) {
 }
 
 /** Chips with icons plus Edit; Edit opens the steppers in place. A price cleared in Edit keeps the saved one. */
-export function PricesPanel({ initial }: { initial: PriceSet }) {
+export function PricesPanel({ initial, title = 'Your prices' }: { initial: PriceSet; title?: string }) {
   const router = useRouter();
   const [saved, setSaved] = useState(initial);
   const [draft, setDraft] = useState(initial);
@@ -78,7 +81,7 @@ export function PricesPanel({ initial }: { initial: PriceSet }) {
 
   return (
     <section aria-labelledby="h-prices">
-      <h2 id="h-prices" className="hh">Your prices</h2>
+      <h2 id="h-prices" className="hh">{title}</h2>
       {editing ? (
         <>
           <div className="g offers hcard">
@@ -229,6 +232,9 @@ export function EmailPanel({ initial, emailBookings }: { initial: string; emailB
   const [on, setOn] = useState(emailBookings);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
+  const box = useRef<HTMLInputElement>(null);
+  useEarlyText(box, initial, setValue);
+  const ready = useReady();
   return (
     <section aria-labelledby="h-email">
       <h2 id="h-email" className="hh">
@@ -256,6 +262,7 @@ export function EmailPanel({ initial, emailBookings }: { initial: string; emailB
           }}
         >
           <input
+            ref={box}
             id="hemail"
             className="pshin"
             type="email"
@@ -269,7 +276,7 @@ export function EmailPanel({ initial, emailBookings }: { initial: string; emailB
               setMsg(null);
             }}
           />
-          <button type="submit" className="btn" aria-label="Save email" disabled={pending}>
+          <button type="submit" className="btn" aria-label="Save email" disabled={pending || !ready}>
             Save
           </button>
         </form>

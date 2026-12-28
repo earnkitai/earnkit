@@ -1,6 +1,8 @@
+import { plainEmail } from './email-address'
 import { sql } from './db'
 import { currentChainId } from './chain/config'
 import { settle } from './booking/store'
+import { myCallProfile, type MyCallProfile } from './calls/profile'
 import { BAD_ADDRESS, normalisePayout, payoutVia, type PayoutVia } from './creator'
 import { lookupSelf } from './lookup'
 import { orderedFormats } from './creator'
@@ -14,6 +16,8 @@ export const UPDATED_TODAY = 'Updated today already'
 export const BAD_EMAIL = "That isn't an email address."
 export const MAX_TOPICS = 3
 const SIGN_IN = 'Sign in again.'
+/** Live for calls only: the first post format goes on through goLiveChecked (/claim), which checks the X account. */
+export const POSTS_FIRST = 'Add posts from Home first.'
 
 type Result = { ok: true } | { error: string }
 
@@ -32,6 +36,8 @@ export type CreatorHome = {
   wontDo: string | null
   formats: SaleFormat[]
   fetchedAt: Date | null
+  /** Their call profile with the booking link (owner only); null before they set one up. */
+  call: MyCallProfile | null
 }
 
 /** Everything the creator home shows, keyed on x_user_id. A price never set is absent. */
@@ -56,10 +62,12 @@ export async function creatorHome(xUserId: string): Promise<CreatorHome | null> 
     wontDo: (c.wont_do as string | null) ?? null,
     formats: orderedFormats(c.formats_on),
     fetchedAt: (c.fetched_at as Date | null) ?? null,
+    call: await myCallProfile(xUserId),
   }
 }
 
-/** Each clamped to its format's floor (lib/prices.ts) up to $100,000, whole dollars; a missing one keeps the stored one. Live creators only. */
+/** Each clamped to its format's floor (lib/prices.ts) up to $100,000, whole dollars; a missing one keeps the stored one. Live creators
+ * with a post format on only: see POSTS_FIRST. */
 export async function savePricesFor(xUserId: string, prices: PriceInput): Promise<Result> {
   const p = clampPrices(prices)
   const rows = await sql`
@@ -68,8 +76,14 @@ export async function savePricesFor(xUserId: string, prices: PriceInput): Promis
       price_podcast = coalesce(${p.podcast ?? null}::int, price_podcast), price_quote = coalesce(${p.quote ?? null}::int, price_quote),
       price_reply = coalesce(${p.reply ?? null}::int, price_reply),
       updated_at = now()
-    where x_user_id = ${xUserId} and live = true returning id`
-  return rows.length ? { ok: true } : { error: SIGN_IN }
+    where x_user_id = ${xUserId} and live = true and cardinality(formats_on) > 0 returning id`
+  return rows.length ? { ok: true } : { error: await whyNoPosts(xUserId) }
+}
+
+/** Why the post settings changed nothing: live with no post format on, or not live at all. */
+async function whyNoPosts(xUserId: string): Promise<string> {
+  const [c] = await sql`select 1 from creators where x_user_id = ${xUserId} and live = true`
+  return c ? POSTS_FIRST : SIGN_IN
 }
 
 /** Known topics only, no repeats, at most 3. An empty list is allowed. */
@@ -109,43 +123,45 @@ export async function setWontDoFor(xUserId: string, text: string): Promise<Resul
 
 /**
  * Which formats are offered. At least one; unknown values, repeats and formats not on sale are dropped. Turning one on
- * needs its price first: EarnKit never fills one in.
+ * needs its price first: EarnKit never fills one in. Someone with none on is refused: see POSTS_FIRST.
  */
 export async function setFormatsFor(xUserId: string, formats: Format[]): Promise<Result> {
   const list = orderedFormats(Array.isArray(formats) ? formats : [])
   if (list.length === 0) return { error: 'Keep at least one format on.' }
-  const [c] = await sql`select formats_on, price_post, price_video, price_podcast, price_quote from creators where x_user_id = ${xUserId}`
+  const [c] = await sql`select formats_on, price_post, price_video, price_podcast, price_quote from creators where x_user_id = ${xUserId} and live = true`
   if (!c) return { error: SIGN_IN }
   const was = orderedFormats(c.formats_on)
+  if (was.length === 0) return { error: POSTS_FIRST }
   const unpriced = list.find((f) => !was.includes(f) && c[`price_${f}`] == null)
   if (unpriced) return { error: `Set your price for a ${NOUN[unpriced]} first.` }
-  const rows = await sql`update creators set formats_on = ${list}, updated_at = now() where x_user_id = ${xUserId} returning id`
-  return rows.length ? { ok: true } : { error: SIGN_IN }
+  const rows = await sql`update creators set formats_on = ${list}, updated_at = now()
+    where x_user_id = ${xUserId} and live = true and cardinality(formats_on) > 0 returning id`
+  return rows.length ? { ok: true } : { error: await whyNoPosts(xUserId) }
 }
 
 /** The format check alone: null when blank or a valid address, else the one message (Task 9: the email ask). */
 export function checkEmail(input: string): string | null {
   const raw = typeof input === 'string' ? input.trim() : ''
   if (!raw) return null
-  return raw.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw) ? BAD_EMAIL : null
+  return plainEmail(raw) ? null : BAD_EMAIL
 }
 
+/** A checked email as it is stored (plainEmail). Null when blank. */
+export const normaliseEmail = (input: string): string | null => plainEmail(input)
+
 /**
- * Optional: blank clears it. The domain is lowercased; the local part is kept as typed. The first address
+ * Optional: blank clears it (stored as normaliseEmail has it). The first address
  * (none saved before) turns booking emails on; editing an address keeps the on/off state as it is.
+ * turnOn: saved on a form that promises to write (and says so), so booking emails go on with it.
  */
-export async function setEmailFor(xUserId: string, input: string): Promise<Result> {
+export async function setEmailFor(xUserId: string, input: string, opts: { turnOn?: boolean } = {}): Promise<Result> {
   const raw = typeof input === 'string' ? input.trim() : ''
-  let email: string | null = null
-  if (raw) {
-    const bad = checkEmail(raw)
-    if (bad) return { error: bad }
-    const at = raw.lastIndexOf('@')
-    email = raw.slice(0, at) + '@' + raw.slice(at + 1).toLowerCase()
-  }
+  const bad = checkEmail(raw)
+  if (bad) return { error: bad }
+  const email = normaliseEmail(raw)
   const rows = await sql`
     update creators set email = ${email},
-      email_bookings = case when email is null and ${email !== null} then true else email_bookings end, updated_at = now()
+      email_bookings = case when ${email !== null} and (email is null or ${opts.turnOn === true}) then true else email_bookings end, updated_at = now()
     where x_user_id = ${xUserId} returning id`
   return rows.length ? { ok: true } : { error: SIGN_IN }
 }
@@ -219,7 +235,7 @@ export type NeedsYouItem = {
 }
 
 /**
- * What waits on this creator, soonest first: requests (reply by) and paid ones (post by). Each is settled first
+ * The posts that wait on this creator, soonest first (calls: callsNeedingYou in booking/list.ts): requests (reply by) and paid ones (post by). Each is settled first
  * (the read path; settle never waits), so a lapsed one is not listed. An accepted booking waits on the founder to
  * pay, so it is never listed; a paid one whose link is already submitted and waiting for its check needs nothing.
  */
@@ -227,7 +243,7 @@ export async function creatorNeedsYou(xUserId: string, now: Date = new Date()): 
   const list = () => sql`
     select b.code, b.state, b.reply_by, b.due_at, b.format, b.price_cents, coalesce(nullif(f.name, ''), f.handle) as founder
     from bookings b join creators c on c.id = b.creator_id join creators f on f.id = b.founder_id
-    where b.chain_id = ${currentChainId()} and c.x_user_id = ${xUserId} and (b.state = 'requested' or (b.state = 'funded' and b.post_submitted_url is null))
+    where b.chain_id = ${currentChainId()} and c.x_user_id = ${xUserId} and b.format <> 'call' and (b.state = 'requested' or (b.state = 'funded' and b.post_submitted_url is null))
     order by b.id limit 50`
   const first = await list()
   for (const r of first) await settle(String(r.code), now).catch(() => null)
@@ -242,4 +258,11 @@ export async function creatorNeedsYou(xUserId: string, now: Date = new Date()): 
       founder: String(r.founder),
     }))
     .sort((a, b) => a.by.getTime() - b.by.getTime())
+}
+
+/** Whether our emails reach this person, for the pages that would otherwise promise one. off: an address, with booking emails turned off. */
+export type EmailState = 'on' | 'off' | 'none'
+export async function emailState(xUserId: string): Promise<EmailState> {
+  const [c] = await sql`select email, email_bookings from creators where x_user_id = ${xUserId}`
+  return !c?.email ? 'none' : c.email_bookings === false ? 'off' : 'on'
 }

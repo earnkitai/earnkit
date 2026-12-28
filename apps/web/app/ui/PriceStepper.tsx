@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { useLayoutEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { MinusCircle, PlusCircle } from '@phosphor-icons/react';
 import { FORMATS } from '../../lib/creator-page';
 import type { Format } from '../../lib/formats';
@@ -14,6 +14,8 @@ export function PriceRows({ prices, onChange }: { prices: PriceSet; onChange: Di
     return <PriceStepper key={key} format={key} label={label} icon={<Icon size={20} />} value={prices[key]} onChange={(n) => onChange((p) => ({ ...p, [key]: n ?? undefined }))} />;
   });
 }
+
+const digits = (s: string) => s.replace(/[^0-9]/g, '').slice(0, 6);
 
 /** One price row: icon, label, minus, the number (tap to type), plus. */
 function PriceStepper({
@@ -31,17 +33,34 @@ function PriceStepper({
 }) {
   const shown = value === undefined ? '' : String(value);
   const [text, setText] = useState(shown);
-  useEffect(() => setText(shown), [shown]);
+  // A new price from outside (a step, a save) replaces what is typed.
+  const [was, setWas] = useState(shown);
+  if (shown !== was) {
+    setWas(shown);
+    setText(shown);
+  }
 
-  const commit = () => {
-    if (text === '') {
+  const take = (typed: string) => {
+    if (typed === '') {
       if (value !== undefined) onChange(null);
       return;
     }
-    const n = clampPrice(format, Number(text.replace(/[^0-9.]/g, '')));
+    const n = clampPrice(format, Number(typed.replace(/[^0-9.]/g, '')));
     setText(String(n));
     if (n !== value) onChange(n);
   };
+
+  // On a slow phone people type before React is here: keep what the box already says instead of clearing it. A box they
+  // have left is taken as entered; one they are still in waits for its blur.
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const el = input.current;
+    const early = el ? digits(el.value) : '';
+    if (!early || early === shown) return;
+    if (el === document.activeElement) setText(early);
+    else take(early);
+    // Once, when the page becomes interactive.
+  }, []);
 
   return (
     <div className="of">
@@ -56,14 +75,15 @@ function PriceStepper({
         <label className="stpv ext">
           <span aria-hidden="true">$</span>
           <input
+            ref={input}
             type="text"
             inputMode="numeric"
             aria-label={`${label} price`}
             value={text}
             placeholder="0"
             size={Math.max(text.length, 2)}
-            onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
-            onBlur={commit}
+            onChange={(e) => setText(digits(e.target.value))}
+            onBlur={() => take(text)}
             onFocus={(e) => e.currentTarget.select()}
             onKeyDown={(e) => {
               if (e.key === 'Enter') e.currentTarget.blur();

@@ -256,6 +256,11 @@ export const fakeEscrowControl = {
   failNext(op: Failable, error?: Error, times = 1) {
     failing.set(op, { error: error ?? new EscrowError('reverted', `fake failure: ${op}`), times })
   },
+  /** Forgets every queued failNext and slowNext; a tx already waiting stays. */
+  clearFailures() {
+    failing.clear()
+    slow.clear()
+  },
   /** The next broadcast `op` is held: its nonce (and every later one) waits until mine/mineNext. */
   slowNext(op: Op) {
     slow.add(op)

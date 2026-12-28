@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { getSession } from '../../lib/auth/session'
+import { editCalls, setCallLink, setCallsOn, type CallProfileInput } from '../../lib/calls/profile'
 import { payoutVia } from '../../lib/creator'
 import { checkEmail, refreshFor, savePricesFor, setEmailBookingsFor, setEmailFor, setFormatsFor, setPayoutFor, setRequestRuleFor, setTopicsFor, setWontDoFor } from '../../lib/home'
 import { TOO_MANY, payoutAllowed, resolvePayout } from '../../lib/payout'
@@ -49,8 +50,26 @@ export async function saveFormats(formats: Format[]): Promise<Out> {
   return run('formats', (id) => setFormatsFor(id, Array.isArray(formats) ? (formats.map(String) as Format[]) : []))
 }
 
+/** Their calls (v8.0). Every rule is in lib/calls/profile.ts. */
+export async function saveCalls(input: CallProfileInput): Promise<Out> {
+  return run('calls', (id) => editCalls(id, input))
+}
+
+export async function saveCallsOn(on: boolean): Promise<Out> {
+  return run('calls on', (id) => setCallsOn(id, on === true))
+}
+
+export async function saveCallLink(link: string): Promise<Out> {
+  return run('booking link', (id) => setCallLink(id, String(link ?? '')))
+}
+
 export async function saveEmail(email: string): Promise<Out> {
   return run('email', (id) => setEmailFor(id, String(email ?? '')))
+}
+
+/** The address on a form that promises to write: booking emails go on with it, and the form says so. */
+export async function saveEmailOn(email: string): Promise<Out> {
+  return run('email', (id) => setEmailFor(id, String(email ?? ''), { turnOn: true }))
 }
 
 export async function saveEmailBookings(on: boolean): Promise<Out> {

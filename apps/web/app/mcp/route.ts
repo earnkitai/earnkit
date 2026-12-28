@@ -49,7 +49,7 @@ export async function POST(request: Request) {
   headers.set('accept', 'application/json, text/event-stream')
   const req = new Request(request.url, { method: 'POST', headers, body: text })
 
-  const server = new McpServer({ name: 'earnkit', version: '7.4.3' })
+  const server = new McpServer({ name: 'earnkit', version: '8.0.0' })
   registerTools(server)
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
   await server.connect(transport)

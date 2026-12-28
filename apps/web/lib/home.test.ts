@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { migrate, sql } from './db'
 import { isTestDb, resetKitForTests } from './test-db'
 import { goLiveFor } from './creator'
-import { BAD_EMAIL, UPDATED_TODAY, checkEmail, creatorHome, refreshFor, savePricesFor, setEmailBookingsFor, setEmailFor, setPayoutFor, setTopicsFor, setFormatsFor, setRequestRuleFor, setWontDoFor } from './home'
+import { BAD_EMAIL, UPDATED_TODAY, checkEmail, creatorHome, emailState, refreshFor, savePricesFor, setEmailBookingsFor, setEmailFor, setPayoutFor, setTopicsFor, setFormatsFor, setRequestRuleFor, setWontDoFor } from './home'
 import { fixtureProvider } from './x/fixture'
 
 const run = isTestDb()
@@ -103,9 +103,26 @@ test('Task 9: emailBookings shows on home; the first email turns booking emails 
   assert.deepEqual(await setEmailBookingsFor(ID, true), { ok: true })
   assert.deepEqual(await setEmailFor(ID, 'maya3@example.com'), { ok: true })
   assert.equal((await creatorHome(ID))?.emailBookings, true)
+  // A form that promises to write turns them on, also for the address already saved; clearing one there turns nothing on.
+  assert.deepEqual(await setEmailBookingsFor(ID, false), { ok: true })
+  assert.equal(await emailState(ID), 'off')
+  assert.deepEqual(await setEmailFor(ID, '', { turnOn: true }), { ok: true })
+  assert.deepEqual([(await creatorHome(ID))?.emailBookings, await emailState(ID)], [false, 'none'])
+  await sql`update creators set email = 'maya3@example.com' where x_user_id = ${ID}`
+  assert.deepEqual(await setEmailFor(ID, 'nope', { turnOn: true }), { error: BAD_EMAIL })
+  assert.equal(await emailState(ID), 'off')
+  assert.deepEqual(await setEmailFor(ID, 'maya3@example.com', { turnOn: true }), { ok: true })
+  assert.equal(await emailState(ID), 'on')
   assert.equal(checkEmail('nope'), BAD_EMAIL)
+  assert.ok('ok' in (await setEmailFor(ID, " Ana.O'Brien@B\u00dcCHER.example ")))
+  assert.equal((await creatorHome(ID))?.email, "Ana.O'Brien@xn--bcher-kva.example")
   assert.equal(checkEmail(''), null)
   assert.equal(checkEmail(' a@b.co '), null)
+  // Only a bare address: anything a mail header could read as a name or a second address is refused, wherever one is typed.
+  for (const ok of ['a.b+c-d_e@sub.example.co', 'jos\u00e9@example.com', "o'brien@example.com", 'ana@b\u00fccher.example']) assert.equal(checkEmail(ok), null, ok)
+  const bad = ['<', '>', ',', ';', ':', '"', '\u2019', '`', '(', ')', '[', ']', '{', '}', '\\', ' ', '\t', '\n', '\r', '\0', '\u00a0', '\u200b', '\u202e']
+  for (const c of bad) for (const e of [`a${c}b@example.com`, `ab@exa${c}mple.com`, `ab@example.c${c}om`]) assert.equal(checkEmail(e), BAD_EMAIL, JSON.stringify(e))
+  for (const e of ['Ana <ana@example.com>', 'a@b.co,c@d.co', 'a@b@c.co', 'a@b', 'a@ex\uff41mple.com', '\uff41@example.com', 'jose\u0301@example.com', 'a@xn--a.com', 'a@evil.com/x', 'a@ex%61mple.com', 'a@0x7f.1', 'a@example.com.', 'a@b..co', 'a@-b.co', `${'a'.repeat(250)}@b.co`]) assert.equal(checkEmail(e), BAD_EMAIL, e)
 })
 
 test('setPayoutFor stores a checksummed address and its name; bad addresses change nothing', db, async () => {

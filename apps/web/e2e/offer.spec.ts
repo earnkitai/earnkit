@@ -23,6 +23,8 @@ for (const [name, size] of SIZES) {
     await page.setViewportSize(size);
     await page.goto('/creators');
     await expect(page.getByRole('heading', { name: 'Who do you want posting about you?' })).toBeVisible();
+    // A screenshot hides the caret with a style on every input: before the page is hydrated, React reports that as a mismatch.
+    await expect(page.getByRole('searchbox')).toHaveAttribute('data-ready', '1');
     await page.screenshot({ path: join(SHOTS, `v73-task3-creators-${name}.png`) });
     await find(page, 'new_voice');
     await expect(page).toHaveURL('/@new_voice');

@@ -5,7 +5,8 @@
  * No em dash, no emoji. Only what needs the person or moves money (owner ruling 2026-12-21).
  */
 
-import { LIVE_OVERDUE_MS, type Format } from '../booking/machine'
+import { feeCents, LIVE_OVERDUE_MS, type Format } from '../booking/machine'
+import type { CallNoticeKind } from './call-copy'
 
 /** The kinds a booking transition sends (store.ts noticeKind). */
 export const NOTIFY_KINDS = ['requested', 'countered', 'accepted', 'declined', 'expired', 'lapsed', 'cancelled', 'locked', 'live', 'paid', 'refunded', 'flagged_owner', 'locked_on_yes'] as const
@@ -42,12 +43,15 @@ export type NoticeBooking = {
   extraPayment?: { authorizeTx: string | null; keptTx: string | null } | null
   /** Owner alert: why the payout re-read won't pay (post-check.ts). Without it, the alert is a stuck chain write. */
   payoutBlocked?: string | null
+  /** Owner alert (a call, v8.0): a dispute is theirs to decide. days: since their turn started; by: when it refunds by itself. */
+  ownerTurn?: { days: number; by: Date } | null
 }
 export type Person = { name: string; handle: string }
 export type NoticeContext = { booking: NoticeBooking; founder: Person; creator: Person }
 
 export type Notice = {
-  kind: NoticeKind
+  /** call_unsent: the owner hears that a call's email did not reach someone (index.ts unsentDue). */
+  kind: NoticeKind | CallNoticeKind | 'call_unsent'
   to: Audience
   subject: string
   /** The amount alone, for the bell ("$540"). */
@@ -67,7 +71,7 @@ export type Notice = {
 
 export const money = (cents: number) => `$${(cents / 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}`
 export const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-const LABEL: Record<Format, string> = { post: 'Post', video: 'Video', podcast: 'Podcast', quote: 'Quote post', reply: 'Reply' }
+const LABEL: Record<Format, string> = { post: 'Post', video: 'Video', podcast: 'Podcast', quote: 'Quote post', reply: 'Reply', call: 'Call' }
 const BRIEF_MAX = 200
 
 /** The brief, cut to 200 characters with "..." when longer. */
@@ -129,7 +133,7 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
   const prefer = b.preferredAt ? day(b.preferredAt) : null
   const nothing = 'Nothing was charged.'
   // What the founder would have owed: an unanswered counter changed the price, so show that total (fee 0 when waived).
-  const dueTotal = cn && cn.answer === null && cn.priceCents !== null ? cn.priceCents + (b.totalCents === b.priceCents ? 0 : Math.round(cn.priceCents / 10)) : b.totalCents
+  const dueTotal = cn && cn.answer === null && cn.priceCents !== null ? cn.priceCents + feeCents(cn.priceCents, b.totalCents === b.priceCents, b.format) : b.totalCents
   const TD = money(dueTotal)
   // What Pay will ask for (the free first booking has no fee), for the "said yes" email and its reminder.
   const PT = money(b.payTotalCents ?? b.totalCents)
@@ -173,6 +177,12 @@ export function noticeCopy(kind: NoticeKind, c: NoticeContext, to?: 'creator' | 
     case 'flagged_owner':
       return { ...owner, subject: `Flagged: ${T} ${f}, ${F} and ${C}`, amount: T, money: `${T} on hold`, headline: `${F} flagged a ${f}`, note: 'Release or refund it on the admin page.' }
     case 'owner_alert':
+      if (b.ownerTurn) {
+        const { days, by } = b.ownerTurn
+        const left = 7 - days
+        const at = `${day(by)}, ${by.toISOString().slice(11, 16)} UTC`
+        return { ...owner, subject: `${days ? `${left} ${left === 1 ? 'day' : 'days'} left: ` : ''}${T} call ${b.code} needs your decision`, amount: T, money: `${T} on hold`, headline: 'A call needs your decision', note: `Release or refund it on the admin page by ${at}. After that ${F} is refunded in full.` }
+      }
       if (b.payoutBlocked)
         return { ...owner, subject: `${T} booking ${b.code} needs you`, amount: T, money: `${T} on hold`, headline: 'A payout is waiting on the post', note: `${b.payoutBlocked} It pays by itself if the post is right again. If not, settle it on the admin page from ${LIVE_OVERDUE_MS / 3600_000}h after the payout time.` }
       if (b.extraPayment)

@@ -41,7 +41,8 @@ const CODE = /^[a-z2-7]{10}$/
 export async function publicViewFor(code: string, now: Date = clockNow()): Promise<PublicView | null> {
   if (typeof code !== 'string' || !CODE.test(code)) return null
   const b = await getBooking(code)
-  if (!b) return null
+  // A call is between two people: no public view of it, paid or not (v8.0).
+  if (!b || b.format === 'call') return null
   if (b.state === 'released') return receiptOf(b)
   if (!b.unclaimed) return null
   // An open offer is one still waiting on the creator. Past its reply time it has ended, even before the
@@ -86,5 +87,5 @@ async function receiptOf(b: Booking): Promise<Receipt | null> {
 export async function receiptFor(code: string): Promise<Receipt | null> {
   if (typeof code !== 'string' || !CODE.test(code)) return null
   const b = await getBooking(code)
-  return b && b.state === 'released' ? receiptOf(b) : null
+  return b && b.format !== 'call' && b.state === 'released' ? receiptOf(b) : null
 }

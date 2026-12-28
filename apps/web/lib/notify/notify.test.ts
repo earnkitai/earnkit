@@ -473,6 +473,41 @@ test('needs_owner: the owner is emailed once per booking at KIT_OWNER_EMAIL, and
   assert.deepEqual(bell.map((r) => [r.kind, r.email_error]), [['owner_alert', 'bell only']])
 })
 
+test('needs_owner: a second stuck write alerts again; what an alert from before v8.0 covered does not', db, async () => {
+  const t = clockNow()
+  const b = await funded(t)
+  const stuck = (nonce: number, at: Date) => sql`insert into booking_events (booking_id, kind, at, data) values (${b.id}, 'needs_owner', ${at}, ${sql.json({ nonce })})`
+  await stuck(900001, t)
+  await sql`insert into notifications (user_x_id, booking_code, kind, title, body, dedupe_key, created_at)
+    values ('fx-owner', ${b.code}, 'owner_alert', 'Old', '', ${`${b.code}:owner_alert`}, ${new Date(t.getTime() + 1)})`
+  await sweep(new Date(t.getTime() + H))
+  assert.equal((await rows('fx-owner')).length, 1)
+  for (const nonce of [900002, 900003]) {
+    await stuck(nonce, new Date(t.getTime() + H))
+    await sweep(new Date(t.getTime() + 2 * H))
+    await sweep(new Date(t.getTime() + 3 * H))
+  }
+  await notificationsIdle()
+  assert.equal((await rows('fx-owner')).length, 3)
+})
+
+test('needs_owner: a booking that finished long ago never alerts; one that finished still owing a write does', db, async () => {
+  const t = clockNow()
+  const b = await funded(t)
+  const stuck = (at: Date, nonce: number) => sql`insert into booking_events (booking_id, kind, at, data) values (${b.id}, 'needs_owner', ${at}, ${sql.json({ nonce })})`
+  for (const state of ['released', 'refunded', 'missed', 'lapsed']) {
+    await sql`update bookings set state = ${state}, closed_at = ${t} where id = ${b.id}`
+    await sql`delete from booking_events where booking_id = ${b.id} and kind = 'needs_owner'`
+    await stuck(new Date(t.getTime() - 2 * D), 900001)
+    await sweep(new Date(t.getTime() + H))
+  }
+  assert.equal((await rows('fx-owner')).length, 0)
+  await stuck(t, 900002)
+  await sweep(new Date(t.getTime() + H))
+  await notificationsIdle()
+  assert.equal((await rows('fx-owner')).length, 1)
+})
+
 test('needs_owner without KIT_OWNER_EMAIL: no email, the owner bell still gets it', db, async () => {
   const t = clockNow()
   const b = await funded(t)

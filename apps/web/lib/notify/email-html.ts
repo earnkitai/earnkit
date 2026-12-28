@@ -24,14 +24,17 @@ const DISPLAY = 'Unbounded,Helvetica,Arial,sans-serif'
 
 export type RenderedEmail = { subject: string; html: string; text: string; headers: Record<string, string> }
 
-/** handle: the recipient's X handle (null for the owner). offUrl: the signed turn-off link (null for the owner). */
-export type Recipient = { handle: string | null; offUrl: string | null }
+/**
+ * handle: the recipient's X handle (null for the owner). offUrl: the signed turn-off link (null for the owner). typed: say that
+ * the account gave us this address, and how to stop the emails: nobody has checked that the address is theirs (calls).
+ */
+export type Recipient = { handle: string | null; offUrl: string | null; typed?: boolean }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 
 export function renderEmail(n: Notice, to: Recipient): RenderedEmail {
   const href = `${EMAIL_ORIGIN}${n.path}`
-  const why = to.handle ? `You get this because you're on EarnKit as @${to.handle}.` : "You get this because you're the EarnKit owner."
+  const why = to.handle && to.typed ? `You get this because @${to.handle} gave us this address on EarnKit. If that wasn't you, or you'd rather not get these, the link below stops them.` : to.handle ? `You get this because you're on EarnKit as @${to.handle}.` : "You get this because you're the EarnKit owner."
   const headers: Record<string, string> = {}
   if (to.offUrl) {
     headers['List-Unsubscribe'] = `<${to.offUrl}>`

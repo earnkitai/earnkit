@@ -28,8 +28,7 @@ export const MAX_BRIEF = 1000
 const MAX_LINK = 500
 const BAD_LINK = 'Use an https link.'
 const BAD_TAG = 'Use an X handle, like @draftbase.'
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
-const FORMAT_WORD: Record<Format, string> = { post: 'posts', video: 'videos', podcast: 'podcasts', quote: 'quote posts', reply: 'replies' }
+const FORMAT_WORD: Record<Format, string> = { post: 'posts', video: 'videos', podcast: 'podcasts', quote: 'quote posts', reply: 'replies', call: 'calls' }
 
 export type RequestInput = {
   handle: string
@@ -100,6 +99,19 @@ const offersAreFor = (handle: string) => `Offers to @${handle} are for ${orList(
 type Recipient = { kind: 'live'; page: CreatorPage } | { kind: 'unclaimed'; handle: string; xUserId: string }
 
 /**
+ * Whether this founder already has as many open requests to this person as one may (null: room for one more). Takes the
+ * founder's lock, so two sent at once can't both pass: call it in the transaction that inserts the request.
+ */
+export async function openRequestsFull(tx: TransactionSql, founderId: number, creatorId: number, who: string): Promise<{ error: string } | null> {
+  await tx`select pg_advisory_xact_lock(hashtext('kit.open_requests'), ${founderId}::int)`
+  const [{ n }] = await tx`
+    select count(*)::int as n from bookings
+    where chain_id = ${currentChainId()} and founder_id = ${founderId} and creator_id = ${creatorId} and state in ('requested', 'countered', 'accepted')`
+  return n >= MAX_OPEN_REQUESTS ? { error: tooManyOpen(who) } : null
+}
+const tooManyOpen = (who: string) => `You have ${MAX_OPEN_REQUESTS} open requests to ${who}. Wait for an answer.`
+
+/**
  * A request to a live creator (their rules, formats and price page), or, since v7.3, an offer to any public X
  * account not on EarnKit: a placeholder creators row (live false), 7 days to reply, at most 5 such open offers
  * per founder, no creator rule, no "I don't do", no podcasts, and no notice to a placeholder creator. deps.allowCold
@@ -135,7 +147,7 @@ export async function createRequest(
   const tag = cleanTag(i.mustTag)
   if (tag && typeof tag === 'object') return tag
   const mail = typeof i.email === 'string' ? i.email.trim() : ''
-  if (mail && (mail.length > 254 || !EMAIL.test(mail))) return { error: BAD_EMAIL }
+  if (checkEmail(mail)) return { error: BAD_EMAIL }
 
   const [founder] = await sql`select id, x_followers, x_verified from creators where x_user_id = ${founderXId}`
   if (!founder) return { error: 'Sign in again.' }
@@ -182,18 +194,16 @@ export async function createRequest(
 
   // One transaction per founder: the counts and the insert can't interleave with another send.
   const made = await sql.begin(async (tx) => {
-    await tx`select pg_advisory_xact_lock(hashtext('kit.open_requests'), ${Number(founder.id)}::int)`
-    const [{ n }] =
-      to.kind === 'live'
-        ? await tx`
-          select count(*)::int as n from bookings
-          where chain_id = ${chain} and founder_id = ${founder.id} and creator_id = ${liveId} and state in ('requested', 'countered', 'accepted')`
-        : await tx`
-          select count(*)::int as n from bookings b join creators c on c.id = b.creator_id
-          where b.chain_id = ${chain} and b.founder_id = ${founder.id} and c.x_user_id = ${to.xUserId} and b.state in ('requested', 'countered', 'accepted')`
-    if (n >= MAX_OPEN_REQUESTS) return { error: `You have ${MAX_OPEN_REQUESTS} open requests to ${toWho}. Wait for an answer.` }
     let creatorId = liveId
-    if (to.kind === 'unclaimed') {
+    if (to.kind === 'live') {
+      const full = await openRequestsFull(tx as unknown as TransactionSql, Number(founder.id), liveId as number, toWho)
+      if (full) return full
+    } else {
+      await tx`select pg_advisory_xact_lock(hashtext('kit.open_requests'), ${Number(founder.id)}::int)`
+      const [{ n }] = await tx`
+        select count(*)::int as n from bookings b join creators c on c.id = b.creator_id
+        where b.chain_id = ${chain} and b.founder_id = ${founder.id} and c.x_user_id = ${to.xUserId} and b.state in ('requested', 'countered', 'accepted')`
+      if (n >= MAX_OPEN_REQUESTS) return { error: tooManyOpen(toWho) }
       const [{ open }] = await tx`
         select count(*)::int as open from bookings
         where chain_id = ${chain} and founder_id = ${founder.id} and unclaimed and state in ('requested', 'countered', 'accepted')`
@@ -282,16 +292,17 @@ async function walletFor(xId: string, payout: unknown, via: unknown): Promise<Wa
 
 /**
  * A creator's yes or counter: check the wallet, dry-run the transition (nothing is saved on a refusal), save the
- * wallet, then act. The dry run is the machine's own apply, so the rules live in one place.
+ * wallet, then act. The dry run is the machine's own apply, so the rules live in one place. actOpts.save: what else to
+ * save with the wallet (a call's booking link), only once the dry run passed.
  */
-async function answer(
+export async function answer(
   code: string,
   xId: string,
   event: 'accept' | 'counter',
   input: { payout?: string; via?: string; email?: string },
   now: Date,
   eventInput: (b: Booking) => EventInput | { error: string },
-  actOpts: { notify?: boolean } = {},
+  actOpts: { notify?: boolean; save?: () => Promise<{ ok: true } | { error: string }> } = {},
 ): Promise<Booking | { error: string }> {
   const b = await mine(code, xId, 'creator')
   if (!b) return { error: NOT_YOURS }
@@ -309,12 +320,19 @@ async function answer(
     const saved = await setPayoutFor(xId, w.address, w.name, w.via, { anyRow: true })
     if ('error' in saved) return saved
   }
+  if (actOpts.save) {
+    const saved = await actOpts.save()
+    if ('error' in saved) return saved
+  }
   if (mail) {
     const r = await setEmailFor(xId, mail)
     if ('error' in r) console.error('request: creator email not saved')
   }
   return act(code, { xUserId: xId }, event, { ...ev, receiver: w.address }, now, actOpts)
 }
+
+/** A call is answered through lib/calls/request.ts, which also asks for the booking link its yes needs. */
+const notACall = (b: Booking) => (b.format === 'call' ? { error: 'This is a call. You can answer it on its booking page.' } : null)
 
 /**
  * The creator's yes: the post date and where the money goes. The founder then has 48h to pay, unless they
@@ -331,7 +349,7 @@ export async function acceptRequest(
   const i = (input ?? {}) as Partial<typeof input>
   const before = typeof code === 'string' ? await getBooking(code) : null
   const locked = !!before?.lock?.signature && !before.unclaimed
-  const r = await answer(code, creatorXId, 'accept', i, now, () => ({ dueAt: parseDate(i.dueAt) }), locked ? { notify: false } : {})
+  const r = await answer(code, creatorXId, 'accept', i, now, (b) => notACall(b) ?? { dueAt: parseDate(i.dueAt) }, locked ? { notify: false } : {})
   if ('error' in r || !locked) return r
   const out = await fundFromLock(code, now)
   const b = (await getBooking(code)) ?? r
@@ -354,6 +372,8 @@ export async function counterRequest(
 ): Promise<Booking | { error: string }> {
   const i = (input ?? {}) as Partial<typeof input>
   return answer(code, creatorXId, 'counter', i, now, (b) => {
+    const call = notACall(b)
+    if (call) return call
     const hasDate = i.dueAt !== undefined && i.dueAt !== null && i.dueAt !== ''
     const hasPrice = i.priceCents !== undefined && i.priceCents !== null
     // No new date keeps the founder's preferred one, which must still be 120h out.

@@ -8,23 +8,28 @@ import { dropProven, IN_FLIGHT, landedWithIntent, resolveOperatorTx, sendOperato
 import { operatorSql } from '../db'
 import { currentMayHold, escrowFor, landedPayment, paymentOpen, returnExtras } from './payments'
 import { EscrowError } from '../chain/errors'
-import { MAX_FEE_BPS, MIN_FEE_BPS, usdcUnits, type PaymentInfo } from '../chain/payment-info'
+import { MIN_FEE_BPS, usdcUnits, type PaymentInfo } from '../chain/payment-info'
 import {
   apply,
   confirmSubmitted,
   feeCents,
   FINAL_STATES,
+  maxFeeBpsFor,
   nextOnClock,
   PAID_OUT,
   pastCaptureLimit,
   lockWindowOk,
   paymentWindowOk,
+  payWindowEnd,
   transitionPatch,
   REPLY_MS,
   UNCLAIMED_REPLY_MS,
   type Booking,
   type BookingLock,
   type BookingState,
+  type CallDecision,
+  type CallReport,
+  type CallTopic,
   type Counter,
   type Effect,
   type Event,
@@ -34,11 +39,14 @@ import {
   type FlagReason,
   type PendingTx,
   type Seen,
+  type Side,
 } from './machine'
-import { alertOwner, notify, type NotifyKind } from '../notify'
+import { CALL_TRIES_ALERT, callPickBy, openDecision, type CallNotes } from './call-rules'
+import { alertOwner, notify, notifyCall, type NotifyKind } from '../notify'
 import type { XProvider } from '../x/provider'
 import { alertTwoPayments } from '../notify'
 import { rereadPost } from './post-check'
+import { MAX_CALL_BRIEF } from '../formats'
 import { freeFirstUsed } from './quote'
 
 /**
@@ -59,6 +67,9 @@ import { freeFirstUsed } from './quote'
  * Every write records its transition on its outbox row (intent). A landed row the booking lost track of
  * (its pending_tx cleared or never committed) is completed from chain state before anything else moves
  * (reconcileLanded); until that is possible the booking answers "A payment is still confirming".
+ *
+ * A paid call (v8.0) decides first: where its money goes is committed (callDecision) before anything is sent, and
+ * settle then carries it out, trying again (countTry) until it lands. See call-rules.ts.
  */
 
 type Tx = TransactionSql
@@ -151,6 +162,19 @@ function toBooking(r: Row): Booking {
     impressions: num(r.impressions),
     impressionsD7: num(r.impressions_d7),
     lock: loadLock(r.lock),
+    callTopic: (r.call_topic ?? null) as CallTopic | null,
+    callAt: r.call_at ?? null,
+    callOffBy: r.call_off_by ?? null,
+    callAgreed: r.call_agreed === true,
+    callReport: (r.call_report ?? null) as CallReport | null,
+    callDecision: (r.call_decision ?? null) as CallDecision | null,
+    callFixBy: r.call_fix_by ?? null,
+    callTimes: (r.call_times ?? null) as string[] | null,
+    callMoves: (r.call_moves ?? null) as Booking['callMoves'],
+    callOwnerSince: r.call_owner_since ?? null,
+    callNotes: (r.call_notes ?? null) as CallNotes | null,
+    callTries: Number(r.call_tries ?? 0),
+    callRetryAt: r.call_retry_at ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   }
@@ -201,6 +225,18 @@ const COLUMN: Record<keyof Patch, string> = {
   flagNote: 'flag_note',
   impressions: 'impressions',
   impressionsD7: 'impressions_d7',
+  callAt: 'call_at',
+  callOffBy: 'call_off_by',
+  callAgreed: 'call_agreed',
+  callReport: 'call_report',
+  callDecision: 'call_decision',
+  callFixBy: 'call_fix_by',
+  callTimes: 'call_times',
+  callMoves: 'call_moves',
+  callOwnerSince: 'call_owner_since',
+  callNotes: 'call_notes',
+  callTries: 'call_tries',
+  callRetryAt: 'call_retry_at',
 }
 
 function toColumns(db: Db, patch: Patch): Record<string, unknown> {
@@ -209,7 +245,7 @@ function toColumns(db: Db, patch: Patch): Record<string, unknown> {
     if (v === undefined) continue
     const col = COLUMN[k]
     if (k === 'paymentInfo') out[col] = v === null ? null : db.json(storePaymentInfo(v as PaymentInfo) as never)
-    else if (k === 'counter' || k === 'pendingTx') out[col] = v === null ? null : db.json(v as never)
+    else if (k === 'counter' || k === 'pendingTx' || k === 'callReport' || k === 'callDecision' || k === 'callNotes' || k === 'callTimes' || k === 'callMoves') out[col] = v === null ? null : db.json(v as never)
     else out[col] = v
   }
   return out
@@ -219,7 +255,7 @@ function toColumns(db: Db, patch: Patch): Record<string, unknown> {
 async function writeEvent(db: Db, bookingId: number, kind: string, at: Date, data: Record<string, unknown>) {
   await db`insert into booking_events (booking_id, kind, at, data) values (${bookingId}, ${kind}, ${at}, ${db.json(data as never)})`
   // Task 9: a booking that reaches needs_owner alerts the owner once the transaction commits.
-  if (kind === 'needs_owner') txLogs.get(db)?.alerts.add(bookingId)
+  if (kind === 'needs_owner') txLogs.get(db)?.alerts.set(bookingId, at)
 }
 
 export async function lockRow(tx: Tx, code: string): Promise<Booking | null> {
@@ -232,9 +268,13 @@ async function persist(tx: Tx, b: Booking, to: BookingState, patch: Patch, kind:
   await tx`update bookings set ${tx(cols)}, updated_at = now() where id = ${b.id}`
   await writeEvent(tx, b.id, kind, now, { from: b.state, to, ...data })
   const log = txLogs.get(tx)
+  // A dispute on a call became the owner's: they are told once this commits.
+  if (patch.callOwnerSince) log?.alerts.set(b.id, now)
+  // A call: its notices follow from the row as it is now (notify/call-copy.ts), whether or not the state moved.
+  if (log && b.format === 'call') (log.calls ??= []).push([{ ...b, ...patch, state: to }, now])
   if (log && to !== b.state) {
     log.moved++
-    const k = noticeKind(kind, b.state, to)
+    const k = noticeKind(kind, b.state, to, b.format)
     if (k && kind !== log.mute) log.notices.push([k, { ...b, ...patch, state: to }])
   }
 }
@@ -245,7 +285,7 @@ async function persist(tx: Tx, b: Booking, to: BookingState, patch: Patch, kind:
  * What one transaction moved, and the notifications to send once it commits. mute: the event whose own notice
  * the caller sends itself (act's notify: false), never written to the log.
  */
-type TxLog = { moved: number; notices: [NotifyKind, Booking][]; alerts: Set<number>; mute?: string }
+type TxLog = { moved: number; notices: [NotifyKind, Booking][]; alerts: Map<number, Date>; calls?: [Booking, Date][]; mute?: string }
 const txLogs = new WeakMap<object, TxLog>()
 
 /**
@@ -253,8 +293,10 @@ const txLogs = new WeakMap<object, TxLog>()
  * answers go to whoever is waiting; the clock's moves are `expired` (a request nobody answered, no money) and
  * `lapsed` (a counter or a yes that went nowhere, told to both). Only `authorized` (the money is in) says locked.
  * A move to released is `paid`, to refunded or missed `refunded` (both people).
+ * A call sends none of these, they are worded for a post: notifyCall works out its own from the row.
  */
-export function noticeKind(kind: string, from: BookingState, to: BookingState): NotifyKind | null {
+export function noticeKind(kind: string, from: BookingState, to: BookingState, format?: Format): NotifyKind | null {
+  if (format === 'call') return null
   if (kind === 'insert' || kind === 'created') return 'requested'
   if (from === to) return null
   switch (kind) {
@@ -287,7 +329,7 @@ export function noticeKind(kind: string, from: BookingState, to: BookingState): 
  * the transaction has committed (a rollback sends nothing). notify never throws, so a notification never
  * blocks or undoes a transition.
  */
-async function begin<T>(fn: (tx: Tx) => Promise<T>, log: TxLog = { moved: 0, notices: [], alerts: new Set() }): Promise<T> {
+async function begin<T>(fn: (tx: Tx) => Promise<T>, log: TxLog = { moved: 0, notices: [], alerts: new Map() }): Promise<T> {
   let r: T
   try {
     r = (await sql.begin((tx) => {
@@ -297,11 +339,13 @@ async function begin<T>(fn: (tx: Tx) => Promise<T>, log: TxLog = { moved: 0, not
   } catch (e) {
     log.moved = 0
     log.notices = []
+    log.calls = []
     log.alerts.clear()
     throw e
   }
   for (const [k, b] of log.notices) await notify(k, b)
-  for (const id of log.alerts) await alertOwner(id)
+  for (const [b, at] of log.calls ?? []) await notifyCall(b, at)
+  for (const [id, at] of log.alerts) await alertOwner(id, at)
   return r
 }
 
@@ -315,7 +359,7 @@ export const POST_USED = 'That post is already used for another booking.'
 
 // ---- patches kept in pending_tx (JSON) ----
 
-const DATE_KEYS = ['paymentBuiltAt', 'postRecheckedAt', 'postGoneAt', 'preferredAt', 'fundedAt', 'replyBy', 'dueAt', 'acceptedAt', 'liveAt', 'flagBy', 'releasedAt', 'closedAt', 'postedAt', 'postSubmittedAt', 'dueBeforeGrace'] as const
+const DATE_KEYS = ['paymentBuiltAt', 'postRecheckedAt', 'postGoneAt', 'preferredAt', 'fundedAt', 'replyBy', 'dueAt', 'acceptedAt', 'liveAt', 'flagBy', 'releasedAt', 'closedAt', 'postedAt', 'postSubmittedAt', 'dueBeforeGrace', 'callAt', 'callOffBy', 'callRetryAt', 'callFixBy', 'callOwnerSince'] as const
 
 /** Patches kept in pending_tx never carry a PaymentInfo (bigints): only transitions without one wait on a tx. */
 function storePatch(p: Patch): Record<string, unknown> {
@@ -432,6 +476,22 @@ async function clearPending(tx: Tx, bookingId: number) {
   await tx`update bookings set pending_tx = null, pending_nonce = null, updated_at = now() where id = ${bookingId}`
 }
 
+/** Between tries at a call's settlement: 5 minutes, doubling, at most 30 (so every hourly sweep tries). */
+const CALL_RETRY_MS = 5 * 60_000
+const CALL_RETRY_MAX_MS = 30 * 60_000
+
+/**
+ * A call's settlement failed, or reverted. Its decision stays saved and is tried again after a pause, for as long as it
+ * takes: no limit to run out of, and a page view inside the pause tries (and counts) nothing. The owner is alerted once.
+ */
+async function countTry(tx: Tx, b: Booking, now: Date) {
+  if (b.callRetryAt && now.getTime() < b.callRetryAt.getTime()) return
+  const tries = (b.callTries ?? 0) + 1
+  const retryAt = new Date(now.getTime() + Math.min(CALL_RETRY_MS * 2 ** Math.min(tries - 1, 10), CALL_RETRY_MAX_MS))
+  await tx`update bookings set call_tries = ${tries}, call_retry_at = ${retryAt}, updated_at = now() where id = ${b.id}`
+  if (tries === CALL_TRIES_ALERT) await writeEvent(tx, b.id, 'needs_owner', now, { ...b.callDecision, attempts: tries })
+}
+
 /**
  * After a failed effect: a write in flight keeps the intent with its nonce. Otherwise (nothing signed)
  * the intent is kept only for transient errors and only for `retryable` (or void_rest) intents, at most
@@ -453,6 +513,11 @@ async function keepAfterFailure(
   base = { ...base, since: base.since ?? now.toISOString() }
   if (sent) {
     await setPending(tx, b.id, { ...base, op, attempts }, sent.nonce)
+    return
+  }
+  // A call's decision is saved on the booking itself: nothing to keep here.
+  if (openDecision(b) && base.effect !== 'void_rest') {
+    if (!isLockTimeout(error)) await countTry(tx, b, now)
     return
   }
   // The outbox lock was busy (55P03): nothing was signed and nothing failed. A queued intent stays as it was
@@ -598,6 +663,11 @@ async function resolvePending(tx: Tx, b: Booking, now: Date): Promise<Resolved> 
     else await writeEvent(tx, b.id, 'tx_dropped', now, info)
     if (!mine) continue
     await clearPending(tx, b.id)
+    if (openDecision(b)) {
+      // The clock carries the decision out again: after a pause if this write reverted, now if the owner dropped it.
+      if (row.status === 'reverted') await countTry(tx, b, now)
+      return { status: 'resolved' }
+    }
     const attempts = (p.attempts ?? 0) + (row.status === 'reverted' ? 1 : 0)
     if (attempts > MAX_RETRIES) {
       await writeEvent(tx, b.id, 'needs_owner', now, { effect: p.effect, to: p.to, kind: p.kind, attempts: p.attempts ?? 0 })
@@ -684,7 +754,9 @@ export async function fundLanded(tx: Tx, b: Booking, now: Date, by: string): Pro
   }
   const a = apply(b, 'authorized', at, { authTx: authTx ?? undefined })
   if ('error' in a) return 'no'
-  const patch = { ...a.patch, fundedAt: now, pendingTx: null, pendingNonce: null }
+  // A call's 14 days to pick a time count from the payment as recorded, like its 30 days.
+  const pickBy = b.format === 'call' ? { dueAt: callPickBy(b, now) } : {}
+  const patch = { ...a.patch, ...pickBy, fundedAt: now, pendingTx: null, pendingNonce: null }
   await persist(tx, b, a.state, patch, 'authorized', now, { by, authTx, ...(at !== now ? { sentAt: at.toISOString() } : {}) })
   // Lock it on yes (v7.3): the authorize from the founder's pre-signed lock landed late, so acceptRequest said
   // nothing to the founder; they hear it now, once this transaction commits.
@@ -761,7 +833,8 @@ export type NewRequest = {
   brief: string
   /** The offer, from the request sheet (checked by the caller). Fee and total are provisional until pay. */
   priceCents: number
-  preferredAt: Date
+  /** The founder's preferred post date. A call has none: its time is picked after paying. */
+  preferredAt: Date | null
   /** The must-have link (null when not ticked). */
   link: string | null
   /** The must-have tag (null when not ticked). */
@@ -770,25 +843,31 @@ export type NewRequest = {
   target?: { postId: string; url: string } | null
   /** To a creator who isn't live (v7.3): reply_by is UNCLAIMED_REPLY_MS out (a placeholder creator gets no notice). */
   unclaimed?: boolean
+  /** A call: what it is about (required, checked by the caller against the person's call_for). */
+  callTopic?: CallTopic
   now?: Date
 }
 
 /**
  * Inserts a `requested` booking and its `created` event. No money and no PaymentInfo: the salt, the payer
  * and the payment are made at pay time, after the yes. The creator answers by reply_by (REPLY_MS, or
- * UNCLAIMED_REPLY_MS for a creator who isn't live, fixed now).
+ * UNCLAIMED_REPLY_MS for a creator who isn't live, fixed now). A call needs a topic and a brief of at most 280
+ * characters, goes only to someone on EarnKit, and stores no post fields; anything else is a caller's bug and throws.
  */
 export async function insertRequest(n: NewRequest, inTx?: Db): Promise<Booking> {
   const now = n.now ?? clockNow()
-  const fee = feeCents(n.priceCents)
+  const call = n.format === 'call'
   const unclaimed = n.unclaimed === true
+  if (call && (!n.callTopic || unclaimed || n.brief.length > MAX_CALL_BRIEF)) throw new Error('insertRequest: not a valid call request')
+  const fee = feeCents(n.priceCents, false, n.format)
+  const post = call ? { link: null, mustTag: null, target: null, preferredAt: null } : n
   const replyBy = new Date(now.getTime() + (unclaimed ? UNCLAIMED_REPLY_MS : REPLY_MS))
   const body = async (tx: Db) => {
     const [r] = await tx`
       insert into bookings (chain_id, code, creator_id, founder_id, format, brief, link, must_tag, target_post_id, target_url, preferred_at, price_cents, fee_cents,
-        total_cents, state, reply_by, unclaimed, created_at, updated_at)
-      values (${currentChainId()}, ${n.code}, ${n.creatorId}, ${n.founderId}, ${n.format}, ${n.brief}, ${n.link}, ${n.mustTag}, ${n.target?.postId ?? null}, ${n.target?.url ?? null}, ${n.preferredAt},
-        ${n.priceCents}, ${fee}, ${n.priceCents + fee}, 'requested', ${replyBy}, ${unclaimed}, ${now}, ${now})
+        total_cents, state, reply_by, unclaimed, call_topic, created_at, updated_at)
+      values (${currentChainId()}, ${n.code}, ${n.creatorId}, ${n.founderId}, ${n.format}, ${n.brief}, ${post.link}, ${post.mustTag}, ${post.target?.postId ?? null}, ${post.target?.url ?? null}, ${post.preferredAt},
+        ${n.priceCents}, ${fee}, ${n.priceCents + fee}, 'requested', ${replyBy}, ${unclaimed}, ${call ? n.callTopic! : null}, ${now}, ${now})
       returning *`
     const b = toBooking(r)
     await writeEvent(tx, b.id, 'created', now, { to: 'requested' })
@@ -798,7 +877,9 @@ export async function insertRequest(n: NewRequest, inTx?: Db): Promise<Booking> 
   const made = (await sql.begin((tx) => body(tx as unknown as Db))) as unknown as Booking
   // After commit: the creator's bell row and email. (With a caller's transaction, the caller notifies once it commits.)
   // A placeholder creator has neither (notify skips it): the founder's own post is the delivery.
-  await notify('requested', made)
+  const kind = noticeKind('created', made.state, made.state, made.format)
+  if (kind) await notify(kind, made)
+  if (call) await notifyCall(made, now)
   return made
 }
 
@@ -829,18 +910,25 @@ export async function settle(code: string, now: Date = clockNow(), opts: SettleO
 /** settle, also saying how many state moves it made (0 when the row was busy: concurrent settles skip it). */
 export async function settleCounted(code: string, now: Date = clockNow(), opts: SettleOptions = {}): Promise<{ booking: Booking; moved: number }> {
   const failures: Failure[] = []
-  const log: TxLog = { moved: 0, notices: [], alerts: new Set() }
   if (!opts.seen) {
+    // A call (v8.0) has no post: nothing is read, and its payout never waits on X.
     // The payout re-read (Task 6): read X before the row lock, never under it. A booking with a write in
     // flight, or past the capture limit, waits without a read (settleLocked decides those).
     const stored = await getBooking(code)
-    if (stored && stored.state === 'live' && stored.flagBy && now.getTime() >= stored.flagBy.getTime() && !stored.pendingTx && !pastCaptureLimit(stored, now)) {
+    if (stored && stored.format !== 'call' && stored.state === 'live' && stored.flagBy && now.getTime() >= stored.flagBy.getTime() && !stored.pendingTx && !pastCaptureLimit(stored, now)) {
       const post = await rereadPost(stored, { provider: opts.provider, now })
       opts = { ...opts, seen: post === 'unknown' ? {} : { post } }
     }
   }
+  let moved = 0
   try {
-    await settleLocked(code, now, failures, opts, log)
+    // Again only after a call wrote something down (its decision): that is committed before anything is sent.
+    for (let i = 0; i < MAX_CLOCK_STEPS; i++) {
+      const log: TxLog = { moved: 0, notices: [], alerts: new Map() }
+      const again = await settleLocked(code, now, failures, opts, log)
+      moved += log.moved
+      if (!again) break
+    }
   } catch (e) {
     // An outbox lock held past 5s: nothing was signed (or it is recorded); the row is read as it stands.
     if (!isLockTimeout(e)) throw e
@@ -848,11 +936,12 @@ export async function settleCounted(code: string, now: Date = clockNow(), opts: 
   for (const f of failures) await recordFailure(f, now)
   const b = await getBooking(code)
   if (!b) throw new Error(`booking not found: ${code}`)
-  return { booking: b, moved: log.moved }
+  return { booking: b, moved }
 }
 
-/** settle's transaction: resolve, then the clocks. */
-async function settleLocked(code: string, now: Date, failures: Failure[], opts: SettleOptions, log: TxLog): Promise<void> {
+/** settle's transaction: resolve, then the clocks. True when something was only written down, so the clocks run again. */
+async function settleLocked(code: string, now: Date, failures: Failure[], opts: SettleOptions, log: TxLog): Promise<boolean> {
+  let again = false
   await begin(async (tx) => {
     const [r] = await tx`select * from bookings where chain_id = ${currentChainId()} and code = ${code} for update skip locked`
     if (!r) return // unknown, or busy: read below
@@ -868,9 +957,9 @@ async function settleLocked(code: string, now: Date, failures: Failure[], opts: 
     }
     for (let i = 0; i < MAX_CLOCK_STEPS; i++) {
       if (i > 0) {
-        const again = await lockRow(tx, code)
-        if (!again) return
-        b = again
+        const next = await lockRow(tx, code)
+        if (!next) return
+        b = next
       }
       // Something still in flight or queued for retry: clocks wait. A definite failure was cleared, so they run.
       if (b.pendingTx) return
@@ -881,6 +970,11 @@ async function settleLocked(code: string, now: Date, failures: Failure[], opts: 
         if (!seen) await writeEvent(tx, b.id, step.error, now, { state: b.state })
         return
       }
+      if (step.patch) {
+        await persist(tx, b, step.state, step.patch, 'clock', now, step.patch.callDecision ? { decision: step.patch.callDecision } : {})
+        again = true
+        return
+      }
       if (step.state === 'missed' && b.postSubmittedUrl) {
         // The waiting link held the clock as long as it may (due + 24h). Only the sweep, after checking the
         // link with X, lets it expire: recorded, then missed as usual.
@@ -888,14 +982,15 @@ async function settleLocked(code: string, now: Date, failures: Failure[], opts: 
         const [seen] = await tx`select 1 from booking_events where booking_id = ${b.id} and kind = 'submission_expired'`
         if (!seen) await writeEvent(tx, b.id, 'submission_expired', now, { url: b.postSubmittedUrl, submittedAt: b.postSubmittedAt?.toISOString() ?? null })
       }
-      const m = await transition(tx, b, step.state, step.effect, transitionPatch(step.state, now), 'clock', now, {})
+      const m = await transition(tx, b, step.state, step.effect, transitionPatch(step.state, now), 'clock', now, openDecision(b) ? { decision: b.callDecision } : {})
       if (m.failure) failures.push(m.failure)
       if (!m.moved) return
     }
   }, log)
+  return again
 }
 
-type Role = 'creator' | 'founder' | 'owner'
+type Role = 'creator' | 'founder' | 'owner' | 'either'
 const ROLE: Record<Event, Role> = {
   accept: 'creator',
   counter: 'creator',
@@ -908,6 +1003,15 @@ const ROLE: Record<Event, Role> = {
   authorized: 'founder',
   release: 'owner',
   refund: 'owner',
+  // Calls (v8.0): either of the two; the machine then checks which side may do what (input.by).
+  set_time: 'either',
+  call_off: 'either',
+  confirm: 'either',
+  report: 'either',
+  answer_report: 'either',
+  agree_time: 'founder',
+  add_note: 'either',
+  had_call: 'creator',
 }
 
 export function ownerXIds(): string[] {
@@ -917,17 +1021,25 @@ export function ownerXIds(): string[] {
     .filter(Boolean)
 }
 
+/** Which side of the booking this person is (null: neither). */
+async function sideOf(tx: Tx, b: Booking, xUserId: string): Promise<Side | null> {
+  const [r] = await tx`select id from creators where x_user_id = ${xUserId}`
+  if (!r) return null
+  return Number(r.id) === b.creatorId ? 'creator' : Number(r.id) === b.founderId ? 'founder' : null
+}
+
 async function hasRole(tx: Tx, b: Booking, xUserId: string, need: Role): Promise<boolean> {
   if (need === 'owner') return ownerXIds().includes(xUserId)
-  const [r] = await tx`select id from creators where x_user_id = ${xUserId}`
-  if (!r) return false
-  return Number(r.id) === (need === 'creator' ? b.creatorId : b.founderId)
+  const side = await sideOf(tx, b, xUserId)
+  return side !== null && (need === 'either' || side === need)
 }
 
 /**
  * One person's action on a booking. Settles first, then under the row lock (5s at most): checks the role,
  * resolves a timed-out write, applies the event, runs its effect and persists. `authorized` is not an
- * action: only authorizeAndFund moves a booking to funded.
+ * action: only authorizeAndFund moves a booking to funded. input.by is always set here, from who is signed in.
+ * On a paid call an action that moves money saves the decision, then settle carries it out. If the chain can't be
+ * reached the booking comes back in its old state with callDecision set: the action counted, and the sweep finishes it.
  */
 export async function act(
   code: string,
@@ -943,7 +1055,7 @@ export async function act(
   const failures: Failure[] = []
   let refused: { error: string } | null
   // notify: false: this event's own notice is left to the caller (acceptRequest with a signed lock, v7.3 Task 6).
-  const log: TxLog = { moved: 0, notices: [], alerts: new Set(), mute: opts.notify === false ? event : undefined }
+  const log: TxLog = { moved: 0, notices: [], alerts: new Map(), mute: opts.notify === false ? event : undefined }
   try {
     refused = (await begin(async (tx) => {
       await tx`set local lock_timeout = '5s'`
@@ -958,9 +1070,10 @@ export async function act(
       // Queued for a retry (nothing signed): nothing else moves. A released booking answers PAID_OUT below
       // even while its remainder void is retried or blocked. A definite failure was cleared, so the action runs.
       if (b.pendingTx && b.state !== 'released') return { error: EFFECT_ERROR }
-      const r = apply(b, event, now, input)
+      const side = await sideOf(tx, b, who.xUserId)
+      const r = apply(b, event, now, { ...input, by: side ?? undefined })
       if ('error' in r) return r
-      const m = await transition(tx, b, r.state, r.effect, r.patch, event, now, { by: who.xUserId })
+      const m = await transition(tx, b, r.state, r.effect, r.patch, event, now, { by: who.xUserId, ...(r.patch.callDecision ? { decision: r.patch.callDecision } : {}) })
       if (m.failure) failures.push(m.failure)
       if (!m.moved) {
         const e = m.failure?.error
@@ -978,7 +1091,8 @@ export async function act(
   }
   for (const f of failures) await recordFailure(f, now)
   if (refused) return refused
-  return (await getBooking(code))!
+  const after = (await getBooking(code))!
+  return openDecision(after) ? settle(code, now) : after
 }
 
 /** True when every PaymentInfo field equals the expected one (addresses case-insensitive). */
@@ -1003,10 +1117,10 @@ function samePaymentInfo(a: PaymentInfo, e: PaymentInfo): boolean {
 export const FREE_USED = 'Your free first booking is used. Pay again to pay with the fee.'
 export const PAY_CLOSED = 'The time to pay ran out. Send a new request.'
 
-/** The fee assert: fee = round(price x 10%) (0 when waived, $1 price floor) and total = price + fee. */
+/** The fee assert: the format's fee (feeCents: 10%, 25% for a call; 0 when waived, never for a call; $1 price floor) and total = price + fee. */
 function feeOk(b: Booking): boolean {
   try {
-    return b.feeCents === feeCents(b.priceCents, b.feeWaived) && b.totalCents === b.priceCents + b.feeCents
+    return !(b.format === 'call' && b.feeWaived) && b.feeCents === feeCents(b.priceCents, b.feeWaived, b.format) && b.totalCents === b.priceCents + b.feeCents
   } catch {
     return false
   }
@@ -1017,8 +1131,8 @@ export { freeFirstUsed }
 
 /**
  * The PaymentInfo this booking accepts, rebuilt from the server's own values: operator, payer, receiver =
- * the wallet fixed at the yes (bookings.receiver, never creators.payout_address), USDC, maxAmount = the total, fee bps 0..1000 (0..0 when the fee is
- * waived), fee receiver and salt. Expiries are taken from `pi` (paymentWindowOk checks them). Null when
+ * the wallet fixed at the yes (bookings.receiver, never creators.payout_address), USDC, maxAmount = the total, fee bps 0 to the
+ * format's cap (feeRule: 1000, a call 2000; 0 when the fee is waived), fee receiver and salt. Expiries are taken from `pi` (paymentWindowOk checks them). Null when
  * the booking has no receiver.
  */
 function expectedPaymentInfo(b: Booking, pi: PaymentInfo, payer: Address, totalCents: number, salt: bigint): PaymentInfo | null {
@@ -1034,7 +1148,7 @@ function expectedPaymentInfo(b: Booking, pi: PaymentInfo, payer: Address, totalC
     authorizationExpiry: pi.authorizationExpiry,
     refundExpiry: pi.refundExpiry,
     minFeeBps: MIN_FEE_BPS,
-    maxFeeBps: b.feeWaived ? 0 : MAX_FEE_BPS,
+    maxFeeBps: maxFeeBpsFor(b.format, b.feeWaived),
     feeReceiver: cfg.feeReceiver,
     salt,
   }
@@ -1044,8 +1158,8 @@ function expectedPaymentInfo(b: Booking, pi: PaymentInfo, payer: Address, totalC
  * The only path to `funded` (Task 5 calls it with the founder's signature). Under the row lock:
  * 1. the booking is accepted (unpaid), its pay clock has not run out (I2: nothing is sent once reply_by is
  *    reached, even if settle could not lapse the row yet), and the founder is this booking's founder;
- * 2. the fee assert holds (fee = feeCents(price, waived), total = price + fee), the stored PaymentInfo equals
- *    one rebuilt here (operator, receiver = bookings.receiver, USDC, maxAmount = total, fee bps 0..1000, fee
+ * 2. the fee assert holds (fee = feeCents(price, waived, format), total = price + fee), the stored PaymentInfo equals
+ *    one rebuilt here (operator, receiver = bookings.receiver, USDC, maxAmount = total, fee bps cap, fee
  *    receiver, salt), its expiries follow policy (paymentWindowOk), and the payer matches; a waived fee takes
  *    the per-founder advisory lock and is refused once the free first booking is used (FREE_USED);
  * 3. authorize through the outbox, unless the chain already shows it collected (a retry);
@@ -1090,6 +1204,7 @@ export async function authorizeAndFund(
 
       const pi = b.paymentInfo
       const expected = pi && b.salt ? expectedPaymentInfo(b, pi, payer, b.totalCents, BigInt(b.salt)) : null
+      const windowEnd = payWindowEnd(b, now)
       const windowOk = (p: PaymentInfo, builtAt: Date, dueAt: Date) =>
         opts.window === 'lock'
           ? !!b.lock && b.lock.salt === b.salt && lockWindowOk(p, builtAt, new Date(b.lock.replyBy), dueAt, now)
@@ -1098,10 +1213,10 @@ export async function authorizeAndFund(
         !pi ||
         !expected ||
         !b.paymentBuiltAt ||
-        !b.dueAt ||
+        !windowEnd ||
         !feeOk(b) ||
         !samePaymentInfo(pi, expected) ||
-        !windowOk(pi, b.paymentBuiltAt, b.dueAt) ||
+        !windowOk(pi, b.paymentBuiltAt, windowEnd) ||
         (b.payer && !isAddressEqual(b.payer, payer))
       )
         return { error: MISMATCH }
@@ -1169,7 +1284,7 @@ export async function submitPost(code: string, who: { xUserId: string }, url: st
       const b = await lockRow(tx, code)
       if (!b) return { error: NOT_FOUND }
       if (!(await hasRole(tx, b, who.xUserId, 'creator'))) return { error: "You can't do that on this booking." }
-      if (b.state !== 'funded' || !b.dueAt || now.getTime() >= b.dueAt.getTime()) return { error: CANT }
+      if (b.format === 'call' || b.state !== 'funded' || !b.dueAt || now.getTime() >= b.dueAt.getTime()) return { error: CANT }
       await tx`update bookings set ${tx(toColumns(tx, { postSubmittedUrl: url, postSubmittedAt: now, postRejectReason: null }))}, updated_at = now() where id = ${b.id}`
       await writeEvent(tx, b.id, 'post_submitted', now, { url, by: who.xUserId })
       return null

@@ -17,6 +17,7 @@
 .hneedm{display:flex;flex-direction:column;gap:2px;min-width:0}
 .hneedt{font-weight:600;font-size:15px}
 .hneeds2{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hneedw{font-size:13.5px;line-height:1.45;overflow-wrap:anywhere}
 .hneedby{font-size:13.5px;white-space:nowrap;padding:7px 12px;border-radius:999px;border:1px solid var(--hair);background:rgba(255,255,255,.55)}
 .hm .offers{padding:6px;border-radius:26px}
 .hchips{display:flex;gap:10px;flex-wrap:wrap}

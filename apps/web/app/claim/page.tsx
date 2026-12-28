@@ -16,19 +16,19 @@ export default async function ClaimPage() {
   if (!session) redirect('/x/start?next=/claim');
   const creator = await creatorByXUserId(session.xUserId).catch(() => null);
   if (!creator) redirect('/x/start?next=/claim');
-  if (creator.live) redirect('/home');
+  // Someone live for calls only comes here from /home to add post prices.
+  if (creator.live && creator.posts) redirect('/home');
 
   const r = await lookupSelf(session.xUserId);
-  if (r.kind === 'member') redirect('/home');
   const nav = { handle: creator.handle, avatarUrl: creator.avatarUrl };
 
   let body: React.ReactNode;
-  if (r.kind === 'claimable') {
+  if (r.kind === 'claimable' || r.kind === 'member') {
     body = (
       <>
         <h1 className="ext ctitle">Set your prices</h1>
         <p className="mut creach">{r.reach.toLocaleString('en-US')} people see a typical post of yours</p>
-        <ClaimForm />
+        <ClaimForm adding={creator.live} />
       </>
     );
   } else if (r.kind === 'too_few_posts') {
@@ -36,7 +36,7 @@ export default async function ClaimPage() {
       <>
         <h1 className="ext ctitle">Set your prices</h1>
         <p className="mut creach">Your views show on your page once you have 5 recent posts.</p>
-        <ClaimForm />
+        <ClaimForm adding={creator.live} />
       </>
     );
   } else if (r.kind === 'protected') {

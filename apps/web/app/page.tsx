@@ -1,9 +1,14 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
+import { connection } from 'next/server';
 import { ArrowRight } from '@phosphor-icons/react/dist/ssr';
 import { Nav } from './ui/Nav';
 import { Footer } from './ui/Footer';
 import { HowItWorks } from './ui/HowItWorks';
 import { XGlyph } from './ui/XGlyph';
+import { CallsHome } from './ui/front/CallsHome';
+import { callsMeta } from '../lib/front/meta';
+import { callsHomeOn } from '../lib/front/people';
 import { getSignedInNav } from '../lib/auth/session';
 import { FOUNDER_LINE_MIN, liveCreatorCount } from '../lib/booking/list';
 
@@ -29,8 +34,16 @@ function ContinueWithX() {
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
+/** The page about calls has its own title, description and card; the other one has the site's. */
+export async function generateMetadata(): Promise<Metadata> {
+  await connection();
+  return (await callsHomeOn()) ? callsMeta() : {};
+}
+
 export default async function Home({ searchParams }: Props) {
-  const [signedIn, sp, founders] = await Promise.all([getSignedInNav(), searchParams, founderLine()]);
+  const [signedIn, sp, calls] = await Promise.all([getSignedInNav(), searchParams, callsHomeOn()]);
+  if (calls) return <CallsHome signedIn={signedIn} signinFailed={sp.signin === 'failed'} />;
+  const founders = await founderLine();
   // /x/start and /x/callback send a failed sign-in here with ?signin=failed.
   const signinFailed = sp.signin === 'failed';
   return (

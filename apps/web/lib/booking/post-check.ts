@@ -156,7 +156,7 @@ export async function checkPost(b: Booking, url: string, deps: Deps & { count?: 
   const parsed = parsePostUrl(url)
   if (!parsed) return { error: NOT_X }
   // Only a paid booking (Review Focus 1): an accepted request has no money held.
-  if (b.state !== 'funded' || !b.fundedAt || !b.dueAt) return { error: CANT }
+  if (b.format === 'call' || b.state !== 'funded' || !b.fundedAt || !b.dueAt) return { error: CANT }
 
   const [c] = await sql`select x_user_id, handle from creators where id = ${b.creatorId}`
   if (!c) return { error: CANT }
@@ -224,7 +224,7 @@ const NOT_DEFINITE = new Set([CANT, TOO_MANY, NOT_X])
 export async function verifySubmitted(code: string, deps: Deps = {}): Promise<'live' | 'rejected' | 'waiting' | 'none'> {
   const now = deps.now ?? clockNow()
   const b = await getBooking(code)
-  if (!b || b.state !== 'funded' || !b.postSubmittedUrl) return 'none'
+  if (!b || b.format === 'call' || b.state !== 'funded' || !b.postSubmittedUrl) return 'none'
   const url = b.postSubmittedUrl
   const r = await checkPost(b, url, { ...deps, now, count: false })
   if ('unverified' in r) return 'waiting'
@@ -271,7 +271,7 @@ async function recordReread(id: number, wrong: string | null, now: Date): Promis
  */
 export async function rereadPost(b: Booking, deps: Deps = {}): Promise<'present' | 'gone' | 'unknown'> {
   const now = deps.now ?? clockNow()
-  if (b.state !== 'live' || !b.postId) return 'unknown'
+  if (b.format === 'call' || b.state !== 'live' || !b.postId) return 'unknown'
   const provider = deps.provider ?? getProvider()
   if (provider.ready && !provider.ready()) return 'unknown'
   const [claim] = await sql`

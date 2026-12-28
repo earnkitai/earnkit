@@ -1,9 +1,10 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useRef, useState, useTransition } from 'react';
 import type { RequestRule } from '../../lib/request-rules';
 import { FORMATS_ON_SALE, type SaleFormat } from '../../lib/formats';
 import { FORMAT } from '../ui/booking/format';
+import { useEarlyText, useReady } from '../ui/use-ready';
 import { saveFormats, saveRequestRule, saveWontDo } from './actions';
 
 type Kind = RequestRule['kind'];
@@ -90,6 +91,9 @@ export function WontDoPanel({ initial }: { initial: string }) {
   const [value, setValue] = useState(initial);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
+  const box = useRef<HTMLInputElement>(null);
+  useEarlyText(box, initial, setValue);
+  const ready = useReady();
   return (
     <section aria-labelledby="h-wont">
       <h2 id="h-wont" className="hh">
@@ -110,6 +114,7 @@ export function WontDoPanel({ initial }: { initial: string }) {
         }}
       >
         <input
+          ref={box}
           id="hwont"
           className="pshin"
           placeholder="Gambling, adult, anything I would not use myself"
@@ -120,7 +125,7 @@ export function WontDoPanel({ initial }: { initial: string }) {
             setMsg(null);
           }}
         />
-        <button type="submit" className="btn" aria-label="Save I don't do" disabled={pending}>
+        <button type="submit" className="btn" aria-label="Save I don't do" disabled={pending || !ready}>
           Save
         </button>
       </form>

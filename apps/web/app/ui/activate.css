@@ -25,10 +25,11 @@
 .cgrow{flex:0 0 0}
 .cgo{margin-top:32px;padding:16px 34px}
 .btn:disabled{opacity:.6;cursor:default}
+.btn[data-wait]:disabled{opacity:1}
 
 /* Payout sheet */
 .psh{position:fixed;inset:0;z-index:20;background:rgba(14,18,34,.22);display:flex;align-items:center;justify-content:center;padding:20px;animation:pshdim .18s ease-out both}
-.pshc{width:400px;max-width:100%;border-radius:30px;padding:30px 26px 22px;background:rgba(255,255,255,.97);border:1px solid #fff;backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);box-shadow:0 30px 90px rgba(14,20,60,.2);text-align:center;animation:pshin .22s ease-out both}
+.pshc{width:400px;max-width:100%;border-radius:30px;padding:30px 26px 22px;background:rgba(255,255,255,.97);border:1px solid #fff;-webkit-backdrop-filter:blur(30px);backdrop-filter:blur(30px);box-shadow:0 30px 90px rgba(14,20,60,.2);text-align:center;animation:pshin .22s ease-out both}
 .pshgrab{display:none}
 .psht{font-size:20px;font-weight:600;letter-spacing:-.01em}
 .pshs{font-size:13.5px;line-height:1.5;margin:8px 0 22px}

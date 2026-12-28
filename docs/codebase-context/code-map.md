@@ -544,7 +544,7 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/lib/notify/copy.ts`: `NOTIFY_KINDS` (transition kinds, now with `expired`), `NOTICE_KINDS` (plus `reminder`, `owner_alert`), `noticeCopy(kind, { booking, founder, creator })` gives `Notice` (to, money-first subject, amount, money line, headline, note, paid, path, cta, details), `bellLine`, `shortBrief` (200 chars), `money`, `day`
 - `apps/web/lib/notify/email-html.ts`: `renderEmail(notice, { handle, offUrl })` gives `{ subject, html, text, headers }` (600px tables, inline CSS, wordmark PNG only, hrefs on `https://earnkit.com`, List-Unsubscribe and List-Unsubscribe-Post); `EMAIL_FROM`, `EMAIL_ORIGIN`, `LOGO_URL`
 - `apps/web/lib/notify/send.ts`: `resendSender(apiKey)` (Resend POST /emails, 10s, Idempotency-Key, no redirects; the v5 `resendMailer` pattern plus html and headers), `resendKey(env)` (null when unset or when `KIT_FAKE_ESCROW`/`KIT_FIXTURE_X` are on outside production), `MailError`, `OutgoingEmail`
-- `apps/web/lib/notify/index.ts`: `notify` (writes bell rows, then emails in the background), `alertOwner(bookingId)`, `remindDue(now)`, `alertsDue()`, `retryEmails(now)`, `listNotifications`, `markSeen`, `hasUnseen`, `emailOffToken`, `emailOffUrl`, `turnOffEmails`, `setEmailSender` and `notificationsIdle` (tests), `OWNER_ROW` ('~owner'), `REMIND_WITHIN_MS` (12h, hourly sweep)
+- `apps/web/lib/notify/index.ts`: `notify` (writes bell rows, then emails in the background), `alertOwner(bookingId, now)`, `remindDue(now)`, `alertsDue(now, bookingId = null)`, `retryEmails(now)`, `listNotifications`, `markSeen`, `hasUnseen`, `emailOffToken`, `emailOffUrl`, `turnOffEmails`, `setEmailSender` and `notificationsIdle` (tests), `OWNER_ROW` ('~owner'), `REMIND_WITHIN_MS` (12h, hourly sweep)
 - `apps/web/lib/booking/store.ts`: `noticeKind` maps clock expiries (expired, missed, cancelled) to `expired` (M-6); the TxLog also collects `needs_owner` events and calls `alertOwner` after commit
 - `apps/web/lib/booking/sweep.ts`: step 4 (reminders, alerts, email retries); `SweepCounts` adds `reminders`, `alerts`, `emailRetries`
 - `apps/web/lib/home.ts`: `checkEmail`, `setEmailBookingsFor`, `CreatorHome.emailBookings`; `setEmailFor` turns booking emails back on when an address is saved
@@ -662,3 +662,66 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `app/ui/RequestForm.tsx` "Post to quote" above the brief; `BookSheet` passes `Prefill` (`requestAgain`, target included); `app/ui/booking/TargetPost.tsx` (creator, founder and Locked views)
 - `lib/booking/post-check.ts` `formatError`, `rereadPost`, `recordReread` (one `needs_owner` event per refused payout; `lib/notify/index.ts` `alertsDue` sends the one owner alert); `lib/booking/admin.ts` the waiting reason
 - `db/migrations/016_reply_quote.sql`; `e2e/quote.spec.ts`; shots `shots/v74-*`
+
+### v8.0 calls (Task 1)
+
+- `apps/web/db/migrations/017_calls.sql`: call profile columns, booking `call_*` columns, `kit.call_wants`
+- `apps/web/lib/formats.ts`: `feeRule(format)`, `CALL_TOPICS`, `CallTopic`, `MIN_CALL_PRICE`, `MAX_CALL_BRIEF`
+- `apps/web/lib/booking/call-rules.ts`: every call rule. `applyCall`, `callClock`, `ownerTurn`, `ownerDecidesBy`, `onSilence`, `rushed`, `openDecision`, `callPickBy`, `callWindowEnd`, `CallReport`, `CallDecision`, `CallEvent`, the `CALL_*_MS` clocks
+- `apps/web/lib/booking/rules.ts`: helpers posts and calls share: `feeCents(price, waived, format)`, `maxFeeBpsFor`, input checks, shared error texts
+- `apps/web/lib/booking/machine.ts`: the post machine; `apply` and `nextOnClock` hand a paid call to `call-rules.ts`; `payWindowEnd`
+- `apps/web/lib/booking/store.ts`: `countTry` (pauses between tries at a call's settlement); `admin.ts` `OwnerItem.sides` (what each side said)
+- `apps/web/lib/booking/quote.ts`: `feeWaivedNow(db, booking)` (never true for a call)
+
+### v8.0 calls (Task 2)
+
+- `apps/web/lib/calls/profile.ts`: `goLiveWithCalls`, `editCalls`, `setCallsOn`, `cleanCallLink`, `callLinkHost`, `setCallLink`, `myCallProfile` (owner only, has the link), `publicCall(row)`, `PublicCall`, `MyCallProfile`, `CallProfileInput`
+- `apps/web/lib/calls/list.ts`: `listCallPeople(CallSearch)`, `CallPerson`, `MAX_WANTS`
+- `apps/web/lib/calls/wants.ts`: `findCallPeople` (search, and save what nobody fits), `saveWant` (with an email), `savedWants` and `deleteWantEmail` (owner only), `SavedWant`, `Asker`, `WANTS_PER_HOUR`, `SEARCHES_PER_MINUTE`
+- `apps/web/lib/formats.ts`: `CALL_ROLES`, `CALL_NOT_FOR`, `presetNotFor(roles)` (safe to import in the browser)
+- `apps/web/lib/creator.ts`: `CreatorPage.call` and `callsOff`; `goLiveFor` turns priced formats on for someone live with none. `apps/web/lib/home.ts`: `CreatorHome.call`, `normaliseEmail`
+- `apps/web/lib/rate-limit.ts`: `makeLimiter(max, windowMs, maxKeys, { evict })`; `apps/web/lib/search.ts` `searchCreators` needs a post format on and skips parked rows
+- Tests: `lib/calls/{profile,list,private-link}.test.ts`
+
+### v8.0 calls (Task 3)
+
+- `apps/web/lib/calls/request.ts`: `askForCall`, `acceptCall`, `counterCall`, `declineCall`, `takeCallPrice`, `refuseCallPrice`, `withdrawCall`, `setCallTime`, `agreeCallTime`, `callOff`, `hadCall`, `callWentFine`, `reportCall`, `answerCallReport`, `addCallNote`; `NOT_FOUND`, `DECLINE_REASONS`, `AskInput`, `AnswerInput`
+- `apps/web/app/b/[code]/actions.ts`: one thin action for each of those
+- `apps/web/lib/calls/profile.ts`: `paidCallLink(code, founderXId, now)` (the only way a founder gets the link), `hasCallLink(xUserId)`
+- `apps/web/lib/notify/call-copy.ts`: `callNotices(booking, now, tried = false)`, `missedDeadline(kind, state)`, `emailLimit(kind)`, `TIME_KINDS`, `unlink(text)`, `callNoticeCopy(kind, context, to)`, `exact(date)`, `CALL_NOTICE_KINDS`, `CALL_MONEY_KINDS`
+- `apps/web/lib/notify/index.ts`: `notifyCall(booking, now, tried = false)`, `callNoticesDue(now)`, `unsentCallNotices(ownerXId, now)`, `alertOwner(bookingId, now)`, `alertsDue(now, bookingId = null)`, `retryEmails(now)` (a call's emails and owner alerts for 24h)
+- `apps/web/lib/booking/request.ts`: `openRequestsFull` (shared with posts), `answer` (exported, `actOpts.save`), `acceptRequest` and `counterRequest` refuse a call; `store.ts` `TxLog.calls`
+- `apps/web/db/migrations/018_call_notices.sql`: `notifications.email_tried_at`, `email_to`, `email_after`
+- `apps/web/lib/email-address.ts`: `plainEmail(text)`
+- Tests: `lib/calls/request.test.ts`, `lib/notify/calls.test.ts`, `lib/calls/private-link.test.ts`
+
+### v8.0 calls (Task 4)
+
+- `apps/web/lib/calls/choices.ts`: `ROLE_LABEL`, `TOPIC_LABEL`, `TOPIC_LINE`, `NOT_FOR_LABEL`, `PRICE_PICKS`, `askPath(handle)`, and the unsaved picks: `Picks`, `NO_PICKS`, `toggle`, `shownNotFor`, `lastStep`, `toProfile`, `readPicks`
+- `apps/web/app/calls/start/` (`page.tsx`, `StartCalls.tsx`), `apps/web/app/calls/live/` (`page.tsx`, `LiveEmail.tsx`), `apps/web/app/calls/actions.ts` (`goLiveCalls`)
+- `apps/web/app/home/CallsPanel.tsx`; `apps/web/app/home/actions.ts`: `saveCalls`, `saveCallsOn`, `saveCallLink`
+- `apps/web/app/ui/calls/`: `Pills.tsx` (`Pills`, `PricePills`, `ROLE_OPTIONS`, `TOPIC_OPTIONS`, `NOT_FOR_OPTIONS`), `CallProfile.tsx` (`CallProfile`, `CallsOffProfile`), `calls.css`
+- `apps/web/lib/creator-page.ts`: `pageKind`, `creatorJsonLd` with the call; `apps/web/lib/creator.ts`: `CreatorState.calls`, `posts`, `email`, `CreatorPage.verified`; `apps/web/app/ui/CopyButton.tsx`: `className`, `plain`
+- Tests: `lib/calls/choices.test.ts`, `lib/creator-page.test.ts`, `e2e/calls-join.spec.ts`
+
+### v8.0 calls (Task 5)
+
+- `apps/web/lib/calls/view.ts`: `callView(view, side, now)`, `callScreen`, `callCan`, `yourTurn`, `CallView`, `CallScreen`; `lib/calls/when.ts`: `moment`, `oneLine`, `boxValue`, `boxTime`, `calendarFile`; `choices.ts`: `notForLine`, `ALSO_TAKE`
+- `apps/web/lib/calls/says.ts`: every sentence about money or a deadline (`payPromise`, `closeTime`, `notAgreed`, `waitingLine`, `answerLine`, `afterLine`, `quietLine`, `beforeLine`, `noTime`, `offLine`, `reviewLine`, `paidSplit`, `decidedLine`, `priceNow`, `turnLine`, `turnEnds`), written into emails by `say` (`lib/notify/call-copy.ts`); `lib/calls/test-call.ts`: calls for tests, moved by the real machine; `lib/booking/call-rules.ts`: `refundShown`, `REFUND_CHANGED`
+- `apps/web/app/people/` (`page.tsx`, `FindPeople.tsx`, `actions.ts`), `apps/web/app/u/[handle]/ask/` (`page.tsx`, `AskForm.tsx`)
+- `apps/web/app/b/[code]/call.tsx`: `CallPage` (both sides and the owner); `apps/web/app/ui/calls/CallBooking.tsx` (every screen), `bits.tsx` (`When`, `Day`, `Says`, `useMoment`, `useAct`, `RefreshAt`)
+- `apps/web/app/ui/use-ready.ts`: `useReady`, `useEarlyText`, `wait`; `PayoutSheet.tsx`: `baseAddress`, `from`; `PayOnBase.tsx`: `call`
+- `apps/web/lib/booking/list.ts`: `ListedBooking.needsYou`, `call`, `callsNeedingYou`, `byDeadline`; `lib/booking/admin.ts`: `OwnerItem.callPriceCents`; `lib/home.ts`: `emailState(xUserId)`; `app/home/actions.ts`: `saveEmailOn`; `lib/notify`: `reviewWhy`, `WHY_UNSENT`
+- `apps/web/app/admin/`: `forgetEmailAction`, `ForgetEmail`
+- Tests: `lib/calls/{view,says,when,private-link}.test.ts`, `e2e/calls-booking.spec.ts`, `e2e/helpers/look.ts` (`look`, `slowScripts`)
+
+### v8.0 calls (Task 6)
+
+- `apps/web/lib/front/people.ts`: `callsHomeOn`, `isCallsHome`, `frontPeople`, `pickFront`; `lib/front/flight.ts`: `scene`, `towerAt`, `spots`, `shows`; `lib/front/meta.ts`: `callsMeta`; `lib/og/calls-card.tsx`
+- `apps/web/app/ui/front/`: `CallsHome.tsx` (the page), `Flight.tsx` (video, scroll, cards on towers), `front.css` (all classes start with `w`)
+- `apps/web/app/people/welcome/`: the page until it is the home page, and its card image
+- `apps/web/app/ui/NavBar.tsx`, `FootBar.tsx` (draw), `Nav.tsx`, `Footer.tsx` (ask the switch)
+- `apps/web/public/hero/`: videos, stills, `hero.json`
+- `apps/web/lib/docs-copy.ts`, `lib/llms.ts`, `app/terms`, `app/privacy`: calls first, then posts
+- Tests: `lib/front/people.test.ts`, `lib/front/flight.test.ts`, `e2e/front.spec.ts`
+- `apps/web/scripts/sepolia-calls.mts`: three whole calls (person calls off, founder calls off, paid out) with real test money on Base Sepolia, or on a fork through `KIT_RPC_URL`

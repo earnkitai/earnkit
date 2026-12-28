@@ -61,6 +61,24 @@ export const operatorSql = lazy(getOperatorClient, false)
 
 const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'db', 'migrations')
 
+/** Postgres looks for a deadlock after a second, and the one it stops may be someone's action: a migration gives up first. */
+const LOCK_WAIT_MS = 500
+const LOCK_TRIES = 20
+
+/** Runs a migration again when it could not get its locks: the live site keeps going, and the migration waits its turn. */
+async function withLocks(run: () => Promise<unknown>): Promise<void> {
+  for (let i = 1; ; i++) {
+    try {
+      await run()
+      return
+    } catch (e) {
+      const code = (e as { code?: string }).code
+      if ((code !== '55P03' && code !== '40P01') || i >= LOCK_TRIES) throw e
+      await new Promise((r) => setTimeout(r, 500))
+    }
+  }
+}
+
 /** Applies pending migrations in name order. Returns the file names applied this run. */
 export async function migrate(): Promise<string[]> {
   // One reserved connection holds an advisory lock so concurrent boots cannot race.
@@ -75,10 +93,13 @@ export async function migrate(): Promise<string[]> {
     for (const f of files) {
       if (done.has(f)) continue
       const body = readFileSync(join(migrationsDir, f), 'utf8')
-      await sql.begin(async (tx) => {
-        await tx.unsafe(body)
-        await tx`insert into kit.migrations (name) values (${f})`
-      })
+      await withLocks(() =>
+        sql.begin(async (tx) => {
+          await tx.unsafe(`set local lock_timeout = '${LOCK_WAIT_MS}ms'`)
+          await tx.unsafe(body)
+          await tx`insert into kit.migrations (name) values (${f})`
+        }),
+      )
       applied.push(f)
     }
     return applied

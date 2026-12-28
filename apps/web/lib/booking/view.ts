@@ -9,7 +9,7 @@ export type BookingView = {
   role: Role
   booking: Booking
   creator: { handle: string; name: string; avatarUrl: string | null }
-  founder: { handle: string; name: string }
+  founder: { handle: string; name: string; avatarUrl: string | null; bio: string | null }
   /** What the creator won't do (their own words), shown on the request; null when blank. */
   wontDo: string | null
   /** What the founder asked for in the post: a link to include and a handle to tag. */
@@ -28,6 +28,10 @@ export type BookingView = {
   submissionExpired: boolean
   /** How the creator's payout address was picked: 'base' (Base Account) or 'wallet' (their own); null when unknown. */
   payoutVia: 'base' | 'wallet' | null
+  /** 'base' only when today's payout address is still the one this booking pays, so a later change never relabels it. */
+  paidVia: 'base' | 'wallet'
+  /** A call whose person said it went fine: kept as an event only, so the page asks them once. Never told to the founder. */
+  saidFine: boolean
 }
 
 const CODE = /^[a-z2-7]{10}$/
@@ -61,7 +65,7 @@ export async function viewFor(code: string, session: { xUserId: string } | null,
   }
   if (!b) return null
 
-  const people = await sql`select id, handle, coalesce(nullif(name, ''), handle) as name, avatar_url, payout_via, payout_address, wont_do from creators where id in (${b.creatorId}, ${b.founderId})`
+  const people = await sql`select id, handle, coalesce(nullif(name, ''), handle) as name, avatar_url, bio, payout_via, payout_address, wont_do from creators where id in (${b.creatorId}, ${b.founderId})`
   const c = people.find((p) => Number(p.id) === b!.creatorId)
   const f = people.find((p) => Number(p.id) === b!.founderId)
   const rows = await txsToResolve(b.id, b.pendingNonce)
@@ -73,12 +77,13 @@ export async function viewFor(code: string, session: { xUserId: string } | null,
   if (b.pendingTx !== null && b.pendingNonce === null) starts.push(b.updatedAt.getTime())
   const confirmingSince = confirming && starts.length ? new Date(Math.min(...starts)) : confirming ? b.updatedAt : null
   const [expired] = b.state === 'missed' ? await sql`select 1 from booking_events where booking_id = ${b.id} and kind = 'submission_expired' limit 1` : []
+  const [fine] = role === 'creator' && b.format === 'call' && b.state === 'live' ? await sql`select 1 from booking_events where booking_id = ${b.id} and kind = 'confirm' limit 1` : []
   const via = c?.payout_via
   return {
     role,
     booking: b,
     creator: { handle: String(c?.handle ?? ''), name: String(c?.name ?? ''), avatarUrl: (c?.avatar_url as string | null) ?? null },
-    founder: { handle: String(f?.handle ?? ''), name: String(f?.name ?? '') },
+    founder: { handle: String(f?.handle ?? ''), name: String(f?.name ?? ''), avatarUrl: (f?.avatar_url as string | null) ?? null, bio: (f?.bio as string | null) ?? null },
     wontDo: (c?.wont_do as string | null) || null,
     mustHaves: { link: b.link, tag: b.mustTag },
     counter: b.counter,
@@ -88,5 +93,7 @@ export async function viewFor(code: string, session: { xUserId: string } | null,
     confirmingSince,
     submissionExpired: !!expired,
     payoutVia: via === 'base' || via === 'wallet' ? via : null,
+    paidVia: via === 'base' && !!b.receiver && String(c?.payout_address ?? '').toLowerCase() === b.receiver.toLowerCase() ? 'base' : 'wallet',
+    saidFine: !!fine,
   }
 }

@@ -41,7 +41,7 @@
 
 /* sheets (mock 8) */
 .cbsh{position:fixed;inset:0;z-index:30;background:rgba(14,18,34,.22);display:flex;align-items:center;justify-content:center;padding:20px;animation:bkdim .18s ease-out both}
-.cbshc{width:400px;max-width:100%;max-height:calc(100dvh - 40px);overflow-y:auto;border-radius:30px;padding:26px 24px 22px;background:rgba(255,255,255,.96);border:1px solid #fff;backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);box-shadow:0 30px 90px rgba(14,20,60,.2);text-align:left;animation:bkin .22s ease-out both}
+.cbshc{width:400px;max-width:100%;max-height:calc(100dvh - 40px);overflow-y:auto;border-radius:30px;padding:26px 24px 22px;background:rgba(255,255,255,.96);border:1px solid #fff;-webkit-backdrop-filter:blur(30px);backdrop-filter:blur(30px);box-shadow:0 30px 90px rgba(14,20,60,.2);text-align:left;animation:bkin .22s ease-out both}
 .cbgrab{display:none;width:36px;height:5px;border-radius:999px;background:rgba(15,17,21,.15);margin:0 auto 16px}
 .cbsht{font-weight:600;font-size:18px}
 .cbshs{font-size:13.5px;margin-top:6px}
@@ -114,6 +114,8 @@
 .bkhd{width:640px;max-width:100%;margin:0 auto 18px;font-size:28px;letter-spacing:-.02em}
 .bkagain{font-size:12.5px;padding:6px 12px}
 .adrow{flex-wrap:wrap}
+.adcall .bkrm{flex-basis:100%}
+:is(.bklist,.bkd)+.bkhd{margin-top:44px}
 .adbtns{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .cp main.bkpage.bkcol{flex-direction:column;align-items:center;justify-content:flex-start}
 

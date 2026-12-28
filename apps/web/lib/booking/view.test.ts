@@ -80,7 +80,7 @@ test('viewFor: the creator, the founder and the owner each get their role, plus 
   assert.equal(c?.role, 'creator')
   assert.equal(c?.booking.code, b.code)
   assert.equal(c?.booking.state, 'funded')
-  assert.deepEqual(c?.founder, { handle: 'devtom', name: 'Tom Reyes' })
+  assert.deepEqual(c?.founder, { handle: 'devtom', name: 'Tom Reyes', avatarUrl: null, bio: null })
   assert.deepEqual(c?.creator, { handle: 'maya_builds', name: 'Maya Chen', avatarUrl: null })
   assert.equal(c?.confirming, false)
   assert.equal(c?.payoutSaved, true)
