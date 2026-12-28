@@ -25,7 +25,7 @@ let begun = false;
  * One screen on the glass. The glass stays when id changes; what is on it comes in, and its title is read out, so the keyboard goes on
  * from there.
  */
-export function Screen({ id, top, wide, children }: { id: string; top?: ReactNode; wide?: boolean; children: ReactNode }) {
+export function Screen({ id, top, wide, onPress, children }: { id: string; top?: ReactNode; wide?: boolean; /** Any button or link in it, before that does its work. */ onPress?: () => void; children: ReactNode }) {
   const box = useRef<HTMLElement>(null);
   const shown = useRef(id);
   const [first] = useState(!begun);
@@ -49,7 +49,7 @@ export function Screen({ id, top, wide, children }: { id: string; top?: ReactNod
     scrollTo(0, 0);
   }, [id]);
   return (
-    <section className={wide ? 'wst icard iwide' : 'wst icard'} ref={box}>
+    <section className={wide ? 'wst icard iwide' : 'wst icard'} ref={box} onClickCapture={onPress && ((e) => { if ((e.target as Element).closest('button, a')) onPress(); })}>
       {top}
       <div className="istep" key={id}>{children}</div>
     </section>
@@ -166,7 +166,7 @@ export function ShowMe({ on, act }: { on: boolean; act: (on: boolean) => Promise
   const [is, setIs] = useState(on);
   return (
     <>
-      <Switch on={is} busy={pending} label="Show me on EarnKit" note="Your photo, name and company. Never what you’re looking for." onChange={(to) => { setIs(to); run(async () => { const r = await act(to); if ('error' in r) setIs(!to); return r; }); }} />
+      <Switch on={is} busy={pending} label="Show me on EarnKit" note="Your photo, name, company and what you do, once we’ve had a look. Never what you’re looking for." onChange={(to) => { setIs(to); run(async () => { const r = await act(to); if ('error' in r) setIs(!to); return r; }); }} />
       <Trouble bad={bad} />
     </>
   );

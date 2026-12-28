@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { db, signIn } from '../helpers/booking';
 import { look } from '../helpers/look';
-import { answer, be, button, clean, code, FOUNDER, link, match, pair, PERSON, raw, reach, signLink, stateOf, title } from './helpers';
+import { answer, be, button, clean, code, FOUNDER, link, match, pair, PERSON, raw, reach, signLink, stateOf, title, xIs } from './helpers';
 
 // What one browser keeps and forgets, what it does with quick taps and mistakes, and words that are too long for their place.
 
@@ -142,6 +142,47 @@ test('a second quick tap does nothing on the screen that came', async ({ page })
   await button(page, 'Use email instead').click();
   await expect(page.locator('.icard')).toHaveAttribute('data-hold', '');
   await expect(page.locator('.icard')).not.toHaveAttribute('data-hold');
+});
+
+test('a link with answers changes nothing in another tab until something is pressed there', async ({ page }) => {
+  await xIs(page.context(), 'maya_builds');
+  await answer(page, FOUNDER);
+  await title(page, 'Last step');
+  const mine = await draft(page);
+  const other = await page.context().newPage();
+  await other.goto('/intro?meet=ai&you=shops&build=design');
+  await title(other, 'Anything you need right now?');
+  await other.reload();
+  await title(other, 'Anything you need right now?');
+  expect(await draft(page)).toBe(mine);
+  // The first tab goes to X and back, and sends its own answers.
+  await link(page, 'Continue with X').click();
+  await page.getByLabel('Your website').fill(FOUNDER.site!);
+  await page.getByLabel('Your email').fill(FOUNDER.email);
+  await expect(page.locator('.itold')).toHaveCount(0);
+  await button(page, 'Get an intro').click();
+  await title(page, 'Check your email');
+  const [row] = await db((sql) => sql`select kind, meets, builds from kit.intro_people`);
+  expect({ ...row }).toEqual({ kind: 'founders', meets: ['developers'], builds: 'security' });
+});
+
+test('answers from a link are shown on the last step, also after X and a reload', async ({ page }) => {
+  await xIs(page.context(), 'maya_builds');
+  await page.goto('/intro?meet=ai&you=shops&build=design&need=security');
+  await title(page, 'Last step');
+  const told = page.locator('.itold');
+  await expect(told).toContainText('AI teams');
+  expect(await draft(page)).toBeNull();
+  await link(page, 'Continue with X').click();
+  await expect(page.getByLabel('Your website')).toBeVisible();
+  await expect(told).toContainText('AI teams');
+  await expect(told).toContainText('Online store');
+  await look(page, 'link-after-x');
+  await page.reload();
+  await expect(told).toContainText('AI teams');
+  await told.getByRole('button', { name: 'Change' }).click();
+  await title(page, 'Who would you love to meet?');
+  await expect(button(page, 'AI teams')).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('answers that were not sent go with "Not you?", "Continue as", both ways to sign out, and the end of the form', async ({ page }) => {

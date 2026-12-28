@@ -40,24 +40,22 @@ const fill = (had: Draft, link: Filled): Draft => ({ ...had, ...(link.builds && 
 /** Five questions, one at a time, then the code. The step is in the address, so Back always goes one question back. */
 export function IntroSteps({ link, signedIn, signinFailed, mine, waiting, codeElsewhere, me: known }: Props) {
   const asked = useSearchParams().get('q');
-  const [a, setA] = useState<Draft>(() => fill(mine, link));
+  const filled = Object.keys(link).some((k) => k !== 'other');
+  const [a, setA] = useState<Draft>(() => ({ ...fill(mine, link), fromLink: filled }));
   const [loaded, setLoaded] = useState(false);
   const [byEmail, setByEmail] = useState(!!mine.email);
   // Kept from the start: typing the right code takes the waiting cookie away while this page is still here.
   const [sent, setSent] = useState(waiting);
   const [me, setMe] = useState<Me | null>(null);
   const { run, pending, bad, setBad } = useAct();
-  const filled = Object.keys(link).length > 1;
 
   const form = useRef<HTMLFormElement>(null);
   useLayoutEffect(() => {
     const kept = readDraft();
     // On a slow phone people type before the page is interactive: what the boxes say already is the newest.
     const typed = Object.fromEntries((['name', 'site', 'email'] as const).map((k) => [k, (form.current?.elements.namedItem(k) as HTMLInputElement | null)?.value]).filter(([k, v]) => v && v !== mine[k as keyof Draft]));
-    const all = { ...fill({ ...a, ...Object.fromEntries(Object.entries(kept ?? {}).filter(([, v]) => v != null)) }, link), ...typed };
+    const all = { ...fill({ ...a, ...Object.fromEntries(Object.entries(kept ?? {}).filter(([, v]) => v != null)) }, link), ...typed, fromLink: filled || kept?.fromLink };
     setA(all);
-    // Over the way to X the address is another one.
-    if (filled) writeDraft(all);
     if (kept) {
       if (kept.email || kept.site || kept.name) setByEmail(true);
     }
@@ -74,10 +72,21 @@ export function IntroSteps({ link, signedIn, signinFailed, mine, waiting, codeEl
   if (step === 'code' && !sent) step = 'reach';
   // An old address, or answers this browser no longer has. Not before they were read, or the page would jump.
   if (loaded && missing && step !== 'in' && step !== 'code' && STEPS.indexOf(step) > STEPS.indexOf(missing)) step = missing;
-  // Then the address says so too, or the first answer would jump ahead again.
   useLayoutEffect(() => {
-    if (loaded && (asked ? step !== asked : filled)) history.replaceState(null, '', `/intro?q=${step}`);
-  }, [loaded, asked, step, filled]);
+    if (loaded && asked && step !== asked) history.replaceState(null, '', `/intro?q=${step}`);
+  }, [loaded, asked, step]);
+
+  /**
+   * What a link filled in stays in this page and its address until they press something here: opening one must not touch the answers
+   * another tab is on. From then on it is what this browser keeps, also over the way to X, and the address says only where they are.
+   */
+  const unkept = useRef(filled);
+  const pressed = (d: Draft) => {
+    if (!unkept.current || !loaded) return;
+    unkept.current = false;
+    writeDraft(d);
+    history.replaceState(null, '', `/intro?q=${step}`);
+  };
 
   // How many questions deep this entry of the browser's history is, kept on the entry itself: a reload keeps it.
   const deep = () => Number(history.state?.kitDeep) || 0;
@@ -100,6 +109,7 @@ export function IntroSteps({ link, signedIn, signinFailed, mine, waiting, codeEl
   const change = (d: Draft) => {
     setBad(null);
     const next = { ...a, ...d };
+    pressed(next);
     setA(next);
     writeDraft(next);
   };
@@ -159,7 +169,7 @@ export function IntroSteps({ link, signedIn, signinFailed, mine, waiting, codeEl
   const withFields = signedIn || byEmail;
   const word = (k: keyof Other, label: string) => (label.endsWith(' else') ? (other[k] ?? label) : label);
   // Somebody else filled these in, so they see them before they send them.
-  const told = filled && kind && builds && (
+  const told = a.fromLink && kind && builds && (
     <div className="itold">
       <dl>
         <div><dt>To meet</dt><dd>{meets.map((m) => word('meets', MEET_LABEL[m])).join(', ')}</dd></div>
@@ -172,7 +182,7 @@ export function IntroSteps({ link, signedIn, signinFailed, mine, waiting, codeEl
   );
 
   return (
-    <Screen id={step === 'reach' && !withFields ? 'last' : step} top={top}>
+    <Screen id={step === 'reach' && !withFields ? 'last' : step} top={top} onPress={() => pressed(a)}>
       {step === 'who' && (
         <>
           <Title hint={`Pick up to ${MAX_PICKS}`}>Who would you love to meet?</Title>
