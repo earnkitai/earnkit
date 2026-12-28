@@ -55,7 +55,7 @@ export default async function IntrosPage({ searchParams }: Props) {
       )}
       <Link href="/intro" className="btn wgo inext">{all.length ? 'Meet someone else' : 'Who would you love to meet?'}</Link>
       <Settings needs={needsList(me.needs, me.otherNeeds)} photo={me.photo} shown={me.shown} email={me.email} emailsOff={me.emailsOff} />
-      <SignOut as={me.name} />
+      <SignOut as={who.link ? undefined : me.name} />
     </Screen>
   );
 }

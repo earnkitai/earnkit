@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { cookieOptions, SESSION_COOKIE } from '../../../lib/auth/session'
 import { origin } from '../../../lib/auth/x-oauth'
-import { INTRO_COOKIES } from '../../../lib/intros/who'
+import { forgetLinks } from '../../../lib/intros/who'
 import { testOn } from '../on'
 
 export const dynamic = 'force-dynamic'
@@ -10,6 +10,7 @@ export const dynamic = 'force-dynamic'
 export async function GET(request: Request) {
   if (!testOn()) return new Response('Not found', { status: 404 })
   const res = NextResponse.redirect(new URL(`/intro/open${new URL(request.url).search}`, origin(request)))
-  for (const name of [SESSION_COOKIE, ...INTRO_COOKIES]) res.cookies.set(name, '', { ...cookieOptions(), maxAge: 0 })
+  res.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 })
+  forgetLinks(res)
   return res
 }

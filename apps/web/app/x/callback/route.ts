@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import { SESSION_COOKIE, authSecret, cookieOptions, safeNext, signinFailedPath, signSession, upsertCreatorFromX } from '../../../lib/auth/session'
+import { forgetLinks } from '../../../lib/intros/who'
 import { OAUTH_COOKIE, XAuthError, exchangeCode, logSigninFailure, origin } from '../../../lib/auth/x-oauth'
 
 export const dynamic = 'force-dynamic'
@@ -29,6 +30,7 @@ export async function GET(request: Request) {
     await upsertCreatorFromX(user)
     const res = NextResponse.redirect(new URL(safeNext(saved.next), org))
     res.cookies.set(SESSION_COOKIE, signSession({ xUserId: user.id, handle: user.handle }), cookieOptions())
+    forgetLinks(res)
     res.cookies.set(OAUTH_COOKIE, '', { path: '/', maxAge: 0 })
     return res
   } catch (e) {

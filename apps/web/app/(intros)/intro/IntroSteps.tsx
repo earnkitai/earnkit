@@ -26,11 +26,13 @@ type Props = {
   mine: Draft;
   /** A code was sent for this browser. */
   waiting: boolean;
+  /** That code went to another address than the form has: of somebody whose link was opened here. */
+  codeElsewhere: boolean;
   me: Me | null;
 };
 
 /** Five questions, one at a time, then the code. The step is in the address, so Back always goes one question back. */
-export function IntroSteps({ first, signedIn, signinFailed, mine, waiting, me: known }: Props) {
+export function IntroSteps({ first, signedIn, signinFailed, mine, waiting, codeElsewhere, me: known }: Props) {
   const asked = useSearchParams().get('q');
   const [a, setA] = useState<Draft>(() => ({ ...mine, ...(first && { meets: [first] }) }));
   const [loaded, setLoaded] = useState(false);
@@ -195,7 +197,7 @@ export function IntroSteps({ first, signedIn, signinFailed, mine, waiting, me: k
           <p className="iterms">{curly(INTRO_TERMS)}</p>
         </form>
       )}
-      {step === 'code' && <Code email={a.email} onDone={arrive} />}
+      {step === 'code' && <Code email={codeElsewhere ? undefined : a.email} onDone={arrive} />}
     </Screen>
   );
 }

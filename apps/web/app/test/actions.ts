@@ -12,7 +12,7 @@ import { sendNow } from '../../lib/intros/mail'
 import { findMatches } from '../../lib/intros/match'
 import { MET_DAYS, sweepIntros } from '../../lib/intros/sweep'
 import { returnUrls } from '../../lib/intros/stripe'
-import { arrived, INTRO_COOKIES } from '../../lib/intros/who'
+import { arrived, forgetLinksHere } from '../../lib/intros/who'
 import { testOn } from './on'
 
 /** What the test pages do. Every one refuses where the fakes are off. */
@@ -20,8 +20,8 @@ function guard() {
   if (!testOn()) notFound()
 }
 async function nobody() {
-  const jar = await cookies()
-  for (const name of [SESSION_COOKIE, ...INTRO_COOKIES]) jar.delete(name)
+  ;(await cookies()).delete(SESSION_COOKIE)
+  await forgetLinksHere()
 }
 
 export async function beNobody() {

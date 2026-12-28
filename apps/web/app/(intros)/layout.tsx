@@ -2,6 +2,8 @@ import type { CSSProperties, ReactNode } from 'react';
 import { connection } from 'next/server';
 import { notFound } from 'next/navigation';
 import { Nav } from '../ui/Nav';
+import { hereByLink } from '../../lib/intros/who';
+import { notMe } from './actions';
 import { introsOn } from '../../lib/intros/base';
 import hero from '../../public/hero/hero.json';
 import '../ui/front/front.css';
@@ -12,6 +14,7 @@ import './intros.css';
 export default async function IntrosLayout({ children }: { children: ReactNode }) {
   await connection();
   if (!introsOn()) notFound();
+  const here = await hereByLink();
   return (
     <div className="page wpage ipage" style={{ '--par': `${hero.phone.w}/${hero.phone.h}` } as CSSProperties}>
       <div className="wfly" aria-hidden="true">
@@ -27,7 +30,15 @@ export default async function IntrosLayout({ children }: { children: ReactNode }
         <div className="wshade" />
       </div>
       <Nav quiet />
-      <main className="imain">{children}</main>
+      <main className="imain">
+        {here && (
+          <form action={notMe} className="ihere">
+            <span>Here as {here}</span>
+            <button type="submit" className="ilink">Not you?</button>
+          </form>
+        )}
+        {children}
+      </main>
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { SESSION_COOKIE, cookieOptions, safeNext, signSession, upsertCreatorFromX } from '../../../lib/auth/session'
+import { forgetLinks } from '../../../lib/intros/who'
 import { getProvider } from '../../../lib/x/provider'
 
 export const dynamic = 'force-dynamic'
@@ -12,5 +13,6 @@ export async function GET(request: Request) {
   await upsertCreatorFromX(u)
   const res = NextResponse.redirect(new URL(safeNext(url.searchParams.get('next')), url.origin))
   res.cookies.set(SESSION_COOKIE, signSession({ xUserId: u.id, handle: u.handle }), cookieOptions())
+  forgetLinks(res)
   return res
 }

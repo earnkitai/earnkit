@@ -2,6 +2,7 @@
 
 import { refresh } from 'next/cache'
 import { headers } from 'next/headers'
+import { notFound, redirect } from 'next/navigation'
 import { after } from 'next/server'
 import { SIGN_IN } from '../../lib/home'
 import type { Field, Team, Timing } from '../../lib/intro-terms'
@@ -12,7 +13,7 @@ import { keepLogo } from '../../lib/intros/logo'
 import { sendNow } from '../../lib/intros/mail'
 import { confirmPayment, doRefund, passAndClose, startPayment } from '../../lib/intros/pay'
 import { ALREADY_HERE, confirmAgain, confirmPerson, mySettings, savePerson, setNeeds, setShown, stopEmails, type PersonInput, type Refused } from '../../lib/intros/people'
-import { arrived, asker, keepWaiting, waiter } from '../../lib/intros/who'
+import { arrived, asker, dropLink, keepLink, keepWaiting, linkPath, lookAtLink, signedInAs, waiter } from '../../lib/intros/who'
 import { actsPerMinute, clientIp, makeLimiter } from '../../lib/rate-limit'
 
 /**
@@ -57,6 +58,24 @@ const move = (what: string, run: (who: Asker) => Promise<Moved>, then?: (now: Mo
     return answer(r)
   })
 
+// ---- whose link ----
+
+/** "Continue as": the only way a link takes the place of somebody else. The link comes from the page that asked. */
+export async function continueAs(form: FormData): Promise<void> {
+  if (!introsOn()) notFound()
+  const token = String(form.get('l') ?? '')
+  const it = await lookAtLink(token)
+  if (!it) redirect('/intros?link=old')
+  await keepLink(token, it.link)
+  redirect(linkPath(it.link, form.get('say')))
+}
+/** "Not you?" */
+export async function notMe(): Promise<void> {
+  if (!introsOn()) notFound()
+  await dropLink()
+  redirect('/intros')
+}
+
 // ---- the form ----
 
 /** Who they are here now, for "You're in." */
@@ -69,11 +88,13 @@ const meOf = async (who: Asker): Promise<Me> => {
 /** withX: the page took them for signed in. If that ran out meanwhile, they sign in again and nothing is saved as someone else. */
 export async function saveAnswers(input: PersonInput, withX: boolean): Promise<{ next: 'code' } | { next: 'in'; me: Me } | (Refused & Failed)> {
   return safe('ask', async () => {
-    const who = await asker()
+    const who = await signedInAs()
     if (withX && !who.xUserId) return failed(SIGN_IN)
     const r = await savePerson(input, { ...who, ip: clientIp(await headers()) })
     if ('error' in r) return { ...r, ...failed(r.error) }
     if (!r.confirm) {
+      // The form is theirs, so from here on they are too, whatever link was opened here.
+      await dropLink()
       after(() => keepLogo(who))
       return { next: 'in' as const, me: await meOf(who) }
     }

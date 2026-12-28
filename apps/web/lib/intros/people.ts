@@ -108,6 +108,18 @@ function checked(input: PersonInput): Refused | (Answers & { error?: undefined }
 /** Whether this link was sent to the address this row has now. */
 export const opens = (link: Link, row: { id: number; email: string | null }): boolean => link.personId === row.id && !!row.email && link.address === addressKey(row.email)
 
+type Known = { id: number; name: string; xUserId: string | null }
+const known = (r: Record<string, any> | undefined): Known | null => (r ? { id: Number(r.id), name: r.name, xUserId: r.x_user_id } : null)
+/** Whose link this is, while it works. */
+export async function personOfLink(link: Link): Promise<Known | null> {
+  const [r] = await sql`select id, name, x_user_id, email from intro_people where id = ${link.personId}`
+  return r && opens(link, { id: Number(r.id), email: r.email }) ? known(r) : null
+}
+export async function personOfX(xUserId: string): Promise<Known | null> {
+  const [r] = await sql`select id, name, x_user_id from intro_people where x_user_id = ${xUserId}`
+  return known(r)
+}
+
 /**
  * Whose intros and settings are shown to whoever is asking. A person link they opened comes first, also when this browser is
  * signed in to an X account of somebody else; then their X account's; then an intro link's. Null for nobody. The settings change
