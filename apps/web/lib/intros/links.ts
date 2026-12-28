@@ -6,7 +6,8 @@ import { now as clockNow } from '../clock'
  * The signed links in our emails, for people who may have no account to sign in with. A link says who it is for, which address
  * it was sent to and what it opens; opening one never decides anything, every answer is a POST.
  *
- * intro: one person, one intro, and their own settings. person: everything of one person. off: stops emails to this address,
+ * intro: one person, one intro, and their own settings. person: all intros of one person, and
+ * their settings. Neither changes the form or the address (savePerson in people.ts). off: stops emails to this address,
  * and nothing else.
  *
  * waiting is never mailed: it stays in an HttpOnly cookie of the browser that sent the form without an X account, and says

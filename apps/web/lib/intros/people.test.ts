@@ -147,14 +147,79 @@ test('without an account nothing counts until the code is typed', db, async () =
   assert.deepEqual((await all()).map((r) => [r.email, r.pending_email]), [[MAIL, null]])
 })
 
-test('neither a waiting row nor an intro link opens the settings or edits the form', db, async () => {
+test('a waiting row opens nothing', db, async () => {
   const id = await join()
-  for (const link of [waitLink(id), await linkTo('intro', id, 'aaaaaaaaaa'), offLink(id)]) {
-    if (link.kind !== 'intro') assert.deepEqual([await personIdOf({ link }), await mySettings({ link })], [null, null])
-    assert.deepEqual(told(await savePerson({ ...FORM, name: 'Changed', email: `${ip}@example.com` }, { ...someone(), link }, NOW)), ASKS)
-    assert.equal((await sql`select name from intro_people where id = ${id}`)[0].name, 'Ana Test')
-    assert.equal((await sql`select email from intro_people order by id desc limit 1`)[0].email, null, 'a form like any other')
+  for (const link of [waitLink(id), offLink(id)]) assert.deepEqual([await personIdOf({ link }), await mySettings({ link })], [null, null])
+})
+
+// ---- what an emailed link may change ----
+
+test('a form sent with somebody else\'s link open is a form of its own, and shows them nothing', db, async () => {
+  const theirs = await join({ email: 'sender@example.com', name: 'Sender' })
+  const before = await all()
+  const link = personLink(theirs, 'sender@example.com')
+  const r = good(await savePerson(FORM, { ...someone(), link }, NOW))
+  const id = await newest()
+  assert.deepEqual([...(await all())].slice(0, 1), [...before])
+  assert.deepEqual([r.confirm, readLink(r.waiting, NOW)], [true, waitLink(id)])
+  assert.deepEqual(await mySettings({ link }), { name: 'Sender', needs: ['growth'], otherNeeds: null, shown: false, email: 'sender@example.com', pendingEmail: null, emailsOff: false })
+  assert.equal(await signedInAs(await typeIn(id)), id, 'and whoever sent it gets their own row')
+  assert.deepEqual([...(await all())].slice(0, 1), [...before])
+})
+
+test('a forwarded link does not hand over the row or its paid intro', db, async () => {
+  const id = await join()
+  const code = await seedIntro(id, await seedPerson(), 'paid', NOW)
+  const [before] = await sql`select * from intro_people where id = ${id}`
+  for (const link of [personLink(id), await linkTo('intro', id, code)]) {
+    const email = `other${ip}@example.com`
+    good(await savePerson({ ...FORM, email }, { ...someone(), link }, NOW))
+    const mine = await newest()
+    assert.notEqual(mine, id)
+    assert.equal(await signedInAs(await typeIn(mine, email)), mine)
+    assert.equal(Number((await sql`select founder_id from intros`)[0].founder_id), id)
+    assert.deepEqual((await sql`select * from intro_people where id = ${id}`)[0], before)
   }
+})
+
+test('with a link, even their own address does not change the name, the website or the rest before the code', db, async () => {
+  for (const [o, shown] of [[{ name: 'Ana Other' }, false], [{ site: 'other.example' }, false], [{ builds: 'ai' }, true]] as [Partial<PersonInput>, boolean][]) {
+    for (const kind of ['person', 'intro'] as const) {
+      await fresh()
+      const id = await join()
+      const link = kind === 'person' ? personLink(id) : await linkTo('intro', id, 'aaaaaaaaaa')
+      good(await setShown({ link }, true, NOW))
+      const row = async () => (await sql`select * from intro_people where id = ${id}`)[0]
+      const before = await row()
+      assert.deepEqual(told(await savePerson({ ...FORM, ...o }, { ...someone(), link }, NOW)), ASKS)
+      assert.deepEqual(await row(), before)
+      assert.equal(await signedInAs(await typeIn(await newest())), id, 'the code takes it into their row')
+      const after = await row()
+      assert.deepEqual([after.name, after.site, after.builds, after.shown], [o.name ?? 'Ana Test', o.site ? 'https://other.example' : 'https://acme.example', o.builds ?? 'security', shown])
+    }
+  }
+})
+
+test('a link alone changes needs, being shown and emails, an intro link like a person link', db, async () => {
+  for (const kind of ['person', 'intro'] as const) {
+    await fresh()
+    const id = await join()
+    const who = { link: kind === 'person' ? personLink(id) : await linkTo('intro', id, 'aaaaaaaaaa') }
+    good(await setNeeds(who, { needs: ['design'] }, NOW))
+    good(await setShown(who, true, NOW))
+    good(await stopEmails(who, NOW))
+    const s = await mySettings(who)
+    assert.deepEqual([s?.needs, s?.shown, s?.emailsOff], [['design'], true, true])
+  }
+})
+
+test('an address that waits is shown to the X session that typed it, not to a link', db, async () => {
+  const x = await joinX('x1', 'x1@example.com')
+  good(await savePerson({ ...FORM, email: 'typed@example.com' }, { ...someone(), xUserId: 'x1' }, NOW))
+  const seen = async (who: Asker) => (await mySettings(who))?.pendingEmail
+  const link = personLink(x, 'x1@example.com')
+  for (const who of [{ link }, { link, xUserId: 'x2' }, { link: await linkTo('intro', x, 'aaaaaaaaaa') }]) assert.equal(await seen(who), null)
+  for (const who of [{ xUserId: 'x1' }, { link, xUserId: 'x1' }]) assert.equal(await seen(who), 'typed@example.com')
 })
 
 // ---- the code ----
@@ -250,11 +315,11 @@ test('no code is kept, and its email is made from the queued row only while it w
 })
 
 test('links stop working when the address changes', db, async () => {
-  const id = await join({ email: 'old@example.com' })
+  const id = await joinX('x1', 'old@example.com')
   const old = [personLink(id, 'old@example.com'), await linkTo('intro', id, 'aaaaaaaaaa')]
   for (const link of old) assert.equal(await personIdOf({ link }), id)
-  good(await savePerson({ ...FORM, email: 'new@example.com' }, { ...someone(), link: old[0] }, NOW))
-  good(await typeIn(id, 'new@example.com'))
+  good(await savePerson({ ...FORM, email: 'new@example.com' }, { ...someone(), xUserId: 'x1' }, NOW))
+  good(await typeX('x1'))
   for (const link of old) assert.equal(await personIdOf({ link }), null)
   assert.equal(await personIdOf({ link: personLink(id, 'NEW@example.com') }), id)
 })
@@ -286,7 +351,9 @@ test('the row of an X account is changed by that account only, not by its link',
   const x = await joinX('x1', 'x1@example.com')
   const before = await all()
   const who = () => ({ ...someone(), link: personLink(x, 'x1@example.com') })
-  for (const email of ['x1@example.com', 'typed@example.com']) assert.deepEqual(await savePerson({ ...FORM, email }, who(), NOW), { error: SIGN_IN })
+  assert.deepEqual(told(await savePerson({ ...FORM, email: 'x1@example.com' }, who(), NOW)), ASKS)
+  assert.deepEqual(await typeIn(await newest(), 'x1@example.com'), { error: ALREADY_HERE })
+  await sql`delete from intro_people where id <> ${x}`
   good(await stopEmails(who(), NOW))
   assert.deepEqual(await confirmAgain(who(), NOW), { error: SIGN_IN }, 'it could not type the code')
   assert.deepEqual(await all(), before)
@@ -305,26 +372,22 @@ test("somebody else's address, typed by an X account, gets one email and nothing
 })
 
 test('a changed address waits, and the old one stays in use until it is confirmed', db, async () => {
-  for (const kind of ['x', 'email'] as const) {
-    await resetKitForTests()
-    await sql`insert into creators (x_user_id, handle, handle_lc) values ('x1', 'ana', 'ana')`
-    const id = kind === 'x' ? await joinX('x1', 'old@example.com') : await join({ email: 'old@example.com' })
-    const change = async (email: string) => good(await savePerson({ ...FORM, builds: 'ai', email }, { ...someone(), ...(kind === 'x' ? { xUserId: 'x1' } : { link: await linkTo('person', id) }) }, NOW))
-    const now = async () => (await all()).map((r) => [r.builds, r.email, r.pending_email])
-    const type = (code: string) => confirmPerson(kind === 'x' ? { xUserId: 'x1' } : { link: waitLink(id, 'new@example.com') }, code, NOW)
-    assert.equal((await change('tpyo@example.com')).confirm, true)
-    const typo = await codeIn(id, NOW)
-    assert.deepEqual(await now(), [['ai', 'old@example.com', 'tpyo@example.com']])
-    assert.equal((await change('new@example.com')).confirm, true)
-    assert.deepEqual(await type(typo), { error: WRONG_CODE }, 'only the address that waits')
-    good(await type(await codeIn(id, NOW)))
-    assert.deepEqual(await now(), [['ai', 'new@example.com', null]])
-    await change('other@example.com')
-    const other = await codeIn(id, NOW)
-    assert.equal((await change('new@example.com')).confirm, false)
-    assert.deepEqual(await now(), [['ai', 'new@example.com', null]], 'back to their own: nothing waits')
-    assert.deepEqual(await confirmPerson(kind === 'x' ? { xUserId: 'x1' } : { link: waitLink(id, 'other@example.com') }, other, NOW), { error: WRONG_CODE })
-  }
+  const id = await joinX('x1', 'old@example.com')
+  const change = async (email: string) => good(await savePerson({ ...FORM, builds: 'ai', email }, { ...someone(), xUserId: 'x1' }, NOW))
+  const now = async () => (await all()).map((r) => [r.builds, r.email, r.pending_email])
+  const type = (code: string) => confirmPerson({ xUserId: 'x1' }, code, NOW)
+  assert.equal((await change('tpyo@example.com')).confirm, true)
+  const typo = await codeIn(id, NOW)
+  assert.deepEqual(await now(), [['ai', 'old@example.com', 'tpyo@example.com']])
+  assert.equal((await change('new@example.com')).confirm, true)
+  assert.deepEqual(await type(typo), { error: WRONG_CODE }, 'only the address that waits')
+  good(await type(await codeIn(id, NOW)))
+  assert.deepEqual(await now(), [['ai', 'new@example.com', null]])
+  await change('other@example.com')
+  const other = await codeIn(id, NOW)
+  assert.equal((await change('new@example.com')).confirm, false)
+  assert.deepEqual(await now(), [['ai', 'new@example.com', null]], 'back to their own: nothing waits')
+  assert.deepEqual(await type(other), { error: WRONG_CODE })
 })
 
 // ---- one address, one person ----
@@ -368,12 +431,6 @@ test('nothing moves when either side is somebody already', db, async () => {
       await seedIntro(await seedPerson(), x, 'dropped', NOW)
       good(await savePerson({ ...FORM, email: 'held@example.com' }, { ...someone(), xUserId: 'x1' }, NOW))
       return [x, { xUserId: 'x1' }]
-    }],
-    ['a person without an account moves to it', async () => {
-      await join({ email: 'held@example.com' })
-      const id = await join({ email: 'mine@example.com' })
-      good(await savePerson({ ...FORM, email: 'held@example.com' }, { ...someone(), link: personLink(id, 'mine@example.com') }, NOW))
-      return [id, { link: waitLink(id, 'held@example.com') }]
     }],
   ]
   for (const [what, make] of cases) {
@@ -469,7 +526,7 @@ test('three codes a day to one address, whoever asks, also after a deploy', db, 
   assert.equal((await due()).length, CONFIRMS_A_DAY)
 })
 
-test('someone with a confirmed address can always edit, whatever others did to it', db, async () => {
+test('an X account with a confirmed address can always edit, whatever others did to it', db, async () => {
   await joinX('x1', MAIL)
   for (let i = 0; i < CONFIRMS_A_DAY + 1; i++) await savePerson(FORM, someone(), NOW)
   assert.deepEqual(await savePerson(FORM, someone(), NOW), { error: CODES_USED, field: 'email' })
@@ -519,7 +576,7 @@ test('a stop belongs to the address: no form and no other account undoes it, or 
   assert.deepEqual(await confirmPerson({ link: readLink(sent.waiting, plus(2)) }, '000000', plus(2)), { error: WRONG_CODE })
   assert.deepEqual(told(await savePerson(FORM, { ...someone(), xUserId: 'x1' }, plus(2))), ASKS)
   assert.deepEqual(told(await confirmAgain({ ...someone(), xUserId: 'x1' }, plus(2)) as never), ASKS, 'not their address')
-  assert.deepEqual(told(await savePerson(FORM, { ...someone(), link: personLink(id) }, plus(2))), { ok: true, confirm: false })
+  assert.deepEqual(told(await savePerson(FORM, { ...someone(), link: personLink(id) }, plus(3.5))), ASKS)
   assert.deepEqual(await due(), before)
   assert.equal((await mySettings({ link: personLink(id) }))?.emailsOff, true)
 })
@@ -541,10 +598,10 @@ test('only a code they asked for themselves turns emails back on', db, async () 
 })
 
 test('they come back to their own address, also while a stopped one waits', db, async () => {
-  const id = await join()
-  good(await savePerson({ ...FORM, email: 'other@example.com' }, { ...someone(), link: personLink(id) }, NOW))
+  const id = await joinX('x1', MAIL)
+  good(await savePerson({ ...FORM, email: 'other@example.com' }, { ...someone(), xUserId: 'x1' }, NOW))
   for (const email of [MAIL, 'other@example.com']) good(await stopEmails({ link: offLink(id, email) }, plus(0.1)))
-  good(await confirmAgain({ ...someone(), link: personLink(id) }, plus(0.2)))
+  good(await confirmAgain({ ...someone(), xUserId: 'x1' }, plus(0.2)))
   assert.deepEqual((await due()).at(-1), [id, addressKey(MAIL)])
 })
 

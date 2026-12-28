@@ -17,7 +17,8 @@ import { addressKey, signLink, type Link, type LinkKind } from './links'
  * address is pending until the code we mail to it is typed by whoever sent the form. A link would not do: its owner could press
  * one that somebody else asked for, and so hand them the address. Matching and every other email use the confirmed address
  * only, which stays in use while a change waits. "Stop these emails" belongs to the address, not to a row: only a code its owner
- * asked for afterwards (confirmAgain) undoes it. No answer tells whether we know an address, or whether it stopped our emails,
+ * asked for afterwards (confirmAgain) undoes it. An emailed link proves little, as people forward them and send their own around:
+ * it changes what they need, the switch and the emails, and never the form or the address. No answer tells whether we know an address, or whether it stopped our emails,
  * but to someone who has just typed the code we mailed to it.
  */
 
@@ -184,16 +185,16 @@ async function waitingRow(who: Asker, db: Tx | typeof sql = sql): Promise<number
 export type Saved = { ok: true; confirm: boolean; waiting: string | null }
 
 /**
- * Saves the whole form, new or again. A signed-in X account always saves its own row, whatever link was opened here: a link may
- * come from anyone. Someone without one, back through their own link (person), saves theirs. Those answers count at once, and
- * only a new address waits. Anyone else's form waits as a whole. ip: clientIp of the visitor.
+ * Saves the whole form, new or again, whatever link was opened here: a link may come from anyone. A signed-in X account saves its
+ * own row; those answers count at once, and only a new address waits. Without one the form waits as a whole, in a row of its own,
+ * also for someone we know: the code takes it into their row (confirmPerson). ip: clientIp of the visitor.
  */
 export async function savePerson(input: PersonInput, who: Asker & { ip: string }, now: Date = clockNow()): Promise<Saved | Refused> {
   const p = checked(input)
   if (p.error !== undefined) return p
   const xUserId = who.xUserId || null
   const [own] = xUserId ? await sql`select id from intro_people where x_user_id = ${xUserId}` : []
-  const me = xUserId ? (own ? Number(own.id) : null) : await personIdOf(who, ['person'])
+  const me = own ? Number(own.id) : null
 
   let is: { name: string; photo_url: string | null; handle: string | null }
   if (xUserId) {
@@ -202,8 +203,6 @@ export async function savePerson(input: PersonInput, who: Asker & { ip: string }
     const name = cleanName(x.name).slice(0, MAX_NAME)
     is = { name: hasWord(name) && !hasAddress(name) ? name : x.handle, photo_url: x.avatar_url, handle: x.handle }
   } else {
-    // The row of an X account is changed by that account only: else a link its owner sent around would collect other people's addresses.
-    if (me && (await sql`select 1 from intro_people where id = ${me} and x_user_id is not null`).length) return { error: SIGN_IN }
     is = { name: cleanName(input.name), photo_url: null, handle: null }
     if (!hasWord(is.name)) return { error: 'Add your name.', field: 'name' }
     if (is.name.length > MAX_NAME) return { error: `There's room for ${MAX_NAME} characters here.`, field: 'name' }
@@ -303,8 +302,7 @@ export async function confirmPerson(who: Asker, code: string, now: Date = clockN
     const [known] = await tx`select id, x_user_id, name, photo_url, site from intro_people where lower(email) = lower(${email}) and id <> ${id}`
     if (known) {
       const [busy] = await tx`select 1 from intros where founder_id = ${id} or person_id = ${id} limit 1`
-      // A row without X that has an address of its own is somebody already, like an X account with intros.
-      if (known.x_user_id || busy || (!w.x_user_id && w.email)) return { error: ALREADY_HERE }
+      if (known.x_user_id || busy) return { error: ALREADY_HERE }
       await tx`delete from intro_people where id = ${id}`
       id = Number(known.id)
       // What is shown on EarnKit was turned on as it was: a new name, photo or website is theirs to show again.
@@ -363,10 +361,10 @@ export async function stopEmails(who: Asker, now: Date = clockNow()): Promise<{ 
 }
 
 export type MySettings = { name: string; needs: Field[]; otherNeeds: string | null; shown: boolean; email: string | null; pendingEmail: string | null; emailsOff: boolean }
-/** Their own settings, for them alone. name: whose they are, as an opened link may be somebody else's. emailsOff is about their confirmed address only: one they just typed says nothing. */
+/** Their own settings, for them alone. name: whose they are, as an opened link may be somebody else's. pendingEmail: only for the X session that typed it. emailsOff is about their confirmed address only: one they just typed says nothing. */
 export async function mySettings(who: Asker): Promise<MySettings | null> {
   const id = await personIdOf(who)
   if (!id) return null
-  const [r] = await sql`select name, needs, other, shown, email, pending_email from intro_people where id = ${id}`
-  return { name: r.name, needs: r.needs, otherNeeds: r.other.needs ?? null, shown: r.shown, email: r.email, pendingEmail: r.pending_email, emailsOff: r.email ? await hasStopped(r.email) : false }
+  const [r] = await sql`select x_user_id, name, needs, other, shown, email, pending_email from intro_people where id = ${id}`
+  return { name: r.name, needs: r.needs, otherNeeds: r.other.needs ?? null, shown: r.shown, email: r.email, pendingEmail: r.x_user_id && r.x_user_id === who.xUserId ? r.pending_email : null, emailsOff: r.email ? await hasStopped(r.email) : false }
 }
