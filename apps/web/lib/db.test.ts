@@ -29,7 +29,7 @@ test('migrate is idempotent', { skip: !runDb }, async () => {
   assert.deepEqual(await migrate(), [])
   // Each file is idempotent on its own too (re-running 007 or 008 changes nothing).
   for (const f of ['007_bookings.sql', '008_operator_txs.sql', '009_payout_via.sql', '010_audience.sql', '011_notifications.sql', '012_request_first.sql', '013_request_rules.sql', '014_offers.sql', '015_lock_on_yes.sql', '016_reply_quote.sql', '017_calls.sql', '018_call_notices.sql', '019_intros.sql']) await sql.unsafe(readFileSync(new URL(`../db/migrations/${f}`, import.meta.url), 'utf8'))
-  for (const t of ['creators', 'x_profiles', 'x_spend', 'x_spend_day', 'x_misses', 'events', 'migrations', 'bookings', 'booking_events', 'go_clicks', 'operator_txs', 'notifications', 'call_wants', 'intro_people', 'intros', 'intro_emails']) {
+  for (const t of ['creators', 'x_profiles', 'x_spend', 'x_spend_day', 'x_misses', 'events', 'migrations', 'bookings', 'booking_events', 'go_clicks', 'operator_txs', 'notifications', 'call_wants', 'intro_people', 'intro_addresses', 'intros', 'intro_emails']) {
     const [r] = await sql`select to_regclass(${'kit.' + t}) as t`
     assert.equal(r.t, t)
   }

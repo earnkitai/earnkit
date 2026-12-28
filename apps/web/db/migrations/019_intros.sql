@@ -1,8 +1,9 @@
 -- v8.1 intros: a founder says who they would love to meet, EarnKit asks that person first, and introduces the two once the
 -- founder has paid. The keys (kind, meets, builds, needs, team, timing) are in lib/intro-terms.ts. Additive and idempotent.
 
--- One row per X account. Someone without one has a row for each thing they sent, unusable until its email address is confirmed
--- (confirmed_at), and then one row per address (lib/intros/people.ts).
+-- One row per X account. Someone without one has a row for each thing they sent, and one row per address once that is confirmed.
+-- email is only ever an address its owner confirmed, by a link sent to it: without one nobody is matched or written to.
+-- pending_email is what was typed and waits for that (lib/intros/people.ts).
 create table if not exists kit.intro_people (
   id bigserial primary key,
   x_user_id text unique,
@@ -17,20 +18,28 @@ create table if not exists kit.intro_people (
     and needs <@ '{devtools,ai,security,finance,growth,hiring,design,other}'::text[]),
   other jsonb not null default '{}' check (jsonb_typeof(other) = 'object' and char_length(other::text) <= 2000), -- their own words where they picked other: kind, meets, builds, needs
   site text not null check (char_length(site) between 1 and 200),
-  email text not null check (char_length(email) between 3 and 254),
-  confirmed_at timestamptz,
+  email text check (char_length(email) between 3 and 254),
+  pending_email text check (char_length(pending_email) between 3 and 254),
   shown boolean not null default false,
   logo bytea check (octet_length(logo) <= 262144),
   logo_type text check (char_length(logo_type) <= 40),
-  emails_off boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  check (x_user_id is null or confirmed_at is not null),
-  check (not shown or confirmed_at is not null)
+  check (email is not null or pending_email is not null),
+  check (not shown or email is not null or x_user_id is not null)
 );
-create unique index if not exists intro_people_address_idx on kit.intro_people (lower(email)) where x_user_id is null and confirmed_at is not null;
+create unique index if not exists intro_people_address_idx on kit.intro_people (lower(email)) where x_user_id is null;
 create index if not exists intro_people_email_idx on kit.intro_people (lower(email));
-create index if not exists intro_people_waiting_idx on kit.intro_people (created_at) where confirmed_at is null;
+create index if not exists intro_people_waiting_idx on kit.intro_people (lower(pending_email)) where x_user_id is null and email is null;
+create index if not exists intro_people_waiting_since_idx on kit.intro_people (created_at) where x_user_id is null and email is null;
+
+-- What belongs to an address, whoever typed it: "Stop these emails", and when we last asked it to confirm (three a day at most).
+-- address: a hash of it in lowercase (addressKey in lib/intros/links.ts).
+create table if not exists kit.intro_addresses (
+  address text primary key check (char_length(address) = 22),
+  stopped_at timestamptz,
+  confirms timestamptz[] not null default '{}' check (cardinality(confirms) <= 3)
+);
 
 -- One pair, once, whichever of the two is the founder. The states and who moves them are in lib/intros/intro.ts.
 create table if not exists kit.intros (

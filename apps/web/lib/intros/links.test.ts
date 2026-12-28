@@ -2,15 +2,21 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
 import { authSecret, signSession, verifySession } from '../auth/session'
-import { readLink, signLink } from './links'
+import { addressKey, readLink, signLink } from './links'
 
 const NOW = Date.UTC(2027, 0, 1)
 const DAY = 86_400_000
 const CODE = 'abcdefgh23'
 
+const MAIL = 'Ana@example.com'
+
 test('a link opens what it was signed for', () => {
-  assert.deepEqual(readLink(signLink({ kind: 'intro', personId: 7, code: CODE }, NOW), NOW), { kind: 'intro', personId: 7, code: CODE })
-  for (const kind of ['person', 'confirm', 'off'] as const) assert.deepEqual(readLink(signLink({ kind, personId: 7 }, NOW), NOW), { kind, personId: 7, code: null })
+  const none = { code: null, address: null }
+  assert.deepEqual(readLink(signLink({ kind: 'intro', personId: 7, code: CODE }, NOW), NOW), { ...none, kind: 'intro', personId: 7, code: CODE })
+  assert.deepEqual(readLink(signLink({ kind: 'person', personId: 7 }, NOW), NOW), { ...none, kind: 'person', personId: 7 })
+  assert.deepEqual(readLink(signLink({ kind: 'confirm', personId: 7, email: MAIL }, NOW), NOW), { ...none, kind: 'confirm', personId: 7, address: addressKey(MAIL) })
+  assert.deepEqual(readLink(signLink({ kind: 'off', personId: 7, email: MAIL }, NOW), NOW), { ...none, kind: 'off', personId: 7, address: addressKey('ana@example.com') })
+  assert.doesNotMatch(signLink({ kind: 'confirm', personId: 7, email: MAIL }, NOW), /ana|example/i, 'no address in a URL')
 })
 
 test('a changed link opens nothing', () => {
@@ -23,7 +29,7 @@ test('a changed link opens nothing', () => {
 })
 
 test('each kind lasts as long as it says', () => {
-  const at = (kind: 'person' | 'confirm' | 'off', days: number) => readLink(signLink({ kind, personId: 7 }, NOW), NOW + days * DAY)
+  const at = (kind: 'person' | 'confirm' | 'off', days: number) => readLink(signLink(kind === 'person' ? { kind, personId: 7 } : { kind, personId: 7, email: MAIL }, NOW), NOW + days * DAY)
   const intro = (days: number) => readLink(signLink({ kind: 'intro', personId: 7, code: CODE }, NOW), NOW + days * DAY)
   assert.ok(intro(30) && !intro(30.01))
   assert.ok(at('person', 30) && !at('person', 30.01))

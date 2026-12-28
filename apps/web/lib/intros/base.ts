@@ -16,7 +16,8 @@ export type Asker = { xUserId?: string | null; link?: Link | null }
 /**
  * An email that is now due: which one, to whom (intro_people ids), about which intro. key: once ever (intro_emails.dedupe_key).
  * why: for a refund. 'late' is money that came after the intro had ended, so that founder never learned who it was: their
- * email must not name the person. For the server only: ids never go to a page.
+ * email must not name the person. address: for confirm, the one address it goes to and its link is for; every other email goes to the
+ * confirmed address of the row, unless that one stopped our emails. For the server only: nothing in here goes to a page.
  */
 export type DueEmail = {
   kind: 'confirm' | 'ask' | 'yes' | 'meet' | 'refund'
@@ -24,6 +25,7 @@ export type DueEmail = {
   to: number[]
   code: string | null
   why?: RefundWhy
+  address?: string
 }
 export type RefundWhy = 'not_right' | 'not_met' | 'late'
 export const due = (kind: Exclude<DueEmail['kind'], 'confirm'>, code: string, to: number[], why?: RefundWhy): DueEmail => ({ kind, key: `${kind}:${code}`, to, code, ...(why ? { why } : {}) })
