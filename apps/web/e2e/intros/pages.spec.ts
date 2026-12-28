@@ -1,7 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { db, signIn } from '../helpers/booking';
 import { look, slowScripts } from '../helpers/look';
-import { answer, be, button, byEmail, clean, code, codeFor, FOUNDER, link, mails, match, pair, PERSON, reach, signLink, stateOf, title } from './helpers';
+import { answer, be, button, byEmail, clean, code, codeFor, FOUNDER, link, mails, match, pair, PERSON, raw, reach, signLink, stateOf, title } from './helpers';
 
 // The questions, the links from emails, the list with its settings, and the home page.
 
@@ -253,7 +253,7 @@ test('everything can be reached and pressed: 44 px, by keyboard, with less motio
   await be(page, id.founder, FOUNDER.email);
   for (const path of ['/intros', '/intros/needs', `/i/${await code()}`, '/intro?q=who', '/intro?q=reach']) {
     await page.goto(path);
-    const small = await page.locator('main :is(a, button, input:not([type=checkbox]))').evaluateAll((els) => els.map((e) => [e.textContent, Math.round(e.getBoundingClientRect().height)] as const).filter(([, h]) => h < 44));
+    const small = await page.locator('main :is(a, button, input:not([type=checkbox], [type=hidden]))').evaluateAll((els) => els.map((e) => [e.textContent, Math.round(e.getBoundingClientRect().height)] as const).filter(([, h]) => h < 44));
     expect(small, path).toEqual([]);
   }
   await page.goto('/intro');
@@ -297,4 +297,105 @@ test('the rest of the site knows: nav, sitemap, robots, the creators’ page, an
   expect(new URL(page.url()).pathname).toBe('/home');
   await expect(page.getByRole('link', { name: 'Your intros' })).toBeVisible();
   await expect(page.getByText('People can now pay to talk to you')).toHaveCount(0);
+});
+
+/** A link of theirs (at: for one intro), and what this browser keeps of links. */
+const linkOf = (personId: number, email: string, at?: string) => signLink({ kind: at ? 'intro' : 'person', personId, email, code: at });
+const linkCookie = async (page: Page) => (await page.context().cookies()).find((c) => c.name === 'kit_intro')?.value;
+
+test('a link for someone else changes nothing until they press Continue', async ({ page }) => {
+  const id = await pair();
+  await match(page);
+  const at = await code();
+  const theirs = linkOf(id.person, PERSON.email, at);
+  await be(page, id.founder, FOUNDER.email);
+  const mine = await linkCookie(page);
+
+  const res = await page.request.get(`/intro/open?l=${theirs}`, { maxRedirects: 0 });
+  expect(res.status()).toBe(307);
+  expect(res.headers()['set-cookie']).toBeUndefined();
+  await page.goto(`/intro/open?l=${theirs}`);
+  await title(page, 'This link is for Second name.');
+  await expect(page.getByText('You’re here as First name.')).toBeVisible();
+  await expect.poll(() => new URL(page.url()).search).toBe('');
+  expect(await linkCookie(page)).toBe(mine);
+
+  await link(page, 'Stay as First name').click();
+  await title(page, 'Your intros');
+  await expect(page.getByText('Here as First name')).toBeVisible();
+  expect(await linkCookie(page)).toBe(mine);
+
+  await page.goto(`/intro/open?l=${theirs}`);
+  await button(page, 'Continue as Second name').click();
+  await title(page, 'Want to meet First name?');
+  await expect(page.getByText('Here as Second name')).toBeVisible();
+  expect(await linkCookie(page)).toBe(theirs);
+  expect(await stateOf()).toBe('asked');
+});
+
+test('the same over an X session with its own row; the same person, or an account we don’t know, goes straight on', async ({ page }) => {
+  const id = await pair({ x: true });
+  await signIn(page, 'maya_builds', '/intros');
+  await page.goto(`/intro/open?l=${linkOf(id.person, PERSON.email)}`);
+  await title(page, 'This link is for Second name.');
+  expect(await linkCookie(page)).toBeUndefined();
+  await page.goto(`/intro/open?l=${linkOf(id.founder, FOUNDER.email)}`);
+  await title(page, 'Your intros');
+  await expect(page.getByText('Here as First name')).toBeVisible();
+
+  await page.context().clearCookies();
+  await signIn(page, 'ravi_ai', '/intros');
+  await page.goto(`/intro/open?l=${linkOf(id.person, PERSON.email)}`);
+  await title(page, 'Your intros');
+  await expect(page.getByText('Here as Second name')).toBeVisible();
+});
+
+test('another site can’t press Continue', async ({ page }) => {
+  const id = await pair();
+  await be(page, id.founder, FOUNDER.email);
+  const mine = await linkCookie(page);
+  const theirs = linkOf(id.person, PERSON.email);
+  const html = await raw(page, `/intro/switch?l=${theirs}`);
+  // Its own form, not that of "Not you?" above it.
+  const action = [...html.matchAll(/name="(\$ACTION_ID_[^"]+)"/g)].at(-1)![1];
+  const press = (origin: string) => page.request.post(`/intro/switch?l=${theirs}`, { headers: { origin }, multipart: { [action]: '', l: theirs, say: '' }, maxRedirects: 0 });
+  await press('https://evil.example').catch(() => null);
+  expect(await linkCookie(page)).toBe(mine);
+  await press(new URL(page.url()).origin);
+  expect(await linkCookie(page)).toBe(theirs);
+});
+
+test('whose page it is shows on the pay screen without scrolling, and "Not you?" ends it', async ({ page }) => {
+  const id = await pair();
+  await match(page);
+  const at = await code();
+  await db((sql) => sql`update kit.intros set state = 'yes', kind = 'developers', team = 'small', timing = 'month', answered_at = now() where code = ${at}`);
+  for (const size of [{ width: 1280, height: 720 }, { width: 1145, height: 700 }, { width: 390, height: 664 }]) {
+    await page.setViewportSize(size);
+    await page.context().clearCookies();
+    await page.goto(`/intro/open?l=${linkOf(id.founder, FOUNDER.email, at)}`);
+    await expect(button(page, 'Meet them for $400')).toBeVisible();
+    await expect(page.getByText('Here as First name')).toBeInViewport({ ratio: 1 });
+    await expect(button(page, 'Not you?')).toBeInViewport({ ratio: 1 });
+    expect(await page.content()).not.toContain('Second name');
+  }
+  await button(page, 'Not you?').click();
+  await expect(page.locator('nav').getByRole('link', { name: 'Sign in' })).toBeVisible();
+  expect(await linkCookie(page)).toBeUndefined();
+});
+
+test('signing in with X ends an opened link and a waiting code; signing out does too', async ({ page }) => {
+  const id = await pair({ x: true });
+  await be(page, id.person, PERSON.email);
+  const waiting = signLink({ kind: 'waiting', personId: id.person, email: PERSON.email });
+  await page.context().addCookies([{ name: 'kit_intro_waiting', value: waiting, url: page.url() }]);
+  await page.goto('/x/test-signin?handle=maya_builds&next=/intros');
+  await expect(page.getByText('You’re First name')).toBeVisible();
+  const left = async () => (await page.context().cookies()).filter((c) => c.name.startsWith('kit_intro')).map((c) => c.name);
+  expect(await left()).toEqual([]);
+  await be(page, id.person, PERSON.email);
+  await page.context().addCookies([{ name: 'kit_intro_waiting', value: waiting, url: page.url() }]);
+  await button(page, 'Sign out').click();
+  await expect(page.locator('nav').getByRole('link', { name: 'Sign in' })).toBeVisible();
+  expect(await left()).toEqual([]);
 });
