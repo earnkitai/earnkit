@@ -279,6 +279,29 @@ type Back = { id: string; done: boolean; short: boolean } | { owner: OwnerWhy }
 const ownerWhy = (r: Back, since: Date, now: Date): OwnerWhy | null =>
   'owner' in r ? r.owner : r.short && now.getTime() - since.getTime() >= BALANCE_DAYS * DAY_MS ? 'balance' : null
 
+/** What a refund is stored as when it does not go by itself any more, and the owner may close it by hand (settleByHand). */
+type Stuck = 'refused' | 'failed' | 'disputed'
+const isStuck = (why: OwnerWhy | null): why is Stuck => why === 'refused' || why === 'failed' || why === 'disputed'
+
+/** cleared: won, or no more than a question. lost: the bank gave the founder all that is still owed. open: anything else, as the bank may still pay, or paid a part. */
+async function disputeOf(stripe: Stripe, paymentId: string, owed: number): Promise<'none' | 'cleared' | 'open' | 'lost'> {
+  const all = await stripe.disputesOf(paymentId)
+  const live = all.filter((d) => d.status !== 'won' && d.status !== 'warning_closed')
+  if (!live.length) return all.length ? 'cleared' : 'none'
+  return live.every((d) => d.status === 'lost') && sum(live) >= owed ? 'lost' : 'open'
+}
+/** The reason to store: disputed whenever the bank is in it, whatever went wrong first. Once that is cleared the owner can refund it in Stripe (refused). */
+async function orDisputed(stripe: Stripe, paymentId: string, owed: number, as: Stuck, before: OwnerWhy | null): Promise<Stuck> {
+  try {
+    const dispute = await disputeOf(stripe, paymentId, owed)
+    if (dispute === 'open' || dispute === 'lost') return 'disputed'
+    return dispute === 'cleared' && as === 'disputed' ? 'refused' : as
+  } catch (e) {
+    unanswered('dispute')(e)
+    return isStuck(before) ? before : as // we can't tell, and settleByHand asks again
+  }
+}
+
 /** Stripe's codes for a refund it refuses because of a dispute. */
 const DISPUTED = ['charge_disputed', 'refund_disputed_payment']
 
@@ -297,14 +320,15 @@ async function giveBack(stripe: Stripe, paymentId: string, cents: number, key: s
   if (pending.length && sum(done) + sum(pending) >= cents) return { id: pending[0].id, done: false, short: pending.some((r) => r.short) }
   // Failed, canceled, or waiting for the founder: a new one would most likely end the same, so the owner decides. Refused: the same.
   const rest = made.filter((r) => r.status !== 'succeeded' && r.status !== 'pending')
-  if (rest.length) return { owner: before === 'disputed' || rest.some((r) => r.disputed) ? 'disputed' : 'failed' }
-  if (before === 'refused' || before === 'disputed') return { owner: before }
+  const stuck = async (as: Stuck) => ({ owner: await orDisputed(stripe, paymentId, cents - sum(done), as, before) })
+  if (rest.length) return stuck(rest.some((r) => r.disputed) ? 'disputed' : 'failed')
+  if (before === 'refused' || before === 'disputed') return stuck(before)
   try {
     const r = await stripe.refund(paymentId, key)
-    if (r.status !== 'succeeded' && r.status !== 'pending') return { owner: r.disputed ? 'disputed' : 'failed' }
+    if (r.status !== 'succeeded' && r.status !== 'pending') return await stuck(r.disputed ? 'disputed' : 'failed')
     return { id: r.id, done: r.status === 'succeeded' && !pending.length, short: r.short || pending.some((x) => x.short) }
   } catch (e) {
-    if (refused(e)) return { owner: e.status === 401 || e.status === 403 ? 'unreadable' : DISPUTED.includes(e.code!) ? 'disputed' : 'refused' }
+    if (refused(e)) return e.status === 401 || e.status === 403 ? { owner: 'unreadable' } : stuck(DISPUTED.includes(e.code!) ? 'disputed' : 'refused')
     throw e
   }
 }
@@ -320,16 +344,24 @@ export async function settleByHand(what: { code: string } | { paymentId: string 
       ? await db`select payment_id, price_cents as cents, owner_why, owner_since, refund_id from intros where code = ${what.code} and state = 'refunding' ${lock}`
       : await db`select payment_id, cents, owner_why, owner_since, refund_id from intro_returns where payment_id = ${what.paymentId} and done_at is null ${lock}`)[0]
   const seen = await row(sql)
-  if (!seen || !['refused', 'failed', 'disputed'].includes(seen.owner_why)) return { error: NOTHING_STUCK }
+  if (!seen || !isStuck(seen.owner_why)) return { error: NOTHING_STUCK }
   const stripe = getStripe()
   if (!stripe) return { error: ASK_AGAIN }
+  let why: Stuck = seen.owner_why
   try {
     const made = await stripe.refundsOf(seen.payment_id)
     const back = sum(made.filter((r) => r.status === 'succeeded'))
     if (made.some((r) => !['succeeded', 'failed', 'canceled'].includes(r.status!))) return { error: STILL_MOVING }
     if (back >= seen.cents) return { error: WENT_BACK }
-    const lost = seen.owner_why === 'disputed' ? (await stripe.disputesOf(seen.payment_id)).filter((d) => d.status === 'lost') : null
-    if (lost && back + sum(lost) < seen.cents) return { error: STILL_DISPUTED }
+    const dispute = await disputeOf(stripe, seen.payment_id, seen.cents - back)
+    if (dispute === 'open' || (dispute === 'none' && why === 'disputed')) {
+      if ('code' in what) await sql`update intros set ${ownerIs('disputed', now)} where code = ${what.code} and state = 'refunding'`
+      else await sql`update intro_returns set ${ownerIs('disputed', now)} where payment_id = ${what.paymentId} and done_at is null`
+      return { error: STILL_DISPUTED }
+    }
+    // What the founder's page says goes by this: their bank paid them back, or we did.
+    if (dispute === 'lost') why = 'disputed'
+    else if (why === 'disputed') why = 'refused'
   } catch (e) {
     if (!(e instanceof StripeError)) throw e
     logged('by hand', e)
@@ -338,7 +370,7 @@ export async function settleByHand(what: { code: string } | { paymentId: string 
   return inTx(async (tx): Promise<{ ok: true } | { error: string }> => {
     const at = await row(tx, sql`for update`)
     if (!at || at.owner_why !== seen.owner_why || +at.owner_since !== +seen.owner_since || at.refund_id !== seen.refund_id) return { error: MOVED_ON }
-    const closed = tx`by_hand_why = owner_why, by_hand_at = ${now}, owner_why = null, owner_since = null`
+    const closed = tx`by_hand_why = ${why}, by_hand_at = ${now}, owner_why = null, owner_since = null`
     if ('code' in what) await tx`update intros set state = 'refunded', refunded_at = ${now}, ${closed} where code = ${what.code}`
     else await tx`update intro_returns set done_at = ${now}, ${closed} where payment_id = ${what.paymentId}`
     return { ok: true }

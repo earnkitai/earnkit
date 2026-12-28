@@ -877,7 +877,7 @@ test('a disputed payment is closed only once Stripe shows the dispute as lost', 
       await settleOpen(NOW)
       const why = kind === 'refund' ? (await problem())![0] : await returnProblem()
       assert.equal(why, 'disputed', `${kind} ${how}`)
-      for (const [status, amount] of [['needs_response', cents], ['under_review', cents], ['won', cents], ['warning_closed', cents], ['lost', cents - 1]] as const) {
+      for (const [status, amount] of [['needs_response', cents], ['under_review', cents], ['warning_needs_response', cents], ['prevented', cents], ['lost', cents - 1]] as const) {
         fake.dispute(pay, status, amount)
         assert.equal(said(await settleByHand(what, BOSS, NOW)), STILL_DISPUTED, status)
       }
@@ -887,6 +887,94 @@ test('a disputed payment is closed only once Stripe shows the dispute as lost', 
       assert.deepEqual(await settleByHand(what, BOSS, NOW), { ok: true })
     }
   }
+})
+
+/** What is stored about a stuck refund or return. */
+const stored = async (kind: 'refund' | 'return') => (await (kind === 'refund' ? sql`select owner_why, owner_since, by_hand_why from intros` : sql`select owner_why, owner_since, by_hand_why from intro_returns`))[0]
+
+test('failed or refused, then disputed: seen by the sweep, and by the hand before it', db, async () => {
+  for (const kind of ['refund', 'return'] as const) for (const first of ['failed', 'refused'] as const) for (const by of ['sweep', 'hand']) {
+    const { what, pay, cents } = await stuck(kind)
+    if (first === 'refused') {
+      fake.state.refunds.clear()
+      await (kind === 'refund' ? sql`update intros set owner_why = 'refused'` : sql`update intro_returns set owner_why = 'refused'`)
+    }
+    assert.deepEqual([(await stored(kind)).owner_why, (await stored(kind)).owner_since], [first, NOW])
+    const asked = calls('refund')
+    fake.dispute(pay, 'needs_response', cents)
+    if (by === 'sweep') assert.deepEqual(await settleOpen(later(NOW, 1)), { ...COUNTS, owner: 1 })
+    else assert.equal(said(await settleByHand(what, BOSS, later(NOW, 1))), STILL_DISPUTED)
+    const at = async () => { const { owner_why, owner_since } = await stored(kind); return [owner_why, owner_since] }
+    assert.deepEqual(await at(), ['disputed', later(NOW, 1)], `${kind} ${first} ${by}: a new problem, for one new email`)
+    await settleOpen(later(NOW, 2))
+    assert.equal(said(await settleByHand(what, BOSS, later(NOW, 2))), STILL_DISPUTED)
+    assert.deepEqual([await at(), calls('refund')], [['disputed', later(NOW, 1)], asked])
+    fake.dispute(pay, 'lost', cents)
+    assert.deepEqual(await settleByHand(what, BOSS, NOW), { ok: true })
+    assert.equal((await stored(kind)).by_hand_why, 'disputed')
+  }
+})
+
+test('lost before anyone looked: closed as paid back by the bank', db, async () => {
+  const { what, pay } = await stuck('refund')
+  fake.dispute(pay, 'lost', 40_000)
+  assert.deepEqual(await settleByHand(what, BOSS, NOW), { ok: true })
+  assert.equal(((await viewIntro(code, FOUNDER, NOW)) as { moneyBack: MoneyBack }).moneyBack, 'bank')
+})
+
+test('a dispute that was won, or was only a question, is no obstacle', db, async () => {
+  for (const kind of ['refund', 'return'] as const) for (const status of ['won', 'warning_closed']) for (const swept of [true, false]) {
+    const { what, pay, cents } = await stuck(kind, 'pending')
+    fake.settleRefund(pay, 'failed', true)
+    fake.dispute(pay, 'under_review', cents)
+    await settleOpen(NOW)
+    assert.equal((await stored(kind)).owner_why, 'disputed')
+    fake.dispute(pay, status, cents)
+    if (swept) {
+      for (const day of [1, 2]) await settleOpen(later(NOW, day))
+      failNext('disputesOf', 'before', () => new StripeError(403))
+      await settleOpen(later(NOW, 3))
+      const { owner_why, owner_since } = await stored(kind)
+      assert.deepEqual([owner_why, owner_since], ['refused', later(NOW, 1)], 'the owner may refund it, and it stays so')
+    }
+    assert.deepEqual(await settleByHand(what, BOSS, NOW), { ok: true })
+    assert.equal((await stored(kind)).by_hand_why, 'refused', 'we paid them, not their bank')
+  }
+  const { what, pay } = await stuck('refund')
+  fake.dispute(pay, 'won')
+  await settleOpen(NOW)
+  assert.equal((await stored('refund')).owner_why, 'failed', 'what went wrong first still stands')
+  assert.deepEqual(await settleByHand(what, BOSS, NOW), { ok: true })
+})
+
+test('disputes we may not read: the reason stays, and nothing is closed by hand', db, async () => {
+  for (const status of [403, 0]) for (const why of ['failed', 'refused', 'disputed']) {
+    const { what, pay } = await stuck('refund')
+    if (why !== 'failed') fake.state.refunds.clear()
+    fake.dispute(pay)
+    await sql`update intros set owner_why = ${why}`
+    fake.state.on = (op) => { if (op === 'disputesOf') throw new StripeError(status) }
+    assert.deepEqual(await settleOpen(later(NOW, 1)), { ...COUNTS, owner: 1 })
+    assert.equal(said(await settleByHand(what, BOSS, NOW)), ASK_AGAIN)
+    assert.deepEqual(await problem(), [why, NOW])
+  }
+  // The first refusal is kept too, so the refund is not asked for again.
+  await fresh()
+  await paid()
+  await askRefund(code, FOUNDER, 'not_right', NOW)
+  fake.state.on = (op, when) => { if (when === 'before' && (op === 'refund' || op === 'disputesOf')) throw new StripeError(op === 'refund' ? 400 : 0) }
+  await doRefund(code, NOW)
+  await settleOpen(NOW)
+  assert.deepEqual([await problem(), calls('refund')], [['refused', NOW], 1])
+})
+
+test('refused because of a dispute that Stripe does not list yet: still disputed', db, async () => {
+  await paid()
+  await askRefund(code, FOUNDER, 'not_right', NOW)
+  failNext('refund', 'before', () => new StripeError(400, 'charge_disputed'))
+  await doRefund(code, NOW)
+  assert.equal(said(await settleByHand({ code }, BOSS, NOW)), STILL_DISPUTED)
+  assert.deepEqual(await problem(), ['disputed', NOW])
 })
 
 test('a key that may not refund is repaired, and then the refund goes by itself', db, async () => {

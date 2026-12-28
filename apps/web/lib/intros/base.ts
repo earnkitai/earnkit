@@ -29,7 +29,7 @@ export const OWNER_SAYS: Record<OwnerWhy, string> = {
   page_other: 'This payment page names another intro. Look the payment up in Stripe. It stays here until that is sorted out.',
   page_stuck: "Stripe has not finished or closed this payment page. Look at the payment in Stripe. This solves itself once it is paid or expired.",
   unreadable: "Stripe won't let us look, or refund. Check what KIT_STRIPE_KEY is allowed to do. After that this solves itself.",
-  refused: "Stripe refused this refund. Try it in Stripe's dashboard. If that fails too, send the money another way, then close it here.",
+  refused: "Stripe refused this refund. Try it in Stripe's dashboard. If that fails too and there is no dispute, send the money another way, then close it here.",
   failed: 'This refund did not reach the founder. Check in Stripe that they have not disputed the payment, send the money another way, then close it here.',
   disputed: 'The founder disputes this payment with their bank. Answer the dispute in Stripe, and do not send money another way. If it is lost, their bank paid them back: close it here. If it is won, refund it in Stripe.',
   balance: 'This refund waits for money in our Stripe balance. Add funds in Stripe, and do not send money another way.',
