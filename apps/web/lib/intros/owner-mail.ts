@@ -1,0 +1,111 @@
+import { now as clockNow } from '../clock'
+import { sql } from '../db'
+import { siteUrl } from '../site'
+import { DAY_MS, oneAtATime, type OwnerWhy, type Tx } from './base'
+
+/**
+ * What the owner has to hear about intros (v8.1): plain emails to KIT_OWNER_EMAIL, through the same outbox (mail.ts). Each thing is
+ * told once (kit.intro_told), and at most one email of each kind goes out in a day: what comes up meanwhile is in the next one.
+ */
+export type OwnerNews = 'problem' | 'match' | 'refund' | 'waiting'
+const NEWS: OwnerNews[] = ['problem', 'match', 'refund', 'waiting']
+
+/** A founder paid this long ago and never asked for the introduction. */
+export const UNUSED_DAYS = 7
+
+const WHY: Record<OwnerWhy, string> = {
+  page_unknown: 'Stripe doesn’t know its payment page.',
+  page_other: 'its payment page names another intro.',
+  page_stuck: 'its payment page can’t be closed, or is complete but not paid.',
+  unreadable: 'Stripe won’t let us look. Most likely it’s our key.',
+  refused: 'Stripe refused the refund.',
+  failed: 'the refund didn’t arrive.',
+  balance: 'the refund has waited 3 days for money in our Stripe balance.',
+}
+const MAIL: Record<string, string> = {
+  confirm: 'the code to confirm an address', ask: 'the question to the person', yes: 'the news of a yes', meet: 'the introduction', remind_1: 'a reminder to the founder', remind_5: 'a reminder to the founder',
+  did_you_meet: '“Did you two meet?”', refund: 'the news of a refund', returned: 'the news of a payment that went back',
+}
+
+/** what: its name for good. The same trouble starting again later is a new one, as it carries the time it began. */
+type Item = { what: string; line: string }
+
+/** Everything of one kind that waits for the owner now, oldest first. */
+async function open(kind: OwnerNews, now: Date, db: Tx | typeof sql = sql): Promise<Item[]> {
+  const pair = db`from intros i join intro_people f on f.id = i.founder_id join intro_people p on p.id = i.person_id`
+  if (kind === 'match') {
+    // One they paired by hand is no news to them.
+    return (await db`select i.code, f.name as f, p.name as p ${pair} where i.state = 'found' and not i.by_hand order by i.id`).map((r) => ({ what: `match:${r.code}`, line: `${r.f} would meet ${r.p}. Intro ${r.code}.` }))
+  }
+  if (kind === 'refund') {
+    return (await db`select i.code, i.refund_why, f.name as f ${pair} where i.state = 'refund_asked' order by i.refund_asked_at, i.id`).map((r) => ({
+      what: `refund:${r.code}`, line: `${r.f} asked for their money back: ${r.refund_why === 'not_met' ? 'they didn’t meet' : 'not the right person'}. Not their first refund. Intro ${r.code}.`,
+    }))
+  }
+  if (kind === 'waiting') {
+    return (await db`select i.code, f.name as f, p.name as p ${pair} where i.state = 'paid' and i.paid_at <= ${new Date(now.getTime() - UNUSED_DAYS * DAY_MS)} order by i.paid_at, i.id`).map((r) => ({
+      what: `waiting:${r.code}`, line: `${r.f} paid to meet ${r.p}. Intro ${r.code}.`,
+    }))
+  }
+  const rows = await db`select code, null as payment, owner_why as why, owner_since as since, null as mail from intros where owner_why is not null
+    union all select i.code, b.payment_id, b.owner_why, b.owner_since, null from intro_returns b join intros i on i.id = b.intro_id where b.owner_why is not null
+    union all select i.code, e.dedupe_key, e.kind, e.gave_up_at, e.error from intro_emails e left join intros i on i.id = e.intro_id where e.gave_up_at is not null and e.kind <> 'owner'
+    order by since`
+  return rows.map((r) => {
+    const at = `Since ${(r.since as Date).toISOString().slice(0, 10)}.`
+    if (r.mail !== null) return { what: `email:${r.payment}:${r.since.getTime()}`, line: `${r.code ? `Intro ${r.code}` : 'Someone new'}: we couldn’t send ${MAIL[r.why]} (${r.mail}). ${at}` }
+    return { what: `${r.payment ?? r.code}:${r.why}:${r.since.getTime()}`, line: `Intro ${r.code}${r.payment ? ', a payment we sent back' : ''}: ${WHY[r.why as OwnerWhy]} ${at}` }
+  })
+}
+
+const to = () => process.env.KIT_OWNER_EMAIL?.trim() || null
+
+/** Makes an email due for each kind with something the owner hasn't heard, unless one of that kind went out in the last day. Returns how many. */
+export async function queueOwnerNews(now: Date = clockNow()): Promise<number> {
+  if (!to()) return 0
+  let n = 0
+  for (const kind of NEWS) {
+    n += await sql.begin(async (t) => {
+      const tx = t as unknown as Tx
+      await oneAtATime(tx, 'owner')
+      if ((await tx`select 1 from intro_emails where kind = 'owner' and starts_with(dedupe_key, ${`owner:${kind}:`}) and created_at > ${new Date(now.getTime() - DAY_MS)} limit 1`).length) return 0
+      const items = await open(kind, now, tx)
+      const told = items.length ? new Set((await tx`select what from intro_told where what in ${tx(items.map((i) => i.what))}`).map((r) => r.what)) : new Set()
+      const fresh = items.filter((i) => !told.has(i.what))
+      if (!fresh.length) return 0
+      const key = `owner:${kind}:${now.toISOString()}`
+      await tx`insert into intro_emails (dedupe_key, kind, created_at) values (${key}, 'owner', ${now})`
+      await tx`insert into intro_told ${tx(fresh.map((i) => ({ what: i.what, email: key })))}`
+      return 1
+    })
+  }
+  return n
+}
+
+const TITLE: Record<OwnerNews, (n: number) => string> = {
+  problem: (n) => (n === 1 ? 'Something needs you on EarnKit' : `${n} things need you on EarnKit`),
+  match: (n) => (n === 1 ? 'A match waits for your yes' : `${n} matches wait for your yes`),
+  refund: (n) => (n === 1 ? 'A refund waits for your yes' : `${n} refunds wait for your yes`),
+  waiting: (n) => (n === 1 ? 'A founder paid a week ago and wasn’t introduced yet' : `${n} founders paid a week ago and weren’t introduced yet`),
+}
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/** What this one says now. Null when everything in it is solved, or there is no address. */
+export async function ownerEmail(key: string, now: Date): Promise<{ to: string; subject: string; html: string; text: string } | null> {
+  const kind = key.split(':')[1] as OwnerNews
+  const mine = new Set((await sql`select what from intro_told where email = ${key}`).map((r) => r.what))
+  const lines = (await open(kind, now)).filter((i) => mine.has(i.what)).map((i) => i.line.replace(/[\p{Cc}\s]+/gu, ' '))
+  const address = to()
+  if (!lines.length || !address) return null
+  const subject = TITLE[kind](lines.length)
+  const admin = `${siteUrl()}/admin`
+  return {
+    to: address, subject, text: [`${subject}.`, '', ...lines, '', admin, ''].join('\n'),
+    html: `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${esc(subject)}</title></head><body style="font:400 15px/23px -apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#22151F">
+<p>${esc(subject)}.</p>
+${lines.map((l) => `<p>${esc(l)}</p>`).join('\n')}
+<p><a href="${esc(admin)}">${esc(admin)}</a></p>
+</body></html>
+`,
+  }
+}
