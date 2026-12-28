@@ -1,7 +1,8 @@
 import { newCode } from '../booking/code'
 import { sql } from '../db'
 import type { Field, Meet, Other } from '../intro-terms'
-import { addressKey } from './links'
+import { oneAtATime, type Tx } from './base'
+import { addressKey, readLink, signLink, type Link, type LinkKind } from './links'
 
 /** Test people and intros, written straight to the tables: only for lib/intros/*.test.ts. */
 export type Seed = {
@@ -9,7 +10,7 @@ export type Seed = {
   site?: string; confirmed?: boolean; off?: boolean; at?: Date
 }
 let n = 0
-export const stop = (email: string) => sql`insert into intro_addresses (address, stopped_at) values (${addressKey(email.toLowerCase())}, now()) on conflict (address) do update set stopped_at = now()`
+export const stop = (email: string) => sql`insert into intro_addresses (address, stopped_at) values (${addressKey(email)}, now()) on conflict (address) do update set stopped_at = now()`
 /** A confirmed person who builds security, wants to meet developers and needs nothing, unless told otherwise. */
 export async function seedPerson(o: Seed = {}): Promise<number> {
   n++
@@ -29,19 +30,54 @@ export const seedNeeder = (o: Seed = {}) => seedPerson({ kind: 'developers', mee
 export const OWNER = 'x-owner'
 const D = 86_400_000
 /** One intro in any state, with everything that state needs. at: when it got there (and every step before it). */
-export async function seedIntro(founderId: number, personId: number, state: string, at: Date, o: { byHand?: boolean; need?: Field; why?: string } = {}): Promise<string> {
+export async function seedIntro(founderId: number, personId: number, state: string, at: Date, o: { byHand?: boolean; need?: Field | null; why?: string; address?: string; card?: string; checkout?: string } = {}): Promise<string> {
   const code = newCode()
   const paid = ['paid', 'introduced', 'met', 'refund_asked', 'refunding', 'refunded'].includes(state)
   const back = ['refund_asked', 'refunding', 'refunded'].includes(state)
   const said = paid || state === 'yes' || state === 'passed'
   const asked = said || state === 'asked' || state === 'no' || state === 'expired'
   await sql`insert into intros ${sql({
-    code, founder_id: founderId, person_id: personId, by_hand: o.byHand === true, state, need: o.need ?? 'security', price_cents: 40_000, found_at: at,
+    code, founder_id: founderId, person_id: personId, by_hand: o.byHand === true, state, need: o.need === undefined ? 'security' : o.need, price_cents: 40_000, found_at: at,
+    kind: said ? 'developers' : null, founder_address: paid ? addressKey(o.address ?? `founder-${founderId}@example.com`) : null, card_fingerprint: o.card ?? null,
     asked_at: asked ? at : null, answered_at: said || state === 'no' ? at : null, team: said ? 'small' : null, timing: said ? 'month' : null,
-    paid_at: paid ? at : null, payment_id: paid ? `pay_${code}` : null, checkout_id: paid ? `cs_${code}` : null,
+    paid_at: paid ? at : null, payment_id: paid ? `pay_${code}` : null, checkout_id: o.checkout ?? (paid ? `cs_${code}` : null),
     introduced_at: ['introduced', 'met'].includes(state) ? at : null, met_at: state === 'met' ? at : null,
     refund_why: back ? (o.why ?? 'not_right') : null, refund_id: state === 'refunded' ? `re_${code}` : null, refunding_at: ['refunding', 'refunded'].includes(state) ? at : null,
   })}`
   return code
 }
 export const later = (at: Date, days: number, ms = 0) => new Date(at.getTime() + days * D + ms)
+
+/** The link we would mail to this person now. A confirm link is for the address that waits. */
+export async function linkTo(kind: Exclude<LinkKind, 'intro'>, personId: number): Promise<Link>
+export async function linkTo(kind: 'intro', personId: number, code: string): Promise<Link>
+export async function linkTo(kind: LinkKind, personId: number, code = ''): Promise<Link> {
+  const [p] = await sql`select email, pending_email from intro_people where id = ${personId}`
+  const email = kind === 'confirm' ? (p.pending_email ?? p.email) : (p.email ?? p.pending_email)
+  return readLink(signLink({ kind, personId, email, code }))!
+}
+/** The emails that are due, as "kind:code", oldest first. */
+export const dueEmails = async (): Promise<string[]> => (await sql`select dedupe_key from intro_emails where kind <> 'confirm' order by created_at, dedupe_key`).map((r) => r.dedupe_key)
+
+/**
+ * Runs act while this test holds the lock, and lets go once inside has changed what act is about to read. Fails when act does
+ * not wait: no timing, act is seen waiting for the lock before inside runs.
+ */
+export async function whileHeld<T>(lock: 'people' | 'refund', act: () => Promise<T>, inside: (tx: Tx) => Promise<unknown>): Promise<T> {
+  let running!: Promise<T>
+  await sql.begin(async (t) => {
+    const tx = t as unknown as Tx
+    await oneAtATime(tx, lock)
+    let done = false
+    running = act()
+    running.then(() => (done = true), () => (done = true))
+    for (;;) {
+      if (done) throw new Error(`it did not wait for the ${lock} lock`)
+      const waits = await tx`select 1 from pg_locks where locktype = 'advisory' and not granted and database = (select oid from pg_database where datname = current_database())`
+      if (waits.length) break
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    await inside(tx)
+  })
+  return running
+}

@@ -3,8 +3,7 @@ import assert from 'node:assert/strict'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import type { IntroState } from './intro'
-import { readLink, signLink } from './links'
-import { later, OWNER, seedIntro, seedNeeder, seedPerson } from './test-people'
+import { later, linkTo, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
 import { myIntros, viewIntro, type FounderView, type OwnerView, type PersonView } from './view'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
@@ -41,7 +40,7 @@ test('before the founder pays, nothing they get says who it is', db, async () =>
   for (const state of STATES) {
     await fresh()
     const code = await seedIntro(f, p, state, NOW)
-    const views = [await viewIntro(code, FOUNDER, NOW), await viewIntro(code, { link: readLink(signLink({ kind: 'intro', personId: f, code })) }, NOW), await myIntros(FOUNDER, NOW), await myIntros({ link: readLink(signLink({ kind: 'person', personId: f })) }, NOW)]
+    const views = [await viewIntro(code, FOUNDER, NOW), await viewIntro(code, { link: await linkTo('intro', f, code) }, NOW), await myIntros(FOUNDER, NOW), await myIntros({ link: await linkTo('person', f) }, NOW)]
     for (const v of views) {
       const text = JSON.stringify(v)
       if (REVEALED.includes(state)) assert.match(text, /Marker Name/, state)
@@ -61,9 +60,9 @@ test('a payment that came too late shows nobody', db, async () => {
 
 test('what the founder sees, before and after', db, async () => {
   const code = await seedIntro(f, p, 'yes', NOW)
-  const before: FounderView = { side: 'founder', code, state: 'yes', kind: 'other', need: 'security', team: 'small', timing: 'month', priceCents: 40_000, refundWhy: null, bookingLink: null, person: null }
+  const before: FounderView = { side: 'founder', code, state: 'yes', kind: 'developers', need: 'security', team: 'small', timing: 'month', priceCents: 40_000, refundWhy: null, bookingLink: null, unreachable: false, person: null }
   assert.deepEqual(await viewIntro(code, FOUNDER, NOW), before)
-  await sql`update intros set state = 'paid', payment_id = 'pi_1', paid_at = ${NOW}`
+  await sql`update intros set state = 'paid', payment_id = 'pi_1', founder_address = '0123456789012345678901', paid_at = ${NOW}`
   assert.deepEqual(await viewIntro(code, FOUNDER, NOW), { ...before, state: 'paid', person: { name: 'Marker Name', photoUrl: 'https://img.example/marker-photo.jpg', handle: 'marker_handle', site: 'https://marker-site.example' } })
 })
 
@@ -73,7 +72,7 @@ test('each side sees its own state, and nothing before anyone is asked', db, asy
     await fresh()
     const code = await seedIntro(f, p, state, NOW)
     seen[state] = [((await viewIntro(code, FOUNDER, NOW)) as FounderView | null)?.state, ((await viewIntro(code, PERSON, NOW)) as PersonView | null)?.state]
-    assert.equal((await myIntros(FOUNDER, NOW)).length, seen[state][0] ? 1 : 0)
+    assert.equal((await myIntros(FOUNDER, NOW)).length, seen[state][0] && seen[state][0] !== 'over' ? 1 : 0, state)
     assert.equal((await myIntros(PERSON, NOW)).length, seen[state][1] ? 1 : 0)
   }
   assert.deepEqual(seen, {
@@ -85,7 +84,7 @@ test('each side sees its own state, and nothing before anyone is asked', db, asy
 test('the person sees who would like to meet them, and nothing about money or private words', db, async () => {
   const code = await seedIntro(f, p, 'asked', NOW)
   const v = (await viewIntro(code, PERSON, NOW)) as PersonView
-  assert.deepEqual([v.side, v.state, v.need, v.builds, v.founder.name], ['person', 'asked', 'security', null, 'Fay Founder'])
+  assert.deepEqual([v.side, v.state, v.need, v.builds, v.buildsWords, v.founder.name], ['person', 'asked', 'security', 'security', null, 'Fay Founder'])
   assert.doesNotMatch(JSON.stringify(v), /fay@|fay-private|x-f|price|refund/i)
 })
 
@@ -101,6 +100,40 @@ test('time that ran out shows before the sweep has been', db, async () => {
   const code = await seedIntro(f, p, 'yes', NOW)
   assert.equal(((await viewIntro(code, FOUNDER, later(NOW, 7, -1))) as FounderView).state, 'yes')
   assert.equal(((await viewIntro(code, FOUNDER, later(NOW, 7))) as FounderView).state, 'over')
+  assert.equal((await myIntros(FOUNDER, later(NOW, 7, -1))).length, 1)
+  assert.equal((await myIntros(FOUNDER, later(NOW, 7))).length, 0)
+  assert.equal(((await myIntros(PERSON, later(NOW, 7)))[0]).state, 'over')
+})
+
+test('while we wait the founder sees the kind of person only, and of an end only that it is over', db, async () => {
+  const waiting = await seedIntro(f, p, 'asked', NOW)
+  assert.deepEqual(await viewIntro(waiting, FOUNDER, NOW), { side: 'founder', code: waiting, state: 'waiting', kind: 'other' })
+  assert.deepEqual(await myIntros(FOUNDER, NOW), [{ side: 'founder', code: waiting, state: 'waiting', kind: 'other' }])
+  for (const state of ['no', 'expired', 'passed'] as const) {
+    await fresh()
+    const code = await seedIntro(f, p, state, NOW)
+    assert.deepEqual(await viewIntro(code, FOUNDER, NOW), { side: 'founder', code, state: 'over' })
+    assert.deepEqual(await myIntros(FOUNDER, NOW), [])
+  }
+  await fresh()
+  // Sold to nobody: the person stopped our emails after their yes, and that ended it.
+  const code = await seedIntro(f, p, 'yes', NOW)
+  await sql`update intros set state = 'dropped', ended_at = ${NOW}`
+  assert.deepEqual(await viewIntro(code, FOUNDER, NOW), { side: 'founder', code, state: 'over' })
+})
+
+test('a need the person never stated is claimed to nobody', db, async () => {
+  const code = await seedIntro(f, p, 'yes', NOW, { byHand: true, need: null })
+  assert.equal(((await viewIntro(code, FOUNDER, NOW)) as { need: unknown }).need, null)
+  assert.equal(((await viewIntro(code, PERSON, NOW)) as PersonView).need, null)
+})
+
+test('a founder who paid for someone who then stopped our emails is offered the money back', db, async () => {
+  const code = await seedIntro(f, p, 'paid', NOW)
+  const unreachable = async () => [((await viewIntro(code, FOUNDER, NOW)) as { unreachable: boolean }).unreachable, ((await myIntros(FOUNDER, NOW))[0] as { unreachable: boolean }).unreachable]
+  assert.deepEqual(await unreachable(), [false, false])
+  await stop('MARKER-email@marker-host.example')
+  assert.deepEqual(await unreachable(), [true, true])
 })
 
 test('the owner sees both in every state; nobody else sees anything', db, async () => {
@@ -110,7 +143,7 @@ test('the owner sees both in every state; nobody else sees anything', db, async 
     const v = (await viewIntro(code, { xUserId: OWNER }, NOW)) as OwnerView
     assert.deepEqual([v.side, v.state, v.founder.name, v.person.name, v.person.other.kind], ['owner', state, 'Fay Founder', 'Marker Name', 'marker-kind'])
     assert.doesNotMatch(JSON.stringify(v), /marker-(logo|xid)/)
-    const strangers = [{}, { xUserId: 'x-else' }, { link: readLink(signLink({ kind: 'off', personId: p, email: 'a@example.com' })) }, { link: readLink(signLink({ kind: 'intro', personId: p, code: 'aaaaaaaaaa' })) }, { link: readLink(signLink({ kind: 'person', personId: 5 })) }]
+    const strangers = [{}, { xUserId: 'x-else' }, { link: await linkTo('off', p) }, { link: await linkTo('confirm', p) }, { link: await linkTo('confirm', f) }, { link: await linkTo('intro', p, 'aaaaaaaaaa') }, { link: { ...(await linkTo('person', p)), personId: f } }]
     for (const who of strangers) {
       assert.equal(await viewIntro(code, who, NOW), null)
       assert.deepEqual(await myIntros(who, NOW), [])
@@ -129,7 +162,7 @@ test('an owner who is the founder still learns the name by paying', db, async ()
 
 test('an intro link opens that intro, and no list', db, async () => {
   const code = await seedIntro(f, p, 'paid', NOW)
-  const link = readLink(signLink({ kind: 'intro', personId: f, code }))
+  const link = await linkTo('intro', f, code)
   assert.ok(await viewIntro(code, { link }, NOW))
   assert.deepEqual(await myIntros({ link }, NOW), [])
 })

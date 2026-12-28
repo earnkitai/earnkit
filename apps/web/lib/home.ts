@@ -15,7 +15,7 @@ import type { XProvider } from './x/provider'
 export const UPDATED_TODAY = 'Updated today already'
 export const BAD_EMAIL = "That isn't an email address."
 export const MAX_TOPICS = 3
-const SIGN_IN = 'Sign in again.'
+export const SIGN_IN = 'Sign in again.'
 /** Live for calls only: the first post format goes on through goLiveChecked (/claim), which checks the X account. */
 export const POSTS_FIRST = 'Add posts from Home first.'
 

@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { INTRO_PRICE } from '../intro-terms'
-import { NOT_YOU } from './base'
+import type { Tx } from './base'
+import { NOT_YOU } from '../booking/admin'
 import { ask, sayNo } from './intro'
 import { findMatches, fits, FOUNDER_OPEN, OWNER_CHECKS, pairByHand, type Fitting } from './match'
-import { later, OWNER, seedIntro, seedNeeder, seedPerson } from './test-people'
+import { dueEmails, later, OWNER, seedIntro, seedNeeder, seedPerson, stop, whileHeld } from './test-people'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
 const NOW = new Date('2027-01-10T10:00:00Z')
@@ -34,8 +35,8 @@ async function ownerIsDone(n = OWNER_CHECKS) {
 }
 
 test('who fits: the kind they want to meet, who needs what they build', () => {
-  const f: Fitting = { id: 1, kind: 'founders', meets: ['developers', 'other'], builds: 'security', needs: [], email: 'f@example.com' }
-  const p: Fitting = { id: 2, kind: 'developers', meets: ['shops'], builds: 'devtools', needs: ['ai', 'security'], email: 'p@example.com' }
+  const f: Fitting = { id: 1, kind: 'founders', meets: ['developers', 'other'], builds: 'security', needs: [] }
+  const p: Fitting = { id: 2, kind: 'developers', meets: ['shops'], builds: 'devtools', needs: ['ai', 'security'] }
   assert.equal(fits(f, p), true)
   assert.equal(fits(p, f), false, 'one way only')
   assert.equal(fits(f, { ...p, kind: 'ai' }), false)
@@ -44,7 +45,6 @@ test('who fits: the kind they want to meet, who needs what they build', () => {
   assert.equal(fits(f, { ...p, kind: 'other' }), false, 'something else never fits by itself')
   assert.equal(fits({ ...f, builds: 'other' }, { ...p, needs: ['other'] }), false)
   assert.equal(fits(f, { ...p, id: 1 }), false)
-  assert.equal(fits(f, { ...p, email: 'F@Example.com' }), false, 'the same address is the same person')
 })
 
 test('a match waits for the owner, and is made once ever', db, async () => {
@@ -52,7 +52,7 @@ test('a match waits for the owner, and is made once ever', db, async () => {
   await seedPerson({ kind: 'ai', builds: 'design', needs: ['security'] })
   const r = await find()
   assert.equal(r.made.length, 1)
-  assert.deepEqual(r.emails, [])
+  assert.deepEqual(await dueEmails(), [])
   assert.deepEqual(await pairs(), [[f, p]])
   const [row] = await sql`select * from intros`
   assert.deepEqual([row.code, row.state, row.need, row.price_cents, row.by_hand, row.asked_at], [r.made[0], 'found', 'security', INTRO_PRICE * 100, false, null])
@@ -93,7 +93,7 @@ test('a founder has at most three open, and founders take turns', db, async () =
   for (const [state, open] of [['found', 1], ['asked', 1], ['yes', 1], ['paid', 1], ['introduced', 0], ['met', 0], ['dropped', 0], ['no', 0], ['expired', 0], ['passed', 0], ['refund_asked', 0], ['refunding', 0], ['refunded', 0]] as const) {
     await resetKitForTests()
     const f = await seedPerson()
-    for (let i = 0; i < FOUNDER_OPEN; i++) await seedIntro(f, await seedPerson({ builds: 'design' }), state, NOW)
+    for (let i = 0; i < FOUNDER_OPEN; i++) await seedIntro(f, await seedPerson({ builds: 'design' }), state, NOW, { byHand: true })
     await seedNeeder()
     assert.equal((await find()).made.length, open ? 0 : 1, state)
   }
@@ -122,9 +122,18 @@ test('after the first ten people are asked at once', db, async () => {
   assert.ok('state' in (await ask(first, owner, NOW)))
   const p = await seedNeeder()
   const r = await find()
-  assert.deepEqual(r.emails, [{ kind: 'ask', key: `ask:${r.made[0]}`, to: [p], code: r.made[0] }])
-  const [row] = await sql`select state, asked_at from intros where code = ${r.made[0]}`
-  assert.deepEqual([row.state, row.asked_at], ['asked', NOW])
+  assert.deepEqual(await dueEmails(), [`ask:${first}`, `ask:${r.made[0]}`].sort())
+  const [row] = await sql`select state, asked_at, person_id from intros where code = ${r.made[0]}`
+  assert.deepEqual([row.state, row.asked_at, Number(row.person_id)], ['asked', NOW, p])
+})
+
+test('only people who were asked count towards the first ten', db, async () => {
+  await ownerIsDone(OWNER_CHECKS - 1)
+  for (const state of ['found', 'dropped'] as const) for (let i = 0; i < OWNER_CHECKS; i++) await seedIntro(await seedPerson({ builds: 'design' }), await seedPerson({ builds: 'design' }), state, later(NOW, -60), { byHand: true })
+  await seedPerson()
+  await seedNeeder()
+  await find()
+  assert.deepEqual(await dueEmails(), [])
 })
 
 test('two runs at once make each pair once and keep the limits', db, async () => {
@@ -141,11 +150,83 @@ test('the owner pairs any two by hand, once, within the limits', db, async () =>
   const r = await pairByHand(owner, f, p, NOW)
   assert.ok('code' in r)
   const [row] = await sql`select * from intros`
-  assert.deepEqual([row.state, row.by_hand, row.need, row.asked_at], ['found', true, 'other', null])
-  for (const [a, b] of [[f, p], [p, f], [f, f], [f, 9999], [f, 1.5], [f, await seedPerson({ off: true })], [f, await seedPerson({ x: null, confirmed: false })]]) assert.ok('error' in (await pairByHand(owner, a, b, NOW)), `${a} ${b}`)
-  const twin = await seedPerson({ email: 'TWIN@example.com' })
-  assert.ok('error' in (await pairByHand(owner, twin, await seedPerson({ x: null, email: 'twin@example.com' }), NOW)))
-  assert.ok('code' in (await pairByHand(owner, f, await seedPerson(), NOW)))
-  assert.ok('code' in (await pairByHand(owner, f, await seedPerson(), NOW)))
-  assert.match(((await pairByHand(owner, f, await seedPerson(), NOW)) as { error: string }).error, /3 intros open/)
+  assert.deepEqual([row.state, row.by_hand, row.need, row.asked_at], ['found', true, null, null], 'something else is no need anyone stated')
+  for (const [a, b] of [[f, p], [p, f], [f, f], [f, 9999], [f, 1.5], [f, await seedPerson({ off: true })], [await seedPerson({ off: true }), f], [f, await seedPerson({ x: null, confirmed: false })]]) assert.ok('error' in (await pairByHand(owner, a, b, NOW)), `${a} ${b}`)
+  for (const state of ['found', 'asked', 'yes', 'paid', 'introduced', 'dropped'] as const) {
+    await resetKitForTests()
+    const busy = await seedPerson()
+    for (let i = 0; i < FOUNDER_OPEN; i++) await seedIntro(busy, await seedPerson(), state, NOW)
+    const r = await pairByHand(owner, busy, await seedPerson(), NOW)
+    if (state === 'introduced' || state === 'dropped') assert.ok('code' in r, state)
+    else assert.match((r as { error: string }).error, /3 intros open/, state)
+  }
+})
+
+test('a pair made by hand claims only a need the person stated', db, async () => {
+  const f = await seedPerson({ builds: 'security' })
+  const need = async (p: number) => {
+    const r = await pairByHand(owner, f, p, NOW)
+    assert.ok('code' in r)
+    return (await sql`select need from intros where code = ${r.code}`)[0].need
+  }
+  assert.equal(await need(await seedPerson({ needs: ['ai'] })), null)
+  assert.equal(await need(await seedPerson({ needs: ['ai', 'security'] })), 'security')
+})
+
+test('pairing waits its turn, by hand and by itself, and then counts what is there', db, async () => {
+  const f = await seedPerson()
+  for (let i = 0; i < FOUNDER_OPEN - 1; i++) await seedIntro(f, await seedPerson({ builds: 'design' }), 'yes', NOW)
+  const [a, b] = [await seedPerson({ builds: 'design' }), await seedNeeder()]
+  const third = (tx: Tx) => tx`insert into intros (code, founder_id, person_id, by_hand, price_cents) values ('aaaaaaaaaa', ${f}, ${a}, true, 40000)`
+  const byHand = await whileHeld('people', () => pairByHand(owner, f, b, NOW), third)
+  assert.match((byHand as { error: string }).error, /3 intros open/)
+  await sql`delete from intros where code = 'aaaaaaaaaa'`
+  assert.deepEqual(await whileHeld('people', () => findMatches(NOW), third), { made: [], dropped: 0 })
+})
+
+test('of founders with as many open, the one matched longest ago is next, and one never matched before that', db, async () => {
+  const [a, b, c] = [await seedPerson(), await seedPerson(), await seedPerson()]
+  // Ended, so nobody has any open. a was matched last, b before that, c never.
+  await seedIntro(a, await seedPerson({ builds: 'design' }), 'no', later(NOW, -20))
+  await seedIntro(b, await seedPerson({ builds: 'design' }), 'no', later(NOW, -30))
+  for (let i = 0; i < 4; i++) await seedNeeder()
+  await find()
+  assert.deepEqual((await pairs()).slice(2).map((p) => p[0]), [c, b, a, c])
+  // A match made a moment ago, in the same run, is the latest of all.
+  await resetKitForTests()
+  const [d, e] = [await seedPerson(), await seedPerson()]
+  await seedIntro(e, await seedPerson({ builds: 'design' }), 'yes', later(NOW, -1))
+  for (let i = 0; i < 2; i++) await seedNeeder()
+  await find()
+  assert.deepEqual((await pairs()).slice(1).map((p) => p[0]), [d, e])
+})
+
+test('a pair waiting for the owner is dropped once it stops being true, and frees both places', db, async () => {
+  const cases: [string, (f: number, p: number) => Promise<unknown>][] = [
+    ['the need', (_, p) => sql`update intro_people set needs = '{ai}' where id = ${p}`],
+    ['the kind', (_, p) => sql`update intro_people set kind = 'ai' where id = ${p}`],
+    ['what they build', (f) => sql`update intro_people set builds = 'ai' where id = ${f}`],
+    ['who they want to meet', (f) => sql`update intro_people set meets = '{shops}' where id = ${f}`],
+    ['the person stopped', () => stop('p@example.com')],
+    ['the founder stopped', () => stop('F@example.com')],
+  ]
+  for (const [what, change] of cases) {
+    for (const byHand of [false, true]) {
+      await resetKitForTests()
+      const [f, p] = [await seedPerson({ email: 'f@example.com' }), await seedNeeder({ email: 'p@example.com' })]
+      const code = await seedIntro(f, p, 'found', NOW, { byHand })
+      assert.equal((await find()).dropped, 0)
+      await change(f, p)
+      const goes = !byHand || what.includes('stopped')
+      assert.equal((await find()).dropped, goes ? 1 : 0, what)
+      const [row] = await sql`select state, ended_at from intros where code = ${code}`
+      assert.deepEqual([row.state, row.ended_at], goes ? ['dropped', NOW] : ['found', null], what)
+    }
+  }
+  await resetKitForTests()
+  const [f, p] = [await seedPerson({ builds: 'ai' }), await seedNeeder()]
+  await seedIntro(f, p, 'found', NOW)
+  const next = await seedPerson()
+  assert.equal((await find()).made.length, 1)
+  assert.deepEqual((await pairs())[1], [next, p])
 })

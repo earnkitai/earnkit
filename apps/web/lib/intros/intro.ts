@@ -1,18 +1,20 @@
-import { isOwner } from '../booking/admin'
+import { isOwner, NOT_YOU } from '../booking/admin'
 import { BAD_CALL_LINK, cleanCallLink } from '../calls/profile'
 import { now as clockNow } from '../clock'
 import { sql } from '../db'
-import { isTeam, isTiming, type Field, type Team, type Timing } from '../intro-terms'
-import { DAY_MS, due, inTx, NOT_YOU, oneAtATime, type Asker, type DueEmail, type RefundWhy, type Tx } from './base'
-import { fits, matchLock, mayAsk, toFitting } from './match'
-import { stoppedOf } from './people'
+import { isTeam, isTiming, type Field, type Meet, type Team, type Timing } from '../intro-terms'
+import { DAY_MS, inTx, oneAtATime, queue, type Asker, type IntroEmailKind, type RefundWhy, type Tx } from './base'
+import { addressKey } from './links'
+import { mayAsk, statedNeed, stillGood, toFitting } from './match'
+import { hasStopped, opens, stoppedOf } from './people'
 
 /**
  * One intro (v8.1), and every move it can make. Each move is one function: it locks the row, checks who is asking and where the
- * intro is, and returns the emails that are now due. Nothing here sends an email or talks to Stripe.
+ * intro is, and writes the email that is now due with it (queue). Nothing here sends an email or talks to Stripe.
  *
  *   found -> asked -> yes -> paid -> introduced -> met
- *   ends: dropped (owner), no (person), passed (founder), expired (7 days without an answer, or without a payment)
+ *   ends: dropped (owner, or one of the two stopped our emails), no (person), passed (founder), expired (7 days without an
+ *         answer, or without a payment)
  *   money back: paid or introduced -> refunding -> refunded, by way of refund_asked when the owner has to look first
  *
  * Anyone who is not part of it gets NOT_FOUND, the same as for a code that doesn't exist.
@@ -28,80 +30,90 @@ export const NOT_FOUND = "We couldn't find that intro."
 export const MOVED_ON = 'This has already moved on. Refresh to see where it is.'
 export const TOO_LATE = 'This one has run out of time.'
 export const ALREADY_PAID = 'This intro is paid already.'
+export const NO_LONGER_FITS = 'This no longer fits, or one of them stopped our emails. We dropped it.'
+/** To the person, who said stop and then yes. */
+export const EMAILS_OFF = 'You stopped our emails, so we could not introduce you. Turn them on again first.'
+/** To the founder: the person can't be reached any more. After paying, the money is theirs to take back (askRefund). */
+export const UNREACHABLE = "We can't reach this person any more, so we can't introduce you."
 
 export type IntroRow = {
-  id: number; code: string; founderId: number; personId: number; founderX: string | null; personX: string | null; byHand: boolean; state: IntroState
-  need: Field; team: Team | null; timing: Timing | null; priceCents: number; bookingLink: string | null; checkoutId: string | null; paymentId: string | null
+  id: number; code: string; founderId: number; personId: number; founderX: string | null; personX: string | null; founderEmail: string; personEmail: string
+  byHand: boolean; state: IntroState; need: Field | null; kind: Meet | null; team: Team | null; timing: Timing | null; priceCents: number; bookingLink: string | null; checkoutId: string | null; paymentId: string | null
   refundId: string | null; refundWhy: RefundWhy | null; askedAt: Date | null; answeredAt: Date | null; introducedAt: Date | null
 }
 export const toIntro = (r: Record<string, any>): IntroRow => ({
-  id: Number(r.id), code: r.code, founderId: Number(r.founder_id), personId: Number(r.person_id), founderX: r.founder_x, personX: r.person_x, byHand: r.by_hand, state: r.state,
-  need: r.need, team: r.team, timing: r.timing, priceCents: r.price_cents, bookingLink: r.booking_link, checkoutId: r.checkout_id, paymentId: r.payment_id,
+  id: Number(r.id), code: r.code, founderId: Number(r.founder_id), personId: Number(r.person_id), founderX: r.founder_x, personX: r.person_x, founderEmail: r.founder_email, personEmail: r.person_email,
+  byHand: r.by_hand, state: r.state, need: r.need, kind: r.kind, team: r.team, timing: r.timing, priceCents: r.price_cents, bookingLink: r.booking_link, checkoutId: r.checkout_id, paymentId: r.payment_id,
   refundId: r.refund_id, refundWhy: r.refund_why, askedAt: r.asked_at, answeredAt: r.answered_at, introducedAt: r.introduced_at,
 })
 
 export const isCode = (v: unknown): v is string => typeof v === 'string' && /^[a-z2-7]{10}$/.test(v)
 
 /** Whether this is them: signed in with that X account, or here through a link for this person (and, for an intro link, this intro). */
-function is(who: Asker, i: IntroRow, personId: number, xUserId: string | null): boolean {
+function is(who: Asker, i: IntroRow, id: number, xUserId: string | null, email: string): boolean {
   if (who.xUserId && who.xUserId === xUserId) return true
   const l = who.link
-  return !!l && l.personId === personId && (l.kind === 'person' || (l.kind === 'intro' && l.code === i.code))
+  return !!l && opens(l, { id, email }) && (l.kind === 'person' || (l.kind === 'intro' && l.code === i.code))
 }
-export const isFounder = (who: Asker, i: IntroRow) => is(who, i, i.founderId, i.founderX)
-export const isPerson = (who: Asker, i: IntroRow) => is(who, i, i.personId, i.personX)
+export const isFounder = (who: Asker, i: IntroRow) => is(who, i, i.founderId, i.founderX, i.founderEmail)
+export const isPerson = (who: Asker, i: IntroRow) => is(who, i, i.personId, i.personX, i.personEmail)
 
-/** Whether the time to answer, or to pay, is over. The sweep (expireDue) says the same in SQL. */
+/**
+ * Whether the time to answer, or to pay, is over: the same for every move, for the pages, and for the sweep (expireDue, in SQL).
+ * Not while a Stripe page is open for it (checkout_id): the founder may be paying right now, and that payment counts.
+ */
 export const overdue = (i: IntroRow, now: Date): boolean =>
-  (i.state === 'asked' && now.getTime() >= i.askedAt!.getTime() + ANSWER_DAYS * DAY_MS) || (i.state === 'yes' && now.getTime() >= i.answeredAt!.getTime() + PAY_DAYS * DAY_MS)
+  (i.state === 'asked' && now.getTime() >= i.askedAt!.getTime() + ANSWER_DAYS * DAY_MS) ||
+  (i.state === 'yes' && !i.checkoutId && now.getTime() >= i.answeredAt!.getTime() + PAY_DAYS * DAY_MS)
+
+/** An intro with who its two people are, for toIntro. */
+export const COLUMNS = `i.id, i.code, i.founder_id, i.person_id, i.by_hand, i.state, i.need, i.kind, i.team, i.timing, i.price_cents, i.booking_link, i.checkout_id, i.payment_id,
+  i.refund_id, i.refund_why, i.asked_at, i.answered_at, i.introduced_at, f.x_user_id as founder_x, p.x_user_id as person_x, f.email as founder_email, p.email as person_email`
 
 /** The intro with its row locked until the transaction ends. Also for the payment steps, which keep their checkout on it. */
 export async function lockIntro(tx: Tx, code: string): Promise<IntroRow | null> {
   if (!isCode(code)) return null
-  const [r] = await tx`select i.*, f.x_user_id as founder_x, p.x_user_id as person_x
+  const [r] = await tx`select ${tx.unsafe(COLUMNS)}
     from intros i join intro_people f on f.id = i.founder_id join intro_people p on p.id = i.person_id where i.code = ${code} for update of i`
   return r ? toIntro(r) : null
 }
 
-/** emails is for the server only. */
-export type Moved = { state: IntroState; emails: DueEmail[] } | { error: string }
-type Change = { to: IntroState; set: Record<string, unknown>; emails?: DueEmail[] } | { error: string }
+export type Moved = { state: IntroState } | { error: string }
+/** says: the answer to whoever pressed, when the intro ended instead of doing what they asked. */
+type Change = { to: IntroState; set: Record<string, unknown>; email?: IntroEmailKind; says?: string } | { error: string }
 
-async function save(tx: Tx, i: IntroRow, c: Change): Promise<Moved> {
+async function save(tx: Tx, i: IntroRow, c: Change, now: Date): Promise<Moved> {
   if ('error' in c) return c
   await tx`update intros set ${tx({ state: c.to, ...c.set })} where id = ${i.id}`
-  return { state: c.to, emails: c.emails ?? [] }
+  if (c.email) await queue(tx, c.email, i, now)
+  return c.says ? { error: c.says } : { state: c.to }
 }
+const late = (now: Date): Change => ({ to: 'expired', set: { ended_at: now }, says: TOO_LATE })
 
 /** A move by a person: who may make it, from which states, and what it changes. One that comes too late ends the intro instead. */
-function move(code: string, now: Date, may: (i: IntroRow) => boolean, from: IntroState[], change: (i: IntroRow, tx: Tx) => Change | Promise<Change>, first?: (tx: Tx) => Promise<unknown>): Promise<Moved> {
+function move(code: string, now: Date, may: (i: IntroRow) => boolean, from: IntroState[], change: (i: IntroRow, tx: Tx) => Change | Promise<Change>, lock?: 'people'): Promise<Moved> {
   return inTx(async (tx): Promise<Moved> => {
-    await first?.(tx)
+    if (lock) await oneAtATime(tx, lock)
     const i = await lockIntro(tx, code)
     if (!i || !may(i)) return { error: NOT_FOUND }
-    if (overdue(i, now)) {
-      await save(tx, i, { to: 'expired', set: { ended_at: now } })
-      return { error: TOO_LATE }
-    }
+    if (overdue(i, now)) return save(tx, i, late(now), now)
     if (!from.includes(i.state)) return { error: i.state === 'expired' ? TOO_LATE : MOVED_ON }
-    return save(tx, i, await change(i, tx))
+    return save(tx, i, await change(i, tx), now)
   })
 }
 
 // ---- the owner ----
 
-/** The owner lets the person be asked. Both must still want it: people change what they need, and stop emails. */
+/** The owner lets the person be asked. What changed since they were paired ends it here: the email must be true when it goes. */
 export async function ask(code: string, who: Asker, now: Date = clockNow()): Promise<Moved> {
   if (!isOwner(who.xUserId)) return { error: NOT_YOU }
   return move(code, now, () => true, ['found'], async (i, tx) => {
-    const rows = await tx`select * from intro_people where id in ${tx([i.founderId, i.personId])}`
-    const [f, p] = [i.founderId, i.personId].map((id) => rows.find((r) => Number(r.id) === id))
-    if (!f || !p || (await stoppedOf([f.email, p.email], tx)).size) return { error: 'One of them stopped our emails.' }
-    // The email says "you need this, they build it": both still have to be true, unless the owner chose the pair.
-    if (!i.byHand && (f.builds !== i.need || !fits(toFitting(f), toFitting(p)))) return { error: 'They changed what they build or need, so this no longer fits.' }
+    const rows = await tx`select id, kind, meets, builds, needs, email from intro_people where id in ${tx([i.founderId, i.personId])}`
+    const [f, p] = [i.founderId, i.personId].map((id) => rows.find((r) => Number(r.id) === id)!)
+    if (!stillGood(i, f, p, await stoppedOf([f.email, p.email], tx))) return { to: 'dropped', set: { ended_at: now }, says: NO_LONGER_FITS }
     if (!(await mayAsk(tx, i.personId, now))) return { error: 'We asked this person in the last two weeks.' }
-    return { to: 'asked', set: { asked_at: now }, emails: [due('ask', code, [i.personId])] }
-  }, matchLock)
+    return { to: 'asked', set: { asked_at: now, need: statedNeed(toFitting(f), toFitting(p)) }, email: 'ask' }
+  }, 'people')
 }
 
 /** The owner drops a pair before anyone hears of it. */
@@ -114,10 +126,12 @@ export async function drop(code: string, who: Asker, now: Date = clockNow()): Pr
 
 /** Yes, with the two things the founder sees before paying. */
 export async function sayYes(code: string, who: Asker, says: { team: Team; timing: Timing }, now: Date = clockNow()): Promise<Moved> {
-  return move(code, now, (i) => isPerson(who, i), ['asked'], (i) => {
+  return move(code, now, (i) => isPerson(who, i), ['asked'], async (i, tx) => {
     if (!isTeam(says?.team)) return { error: 'How big is your team?' }
     if (!isTiming(says?.timing)) return { error: 'When are you choosing?' }
-    return { to: 'yes', set: { team: says.team, timing: says.timing, answered_at: now }, emails: [due('yes', code, [i.founderId])] }
+    if (await hasStopped(i.personEmail, tx)) return { error: EMAILS_OFF }
+    const [p] = await tx`select kind from intro_people where id = ${i.personId}`
+    return { to: 'yes', set: { kind: p.kind, team: says.team, timing: says.timing, answered_at: now }, email: 'yes' }
   })
 }
 
@@ -131,13 +145,30 @@ export const sayNo = (code: string, who: Asker, now: Date = clockNow()): Promise
 export const pass = (code: string, who: Asker, now: Date = clockNow()): Promise<Moved> =>
   move(code, now, (i) => isFounder(who, i), ['yes'], () => ({ to: 'passed', set: { ended_at: now } }))
 
-/** "Introduce us". bookingLink: optional, on one of the calendars we know, as it goes to the other person. */
+/**
+ * Whether this founder may go to Stripe now. For the payment step, on a row it has locked (lockIntro), before it makes or reuses
+ * a Stripe page. Someone who stopped our emails can't be introduced, so they can't be sold: that ends the intro.
+ */
+export async function mayPay(tx: Tx, i: IntroRow, who: Asker, now: Date = clockNow()): Promise<{ ok: true } | { error: string }> {
+  if (!isFounder(who, i)) return { error: NOT_FOUND }
+  const end = (c: Change) => save(tx, i, c, now) as Promise<{ error: string }>
+  if (overdue(i, now)) return end(late(now))
+  if (i.state !== 'yes') return { error: i.state === 'expired' ? TOO_LATE : MOVED_ON }
+  if (await hasStopped(i.personEmail, tx)) return end({ to: 'dropped', set: { ended_at: now }, says: UNREACHABLE })
+  return { ok: true }
+}
+
+/**
+ * "Introduce us". bookingLink: optional, on one of the calendars we know, as it goes to the other person. Refused when that
+ * person stopped our emails after the payment: the founder's page offers the money back instead.
+ */
 export async function introduce(code: string, who: Asker, bookingLink: string | null, now: Date = clockNow()): Promise<Moved> {
-  return move(code, now, (i) => isFounder(who, i), ['paid'], (i) => {
+  return move(code, now, (i) => isFounder(who, i), ['paid'], async (i, tx) => {
+    if (await hasStopped(i.personEmail, tx)) return { error: UNREACHABLE }
     const typed = typeof bookingLink === 'string' ? bookingLink.trim() : ''
     const link = typed ? cleanCallLink(typed) : null
     if (typed && !link) return { error: BAD_CALL_LINK }
-    return { to: 'introduced', set: { booking_link: link, introduced_at: now }, emails: [due('meet', code, [i.founderId, i.personId])] }
+    return { to: 'introduced', set: { booking_link: link, introduced_at: now }, email: 'meet' }
   })
 }
 
@@ -148,17 +179,19 @@ export const sayMet = (code: string, who: Asker, now: Date = clockNow()): Promis
 /**
  * The founder wants the money back: not_right before the introduction, not_met after it. Their first goes straight to
  * refunding; any later one is still promised, but waits for the owner (refund_asked), so nobody can pay, read the name, take
- * the money back and do it again. Money that came too late (refund_why late) was never theirs to ask for, and does not count.
+ * the money back and do it again. Earlier ones are found by the founder's row, the address they had when they paid, and the
+ * card. When the introduction can't happen because the person stopped our emails, it always goes straight back and counts for
+ * nothing; so does money that came too late (markPaid).
  */
 export async function askRefund(code: string, who: Asker, why: 'not_right' | 'not_met', now: Date = clockNow()): Promise<Moved> {
   if (why !== 'not_right' && why !== 'not_met') return { error: MOVED_ON }
   return move(code, now, (i) => isFounder(who, i), [why === 'not_right' ? 'paid' : 'introduced'], async (i, tx) => {
+    if (i.state === 'paid' && (await hasStopped(i.personEmail, tx))) return { to: 'refunding', set: { refund_why: 'stopped', refunding_at: now } }
     // Two intros refunded at the same moment must not both be the first.
     await oneAtATime(tx, 'refund')
-    // By address too: the same founder may have a row with X and one without.
-    const [before] = await tx`select 1 from intros o join intro_people f on f.id = o.founder_id
-      where o.id <> ${i.id} and o.refund_why in ('not_right', 'not_met')
-        and (f.id = ${i.founderId} or lower(f.email) = (select lower(email) from intro_people where id = ${i.founderId})) limit 1`
+    const [before] = await tx`select 1 from intros o join intros me on me.id = ${i.id}
+      where o.id <> me.id and o.refund_why in ('not_right', 'not_met')
+        and (o.founder_id = me.founder_id or o.founder_address = me.founder_address or o.card_fingerprint = me.card_fingerprint) limit 1`
     return before ? { to: 'refund_asked', set: { refund_why: why, refund_asked_at: now } } : { to: 'refunding', set: { refund_why: why, refunding_at: now } }
   })
 }
@@ -172,18 +205,18 @@ export async function approveRefund(code: string, who: Asker, now: Date = clockN
 // ---- the payment steps (called by the server once Stripe has answered, never by a page) ----
 
 /**
- * Stripe says this intro is paid; the caller has checked amount, currency and metadata. After a yes it counts, also in the hour
- * between its last day and the sweep. On an intro that has ended the money goes straight back (state refunding). Twice is fine;
- * a second, different payment is refused with ALREADY_PAID, for the caller to return.
+ * Stripe says this intro is paid; the caller has checked amount, currency and metadata. After a yes it counts, however late. On an
+ * intro that has ended the money goes straight back (state refunding). card: Stripe's fingerprint of the card, when it gives one.
+ * Twice is fine; a second, different payment is refused with ALREADY_PAID, for the caller to return.
  */
-export async function markPaid(code: string, paid: { checkoutId: string; paymentId: string }, now: Date = clockNow()): Promise<Moved> {
+export async function markPaid(code: string, paid: { checkoutId: string; paymentId: string; card?: string | null }, now: Date = clockNow()): Promise<Moved> {
   return inTx(async (tx): Promise<Moved> => {
     const i = await lockIntro(tx, code)
     if (!i) return { error: NOT_FOUND }
-    if (i.paymentId) return i.paymentId === paid.paymentId ? { state: i.state, emails: [] } : { error: ALREADY_PAID }
-    const set = { checkout_id: paid.checkoutId, payment_id: paid.paymentId, paid_at: now }
-    if (i.state === 'yes') return save(tx, i, { to: 'paid', set })
-    if (i.state === 'expired' || i.state === 'passed') return save(tx, i, { to: 'refunding', set: { ...set, refund_why: 'late', refunding_at: now } })
+    if (i.paymentId) return i.paymentId === paid.paymentId ? { state: i.state } : { error: ALREADY_PAID }
+    const set = { checkout_id: paid.checkoutId, payment_id: paid.paymentId, card_fingerprint: paid.card ?? null, founder_address: addressKey(i.founderEmail), paid_at: now }
+    if (i.state === 'yes') return save(tx, i, { to: 'paid', set }, now)
+    if (['expired', 'passed', 'dropped', 'no'].includes(i.state)) return save(tx, i, { to: 'refunding', set: { ...set, refund_why: 'late', refunding_at: now } }, now)
     return { error: MOVED_ON }
   })
 }
@@ -193,19 +226,19 @@ export async function markRefunded(code: string, refundId: string, now: Date = c
   return inTx(async (tx): Promise<Moved> => {
     const i = await lockIntro(tx, code)
     if (!i) return { error: NOT_FOUND }
-    if (i.state === 'refunded' && i.refundId === refundId) return { state: i.state, emails: [] }
+    if (i.state === 'refunded' && i.refundId === refundId) return { state: i.state }
     if (i.state !== 'refunding') return { error: MOVED_ON }
-    return save(tx, i, { to: 'refunded', set: { refund_id: refundId, refunded_at: now }, emails: [due('refund', code, [i.founderId], i.refundWhy!)] })
+    return save(tx, i, { to: 'refunded', set: { refund_id: refundId, refunded_at: now }, email: 'refund' }, now)
   })
 }
 
 // ---- the clock ----
 
-/** Ends every question nobody answered and every yes nobody paid for. Returns how many. A row someone holds is left for the next hour. */
+/** Ends every question nobody answered and every yes nobody is paying for (overdue). Returns how many. A row someone holds is left for the next hour. */
 export async function expireDue(now: Date = clockNow()): Promise<number> {
   const before = (days: number) => new Date(now.getTime() - days * DAY_MS)
   const rows = await sql`update intros set state = 'expired', ended_at = ${now} where id in (
-    select id from intros where (state = 'asked' and asked_at <= ${before(ANSWER_DAYS)}) or (state = 'yes' and answered_at <= ${before(PAY_DAYS)})
+    select id from intros where (state = 'asked' and asked_at <= ${before(ANSWER_DAYS)}) or (state = 'yes' and checkout_id is null and answered_at <= ${before(PAY_DAYS)})
     for update skip locked) returning id`
   return rows.length
 }

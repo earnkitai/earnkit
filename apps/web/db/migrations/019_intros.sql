@@ -1,7 +1,8 @@
 -- v8.1 intros: a founder says who they would love to meet, EarnKit asks that person first, and introduces the two once the
 -- founder has paid. The keys (kind, meets, builds, needs, team, timing) are in lib/intro-terms.ts. Additive and idempotent.
 
--- One row per X account. Someone without one has a row for each thing they sent, and one row per address once that is confirmed.
+-- One row per X account, and one per confirmed address: whoever holds an address is one person. Someone without an X account
+-- first has a row for each form they sent, until one is confirmed.
 -- email is only ever an address its owner confirmed, by a link sent to it: without one nobody is matched or written to.
 -- pending_email is what was typed and waits for that (lib/intros/people.ts).
 create table if not exists kit.intro_people (
@@ -28,8 +29,7 @@ create table if not exists kit.intro_people (
   check (email is not null or pending_email is not null),
   check (not shown or email is not null or x_user_id is not null)
 );
-create unique index if not exists intro_people_address_idx on kit.intro_people (lower(email)) where x_user_id is null;
-create index if not exists intro_people_email_idx on kit.intro_people (lower(email));
+create unique index if not exists intro_people_email_idx on kit.intro_people (lower(email));
 create index if not exists intro_people_waiting_idx on kit.intro_people (lower(pending_email)) where x_user_id is null and email is null;
 create index if not exists intro_people_waiting_since_idx on kit.intro_people (created_at) where x_user_id is null and email is null;
 
@@ -50,15 +50,21 @@ create table if not exists kit.intros (
   by_hand boolean not null default false,
   state text not null default 'found' check (state in (
     'found', 'asked', 'yes', 'paid', 'introduced', 'met', 'dropped', 'no', 'expired', 'passed', 'refund_asked', 'refunding', 'refunded')),
-  need text not null check (need in ('devtools', 'ai', 'security', 'finance', 'growth', 'hiring', 'design', 'other')),
+  -- What the person said they need and the founder builds. Null when the owner paired two and the person never said so.
+  need text check (need in ('devtools', 'ai', 'security', 'finance', 'growth', 'hiring', 'design', 'other')),
+  -- What the person was, and said, at their yes: what the founder decides on does not change afterwards.
+  kind text check (kind in ('founders', 'crypto', 'developers', 'ai', 'marketing', 'shops', 'other')),
   team text check (team in ('solo', 'small', 'medium', 'large')),
   timing text check (timing in ('month', 'soon', 'looking')),
   price_cents int not null check (price_cents > 0),
   booking_link text check (char_length(booking_link) <= 300),
-  checkout_id text check (char_length(checkout_id) <= 255),
+  checkout_id text unique check (char_length(checkout_id) <= 255), -- on a yes: an open Stripe page, until it is settled (cleared)
   payment_id text unique check (char_length(payment_id) <= 255),
+  -- Who paid, however their row changes later: a hash of the founder's address, and Stripe's fingerprint of the card.
+  founder_address text check (char_length(founder_address) = 22),
+  card_fingerprint text check (char_length(card_fingerprint) <= 255),
   refund_id text unique check (char_length(refund_id) <= 255),
-  refund_why text check (refund_why in ('not_right', 'not_met', 'late')),
+  refund_why text check (refund_why in ('not_right', 'not_met', 'stopped', 'late')),
   found_at timestamptz not null default now(),
   asked_at timestamptz,
   answered_at timestamptz,
@@ -70,8 +76,11 @@ create table if not exists kit.intros (
   refunding_at timestamptz,
   refunded_at timestamptz,
   check (founder_id <> person_id),
-  check (state not in ('yes', 'paid', 'introduced', 'met') or (team is not null and timing is not null)),
-  check ((state in ('paid', 'introduced', 'met', 'refund_asked', 'refunding', 'refunded')) = (payment_id is not null and paid_at is not null)),
+  check (need is not null or by_hand),
+  check (state not in ('asked', 'yes', 'paid', 'introduced', 'met') or asked_at is not null),
+  check (state not in ('yes', 'paid', 'introduced', 'met') or (answered_at is not null and kind is not null and team is not null and timing is not null)),
+  check (state not in ('introduced', 'met') or introduced_at is not null),
+  check ((state in ('paid', 'introduced', 'met', 'refund_asked', 'refunding', 'refunded')) = (payment_id is not null and paid_at is not null and founder_address is not null)),
   check ((state in ('refund_asked', 'refunding', 'refunded')) = (refund_why is not null)),
   check ((state = 'refunded') = (refund_id is not null))
 );
@@ -79,18 +88,25 @@ create unique index if not exists intros_pair_idx on kit.intros (least(founder_i
 create index if not exists intros_founder_idx on kit.intros (founder_id);
 create index if not exists intros_person_idx on kit.intros (person_id, asked_at);
 create index if not exists intros_state_idx on kit.intros (state);
+create index if not exists intros_founder_address_idx on kit.intros (founder_address) where refund_why is not null;
+create index if not exists intros_card_idx on kit.intros (card_fingerprint) where refund_why is not null;
 
--- Each email once: the row is written before it is sent. About an intro, or for a person whose address waits to be confirmed.
+-- The emails to send, each once: written with the move that makes it due, in the same transaction. Whom it goes to and what it
+-- says is read from the rows when it is sent. address (a hash, as above): the one a confirm email is for; if that person's
+-- pending_email is another one by then, it is not sent.
 create table if not exists kit.intro_emails (
   dedupe_key text primary key check (char_length(dedupe_key) <= 100),
+  kind text not null check (kind in ('confirm', 'ask', 'yes', 'meet', 'did_you_meet', 'refund')),
   intro_id bigint references kit.intros (id),
   person_id bigint references kit.intro_people (id) on delete cascade,
-  kind text not null check (kind in ('confirm', 'ask', 'yes', 'meet', 'did_you_meet', 'refund')),
+  address text check (char_length(address) = 22),
+  created_at timestamptz not null default now(),
   sent_at timestamptz,
   tries int not null default 0,
   error text check (char_length(error) <= 300),
-  check (intro_id is not null or person_id is not null)
+  check (case when kind = 'confirm' then person_id is not null and address is not null and intro_id is null else intro_id is not null and person_id is null and address is null end)
 );
 create index if not exists intro_emails_intro_idx on kit.intro_emails (intro_id);
 create index if not exists intro_emails_person_idx on kit.intro_emails (person_id);
-create index if not exists intro_emails_unsent_idx on kit.intro_emails (tries) where sent_at is null;
+create index if not exists intro_emails_address_idx on kit.intro_emails (address) where kind = 'confirm';
+create index if not exists intro_emails_unsent_idx on kit.intro_emails (created_at) where sent_at is null;
