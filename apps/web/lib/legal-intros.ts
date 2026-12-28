@@ -146,7 +146,7 @@ export const PRIVACY: Section[] = [
     title: 'In your browser',
     p: [
       'Signing in, or opening a link from our emails, puts a cookie in your browser so we know it is you. Answers you have not sent yet stay in your browser.',
-      "We use no ad trackers and no third-party analytics. We count visits ourselves: the page, the site you came from, the kind of browser, and a code made from your IP address that changes every day. The IP address itself isn't kept with it.",
+      "We use no ad trackers and no third-party analytics. We count visits ourselves: the page, the site you came from, the kind of browser, and a code made from your IP address that changes every day. The IP address itself isn't kept with it. That count is on another site we run.",
     ],
   },
   {
