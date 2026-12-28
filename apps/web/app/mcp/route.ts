@@ -1,10 +1,10 @@
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { registerTools } from '../../lib/mcp/tools'
+import { registerTools, serverInfo } from '../../lib/mcp/tools'
 import { clientIp, makeLimiter } from '../../lib/rate-limit'
 
 /**
- * EarnKit's public MCP server: find_creators, read-only, no sign-in. Stateless: a new server and
+ * EarnKit's public MCP server: get_intro (while intros are on) and find_creators, read-only, no sign-in. Stateless: a new server and
  * transport per request. Only the exact path /mcp is served here; /mcp/brain and the rest still pass
  * through to the old app.
  */
@@ -49,7 +49,8 @@ export async function POST(request: Request) {
   headers.set('accept', 'application/json, text/event-stream')
   const req = new Request(request.url, { method: 'POST', headers, body: text })
 
-  const server = new McpServer({ name: 'earnkit', version: '8.0.0' })
+  const { version, ...options } = serverInfo()
+  const server = new McpServer({ name: 'earnkit', version }, options)
   registerTools(server)
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
   await server.connect(transport)
