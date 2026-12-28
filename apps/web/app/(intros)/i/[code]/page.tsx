@@ -4,6 +4,7 @@ import { viewIntro } from '../../../../lib/intros/view';
 import { asker } from '../../../../lib/intros/who';
 import { onlyWhenOn } from '../../on';
 import { FounderIntro, Returned } from './FounderIntro';
+import { OwnerIntro } from './OwnerIntro';
 import { PersonIntro } from './PersonIntro';
 
 export const metadata: Metadata = { title: 'Your intro', robots: { index: false, follow: false }, referrer: 'same-origin' };
@@ -18,7 +19,7 @@ export default async function IntroPage({ params, searchParams }: Props) {
   const v = await viewIntro(code, await asker(code));
   // Someone who just paid, in a browser that lost our cookies, is told what to do. The same for any code, so it says nothing about this one.
   if (!v && sp.paid === '1') return <Returned code={code} />;
-  // The owner looks at intros in /admin.
-  if (!v || v.side === 'owner') notFound();
+  if (!v) notFound();
+  if (v.side === 'owner') return <OwnerIntro v={v} />;
   return v.side === 'person' ? <PersonIntro v={v} /> : <FounderIntro v={v} back={sp.paid === '1'} say={sp.say === 'met' || sp.say === 'not_met' ? sp.say : null} />;
 }

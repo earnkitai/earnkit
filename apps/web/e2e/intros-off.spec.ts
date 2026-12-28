@@ -40,3 +40,19 @@ test('intros are off: the calls page has the bar and the footer it had', async (
   await expect(page.locator('nav .links a')).toHaveText(['Find people', 'Docs']);
   for (const name of ['Take calls', 'Creators', 'Docs']) await expect(page.locator('footer.wfoot').getByRole('link', { name, exact: true })).toBeVisible();
 });
+
+test('intros are off: the owner\'s page, the docs, the terms and the files for assistants are what they were', async ({ page }) => {
+  await seed(false);
+  await db((sql) => sql`insert into kit.intro_people (name, kind, meets, builds, site, email) values ('Secretme', 'founders', '{developers}', 'security', 'https://secretme.example', 'secretme@example.com')`);
+  await signIn(page, 'samokoro', '/admin');
+  await expect(page.locator('h1')).toHaveText('Needs you');
+  await expect(page.locator('main h2')).toHaveText(["Emails that didn't arrive", 'Who people looked for', 'Open offers']);
+  await expect(page.locator('.desk')).toHaveCount(0);
+  expect((await page.request.get('/admin/logo/1')).status()).toBe(404);
+  for (const path of ['/admin', '/docs', '/terms', '/privacy', '/llms.txt', '/llms-full.txt', '/people', '/creators']) {
+    const text = await (await page.request.get(path)).text();
+    expect(text, path).not.toMatch(/Secretme|get_intro|\$400|Resend|Get an intro/);
+  }
+  expect((await page.request.get('/people')).url()).toMatch(/\/people$/);
+  await db((sql) => sql`truncate kit.intro_people restart identity cascade`);
+});
