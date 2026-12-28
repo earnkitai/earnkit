@@ -11,6 +11,14 @@
 /* All questions stand on a card of one height, so it never jumps between them. */
 .wst.icard{min-height:640px}
 
+/* What a link filled in, on the last question. */
+.itold{width:100%;max-width:470px;margin:24px auto 0;text-align:left;font-size:16px;line-height:1.45}
+.itold dl{margin:0}
+.itold dl div{display:flex;gap:16px;padding:4px 0}
+.itold dt{flex:0 0 84px;color:rgba(255,255,255,.86)}
+.itold dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.ipage .itold .ilink{margin:0 0 0 90px}
+
 /* The same glass inside the glass */
 .ipage .wgc{color:#fff;background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.08) 55%,rgba(255,255,255,.15));border-color:rgba(255,255,255,.36);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 14px 36px rgba(30,12,44,.14)}
 .ipage .wgc i{color:rgba(255,255,255,.86)}

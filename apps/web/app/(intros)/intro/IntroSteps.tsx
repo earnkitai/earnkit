@@ -4,11 +4,13 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Tiles } from '../../ui/front/Tiles';
-import { BUILD_TILES, FIELD_LABEL, INTRO_TERMS, KIND_LABEL, MAX_NAME, MAX_PICKS, MAX_SITE, MEET_LABEL, MEET_TILES, needTiles, type Meet, type Other } from '../../../lib/intro-terms';
+import { BUILD_TILES, FIELD_LABEL, INTRO_TERMS, KIND_LABEL, MAX_NAME, MAX_PICKS, MAX_SITE, MEET_LABEL, MEET_TILES, needTiles, type Other } from '../../../lib/intro-terms';
 import { useEarlyText } from '../../ui/use-ready';
 import type { PersonInput } from '../../../lib/intros/people';
 import { newCode, saveAnswers, showMe, typeCode, type Me } from '../actions';
 import { BackButton, ContinueWithX, curly, Go, Quiet, Screen, ShowMe, Title, Trouble, useAct } from '../parts';
+import type { Filled } from '../../../lib/intro-link';
+import { needsList } from '../says';
 import { readDraft, writeDraft, type Draft } from './draft';
 
 const ASKED = ['who', 'you', 'build', 'need', 'reach'] as const;
@@ -18,7 +20,8 @@ const STEP_OF: Record<keyof PersonInput, Step> = { meets: 'who', kind: 'you', bu
 const REACH = '/intro?q=reach';
 
 type Props = {
-  first: Meet | null;
+  /** What the link that led here has filled in: the pill of the home page, or an assistant. They see it before they send it. */
+  link: Filled;
   /** With X. */
   signedIn: boolean;
   signinFailed: boolean;
@@ -31,23 +34,30 @@ type Props = {
   me: Me | null;
 };
 
+/** What the link says goes over what we had, and the rest stays. */
+const fill = (had: Draft, link: Filled): Draft => ({ ...had, ...(link.builds && link.builds !== had.builds && { needs: [] }), ...link, other: { ...had.other, ...link.other } });
+
 /** Five questions, one at a time, then the code. The step is in the address, so Back always goes one question back. */
-export function IntroSteps({ first, signedIn, signinFailed, mine, waiting, codeElsewhere, me: known }: Props) {
+export function IntroSteps({ link, signedIn, signinFailed, mine, waiting, codeElsewhere, me: known }: Props) {
   const asked = useSearchParams().get('q');
-  const [a, setA] = useState<Draft>(() => ({ ...mine, ...(first && { meets: [first] }) }));
+  const [a, setA] = useState<Draft>(() => fill(mine, link));
   const [loaded, setLoaded] = useState(false);
   const [byEmail, setByEmail] = useState(!!mine.email);
   // Kept from the start: typing the right code takes the waiting cookie away while this page is still here.
   const [sent, setSent] = useState(waiting);
   const [me, setMe] = useState<Me | null>(null);
   const { run, pending, bad, setBad } = useAct();
+  const filled = Object.keys(link).length > 1;
 
   const form = useRef<HTMLFormElement>(null);
   useLayoutEffect(() => {
     const kept = readDraft();
     // On a slow phone people type before the page is interactive: what the boxes say already is the newest.
     const typed = Object.fromEntries((['name', 'site', 'email'] as const).map((k) => [k, (form.current?.elements.namedItem(k) as HTMLInputElement | null)?.value]).filter(([k, v]) => v && v !== mine[k as keyof Draft]));
-    setA((now) => ({ ...now, ...Object.fromEntries(Object.entries(kept ?? {}).filter(([, v]) => v != null)), ...(first && { meets: [first] }), ...typed }));
+    const all = { ...fill({ ...a, ...Object.fromEntries(Object.entries(kept ?? {}).filter(([, v]) => v != null)) }, link), ...typed };
+    setA(all);
+    // Over the way to X the address is another one.
+    if (filled) writeDraft(all);
     if (kept) {
       if (kept.email || kept.site || kept.name) setByEmail(true);
     }
@@ -56,16 +66,18 @@ export function IntroSteps({ first, signedIn, signinFailed, mine, waiting, codeE
   }, []);
 
   // ---- where they are ----
+  /** A link leads to the first question it leaves open. */
+  const open: Step = !link.meets ? 'who' : !link.kind ? 'you' : !link.builds ? 'build' : !link.needs ? 'need' : 'reach';
   const missing: Step | null = !a.meets?.length ? 'who' : !a.kind ? 'you' : !a.builds ? 'build' : null;
-  let step: Step = STEPS.find((s) => s === asked) ?? (first && first !== 'other' ? 'you' : 'who');
+  let step: Step = STEPS.find((s) => s === asked) ?? open;
   if (step === 'in' && !(me ?? known)) step = 'who';
   if (step === 'code' && !sent) step = 'reach';
   // An old address, or answers this browser no longer has. Not before they were read, or the page would jump.
   if (loaded && missing && step !== 'in' && step !== 'code' && STEPS.indexOf(step) > STEPS.indexOf(missing)) step = missing;
   // Then the address says so too, or the first answer would jump ahead again.
   useLayoutEffect(() => {
-    if (loaded && asked && step !== asked) history.replaceState(null, '', `/intro?q=${step}`);
-  }, [loaded, asked, step]);
+    if (loaded && (asked ? step !== asked : filled)) history.replaceState(null, '', `/intro?q=${step}`);
+  }, [loaded, asked, step, filled]);
 
   // How many questions deep this entry of the browser's history is, kept on the entry itself: a reload keeps it.
   const deep = () => Number(history.state?.kitDeep) || 0;
@@ -138,6 +150,19 @@ export function IntroSteps({ first, signedIn, signinFailed, mine, waiting, codeE
     </div>
   );
   const withFields = signedIn || byEmail;
+  const word = (k: keyof Other, label: string) => (label.endsWith(' else') ? (other[k] ?? label) : label);
+  // Somebody else filled these in, so they see them before they send them.
+  const told = filled && kind && builds && (
+    <div className="itold">
+      <dl>
+        <div><dt>To meet</dt><dd>{meets.map((m) => word('meets', MEET_LABEL[m])).join(', ')}</dd></div>
+        <div><dt>You</dt><dd>{word('kind', KIND_LABEL[kind])}</dd></div>
+        <div><dt>You build</dt><dd>{word('builds', FIELD_LABEL[builds])}</dd></div>
+        <div><dt>You need</dt><dd>{needsList(needs, other.needs ?? null)}</dd></div>
+      </dl>
+      <button type="button" className="ilink" onClick={() => go('who')}>Change</button>
+    </div>
+  );
 
   return (
     <Screen id={step} top={top}>
@@ -154,7 +179,7 @@ export function IntroSteps({ first, signedIn, signinFailed, mine, waiting, codeE
           <Title>Which one are you?</Title>
           <Tiles of="q" tiles={MEET_TILES} label={KIND_LABEL} on={(k) => kind === k} pick={(k) => { change({ kind: k }); go('build'); }} own={own('kind', 'Someone else', 'What do you do?', kind === 'other', () => change({ kind: 'other' }))} />
           <Trouble bad={bad} />
-          {kind === 'other' && <Go off={!said('kind')} onClick={() => go('build')}>Next</Go>}
+          {kind && <Go off={kind === 'other' && !said('kind')} onClick={() => go('build')}>Next</Go>}
         </>
       )}
       {step === 'build' && (
@@ -162,7 +187,7 @@ export function IntroSteps({ first, signedIn, signinFailed, mine, waiting, codeE
           <Title>What do you build?</Title>
           <Tiles of="q" tiles={BUILD_TILES} label={FIELD_LABEL} on={(f) => builds === f} pick={(f) => { change({ builds: f, ...(f !== builds && { needs: [] }) }); go('need'); }} own={own('builds', 'Something else', 'What is it?', builds === 'other', () => change({ builds: 'other' }))} />
           <Trouble bad={bad} />
-          {builds === 'other' && <Go off={!said('builds')} onClick={() => go('need')}>Next</Go>}
+          {builds && <Go off={builds === 'other' && !said('builds')} onClick={() => go('need')}>Next</Go>}
         </>
       )}
       {step === 'need' && (
@@ -176,6 +201,7 @@ export function IntroSteps({ first, signedIn, signinFailed, mine, waiting, codeE
       {step === 'reach' && !withFields && (
         <>
           <Title hint="So they know you’re real">Last step</Title>
+          {told}
           <ContinueWithX next={REACH} />
           <Quiet onClick={() => { setBad(null); setByEmail(true); }}>Use email instead</Quiet>
           <Trouble bad={bad ?? (signinFailed ? { error: 'Sign-in didn’t work. Try again, or use your email.' } : null)} next={REACH} />
@@ -185,6 +211,7 @@ export function IntroSteps({ first, signedIn, signinFailed, mine, waiting, codeE
       {step === 'reach' && withFields && (
         <form noValidate ref={form} onSubmit={(e) => { e.preventDefault(); send(); }}>
           {signedIn ? <Title hint="So we can tell you when we find someone.">Where should we write?</Title> : <Title>Where can we reach you?</Title>}
+          {told}
           <div className="ifields">
             {!signedIn && <input name="name" aria-label="Your name" placeholder="Your name" autoComplete="name" maxLength={MAX_NAME} value={a.name ?? ''} onChange={(e) => change({ name: e.target.value })} {...mark('name')} />}
             <input name="site" aria-label="Your website" placeholder="yourcompany.com" inputMode="url" autoComplete="url" autoCapitalize="none" maxLength={MAX_SITE} value={a.site ?? ''} onChange={(e) => change({ site: e.target.value })} {...mark('site')} />
