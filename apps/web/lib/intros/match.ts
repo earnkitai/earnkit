@@ -42,13 +42,20 @@ export async function mayAsk(tx: Tx, personId: number, now: Date): Promise<boole
   return (await tx`select 1 from intros where person_id = ${personId} and (state = 'asked' or asked_at > ${askedSince(now)}) limit 1`).length === 0
 }
 
-async function insertPair(tx: Tx, f: Fitting, p: Fitting, now: Date, how: 'found' | 'asked' | 'by_hand'): Promise<string> {
-  const code = newCode()
-  const [r] = await tx`insert into intros (code, founder_id, person_id, by_hand, state, need, price_cents, found_at, asked_at)
-    values (${code}, ${f.id}, ${p.id}, ${how === 'by_hand'}, ${how === 'asked' ? 'asked' : 'found'}, ${statedNeed(f, p)}, ${INTRO_PRICE * 100}, ${now}, ${how === 'asked' ? now : null}) returning id`
-  if (how === 'asked') await queue(tx, 'ask', { id: Number(r.id), code }, now)
-  return code
+type Pair = { code: string; f: Fitting; p: Fitting }
+/** asked: the person is asked at once, and that email is due. */
+async function insertPairs(tx: Tx, pairs: Pair[], now: Date, how: { asked?: boolean; byHand?: boolean }): Promise<void> {
+  for (let i = 0; i < pairs.length; i += 1000) {
+    const some = pairs.slice(i, i + 1000)
+    const rows = await tx`insert into intros ${tx(some.map(({ code, f, p }) => ({
+      code, founder_id: f.id, person_id: p.id, by_hand: how.byHand === true, state: how.asked ? 'asked' : 'found', need: statedNeed(f, p), price_cents: INTRO_PRICE * 100, found_at: now, asked_at: how.asked ? now : null,
+    })))} returning id, code`
+    if (how.asked) await queue(tx, 'ask', rows.map((r) => ({ id: Number(r.id), code: r.code })), now)
+  }
 }
+
+/** Other requests get their turn at least this often while matching runs. */
+const WORK_MS = 40
 
 /**
  * Drops what the owner no longer has to look at, then makes every pair the limits allow now, among confirmed addresses that take
@@ -58,6 +65,12 @@ async function insertPair(tx: Tx, f: Fitting, p: Fitting, now: Date, how: 'found
  */
 export async function findMatches(now: Date = clockNow()): Promise<{ made: string[]; dropped: number } | { error: string }> {
   return inTx(async (tx) => {
+    let since = performance.now()
+    const breathe = async () => {
+      if (performance.now() - since < WORK_MS) return
+      await new Promise((r) => setImmediate(r))
+      since = performance.now()
+    }
     await oneAtATime(tx, 'people')
     const all = await tx`select id, kind, meets, builds, needs, email from intro_people where email is not null order by created_at, id`
     const stopped = await stoppedOf(all.map((r) => r.email), tx)
@@ -66,33 +79,61 @@ export async function findMatches(now: Date = clockNow()): Promise<{ made: strin
     const waiting = await tx`select id, founder_id, person_id, by_hand, need from intros where state = 'found' for update`
     const gone = waiting.filter((i) => !stillGood({ byHand: i.by_hand, need: i.need }, byId.get(Number(i.founder_id))!, byId.get(Number(i.person_id))!, stopped)).map((i) => i.id)
     if (gone.length) await tx`update intros set state = 'dropped', ended_at = ${now} where id in ${tx(gone)}`
+    await breathe()
 
-    const past = await tx`select founder_id, person_id, state, asked_at, found_at from intros`
+    // Everything the limits need to know of the past, in one pass.
     const key = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`)
-    const pairs = new Set(past.map((i) => key(Number(i.founder_id), Number(i.person_id))))
-    // Someone with a pair waiting for the owner is taken too: that is their next question.
-    const taken = new Set(past.filter((i) => i.state === 'found' || i.state === 'asked' || i.asked_at > askedSince(now)).map((i) => Number(i.person_id)))
-    const how = past.filter((i) => i.asked_at).length >= OWNER_CHECKS ? 'asked' : 'found'
+    const pairs = new Set<string>()
+    const open = new Map<number, number>()
+    const last = new Map<number, number>()
+    const taken = new Set<number>()
+    let asked = 0
+    for (const i of await tx`select founder_id, person_id, state, asked_at, found_at from intros`) {
+      const [f, p] = [Number(i.founder_id), Number(i.person_id)]
+      pairs.add(key(f, p))
+      if (OPEN.includes(i.state)) open.set(f, (open.get(f) ?? 0) + 1)
+      last.set(f, Math.max(last.get(f) ?? 0, i.found_at.getTime()))
+      // Someone with a pair waiting for the owner is taken too: that is their next question.
+      if (i.state === 'found' || i.state === 'asked' || i.asked_at > askedSince(now)) taken.add(p)
+      if (i.asked_at) asked++
+    }
+    await breathe()
 
     const reachable = all.filter((r) => !stopped.has(r.email.toLowerCase())).map(toFitting)
-    const founders = reachable.map((f) => {
-      const mine = past.filter((i) => Number(i.founder_id) === f.id)
-      return { ...f, open: mine.filter((i) => OPEN.includes(i.state)).length, last: Math.max(0, ...mine.map((i) => i.found_at.getTime())) }
-    })
-    const made: string[] = []
+    // By what they build and whom they want to meet, so that each person is held against few founders. fits still decides.
+    type Founder = Fitting & { open: number; last: number; joined: number }
+    const founders = new Map<string, Founder[]>()
+    for (const [joined, p] of reachable.entries()) {
+      const f = { ...p, open: open.get(p.id) ?? 0, last: last.get(p.id) ?? 0, joined }
+      for (const kind of f.meets) {
+        const k = `${f.builds}:${kind}`
+        const list = founders.get(k)
+        if (list) list.push(f)
+        else founders.set(k, [f])
+      }
+    }
+    /** Whose turn it is of the two: below 0, a's. */
+    const turn = (a: Founder, b: Founder) => a.open - b.open || a.last - b.last || a.joined - b.joined
+    const made: Pair[] = []
     for (const person of reachable) {
       if (taken.has(person.id)) continue
-      const [next] = founders
-        .filter((f) => f.open < FOUNDER_OPEN && fits(f, person) && !pairs.has(key(f.id, person.id)))
-        .sort((a, b) => a.open - b.open || a.last - b.last)
-      if (!next) continue
-      made.push(await insertPair(tx, next, person, now, how))
-      pairs.add(key(next.id, person.id))
-      next.open++
-      // After everyone matched before it, also within this run.
-      next.last = now.getTime() + made.length
+      let next: Founder | null = null
+      for (const need of person.needs) {
+        for (const f of founders.get(`${need}:${person.kind}`) ?? []) {
+          if (f.open < FOUNDER_OPEN && (!next || turn(f, next) < 0) && fits(f, person) && !pairs.has(key(f.id, person.id))) next = f
+        }
+      }
+      if (next) {
+        made.push({ code: newCode(), f: next, p: person })
+        pairs.add(key(next.id, person.id))
+        next.open++
+        // After everyone matched before it, also within this run.
+        next.last = now.getTime() + made.length
+      }
+      await breathe()
     }
-    return { made, dropped: gone.length }
+    await insertPairs(tx, made, now, { asked: asked >= OWNER_CHECKS })
+    return { made: made.map((m) => m.code), dropped: gone.length }
   })
 }
 
@@ -109,6 +150,8 @@ export async function pairByHand(who: Asker, founderId: number, personId: number
     if (had) return { error: 'These two were paired before.' }
     const [{ open }] = await tx`select count(*)::int as open from intros where founder_id = ${founderId} and state in ${tx(OPEN)}`
     if (open >= FOUNDER_OPEN) return { error: `They have ${FOUNDER_OPEN} intros open already.` }
-    return { code: await insertPair(tx, toFitting(f), toFitting(p), now, 'by_hand') }
+    const code = newCode()
+    await insertPairs(tx, [{ code, f: toFitting(f), p: toFitting(p) }], now, { byHand: true })
+    return { code }
   })
 }

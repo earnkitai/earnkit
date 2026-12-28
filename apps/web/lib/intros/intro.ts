@@ -85,7 +85,7 @@ type Change = { to: IntroState; set: Record<string, unknown>; email?: IntroEmail
 async function save(tx: Tx, i: IntroRow, c: Change, now: Date): Promise<Moved> {
   if ('error' in c) return c
   await tx`update intros set ${tx({ state: c.to, ...c.set })} where id = ${i.id}`
-  if (c.email) await queue(tx, c.email, i, now)
+  if (c.email) await queue(tx, c.email, [{ id: i.id, code: i.code }], now)
   return c.says ? { error: c.says } : { state: c.to }
 }
 const late = (now: Date): Change => ({ to: 'expired', set: { ended_at: now }, says: TOO_LATE })
@@ -147,7 +147,7 @@ export const pass = (code: string, who: Asker, now: Date = clockNow()): Promise<
 
 /**
  * Whether this founder may go to Stripe now. For the payment step, on a row it has locked (lockIntro), before it makes or reuses
- * a Stripe page. Someone who stopped our emails can't be introduced, so they can't be sold: that ends the intro.
+ * a Stripe page. On an error that transaction must still commit, as it may have ended the intro. Someone who stopped our emails can't be introduced, so they can't be sold: that ends the intro.
  */
 export async function mayPay(tx: Tx, i: IntroRow, who: Asker, now: Date = clockNow()): Promise<{ ok: true } | { error: string }> {
   if (!isFounder(who, i)) return { error: NOT_FOUND }

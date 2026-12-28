@@ -201,6 +201,25 @@ test('of founders with as many open, the one matched longest ago is next, and on
   assert.deepEqual((await pairs()).slice(1).map((p) => p[0]), [d, e])
 })
 
+test('fewest open comes before longest ago', db, async () => {
+  const [a, b] = [await seedPerson(), await seedPerson()]
+  await seedIntro(a, await seedPerson({ builds: 'design' }), 'yes', later(NOW, -5))
+  await seedIntro(b, await seedPerson({ builds: 'design' }), 'no', later(NOW, -1))
+  await seedNeeder()
+  await find()
+  assert.deepEqual((await pairs()).at(-1)?.[0], b)
+})
+
+test('turns hold across everything a person needs', db, async () => {
+  const [a, b] = [await seedPerson({ builds: 'growth' }), await seedPerson({ builds: 'security' })]
+  await seedNeeder({ needs: ['security', 'growth'] })
+  await find()
+  assert.deepEqual((await pairs()).map((p) => p[0]), [a], 'neither was matched before: who joined first')
+  await seedNeeder({ needs: ['growth', 'security'] })
+  await find()
+  assert.deepEqual((await pairs()).map((p) => p[0]), [a, b])
+})
+
 test('a pair waiting for the owner is dropped once it stops being true, and frees both places', db, async () => {
   const cases: [string, (f: number, p: number) => Promise<unknown>][] = [
     ['the need', (_, p) => sql`update intro_people set needs = '{ai}' where id = ${p}`],
@@ -229,4 +248,33 @@ test('a pair waiting for the owner is dropped once it stops being true, and free
   const next = await seedPerson()
   assert.equal((await find()).made.length, 1)
   assert.deepEqual((await pairs())[1], [next, p])
+})
+
+test('years of history take no long time, and never hold everyone else up', db, async () => {
+  const kinds = '{founders,crypto,developers,ai,marketing,shops}'
+  const fields = '{devtools,ai,security,finance,growth,hiring,design}'
+  const kind = (n: string) => `('${kinds}'::text[])[1 + (${n}) % 6]`
+  const field = (n: string) => `('${fields}'::text[])[1 + (${n}) % 7]`
+  // People of every sort, and then the worst case: everyone fits everyone.
+  for (const row of [`${kind('n')}, array[${kind('n / 6')}, ${kind('n / 6 + 1')}], ${field('n')}, array[${field('n / 7')}, ${field('n / 7 + 3')}]`, "'ai', array['ai'], 'ai', array['ai']"]) {
+    await resetKitForTests()
+    await sql.unsafe(`insert into intro_people (x_user_id, name, kind, meets, builds, needs, site, email, created_at)
+      select 'x-' || n, 'Person ' || n, ${row}, 'https://site.example', 'n' || n || '@example.com', timestamptz '2026-01-01' + n * interval '1 minute' from generate_series(1, 4000) n`)
+    await sql`insert into intros (code, founder_id, person_id, state, need, price_cents, found_at, asked_at, answered_at)
+      select translate(lpad(n::text, 10, '0'), '0189', 'abcd'), 1 + n % 4000, 1 + (n + 1 + n / 4000) % 4000, 'no', 'ai', 40000, t, t, t
+      from generate_series(0, 7999) n, lateral (select timestamptz '2026-03-01' + n * interval '1 minute' as t) x`
+    let longest = 0
+    let before = performance.now()
+    const beat = setInterval(() => {
+      longest = Math.max(longest, performance.now() - before)
+      before = performance.now()
+    }, 1)
+    const start = performance.now()
+    const { made } = await find()
+    const took = performance.now() - start
+    clearInterval(beat)
+    assert.ok(made.length > 3000, `${made.length} made`)
+    assert.ok(took < 2000, `took ${Math.round(took)} ms`)
+    assert.ok(longest < 200, `held everyone up for ${Math.round(longest)} ms`)
+  }
 })
