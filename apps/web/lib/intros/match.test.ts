@@ -7,6 +7,7 @@ import type { Tx } from './base'
 import { NOT_YOU } from '../booking/admin'
 import { ask, askLater, sayNo } from './intro'
 import { findMatches, fits, FOUNDER_OPEN, OWNER_CHECKS, pairByHand, turnAway, type Fitting } from './match'
+import { askToBeShown, decideShown } from './shown'
 import { lookAndAsk, lookAndPair, lookNow, approveNow, dueEmails, later, OWNER, seedIntro, seedNeeder, seedPerson, stop, whileHeld } from './test-people'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
@@ -125,6 +126,23 @@ test('after the first ten people are asked at once', db, async () => {
   assert.deepEqual(await dueEmails(), [`ask:${first}`, `ask:${r.made[0]}`].sort())
   const [row] = await sql`select state, asked_at, person_id from intros where code = ${r.made[0]}`
   assert.deepEqual([row.state, row.asked_at, Number(row.person_id)], ['asked', NOW, p])
+})
+
+test('nobody who is on the home page is asked before the owner looked, also after the first ten', db, async () => {
+  await ownerIsDone()
+  const f = await seedPerson()
+  await approveNow(f)
+  const [there, notNow, hidden] = [await seedNeeder(), await seedNeeder(), await seedNeeder()]
+  // The founder being there gives nobody away.
+  await sql`update intro_people set shown = true where id <> ${hidden}`
+  for (const p of await askToBeShown()) await decideShown(owner, p.id, p.look, p.id !== notNow)
+  await find()
+  const state = async (p: number) => (await sql`select state from intros where person_id = ${p}`)[0].state
+  assert.deepEqual([await state(there), await state(notNow), await state(hidden)], ['found', 'asked', 'asked'])
+  await find(later(NOW, 1))
+  assert.equal(await state(there), 'found', 'and it goes on waiting')
+  const [i] = await sql`select code from intros where person_id = ${there}`
+  assert.ok('state' in (await lookAndAsk(i.code, owner, NOW)))
 })
 
 test("a founder's first matches wait for the owner, also after the first ten, until one of them was asked", db, async () => {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { after, before, beforeEach, test } from 'node:test'
 import { migrate, sql } from '../db'
 import type { Answer, Web } from '../safe-fetch'
@@ -186,6 +187,23 @@ test('who is shown never reacts to an intro, so nobody can tell from it who was 
     await seedIntro(f, p, state, NOW)
     assert.deepEqual(await there(p), [1, true, true], state)
   }
+})
+
+test('the owner is told when someone who wants to be shown could be guessed: asked, or yes and not paid', db, async () => {
+  const f = await seedPerson()
+  const p = await seedNeeder()
+  await sql`update intro_people set shown = true`
+  for (const [state, guess] of Object.entries({ found: false, asked: true, yes: true, paid: false, no: false, passed: false, introduced: false })) {
+    await sql`delete from intros`
+    await seedIntro(f, p, state, NOW)
+    assert.deepEqual((await askToBeShown()).map((a) => [a.id, a.guess]), [[f, false], [p, guess]], state)
+  }
+})
+
+test('the owner\'s yes holds the logo by a strong hash', db, async () => {
+  await seedPerson()
+  await sql`update intro_people set shown = true, logo = ${png()}, logo_type = 'image/png'`
+  assert.equal(JSON.parse((await askToBeShown())[0].look).logo, createHash('sha256').update(png()).digest('hex'))
 })
 
 test('never more people than the city has places for', db, async () => {

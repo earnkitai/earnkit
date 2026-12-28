@@ -17,8 +17,9 @@ const PLACES = 4
 const PATIENCE_MS = 1_000
 
 const wants = () => sql`shown and email is not null and photo_url is not null and turned_away_at is null`
-/** Everything of them that is shown, as it is now. The owner's yes holds for this text, so any change of it takes them away. */
-const look = () => sql`jsonb_build_object('name', name, 'photo', photo_url, 'kind', kind, 'site', site, 'logo', md5(logo))::text`
+/** Everything of them that is shown, as it is now. The owner's yes holds for this text, so any change of it takes them away. The logo comes from
+ * their own website, so a weak hash would let them swap it after the yes. */
+const look = () => sql`jsonb_build_object('name', name, 'photo', photo_url, 'kind', kind, 'site', site, 'logo', encode(sha256(logo), 'hex'))::text`
 const isShown = () => sql`${wants()} and front_ok and front_look = ${look()}`
 
 const roleOf = (kind: Meet) => (kind === 'other' ? '' : KIND_LABEL[kind])
@@ -46,14 +47,15 @@ export async function shownLogo(id: number): Promise<Logo | null> {
 // ---- the owner ----
 
 /** Someone who asked to be shown, as they would be. look: goes along with the owner's answer. */
-export type Asks = { id: number; name: string; photo: string; role: string; company: string; site: string; logo: boolean; look: string }
+export type Asks = { id: number; name: string; photo: string; role: string; company: string; site: string; logo: boolean; look: string; /** Someone is choosing whether to meet them right now, and could guess who it is once they are shown. */ guess: boolean }
 /** Those the owner has not decided about as they look now, longest here first. */
 export async function askToBeShown(db: Tx | typeof sql = sql): Promise<Asks[]> {
-  const rows = await db`select id, name, photo_url, kind, site, logo is not null as has_logo, ${look()} as look from intro_people where ${wants()} and front_look is distinct from ${look()} order by id limit 100`
-  return rows.map((r) => ({ id: Number(r.id), name: r.name, photo: r.photo_url, role: roleOf(r.kind), company: hostOf(r.site), site: r.site, logo: r.has_logo, look: r.look }))
+  const rows = await db`select id, name, photo_url, kind, site, logo is not null as has_logo, ${look()} as look,
+      exists (select 1 from intros i where i.person_id = intro_people.id and i.state in ('asked', 'yes')) as guess from intro_people where ${wants()} and front_look is distinct from ${look()} order by id limit 100`
+  return rows.map((r) => ({ id: Number(r.id), name: r.name, photo: r.photo_url, role: roleOf(r.kind), company: hostOf(r.site), site: r.site, logo: r.has_logo, look: r.look, guess: r.guess }))
 }
 /** Who of all is shown right now. */
-export const shownNow = async (): Promise<number[]> => (await sql`select id from intro_people where ${isShown()}`).map((r) => Number(r.id))
+export const shownNow = async (db: Tx | typeof sql = sql): Promise<number[]> => (await db`select id from intro_people where ${isShown()}`).map((r) => Number(r.id))
 
 /** "Show them", or "Not now", which holds until they look different. seen: the look the owner's page showed. */
 export async function decideShown(who: Asker, id: number, seen: string, yes: boolean): Promise<{ ok: true } | { error: string }> {

@@ -3,6 +3,7 @@ import { newCode } from '../booking/code'
 import { now as clockNow } from '../clock'
 import { INTRO_PRICE, type Field, type Meet } from '../intro-terms'
 import { DAY_MS, inTx, oneAtATime, queue, type Asker, type Tx } from './base'
+import { shownNow } from './shown'
 import { hasBrand, isApproved, lookOfRow, stoppedOf } from './people'
 
 /**
@@ -69,7 +70,8 @@ const WORK_MS = 40
 
 /**
  * Drops what the owner no longer has to look at, then makes every pair the limits allow now, among confirmed addresses that take
- * our emails. The first ten wait for the owner (found, then ask in intro.ts), and so do those of a founder the owner has not approved; otherwise the person is asked at once. Whoever
+ * our emails. The first ten wait for the owner (found, then ask in intro.ts), and so do those of a founder the owner has not approved, and of a person who is
+ * on the home page right now, as the founder could guess who it is (/admin says so); otherwise the person is asked at once. Whoever
  * waited longest is matched first, and founders take turns: the next person goes to the one with the fewest open intros, and of
  * those to the one matched longest ago, or never. ms: when they are up, the people not looked at yet wait for the next run.
  */
@@ -144,7 +146,8 @@ export async function findMatches(now: Date = clockNow(), ms = Infinity): Promis
       }
       await breathe()
     }
-    const atOnce = (m: Pair) => asked >= OWNER_CHECKS && known(byId.get(m.f.id)!)
+    const front = new Set(await shownNow(tx))
+    const atOnce = (m: Pair) => asked >= OWNER_CHECKS && known(byId.get(m.f.id)!) && !front.has(m.p.id)
     await insertPairs(tx, made.filter(atOnce), now, { asked: true })
     await insertPairs(tx, made.filter((m) => !atOnce(m)), now, {})
     return { made: made.map((m) => m.code), dropped: gone.length }

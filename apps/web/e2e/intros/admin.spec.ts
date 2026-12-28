@@ -227,6 +227,13 @@ test('who asked to be on the home page: "Not now", and a match says when the per
   await look(page, 'admin-guess');
   await page.reload();
   await expect(faces).toHaveCount(0);
+  // The other way round: asked first, and then they want to be shown.
+  await db((sql) => sql`update kit.intros set state = 'asked', asked_at = now()`);
+  await db((sql) => sql`update kit.intro_people set front_look = null, front_ok = false`);
+  await page.reload();
+  await expect(faces.locator('.drow', { hasText: 'Second name' }).locator('.dnote')).toHaveText('Second name is in an intro right now, so the founder could guess who it is.');
+  await expect(faces.locator('.dnote')).toHaveCount(1);
+  await look(page, 'admin-guess-shown');
 });
 
 test('with a link of somebody else open, the owner still gets the owner’s view, and no other account its own', async ({ page }) => {

@@ -110,6 +110,7 @@ export function IntroDeskView({ desk: d, looks }: { desk: IntroDesk; looks: Reco
                 {p.logo && <img src={`/admin/logo/${p.id}`} alt="Their logo" width={36} height={36} />}
               </div>
               <p className="dlinks"><a href={p.site} target="_blank" rel="noopener noreferrer">{p.company}</a></p>
+              {p.guess && <p className="dnote">{p.name} is in an intro right now, so the founder could guess who it is.</p>}
               <div className="adbtns">
                 <Tap label="Show them" sure={`Anyone can see ${p.name} on the home page then.`} yes="Show them" run={() => showThem(p.id, p.look, true)} />
                 <Tap quiet label="Not now" sure="You’ll see them here again if they change something. They aren’t told." yes="Not now" run={() => showThem(p.id, p.look, false)} />
