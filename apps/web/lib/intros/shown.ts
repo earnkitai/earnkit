@@ -1,6 +1,6 @@
 import type { TowerPerson } from '../../app/ui/front/Flight'
 import { sql } from '../db'
-import { KIND_LABEL, type Meet } from '../intro-terms'
+import { hostOf, KIND_LABEL, type Meet } from '../intro-terms'
 import { toLogo, type Logo } from './logo'
 
 /**
@@ -13,8 +13,8 @@ const PLACES = 4
 /** The home page never waits longer than this for them. */
 const PATIENCE_MS = 1_000
 
-const isShown = () => sql`shown and email is not null and photo_url is not null`
-export const hostOf = (site: string): string => { try { return new URL(site).host.replace(/^www\./, '') } catch { return '' } }
+/** Not while a founder is told that someone would like to meet them, or is about to be: the faces here are few enough to guess from. */
+const isShown = () => sql`shown and email is not null and photo_url is not null and not exists (select 1 from intros i where i.person_id = intro_people.id and i.state in ('asked', 'yes'))`
 
 /** Others each time, when there are more than places. Nobody when the database has trouble. */
 export async function shownPeople(): Promise<TowerPerson[]> {

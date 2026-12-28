@@ -4,16 +4,17 @@ import { refresh } from 'next/cache'
 import { headers } from 'next/headers'
 import { notFound, redirect } from 'next/navigation'
 import { after } from 'next/server'
+import { BAD_CALL_LINK } from '../../lib/calls/profile'
 import { SIGN_IN } from '../../lib/home'
 import type { Field, Team, Timing } from '../../lib/intro-terms'
 import { introsOn, type Asker } from '../../lib/intros/base'
-import { askRefund, EMAILS_OFF, FOUNDER_EMAILS_OFF, introduce, sayMet, sayNo, sayYes, type Moved } from '../../lib/intros/intro'
+import { askRefund, EMAILS_OFF, FOUNDER_EMAILS_OFF, introduce, NOT_FOUND, sayMet, sayNo, sayYes, type Moved } from '../../lib/intros/intro'
 import { readLink } from '../../lib/intros/links'
 import { keepLogo } from '../../lib/intros/logo'
 import { sendNow } from '../../lib/intros/mail'
-import { confirmPayment, doRefund, passAndClose, startPayment } from '../../lib/intros/pay'
+import { confirmPayment, doRefund, passAndClose, settleReturn, startPayment } from '../../lib/intros/pay'
 import { ALREADY_HERE, confirmAgain, confirmPerson, mySettings, savePerson, setNeeds, setShown, stopEmails, type PersonInput, type Refused } from '../../lib/intros/people'
-import { arrived, asker, dropLink, keepLink, keepWaiting, linkPath, lookAtLink, signedInAs, waiter } from '../../lib/intros/who'
+import { arrived, asker, dropLinks, keepLink, keepWaiting, linkPath, lookAtLink, signedInAs, waiter } from '../../lib/intros/who'
 import { actsPerMinute, clientIp, makeLimiter } from '../../lib/rate-limit'
 
 /**
@@ -21,8 +22,8 @@ import { actsPerMinute, clientIp, makeLimiter } from '../../lib/rate-limit'
  * refuses a call from another site (it compares Origin with our host). Whatever moves an intro sends its emails after answering.
  */
 
-/** fix: what helps, when the answer alone doesn't: their settings, or signing in. */
-export type Failed = { error: string; fix?: 'settings' | 'sign_in' }
+/** fix: what helps, when the answer alone doesn't: their settings, signing in, or the box with the booking link. */
+export type Failed = { error: string; fix?: 'settings' | 'sign_in' | 'link' }
 export type Answer = { ok: true } | Failed
 
 const WRONG = 'Something went wrong. Try again.'
@@ -38,14 +39,14 @@ async function safe<T>(what: string, run: () => Promise<T>): Promise<T | Failed>
     return { error: WRONG }
   }
 }
-const FIX: Record<string, Failed['fix']> = { [EMAILS_OFF]: 'settings', [FOUNDER_EMAILS_OFF]: 'settings', [SIGN_IN]: 'sign_in', [ALREADY_HERE]: 'sign_in' }
+const FIX: Record<string, Failed['fix']> = { [EMAILS_OFF]: 'settings', [FOUNDER_EMAILS_OFF]: 'settings', [SIGN_IN]: 'sign_in', [ALREADY_HERE]: 'sign_in', [BAD_CALL_LINK]: 'link' }
 const failed = (error: string): Failed => ({ error, fix: FIX[error] })
 const answer = (r: object): Answer => ('error' in r ? failed(String(r.error)) : { ok: true })
 
 /** One move of an intro. The page is drawn again with the answer, so what it shows is where the intro is. */
-const move = (what: string, run: (who: Asker) => Promise<Moved>, then?: (now: Moved) => Promise<unknown>): Promise<Answer> =>
+const move = (what: string, code: string, run: (who: Asker) => Promise<Moved>, then?: (now: Moved) => Promise<unknown>): Promise<Answer> =>
   safe(what, async () => {
-    const r = await run(await asker())
+    const r = await run(await asker(code))
     after(async () => {
       try {
         await then?.(r)
@@ -72,7 +73,7 @@ export async function continueAs(form: FormData): Promise<void> {
 /** "Not you?" */
 export async function notMe(): Promise<void> {
   if (!introsOn()) notFound()
-  await dropLink()
+  await dropLinks()
   redirect('/intros')
 }
 
@@ -94,7 +95,7 @@ export async function saveAnswers(input: PersonInput, withX: boolean): Promise<{
     if ('error' in r) return { ...r, ...failed(r.error) }
     if (!r.confirm) {
       // The form is theirs, so from here on they are too, whatever link was opened here.
-      await dropLink()
+      await dropLinks()
       after(() => keepLogo(who))
       return { next: 'in' as const, me: await meOf(who) }
     }
@@ -156,10 +157,10 @@ export async function emailsOff(): Promise<Answer> {
 // ---- the person ----
 
 export async function yes(code: string, says: { team: Team; timing: Timing }): Promise<Answer> {
-  return move('yes', (who) => sayYes(code, who, says))
+  return move('yes', code, (who) => sayYes(code, who, says))
 }
 export async function no(code: string): Promise<Answer> {
-  return move('no', (who) => sayNo(code, who))
+  return move('no', code, (who) => sayNo(code, who))
 }
 
 // ---- the founder ----
@@ -168,7 +169,7 @@ export async function no(code: string): Promise<Answer> {
 export async function pay(code: string): Promise<{ url: string } | Answer> {
   return safe('pay', async () => {
     if (!limit(`pay:${clientIp(await headers())}`)) return { error: TOO_MANY }
-    const r = await startPayment(code, await asker())
+    const r = await startPayment(code, await asker(code))
     after(() => sendNow())
     if ('url' in r) return { url: r.url }
     refresh()
@@ -179,21 +180,36 @@ export async function pay(code: string): Promise<{ url: string } | Answer> {
 export async function checkPayment(code: string): Promise<{ paid: boolean } | Failed> {
   return safe('check', async () => {
     if (!limit(`pay:${clientIp(await headers())}`)) return { error: TOO_MANY }
-    const r = await confirmPayment(code, await asker())
+    const r = await confirmPayment(code, await asker(code))
     after(() => sendNow())
+    // The links went while they paid: the page then says what to do (Returned).
+    if ('error' in r && r.error === NOT_FOUND) refresh()
     return 'error' in r ? failed(r.error) : { paid: r.state !== 'yes' }
   })
 }
+/** Back from Stripe where we don't know them. Answers before looking, so neither the answer nor its time says whether there is such an intro. */
+export async function cameBack(code: string): Promise<void> {
+  if (!introsOn() || !limit(`pay:${clientIp(await headers())}`)) return
+  after(async () => {
+    try {
+      // Stripe's answer can be a few seconds behind.
+      for (let i = 0; i < 3 && (await settleReturn(code)); i++) await new Promise((r) => setTimeout(r, 2_000))
+      await sendNow()
+    } catch (e) {
+      console.error(`intros: came back failed ${e instanceof Error ? e.name : 'unknown'}`)
+    }
+  })
+}
 export async function notThisTime(code: string): Promise<Answer> {
-  return move('pass', (who) => passAndClose(code, who))
+  return move('pass', code, (who) => passAndClose(code, who))
 }
 export async function introduceUs(code: string, bookingLink: string): Promise<Answer> {
-  return move('introduce', (who) => introduce(code, who, bookingLink))
+  return move('introduce', code, (who) => introduce(code, who, bookingLink))
 }
 /** The answer is that the money is owed, which is stored. Asking Stripe for it takes a while, so that comes after. */
 export async function moneyBack(code: string, why: 'not_right' | 'not_met'): Promise<Answer> {
-  return move('refund', (who) => askRefund(code, who, why), async (r) => 'state' in r && r.state === 'refunding' && doRefund(code))
+  return move('refund', code, (who) => askRefund(code, who, why), async (r) => 'state' in r && r.state === 'refunding' && doRefund(code))
 }
 export async function weMet(code: string): Promise<Answer> {
-  return move('met', (who) => sayMet(code, who))
+  return move('met', code, (who) => sayMet(code, who))
 }

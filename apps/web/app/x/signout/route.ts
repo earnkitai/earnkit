@@ -9,6 +9,6 @@ export const dynamic = 'force-dynamic'
 export async function POST(request: Request) {
   const res = NextResponse.redirect(new URL('/', origin(request)), 303)
   res.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 })
-  forgetLinks(res)
+  forgetLinks(request, res)
   return res
 }

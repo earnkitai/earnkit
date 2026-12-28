@@ -1,7 +1,7 @@
 import { now as clockNow } from '../clock'
 import { sql } from '../db'
 import { plainEmail } from '../email-address'
-import { MEET_LABEL, NEED_WORDS, ONE_OF, type Meet } from '../intro-terms'
+import { hostOf, MEET_LABEL, NEED_WORDS, ONE_OF, type Meet } from '../intro-terms'
 import {
   askEmail, confirmEmail, didYouMeetEmail, meetEmail, refundEmail, remindEmail, renderIntroEmail, returnedEmail, unreachableEmail, yesEmail, type EmailPerson, type IntroEmail,
 } from '../notify/intro-email'
@@ -63,7 +63,6 @@ function getSender(): EmailSender | null {
 // ---- what each one says ----
 
 const dollars = (cents: number) => `$${cents % 100 ? (cents / 100).toFixed(2) : cents / 100}`
-const hostOf = (site: string) => { try { return new URL(site).hostname.replace(/^www\./, '') } catch { return '' } }
 const capital = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1)
 /** "Developer, acme.com" */
 const roleOf = (kind: Meet, site: string) => [kind === 'other' ? '' : ONE_OF[kind].startsWith('someone') ? MEET_LABEL[kind].replace(/s$/, '') : capital(ONE_OF[kind]), hostOf(site)].filter(Boolean).join(', ')

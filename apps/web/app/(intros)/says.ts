@@ -1,10 +1,9 @@
-import { FIELD_LABEL, ONE_OF, type Field, type Meet, type Team, type Timing } from '../../lib/intro-terms';
+import { FIELD_LABEL, hostOf, ONE_OF, type Field, type Meet, type Team, type Timing } from '../../lib/intro-terms';
 
 /** Small sentences about the people of an intro. Never more than they told us. */
 const capital = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1);
 const small = (f: Field) => FIELD_LABEL[f].toLowerCase().replace(/^ai/, 'AI');
 export const oneOf = (kind: Meet) => capital(ONE_OF[kind]);
-export const hostOf = (site: string) => { try { return new URL(site).host.replace(/^www\./, ''); } catch { return ''; } };
 export const dollars = (cents: number) => `$${cents % 100 ? (cents / 100).toFixed(2) : cents / 100}`;
 
 /** "Startup founder at acme.com" */

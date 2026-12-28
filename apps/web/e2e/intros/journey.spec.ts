@@ -48,7 +48,7 @@ test('two email people: form, code, yes, pay, name, introduction, five days, met
   await button(page, 'Meet them for $400').click();
   await button(page, 'Pay').click();
   await title(page, 'Meet Second name.');
-  expect(new URL(page.url()).search).toBe('');
+  await expect.poll(() => new URL(page.url()).search).toBe('');
   await look(page, 'name');
   await page.getByLabel('Your booking link').fill('https://evil.example/x');
   await button(page, 'Introduce us').click();

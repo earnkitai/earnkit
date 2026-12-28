@@ -30,7 +30,7 @@ export async function GET(request: Request) {
     await upsertCreatorFromX(user)
     const res = NextResponse.redirect(new URL(safeNext(saved.next), org))
     res.cookies.set(SESSION_COOKIE, signSession({ xUserId: user.id, handle: user.handle }), cookieOptions())
-    forgetLinks(res)
+    forgetLinks(request, res)
     res.cookies.set(OAUTH_COOKIE, '', { path: '/', maxAge: 0 })
     return res
   } catch (e) {

@@ -1,20 +1,24 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { hostOf } from '../../../lib/intro-terms';
 import { mySettings } from '../../../lib/intros/people';
 import { myIntros, viewIntro, type FounderView, type PersonView } from '../../../lib/intros/view';
-import { asker, waiter } from '../../../lib/intros/who';
+import { asker, introsOpened, waiter } from '../../../lib/intros/who';
+import { Forgets } from '../../ui/Forgets';
+import { onlyWhenOn } from '../on';
 import { ContinueWithX, Photo, Screen, Title } from '../parts';
-import { hostOf, needsList, oneOf, roleOf } from '../says';
+import { needsList, oneOf, roleOf } from '../says';
 import { Settings } from './Settings';
 
-export const metadata: Metadata = { title: 'Your intros', robots: { index: false, follow: false }, referrer: 'no-referrer' };
+export const metadata: Metadata = { title: 'Your intros', robots: { index: false, follow: false }, referrer: 'same-origin' };
 export const dynamic = 'force-dynamic';
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
 /** Everything of one person, and their settings. An intro link shows the one it is for. */
 export default async function IntrosPage({ searchParams }: Props) {
+  await onlyWhenOn();
   const [sp, who, waiting] = await Promise.all([searchParams, asker(), waiter()]);
   const old = sp.link === 'old';
   const me = await mySettings(who);
@@ -40,9 +44,9 @@ export default async function IntrosPage({ searchParams }: Props) {
   }
 
   const mine = await myIntros(who);
-  // A person link opens the list. An intro link opens its own intro alone, and an X session the list of that account.
-  const one = !mine.length && who.link?.kind === 'intro' ? await viewIntro(who.link.code!, who) : null;
-  const all = one && one.side !== 'owner' ? [one] : mine;
+  // A person link opens the list, and so does an X session. Without one, the intros whose own links they opened.
+  const few = mine.length || who.link?.kind !== 'intro' ? [] : await Promise.all((await introsOpened()).map(async (code) => viewIntro(code, await asker(code))));
+  const all = [...mine, ...few.filter((v): v is FounderView | PersonView => !!v && v.side !== 'owner')];
   return (
     <Screen id="mine" wide>
       <Title hint={all.length ? undefined : 'Nothing here yet. We’ll email you when we find someone.'}>Your intros</Title>
@@ -61,10 +65,10 @@ export default async function IntrosPage({ searchParams }: Props) {
 }
 
 const SignOut = ({ as }: { as?: string }) => (
-  <form action="/x/signout" method="post" className="iout">
+  <Forgets action="/x/signout" method="post" className="iout">
     {as && <span>You’re {as}</span>}
     <button type="submit" className="ilink">Sign out</button>
-  </form>
+  </Forgets>
 );
 
 /** face: someone we can name. */

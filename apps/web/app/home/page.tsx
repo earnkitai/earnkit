@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
+import { Forgets } from '../ui/Forgets';
 import { Nav } from '../ui/Nav';
 import { getSession, getSignedInNav } from '../../lib/auth/session';
 import Link from 'next/link';
@@ -113,11 +114,11 @@ export default async function CreatorHomePage() {
 
         <div className="hacts">
           {posts && <RefreshButton />}
-          <form action="/x/signout" method="post">
+          <Forgets action="/x/signout" method="post">
             <button type="submit" className="hsignout mut">
               Sign out
             </button>
-          </form>
+          </Forgets>
         </div>
 
         <PageLink url={url} label="Copy my page link" className="hlinkm" />

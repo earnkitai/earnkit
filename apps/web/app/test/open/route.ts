@@ -11,6 +11,6 @@ export async function GET(request: Request) {
   if (!testOn()) return new Response('Not found', { status: 404 })
   const res = NextResponse.redirect(new URL(`/intro/open${new URL(request.url).search}`, origin(request)))
   res.cookies.set(SESSION_COOKIE, '', { ...cookieOptions(), maxAge: 0 })
-  forgetLinks(res)
+  forgetLinks(request, res)
   return res
 }
