@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { fake, fakeStripeOn } from './fake-stripe'
 import { getStripe } from './pay'
-import { refused, returnUrls, StripeError, stripeKey, stripeOver } from './stripe'
+import { refused, StripeError, stripeKey, stripeOver } from './stripe'
 
 const KEY = 'sk_test_abc123'
 const NEW = { code: 'abcdefghij', email: 'f+1@example.com', cents: 40_000 }
@@ -148,7 +148,7 @@ test('the fake keeps to the rules of the real one', async () => {
   await assert.rejects(s.createPage({ ...NEW, email: 'new@example.com' }, 'k'), status(400, 'idempotency_error'))
   const both = await Promise.allSettled([s.createPage(NEW, 'k2'), s.createPage(NEW, 'k2')])
   assert.deepEqual(both.map((r) => r.status), ['fulfilled', 'rejected'])
-  assert.ok(page.url!.startsWith(returnUrls(NEW.code).cancel))
+  assert.ok(page.url!.endsWith(`/test/pay/${page.id}`))
   await assert.rejects(s.readPage('cs_none'), status(404))
   assert.equal(fake.pay(page.id), true)
   assert.equal(fake.pay(page.id), false)

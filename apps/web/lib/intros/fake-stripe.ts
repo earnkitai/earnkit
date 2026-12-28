@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { now as clockNow } from '../clock'
-import { returnUrls, StripeError, type Dispute, type NewPage, type Page, type Refund, type Stripe } from './stripe'
+import { siteUrl } from '../site'
+import { StripeError, type Dispute, type NewPage, type Page, type Refund, type Stripe } from './stripe'
 
 /**
  * A Stripe that lives in this process, for tests and local use (KIT_FAKE_STRIPE=1, never in production). It keeps to Stripe's
@@ -78,7 +79,7 @@ export const fakeStripe: Stripe = {
     once('createPage', key, JSON.stringify(p), () => {
       const pageId = id('cs')
       const page: Page = {
-        id: pageId, url: `${returnUrls(p.code).cancel}?fake_page=${pageId}`, status: 'open', expiresAt: new Date(state().now().getTime() + 86_400_000), paid: false,
+        id: pageId, url: `${siteUrl()}/test/pay/${pageId}`, status: 'open', expiresAt: new Date(state().now().getTime() + 86_400_000), paid: false,
         intro: p.code, amount: p.cents, currency: 'usd', paymentId: null, card: null, undone: false,
       }
       state().pages.set(pageId, page)
