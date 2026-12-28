@@ -7,11 +7,11 @@ import { FAILED } from '../ui/calls/bits';
 import { useReady, wait } from '../ui/use-ready';
 import { Tiles } from '../ui/front/Tiles';
 import { BUILD_TILES, FIELD_LABEL, INTRO_TERMS, MAX_PICKS, MAX_SITE, MEET_LABEL, MEET_TILES, needTiles, type Field, type Meet, type Other } from '../../lib/intro-terms';
-import type { IntroInput } from '../../lib/intros';
+import type { PersonInput } from '../../lib/intros/people';
 import { askForIntroAction } from './actions';
 
 const STEPS = 4;
-const STEP_OF: Record<keyof IntroInput, number> = { meets: 1, builds: 2, needs: 3, other: 1, site: 4, email: 4 };
+const STEP_OF: Record<keyof PersonInput, number> = { meets: 1, kind: 1, builds: 2, needs: 3, other: 1, site: 4, email: 4, name: 4 };
 
 /** Four questions, one at a time: three to tap, and one to type where to write. */
 export function IntroSteps({ first }: { first: Meet | null }) {
@@ -24,7 +24,7 @@ export function IntroSteps({ first }: { first: Meet | null }) {
   const [other, setOther] = useState<Other>({});
   const [site, setSite] = useState('');
   const [email, setEmail] = useState('');
-  const [error, setError] = useState<{ text: string; field?: keyof IntroInput } | null>(null);
+  const [error, setError] = useState<{ text: string; field?: keyof PersonInput } | null>(null);
   const [done, setDone] = useState(false);
   const [pending, start] = useTransition();
 
@@ -42,9 +42,10 @@ export function IntroSteps({ first }: { first: Meet | null }) {
   /** At the most picks, a new one takes the place of the oldest. */
   const toggle = <T,>(all: T[], v: T): T[] => (all.includes(v) ? all.filter((x) => x !== v) : [...all, v].slice(-MAX_PICKS));
 
+  // v8.1 Task 4 adds "Which one are you?" and the name; until then nothing is saved from here.
   const send = () =>
     start(async () => {
-      const r = await askForIntroAction({ meets, builds: builds!, needs, other, site, email }).catch(() => ({ error: FAILED }) as { error: string; field?: keyof IntroInput });
+      const r = await askForIntroAction({ kind: null, meets, builds: builds!, needs, other, site, email }).catch(() => ({ error: FAILED }) as { error: string; field?: keyof PersonInput });
       if ('ok' in r) return setDone(true);
       if (r.field) setStep(STEP_OF[r.field]);
       setError({ text: r.error, field: r.field });
@@ -59,7 +60,7 @@ export function IntroSteps({ first }: { first: Meet | null }) {
       </section>
     );
 
-  const mark = (field: keyof IntroInput) => (error?.field === field ? { 'aria-invalid': true, 'aria-describedby': 'ierr' } : {});
+  const mark = (field: keyof PersonInput) => (error?.field === field ? { 'aria-invalid': true, 'aria-describedby': 'ierr' } : {});
   /** Their own words, for "Someone else". */
   const own = (k: keyof Other, label: string, ask: string, on: boolean, toggle: () => void) => ({ label, ask, on, toggle, value: other[k] ?? '', set: (v: string) => { setOther({ ...other, [k]: v }); setError(null); }, bad: mark(k) });
   const said = (k: keyof Other) => !!other[k]?.trim();
