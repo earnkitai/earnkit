@@ -61,6 +61,12 @@ export function safeNext(next: string | null | undefined, fallback = '/claim'): 
   return next
 }
 
+/** Where a sign-in that didn't work leads: back to the page of an intro it began on, else to the home page. Both say so. */
+export function signinFailedPath(next: string | null | undefined): string {
+  const to = safeNext(next, '/')
+  return /^\/(intro|intros|i\/[a-z2-7]{10})(\?|$)/.test(to) ? `${to}${to.includes('?') ? '&' : '?'}signin=failed` : '/?signin=failed'
+}
+
 /**
  * Insert or update on x_user_id. Never touches live, prices or payout. Stores the followers and verified flag X
  * reported. A placeholder an offer made (v7.3) becomes a signed-in row (placeholder false).

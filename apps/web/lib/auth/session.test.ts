@@ -1,6 +1,6 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { signSession, verifySession, safeNext, upsertCreatorFromX, SESSION_MAX_AGE } from './session'
+import { signSession, verifySession, safeNext, signinFailedPath, upsertCreatorFromX, SESSION_MAX_AGE } from './session'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { sql, migrate } from '../db'
 import { GET as testSignin } from '../../app/x/test-signin/route'
@@ -108,4 +108,11 @@ test('upsertCreatorFromX stores followers and verified and updates them next sig
   await upsertCreatorFromX({ ...prof('9', 'zed'), followers: 800, verified: false })
   const [b] = await sql`select x_followers, x_verified from kit.creators where x_user_id = '9'`
   assert.deepEqual({ ...b }, { x_followers: 800, x_verified: false })
+})
+
+test('a sign-in that failed goes back to the page of an intro it began on, and nowhere else', () => {
+  assert.equal(signinFailedPath('/intro?q=reach'), '/intro?q=reach&signin=failed')
+  assert.equal(signinFailedPath('/intros'), '/intros?signin=failed')
+  assert.equal(signinFailedPath('/i/abcdefghij'), '/i/abcdefghij?signin=failed')
+  for (const next of [undefined, '/claim', '/home', '/introx', '//evil.example/intro', 'https://evil.example/intro', '/i/x/../../admin']) assert.equal(signinFailedPath(next), '/?signin=failed', String(next))
 })

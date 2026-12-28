@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
-import { SESSION_COOKIE, authSecret, cookieOptions, safeNext, signSession, upsertCreatorFromX } from '../../../lib/auth/session'
+import { SESSION_COOKIE, authSecret, cookieOptions, safeNext, signinFailedPath, signSession, upsertCreatorFromX } from '../../../lib/auth/session'
 import { OAUTH_COOKIE, XAuthError, exchangeCode, logSigninFailure, origin } from '../../../lib/auth/x-oauth'
 
 export const dynamic = 'force-dynamic'
@@ -9,9 +9,10 @@ const sameText = (a: string, b: string) => a.length === b.length && timingSafeEq
 
 export async function GET(request: Request) {
   const org = origin(request)
+  let next: string | undefined
   const fail = (e?: unknown) => {
     if (e !== undefined) logSigninFailure(e)
-    const r = NextResponse.redirect(new URL('/?signin=failed', org))
+    const r = NextResponse.redirect(new URL(signinFailedPath(next), org))
     r.cookies.set(OAUTH_COOKIE, '', { path: '/', maxAge: 0 })
     return r
   }
@@ -20,8 +21,9 @@ export async function GET(request: Request) {
     const code = url.searchParams.get('code')
     const state = url.searchParams.get('state')
     const raw = request.headers.get('cookie')?.split(/;\s*/).find((c) => c.startsWith(`${OAUTH_COOKIE}=`))?.slice(OAUTH_COOKIE.length + 1)
+    const saved = JSON.parse(decodeURIComponent(raw ?? '%7B%7D')) as { state?: string; nonce?: string; next?: string }
+    next = typeof saved.next === 'string' ? saved.next : undefined
     if (!code || !state || !raw) return fail(new XAuthError('missing code, state or cookie', 'callback', 'missing'))
-    const saved = JSON.parse(decodeURIComponent(raw)) as { state?: string; nonce?: string; next?: string }
     if (!saved.nonce || typeof saved.state !== 'string' || !sameText(saved.state, state)) return fail(new XAuthError('state mismatch', 'callback', 'state'))
     const user = await exchangeCode(code, saved.nonce, authSecret(), org)
     await upsertCreatorFromX(user)

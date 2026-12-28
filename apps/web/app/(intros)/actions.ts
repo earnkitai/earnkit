@@ -1,0 +1,178 @@
+'use server'
+
+import { refresh } from 'next/cache'
+import { headers } from 'next/headers'
+import { after } from 'next/server'
+import { SIGN_IN } from '../../lib/home'
+import type { Field, Team, Timing } from '../../lib/intro-terms'
+import { introsOn, type Asker } from '../../lib/intros/base'
+import { askRefund, EMAILS_OFF, FOUNDER_EMAILS_OFF, introduce, sayMet, sayNo, sayYes, type Moved } from '../../lib/intros/intro'
+import { readLink } from '../../lib/intros/links'
+import { keepLogo } from '../../lib/intros/logo'
+import { sendNow } from '../../lib/intros/mail'
+import { confirmPayment, doRefund, passAndClose, startPayment } from '../../lib/intros/pay'
+import { ALREADY_HERE, confirmAgain, confirmPerson, mySettings, savePerson, setNeeds, setShown, stopEmails, type PersonInput, type Refused } from '../../lib/intros/people'
+import { arrived, asker, keepWaiting, waiter } from '../../lib/intros/who'
+import { actsPerMinute, clientIp, makeLimiter } from '../../lib/rate-limit'
+
+/**
+ * Everything the pages of an intro can do. Who may do what is decided in lib/intros, from the cookies of this browser (who.ts). Next
+ * refuses a call from another site (it compares Origin with our host). Whatever moves an intro sends its emails after answering.
+ */
+
+/** fix: what helps, when the answer alone doesn't: their settings, or signing in. */
+export type Failed = { error: string; fix?: 'settings' | 'sign_in' }
+export type Answer = { ok: true } | Failed
+
+const WRONG = 'Something went wrong. Try again.'
+const TOO_MANY = 'Too many tries. Wait a minute.'
+/** What asks Stripe, or tries a code, by visitor. */
+const limit = makeLimiter(actsPerMinute(), 60_000, 10_000, { evict: true })
+
+async function safe<T>(what: string, run: () => Promise<T>): Promise<T | Failed> {
+  try {
+    return introsOn() ? await run() : { error: WRONG }
+  } catch (e) {
+    console.error(`intros: ${what} failed ${e instanceof Error ? e.name : 'unknown'}`)
+    return { error: WRONG }
+  }
+}
+const FIX: Record<string, Failed['fix']> = { [EMAILS_OFF]: 'settings', [FOUNDER_EMAILS_OFF]: 'settings', [SIGN_IN]: 'sign_in', [ALREADY_HERE]: 'sign_in' }
+const failed = (error: string): Failed => ({ error, fix: FIX[error] })
+const answer = (r: object): Answer => ('error' in r ? failed(String(r.error)) : { ok: true })
+
+/** One move of an intro. The page is drawn again with the answer, so what it shows is where the intro is. */
+const move = (what: string, run: (who: Asker) => Promise<Moved>, then?: (now: Moved) => Promise<unknown>): Promise<Answer> =>
+  safe(what, async () => {
+    const r = await run(await asker())
+    after(async () => {
+      try {
+        await then?.(r)
+      } catch (e) {
+        console.error(`intros: ${what} after failed ${e instanceof Error ? e.name : 'unknown'}`)
+      }
+      await sendNow()
+    })
+    refresh()
+    return answer(r)
+  })
+
+// ---- the form ----
+
+/** Who they are here now, for "You're in." */
+export type Me = { shown: boolean; photo: boolean }
+const meOf = async (who: Asker): Promise<Me> => {
+  const s = await mySettings(who)
+  return { shown: s?.shown === true, photo: s?.photo === true }
+}
+
+/** withX: the page took them for signed in. If that ran out meanwhile, they sign in again and nothing is saved as someone else. */
+export async function saveAnswers(input: PersonInput, withX: boolean): Promise<{ next: 'code' } | { next: 'in'; me: Me } | (Refused & Failed)> {
+  return safe('ask', async () => {
+    const who = await asker()
+    if (withX && !who.xUserId) return failed(SIGN_IN)
+    const r = await savePerson(input, { ...who, ip: clientIp(await headers()) })
+    if ('error' in r) return { ...r, ...failed(r.error) }
+    if (!r.confirm) {
+      after(() => keepLogo(who))
+      return { next: 'in' as const, me: await meOf(who) }
+    }
+    await keepWaiting(r.waiting)
+    after(() => sendNow())
+    return { next: 'code' as const }
+  })
+}
+
+export async function typeCode(code: string): Promise<{ ok: true; me: Me } | Failed> {
+  return safe('code', async () => {
+    if (!limit(`code:${clientIp(await headers())}`)) return { error: TOO_MANY }
+    const by = await waiter()
+    const r = await confirmPerson(by, code)
+    if ('error' in r) return failed(r.error)
+    await arrived(r.signIn)
+    const who = { xUserId: by.xUserId, link: readLink(r.signIn) }
+    after(() => keepLogo(who))
+    return { ok: true as const, me: await meOf(who) }
+  })
+}
+
+/** Where a new code goes: the address that waits, or their own one after "Stop these emails". */
+const again = (by: () => Promise<Asker>) =>
+  safe('new code', async () => {
+    const r = await confirmAgain({ ...(await by()), ip: clientIp(await headers()) })
+    if ('error' in r) return failed(r.error)
+    if (r.confirm) await keepWaiting(r.waiting)
+    after(() => sendNow())
+    return { ok: true as const }
+  })
+export async function newCode(): Promise<Answer> {
+  return again(waiter)
+}
+export async function emailsOn(): Promise<Answer> {
+  return again(asker)
+}
+
+// ---- settings ----
+
+const setting = (what: string, run: (who: Asker) => Promise<object>, then?: (who: Asker) => Promise<unknown>): Promise<Answer> =>
+  safe(what, async () => {
+    const who = await asker()
+    const r = await run(who)
+    if (then && !('error' in r)) after(() => then(who))
+    refresh()
+    return answer(r)
+  })
+export async function saveNeeds(input: { needs: Field[]; other?: string }): Promise<Answer> {
+  return setting('needs', (who) => setNeeds(who, input))
+}
+export async function showMe(on: boolean): Promise<Answer> {
+  return setting('show', (who) => setShown(who, on === true), keepLogo)
+}
+export async function emailsOff(): Promise<Answer> {
+  return setting('emails off', (who) => stopEmails(who))
+}
+
+// ---- the person ----
+
+export async function yes(code: string, says: { team: Team; timing: Timing }): Promise<Answer> {
+  return move('yes', (who) => sayYes(code, who, says))
+}
+export async function no(code: string): Promise<Answer> {
+  return move('no', (who) => sayNo(code, who))
+}
+
+// ---- the founder ----
+
+/** url: Stripe's own page. Without one there is nothing left to pay, and the page shows where the intro is. */
+export async function pay(code: string): Promise<{ url: string } | Answer> {
+  return safe('pay', async () => {
+    if (!limit(`pay:${clientIp(await headers())}`)) return { error: TOO_MANY }
+    const r = await startPayment(code, await asker())
+    after(() => sendNow())
+    if ('url' in r) return { url: r.url }
+    refresh()
+    return answer(r)
+  })
+}
+/** Back from Stripe. paid: it counts, or the intro moved on in another way. */
+export async function checkPayment(code: string): Promise<{ paid: boolean } | Failed> {
+  return safe('check', async () => {
+    if (!limit(`pay:${clientIp(await headers())}`)) return { error: TOO_MANY }
+    const r = await confirmPayment(code, await asker())
+    after(() => sendNow())
+    return 'error' in r ? failed(r.error) : { paid: r.state !== 'yes' }
+  })
+}
+export async function notThisTime(code: string): Promise<Answer> {
+  return move('pass', (who) => passAndClose(code, who))
+}
+export async function introduceUs(code: string, bookingLink: string): Promise<Answer> {
+  return move('introduce', (who) => introduce(code, who, bookingLink))
+}
+/** The answer is that the money is owed, which is stored. Asking Stripe for it takes a while, so that comes after. */
+export async function moneyBack(code: string, why: 'not_right' | 'not_met'): Promise<Answer> {
+  return move('refund', (who) => askRefund(code, who, why), async (r) => 'state' in r && r.state === 'refunding' && doRefund(code))
+}
+export async function weMet(code: string): Promise<Answer> {
+  return move('met', (who) => sayMet(code, who))
+}
