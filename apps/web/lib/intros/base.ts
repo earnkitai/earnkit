@@ -17,6 +17,13 @@ export type Asker = { xUserId?: string | null; link?: Link | null }
  */
 export type RefundWhy = 'not_right' | 'not_met' | 'stopped' | 'late'
 
+/**
+ * What about a payment only the owner can solve. page_unknown: Stripe doesn't know the page. page_other: the page names another
+ * intro. page_stuck: it can't be closed, or is complete but not paid. unreadable: Stripe won't let us look (our key, most likely).
+ * refused: Stripe refused the refund. failed: the refund did not arrive. balance: it has waited days for money in our Stripe balance.
+ */
+export type OwnerWhy = 'page_unknown' | 'page_other' | 'page_stuck' | 'unreadable' | 'refused' | 'failed' | 'balance'
+
 /** One transaction that waits at most 5s for a lock, then answers BUSY. */
 export async function inTx<T>(run: (tx: Tx) => Promise<T>): Promise<T | { error: string }> {
   try {
@@ -42,6 +49,9 @@ export type IntroEmailKind = 'ask' | 'yes' | 'meet' | 'refund'
 /** An email about an intro is due: written with the move, sent from the table (Task 3). Once ever for each kind. */
 export const queue = (tx: Tx, kind: IntroEmailKind, intros: { id: number; code: string }[], now: Date) =>
   tx`insert into intro_emails ${tx(intros.map((i) => ({ dedupe_key: `${kind}:${i.code}`, kind, intro_id: i.id, created_at: now })))} on conflict do nothing`
+/** The email about a payment we never counted and sent back, once for each payment. Its key ends in the payment's id. */
+export const queueReturned = (tx: Tx, introId: number, paymentId: string, now: Date) =>
+  tx`insert into intro_emails (dedupe_key, kind, intro_id, created_at) values (${`returned:${paymentId}`}, 'returned', ${introId}, ${now}) on conflict do nothing`
 /** The email with a code is due, for this row, this address (addressKey) and this nonce. */
 export const queueConfirm = (tx: Tx, personId: number, address: string, nonce: string, now: Date) =>
   tx`insert into intro_emails (dedupe_key, kind, person_id, address, nonce, created_at) values (${`confirm:${personId}:${nonce}`}, 'confirm', ${personId}, ${address}, ${nonce}, ${now})`

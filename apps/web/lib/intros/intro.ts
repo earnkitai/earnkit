@@ -3,7 +3,7 @@ import { BAD_CALL_LINK, cleanCallLink } from '../calls/profile'
 import { now as clockNow } from '../clock'
 import { sql } from '../db'
 import { isTeam, isTiming, type Field, type Meet, type Team, type Timing } from '../intro-terms'
-import { DAY_MS, inTx, oneAtATime, queue, type Asker, type IntroEmailKind, type RefundWhy, type Tx } from './base'
+import { DAY_MS, inTx, oneAtATime, queue, type Asker, type IntroEmailKind, type OwnerWhy, type RefundWhy, type Tx } from './base'
 import { addressKey } from './links'
 import { mayAsk, statedNeed, stillGood, toFitting } from './match'
 import { hasStopped, opens, stoppedOf } from './people'
@@ -31,6 +31,8 @@ export const MOVED_ON = 'This has already moved on. Refresh to see where it is.'
 export const TOO_LATE = 'This one has run out of time.'
 export const ALREADY_PAID = 'This intro is paid already.'
 export const NO_LONGER_FITS = 'This no longer fits, or one of them stopped our emails. We dropped it.'
+/** To the owner (settleByHand). */
+export const NOTHING_STUCK = 'Nothing here can be settled by hand.'
 /** To the person, who said stop and then yes. */
 export const EMAILS_OFF = 'You stopped our emails, so we could not introduce you. Turn them on again first.'
 /** To the founder: the person can't be reached any more. After paying, the money is theirs to take back (askRefund). */
@@ -39,12 +41,12 @@ export const UNREACHABLE = "We can't reach this person any more, so we can't int
 export type IntroRow = {
   id: number; code: string; founderId: number; personId: number; founderX: string | null; personX: string | null; founderEmail: string; personEmail: string
   byHand: boolean; state: IntroState; need: Field | null; kind: Meet | null; team: Team | null; timing: Timing | null; priceCents: number; bookingLink: string | null; checkoutId: string | null; checkoutKey: string | null; paymentId: string | null
-  refundId: string | null; refundWhy: RefundWhy | null; askedAt: Date | null; answeredAt: Date | null; introducedAt: Date | null
+  refundId: string | null; refundWhy: RefundWhy | null; askedAt: Date | null; answeredAt: Date | null; introducedAt: Date | null; refundingAt: Date | null; ownerWhy: OwnerWhy | null
 }
 export const toIntro = (r: Record<string, any>): IntroRow => ({
   id: Number(r.id), code: r.code, founderId: Number(r.founder_id), personId: Number(r.person_id), founderX: r.founder_x, personX: r.person_x, founderEmail: r.founder_email, personEmail: r.person_email,
   byHand: r.by_hand, state: r.state, need: r.need, kind: r.kind, team: r.team, timing: r.timing, priceCents: r.price_cents, bookingLink: r.booking_link, checkoutId: r.checkout_id, checkoutKey: r.checkout_key, paymentId: r.payment_id,
-  refundId: r.refund_id, refundWhy: r.refund_why, askedAt: r.asked_at, answeredAt: r.answered_at, introducedAt: r.introduced_at,
+  refundId: r.refund_id, refundWhy: r.refund_why, askedAt: r.asked_at, answeredAt: r.answered_at, introducedAt: r.introduced_at, refundingAt: r.refunding_at, ownerWhy: r.owner_why,
 })
 
 export const isCode = (v: unknown): v is string => typeof v === 'string' && /^[a-z2-7]{10}$/.test(v)
@@ -68,7 +70,7 @@ export const overdue = (i: IntroRow, now: Date): boolean =>
 
 /** An intro with who its two people are, for toIntro. */
 export const COLUMNS = `i.id, i.code, i.founder_id, i.person_id, i.by_hand, i.state, i.need, i.kind, i.team, i.timing, i.price_cents, i.booking_link, i.checkout_id, i.checkout_key, i.payment_id,
-  i.refund_id, i.refund_why, i.asked_at, i.answered_at, i.introduced_at, f.x_user_id as founder_x, p.x_user_id as person_x, f.email as founder_email, p.email as person_email`
+  i.refund_id, i.refund_why, i.asked_at, i.answered_at, i.introduced_at, i.refunding_at, i.owner_why, f.x_user_id as founder_x, p.x_user_id as person_x, f.email as founder_email, p.email as person_email`
 
 /** The intro with its row locked until the transaction ends. Also for the payment steps, which keep their checkout on it. */
 export async function lockIntro(tx: Tx, code: string): Promise<IntroRow | null> {
@@ -88,6 +90,8 @@ async function save(tx: Tx, i: IntroRow, c: Change, now: Date): Promise<Moved> {
   if (c.email) await queue(tx, c.email, [{ id: i.id, code: i.code }], now)
   return c.says ? { error: c.says } : { state: c.to }
 }
+/** Nothing left for the owner to solve. */
+const SOLVED = { owner_why: null, owner_since: null }
 const late = (now: Date): Change => ({ to: 'expired', set: { ended_at: now }, says: TOO_LATE })
 
 /** A move by a person: who may make it, from which states, and what it changes. One that comes too late ends the intro instead. */
@@ -141,7 +145,7 @@ export const sayNo = (code: string, who: Asker, now: Date = clockNow()): Promise
 
 // ---- the founder ----
 
-/** "Not this time", before paying. */
+/** "Not this time", before paying. The founder's page calls passAndClose (lib/intros/pay.ts), which also closes an open Stripe page. */
 export const pass = (code: string, who: Asker, now: Date = clockNow()): Promise<Moved> =>
   move(code, now, (i) => isFounder(who, i), ['yes'], () => ({ to: 'passed', set: { ended_at: now } }))
 
@@ -202,6 +206,44 @@ export async function approveRefund(code: string, who: Asker, now: Date = clockN
   return move(code, now, () => true, ['refund_asked'], () => ({ to: 'refunding', set: { refunding_at: now } }))
 }
 
+/**
+ * The owner solved it outside Stripe. An intro (code): a refund that Stripe refused, or that failed, is closed as paid back; a page that Stripe
+ * doesn't know, or that names another intro, is let go of, so the founder can pay on a new one. A payment we never counted (paymentId): the
+ * same as a refund. Not while a refund is on its way at Stripe, or while we can't see what Stripe did: then the money could go
+ * back twice. Nobody is mailed.
+ */
+export async function settleByHand(what: { code: string } | { paymentId: string }, who: Asker, now: Date = clockNow()): Promise<Moved | { ok: true }> {
+  if (!isOwner(who.xUserId)) return { error: NOT_YOU }
+  if ('paymentId' in what) {
+    const done = await sql`update intro_returns set done_at = ${now}, by_hand_why = owner_why, by_hand_at = ${now}, owner_why = null, owner_since = null
+      where payment_id = ${what.paymentId} and done_at is null and owner_why in ('refused', 'failed') returning 1`
+    return done.length ? { ok: true } : { error: NOTHING_STUCK }
+  }
+  return inTx(async (tx): Promise<Moved> => {
+    const i = await lockIntro(tx, what.code)
+    if (!i) return { error: NOT_FOUND }
+    const byHand = { by_hand_why: i.ownerWhy, by_hand_at: now, ...SOLVED }
+    if (i.state === 'refunding' && (i.ownerWhy === 'refused' || i.ownerWhy === 'failed')) return save(tx, i, { to: 'refunded', set: { refunded_at: now, ...byHand } }, now)
+    if (!i.paymentId && (i.ownerWhy === 'page_unknown' || i.ownerWhy === 'page_other')) return save(tx, i, { to: i.state, set: { checkout_id: null, ...byHand } }, now)
+    return { error: NOTHING_STUCK }
+  })
+}
+
+// ---- the mailer ----
+
+/**
+ * "Introduce us" was pressed, but the person stopped our emails before that email went out. The money goes straight back, and it
+ * does not count as the founder's first refund. Refused when the email did go out. From here on that email may not be sent any more:
+ * the mailer sends it only while the intro is introduced.
+ */
+export function notIntroduced(code: string, now: Date = clockNow()): Promise<Moved> {
+  return move(code, now, () => true, ['introduced'], async (i, tx) => {
+    const [sent] = await tx`select 1 from intro_emails where dedupe_key = ${`meet:${i.code}`} and sent_at is not null`
+    if (sent || !(await hasStopped(i.personEmail, tx))) return { error: MOVED_ON }
+    return { to: 'refunding', set: { refund_why: 'stopped', refunding_at: now } }
+  })
+}
+
 // ---- the payment steps (called by the server once Stripe has answered, never by a page) ----
 
 /**
@@ -216,21 +258,25 @@ export async function markPaid(code: string, paid: { checkoutId: string; payment
     if (!i) return { error: NOT_FOUND }
     if (i.paymentId) return i.paymentId === paid.paymentId ? { state: i.state } : { error: ALREADY_PAID }
     if ((await tx`select 1 from intro_returns where payment_id = ${paid.paymentId}`).length) return { error: MOVED_ON }
-    const set = { checkout_id: paid.checkoutId, payment_id: paid.paymentId, card_fingerprint: paid.card ?? null, founder_address: addressKey(i.founderEmail), paid_at: now }
+    const set = { checkout_id: paid.checkoutId, payment_id: paid.paymentId, card_fingerprint: paid.card ?? null, founder_address: addressKey(i.founderEmail), paid_at: now, ...SOLVED }
     if (i.state === 'yes') return save(tx, i, { to: 'paid', set }, now)
     if (['expired', 'passed', 'dropped', 'no'].includes(i.state)) return save(tx, i, { to: 'refunding', set: { ...set, refund_why: 'late', refunding_at: now } }, now)
     return { error: MOVED_ON }
   })
 }
 
-/** Stripe took the refund. Twice is fine. The email says the money is on its way, so it is due only now. */
-export async function markRefunded(code: string, refundId: string, now: Date = clockNow()): Promise<Moved> {
+/** Stripe accepted the refund, but the money is still on its way. The email says just that, so it is due now. Twice is fine. */
+export const markRefundSent = (code: string, refundId: string, now: Date = clockNow()): Promise<Moved> => refundIs(code, refundId, { to: 'refunding', set: {} }, now)
+/** Stripe says the refund succeeded. Twice is fine. The email is due now, unless it was when the refund was accepted. */
+export const markRefunded = (code: string, refundId: string, now: Date = clockNow()): Promise<Moved> => refundIs(code, refundId, { to: 'refunded', set: { refunded_at: now, ...SOLVED } }, now)
+
+function refundIs(code: string, refundId: string, c: { to: IntroState; set: Record<string, unknown> }, now: Date): Promise<Moved> {
   return inTx(async (tx): Promise<Moved> => {
     const i = await lockIntro(tx, code)
     if (!i) return { error: NOT_FOUND }
     if (i.state === 'refunded' && i.refundId === refundId) return { state: i.state }
     if (i.state !== 'refunding') return { error: MOVED_ON }
-    return save(tx, i, { to: 'refunded', set: { refund_id: refundId, refunded_at: now }, email: 'refund' }, now)
+    return save(tx, i, { to: c.to, set: { refund_id: refundId, ...c.set }, email: 'refund' }, now)
   })
 }
 

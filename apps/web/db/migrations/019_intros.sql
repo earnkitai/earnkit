@@ -69,7 +69,7 @@ create table if not exists kit.intros (
   -- Who paid, however their row changes later: a hash of the founder's address, and Stripe's fingerprint of the card.
   founder_address text check (char_length(founder_address) = 22),
   card_fingerprint text check (char_length(card_fingerprint) <= 255),
-  refund_id text unique check (char_length(refund_id) <= 255),
+  refund_id text unique check (char_length(refund_id) <= 255), -- once Stripe has accepted it, on its way or arrived
   refund_why text check (refund_why in ('not_right', 'not_met', 'stopped', 'late')),
   found_at timestamptz not null default now(),
   asked_at timestamptz,
@@ -81,6 +81,14 @@ create table if not exists kit.intros (
   refund_asked_at timestamptz,
   refunding_at timestamptz,
   refunded_at timestamptz,
+  -- What only the owner can solve about this payment, and since when; null once it is solved (OwnerWhy in lib/intros/base.ts).
+  owner_why text check (owner_why in ('page_unknown', 'page_other', 'page_stuck', 'unreadable', 'refused', 'failed', 'balance')),
+  owner_since timestamptz,
+  -- What the owner last solved outside Stripe (settleByHand).
+  by_hand_why text,
+  by_hand_at timestamptz,
+  check ((owner_why is null) = (owner_since is null)),
+  check ((by_hand_why is null) = (by_hand_at is null)),
   check (founder_id <> person_id),
   check (need is not null or by_hand),
   check (state not in ('asked', 'yes', 'paid', 'introduced', 'met') or asked_at is not null),
@@ -88,7 +96,8 @@ create table if not exists kit.intros (
   check (state not in ('introduced', 'met') or introduced_at is not null),
   check ((state in ('paid', 'introduced', 'met', 'refund_asked', 'refunding', 'refunded')) = (payment_id is not null and paid_at is not null and founder_address is not null)),
   check ((state in ('refund_asked', 'refunding', 'refunded')) = (refund_why is not null)),
-  check ((state = 'refunded') = (refund_id is not null))
+  check (state <> 'refunded' or refund_id is not null or by_hand_at is not null),
+  check (refund_id is null or state in ('refunding', 'refunded'))
 );
 create unique index if not exists intros_pair_idx on kit.intros (least(founder_id, person_id), greatest(founder_id, person_id));
 create index if not exists intros_founder_idx on kit.intros (founder_id);
@@ -98,7 +107,8 @@ create index if not exists intros_founder_address_idx on kit.intros (founder_add
 create index if not exists intros_card_idx on kit.intros (card_fingerprint) where refund_why is not null;
 
 -- Payments we never counted, so all of it goes back (lib/intros/pay.ts): amount, not the price of the intro; second, it was paid
--- already; undone, refunded or disputed before we counted it. Written before Stripe is asked, done_at once the money is back.
+-- already; undone, refunded or disputed before we counted it. Written before Stripe is asked; refund_id once Stripe accepted the
+-- refund, done_at once the money is back or the owner settled it by hand. owner_why and by_hand_why: as on an intro.
 create table if not exists kit.intro_returns (
   payment_id text primary key check (char_length(payment_id) <= 255),
   intro_id bigint not null references kit.intros (id),
@@ -107,7 +117,13 @@ create table if not exists kit.intro_returns (
   refund_id text check (char_length(refund_id) <= 255),
   created_at timestamptz not null default now(),
   done_at timestamptz,
-  check ((done_at is null) = (refund_id is null))
+  owner_why text check (owner_why in ('unreadable', 'refused', 'failed', 'balance')),
+  owner_since timestamptz,
+  by_hand_why text,
+  by_hand_at timestamptz,
+  check ((owner_why is null) = (owner_since is null)),
+  check ((by_hand_why is null) = (by_hand_at is null)),
+  check (done_at is null or refund_id is not null or by_hand_at is not null)
 );
 
 -- The emails to send, each once: written with the move that makes it due, in the same transaction. Whom it goes to and what it
@@ -115,7 +131,7 @@ create table if not exists kit.intro_returns (
 -- once that person's row waits for another address or code, it is not sent (confirmToSend in lib/intros/people.ts).
 create table if not exists kit.intro_emails (
   dedupe_key text primary key check (char_length(dedupe_key) <= 100),
-  kind text not null check (kind in ('confirm', 'ask', 'yes', 'meet', 'did_you_meet', 'refund')),
+  kind text not null check (kind in ('confirm', 'ask', 'yes', 'meet', 'did_you_meet', 'refund', 'returned')),
   intro_id bigint references kit.intros (id),
   person_id bigint references kit.intro_people (id) on delete cascade,
   address text check (char_length(address) = 22),

@@ -36,6 +36,8 @@ export type FounderView =
       bookingLink: string | null
       /** Paid, but the person stopped our emails since: offer the money back, not the introduction. */
       unreachable: boolean
+      /** They can still pay, and a payment they made before could not be used and goes back. */
+      paymentReturned: boolean
       /** Null until they paid, and again once the money goes back. */
       person: Face | null
     }
@@ -82,7 +84,7 @@ const REVEALED: IntroState[] = ['paid', 'introduced', 'met', 'refund_asked']
 const face = (p: Row): Face => ({ name: p.name, photoUrl: p.photo_url ?? null, handle: p.handle ?? null, site: p.site })
 const side = (p: Row): Side => ({ ...face(p), id: p.id, kind: p.kind, builds: p.builds, needs: p.needs, other: p.other, email: p.email })
 
-function founderView(i: IntroRow, person: Row, stopped: Set<string>): FounderView | null {
+function founderView(i: IntroRow, { person, returned }: Row, stopped: Set<string>): FounderView | null {
   const it = { side: 'founder', code: i.code } as const
   switch (i.state) {
     case 'found': return null
@@ -94,7 +96,7 @@ function founderView(i: IntroRow, person: Row, stopped: Set<string>): FounderVie
   if ((i.state === 'refunding' || i.state === 'refunded') && i.refundWhy === 'late') return { ...it, state: i.state, refundWhy: 'late', priceCents: i.priceCents }
   return {
     ...it, state: i.state, kind: i.kind!, need: i.need, team: i.team!, timing: i.timing!, priceCents: i.priceCents, refundWhy: i.refundWhy, bookingLink: i.bookingLink,
-    unreachable: i.state === 'paid' && stopped.has(i.personEmail.toLowerCase()), person: REVEALED.includes(i.state) ? face(person) : null,
+    unreachable: i.state === 'paid' && stopped.has(i.personEmail.toLowerCase()), paymentReturned: i.state === 'yes' && returned, person: REVEALED.includes(i.state) ? face(person) : null,
   }
 }
 function personView(i: IntroRow, founder: Row): PersonView | null {
@@ -112,7 +114,7 @@ const ownerView = (i: IntroRow, founder: Row, person: Row): OwnerView => ({
 
 const someone = (t: 'f' | 'p') =>
   `jsonb_build_object(${['id', 'name', 'photo_url', 'handle', 'site', 'kind', 'builds', 'needs', 'other', 'email'].map((c) => `'${c}', ${t}.${c}`).join(', ')})`
-const PAIR = `select ${COLUMNS}, ${someone('f')} as founder, ${someone('p')} as person
+const PAIR = `select ${COLUMNS}, ${someone('f')} as founder, ${someone('p')} as person, exists (select 1 from intro_returns b where b.intro_id = i.id) as returned
   from intros i join intro_people f on f.id = i.founder_id join intro_people p on p.id = i.person_id`
 
 /** The row as it stands now: one whose time is over shows so, also before the sweep has ended it. */
@@ -128,7 +130,7 @@ export async function viewIntro(code: string, who: Asker, now: Date = clockNow()
   if (!r) return null
   const i = read(r, now)
   // The founder first: whatever else someone is, before paying they see the founder's side.
-  if (isFounder(who, i)) return founderView(i, r.person, await stoppedOf([i.personEmail]))
+  if (isFounder(who, i)) return founderView(i, r, await stoppedOf([i.personEmail]))
   if (isPerson(who, i)) return personView(i, r.founder)
   return isOwner(who.xUserId) ? ownerView(i, r.founder, r.person) : null
 }
@@ -145,7 +147,7 @@ export async function myIntros(who: Asker, now: Date = clockNow()): Promise<(Fou
   return rows
     .map((r) => {
       const i = read(r, now)
-      return i.founderId === id ? founderView(i, r.person, stopped) : personView(i, r.founder)
+      return i.founderId === id ? founderView(i, r, stopped) : personView(i, r.founder)
     })
     .filter((v) => v !== null)
     .filter((v) => v.side === 'person' || v.state !== 'over')

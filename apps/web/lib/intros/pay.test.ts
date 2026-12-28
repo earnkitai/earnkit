@@ -4,8 +4,10 @@ import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import type { Asker } from './base'
 import { fake, noAnswer } from './fake-stripe'
-import { approveRefund, askRefund, expireDue, markPaid, MOVED_ON, NOT_FOUND, pass, TOO_LATE, UNREACHABLE, type Moved } from './intro'
-import { CHECKING, confirmPayment, doRefund, getStripe, NO_PAGE, PAYMENTS_OFF, SENT_BACK, settleOpen, startPayment } from './pay'
+import { NOT_YOU } from '../booking/admin'
+import { approveRefund, askRefund, expireDue, markPaid, MOVED_ON, NOT_FOUND, NOTHING_STUCK, notIntroduced, pass, settleByHand, TOO_LATE, UNREACHABLE } from './intro'
+import { CHECKING, confirmPayment, doRefund, getStripe, NO_PAGE, passAndClose, PAYMENTS_OFF, SENT_BACK, settleOpen, startPayment } from './pay'
+import type { Page } from './stripe'
 import { StripeError } from './stripe'
 import { dueEmails, later, linkTo, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
 
@@ -43,6 +45,9 @@ after(async () => {
 const row = async (c = code) => (await sql`select * from intros where code = ${c}`)[0]
 const returns = async () => (await sql`select why, cents, refund_id is not null as done from intro_returns order by created_at, payment_id`).map((r) => ({ ...r }))
 const said = (r: object): string => ('error' in r ? String(r.error) : 'url' in r ? 'url' : `moved to ${(r as { state: string }).state}`)
+/** What the owner has to solve, and since when. */
+const problem = async (c = code) => { const { owner_why: why, owner_since: since } = await row(c); return why ? [why, since] : null }
+const returnProblem = async () => (await sql`select owner_why from intro_returns`)[0].owner_why
 const calls = (op: string) => fake.state.calls.filter((c) => c === op).length
 const pages = () => [...fake.state.pages.values()]
 /** Everything Stripe holds of ours: paid less what went back. */
@@ -73,7 +78,7 @@ function meanwhile(op: string, run: () => unknown) {
     await run()
   }
 }
-const COUNTS = { off: false, paid: 0, closed: 0, refunded: 0, waiting: 0, errors: 0, owner: [] as string[] }
+const COUNTS = { off: false, paid: 0, closed: 0, refunded: 0, waiting: 0, owner: 0, errors: 0 }
 
 // ---- opening the page ----
 
@@ -120,7 +125,7 @@ test('a double click, two tabs and five at once: one page', db, async () => {
   assert.equal(pages().length, 1, 'a tab opened later')
   // Stripe is still at the first click when the second arrives.
   await fresh()
-  fake.state.on = (op, when) => (op === 'createPage' && when === 'before' ? new Promise((r) => setTimeout(r, 100)) : undefined)
+  fake.state.on = (op, when) => (op === 'createPage' && when === 'before' ? new Promise((r) => setTimeout(r, 2600)) : undefined)
   const slow = await Promise.all([startPayment(code, FOUNDER, NOW), startPayment(code, FOUNDER, NOW)])
   assert.deepEqual([slow.map(said), pages().length], [['url', 'url'], 1])
 })
@@ -252,7 +257,7 @@ test("a page of another intro counts for neither, and is the owner's to look at"
   await sql`update intros set checkout_id = null where code = ${other}`
   await sql`update intros set checkout_id = ${theirs} where code = ${code}`
   assert.deepEqual(await confirmPayment(code, FOUNDER, NOW), { error: CHECKING })
-  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: [code] })
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: 1 })
   assert.deepEqual([(await row()).state, (await row(other)).state, calls('refund')], ['yes', 'yes', 0])
   await fresh()
   fake.pay(await open(), { intro: null })
@@ -265,7 +270,7 @@ test('the return page and the sweep at the same moment: counted once', db, async
     await fresh()
     fake.pay(await open())
     const [back, sweep, again] = await Promise.all([confirmPayment(code, FOUNDER, NOW), settleOpen(NOW), confirmPayment(code, FOUNDER, NOW)])
-    assert.deepEqual([said(back), said(again), sweep.errors, sweep.owner], ['moved to paid', 'moved to paid', 0, []])
+    assert.deepEqual([said(back), said(again), sweep.errors, sweep.owner], ['moved to paid', 'moved to paid', 0, 0])
     assert.deepEqual([(await row()).state, kept(), await returns()], ['paid', 40_000, []])
   }
 })
@@ -307,6 +312,13 @@ test('money that lands after the intro ended goes back by itself, whichever way 
       assert.deepEqual([r.state, r.refund_why, kept(), await dueEmails()], ['refunded', 'late', 0, [`refund:${code}`]], `${end} ${by}`)
     }
   }
+})
+
+test('a late payment whose refund is on its way is counted once', db, async () => {
+  fake.pay(await open())
+  await pass(code, FOUNDER, NOW)
+  fake.state.refundStatus = 'pending'
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, waiting: 1 })
 })
 
 test('a pass, or a stop, with the page still open: the sweep closes the page', db, async () => {
@@ -353,9 +365,128 @@ test('one intro that fails does not stop the sweep', db, async () => {
   assert.deepEqual([(await row()).state, (await row(other)).state], ['yes', 'paid'])
 })
 
+test('the price is the one on the row', db, async () => {
+  await sql`update intros set price_cents = 12300 where code = ${code}`
+  const id = await open()
+  assert.equal(pages()[0].amount, 12_300)
+  fake.pay(id)
+  assert.equal(said(await confirmPayment(code, FOUNDER, NOW)), 'moved to paid')
+})
+
+test('too many requests: the key is kept, and finds the page', db, async () => {
+  failNext('createPage', 'after', () => new StripeError(429))
+  assert.equal(said(await startPayment(code, FOUNDER, NOW)), NO_PAGE)
+  assert.ok((await row()).checkout_key)
+  await open()
+  assert.equal(pages().length, 1)
+})
+
+test('a row that is busy while we count: nothing goes back, and the next look counts it', db, async () => {
+  fake.pay(await open())
+  const holding = sql.reserve()
+  const held = await holding
+  meanwhile('readPage', async () => { await held`begin`; await held`select 1 from kit.intros where code = ${code} for update` })
+  try {
+    assert.deepEqual(await confirmPayment(code, FOUNDER, NOW), { error: CHECKING })
+  } finally {
+    await held`rollback`
+    held.release()
+  }
+  assert.deepEqual([(await row()).state, !!(await row()).checkout_id, await returns(), calls('refund')], ['yes', true, [], 0])
+  assert.equal(said(await confirmPayment(code, FOUNDER, NOW)), 'moved to paid')
+})
+
+test('a payment second to nothing is never sent back', db, async () => {
+  // No state that can really be paid refuses it, so this one is made up.
+  fake.pay(await open())
+  await sql`update intros set state = 'asked' where code = ${code}`
+  assert.deepEqual(await confirmPayment(code, FOUNDER, NOW), { error: CHECKING })
+  assert.deepEqual([await returns(), !!(await row()).checkout_id], [[], true])
+  await sql`update intros set state = 'yes' where code = ${code}`
+  assert.equal(said(await confirmPayment(code, FOUNDER, NOW)), 'moved to paid')
+})
+
+test('a payment already on its way back lets go of the page', db, async () => {
+  fake.pay(await open())
+  await sql`insert into intro_returns (payment_id, intro_id, why, cents) select ${pages()[0].paymentId}, id, 'undone', 40000 from intros`
+  assert.deepEqual(await confirmPayment(code, FOUNDER, NOW), { error: SENT_BACK })
+  assert.deepEqual([(await row()).checkout_id, (await returns()).length, kept()], [null, 1, 0])
+})
+
+test('a slow reader never drops a newer page, or the page of a payment', db, async () => {
+  const change = async (to: object) => { await sql`update intros set ${sql(to as Record<string, string>)} where code = ${code}` }
+  const cases: [(id: string) => unknown, object, string][] = [
+    [(id) => fake.expire(id), { checkout_id: 'cs_newer' }, 'cs_newer'],
+    [(id) => fake.pay(id, { amount: 1 }), { checkout_id: 'cs_newer' }, 'cs_newer'],
+    [(id) => fake.expire(id), { state: 'paid', payment_id: 'pi_x', paid_at: NOW, founder_address: '0123456789012345678901' }, 'same'],
+    [(id) => fake.pay(id, { amount: 1 }), { state: 'paid', payment_id: 'pi_x', paid_at: NOW, founder_address: '0123456789012345678901' }, 'same'],
+  ]
+  for (const [then, to, want] of cases) {
+    await fresh()
+    const id = await open()
+    then(id)
+    meanwhile('readPage', () => change(to))
+    await settleOpen(NOW)
+    assert.equal((await row()).checkout_id, want === 'same' ? id : want)
+  }
+})
+
+test("a page that is complete but not paid, or can't be closed, is the owner's until that changes", db, async () => {
+  const id = await open()
+  Object.assign(pages()[0], { status: 'complete' })
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: 1 })
+  assert.deepEqual([await problem(), (await row()).checkout_id], [['page_stuck', NOW], id])
+  Object.assign(pages()[0], { status: 'open' })
+  assert.deepEqual([await settleOpen(NOW), await problem()], [{ ...COUNTS, waiting: 1 }, null])
+  await pass(code, FOUNDER, NOW)
+  failNext('expirePage', 'before', () => new StripeError(400))
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: 1 })
+  assert.deepEqual(await problem(), ['page_stuck', NOW])
+  assert.deepEqual([await settleOpen(NOW), await problem()], [{ ...COUNTS, closed: 1 }, null])
+})
+
+test('a page of another intro is never closed', db, async () => {
+  const other = await seedIntro(f, await seedPerson(), 'yes', NOW)
+  const theirs = await open(other)
+  await sql`update intros set checkout_id = null where code = ${other}`
+  await sql`update intros set checkout_id = ${theirs}, state = 'passed' where code = ${code}`
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: 1 })
+  assert.equal(calls('expirePage'), 0)
+})
+
+test('a pass closes the open page at once, and stands when that fails', db, async () => {
+  const id = await open()
+  assert.deepEqual(await passAndClose(code, FOUNDER, NOW), { state: 'passed' })
+  assert.deepEqual([fake.pay(id), (await row()).checkout_id], [false, null])
+  for (const error of [noAnswer, () => new Error('killed')]) {
+    await fresh()
+    await open()
+    failNext('readPage', 'before', error)
+    assert.deepEqual(await passAndClose(code, FOUNDER, NOW), { state: 'passed' })
+    assert.deepEqual([(await row()).state, await settleOpen(NOW)], ['passed', { ...COUNTS, closed: 1 }])
+  }
+  await fresh()
+  await open()
+  assert.equal(said(await passAndClose(code, PERSON, NOW)), NOT_FOUND)
+  assert.equal(calls('expirePage'), 0)
+})
+
+test('three calls in a row without an answer: the rest of that list waits, the next list has its turn', db, async () => {
+  for (let n = 0; n < 5; n++) await seedIntro(f, await seedPerson(), 'yes', NOW, { checkout: `cs_${n}` })
+  const refunding = await seedIntro(f, await seedPerson(), 'refunding', NOW)
+  fake.state.pages.set('x', { paymentId: `pay_${refunding}`, amount: 40_000 } as Page)
+  fake.state.on = (op) => { if (op === 'readPage') throw noAnswer() }
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, errors: 3, refunded: 1 })
+  assert.equal(calls('readPage'), 3)
+  // An answer in between starts the count again, and an error that is an answer is not silence.
+  let n = 0
+  fake.state.on = (op) => { if (op === 'readPage') throw ++n === 3 ? new StripeError(500) : noAnswer() }
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, errors: 5 })
+})
+
 test("a page Stripe doesn't know is the owner's to look at", db, async () => {
   await sql`update intros set checkout_id = 'cs_unknown' where code = ${code}`
-  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: [code] })
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: 1 })
   assert.equal((await row()).checkout_id, 'cs_unknown')
 })
 
@@ -372,6 +503,20 @@ test('a second payment goes back in full, and the first stays', db, async () => 
   assert.deepEqual(await confirmPayment(code, FOUNDER, NOW), { error: SENT_BACK })
   const r = await row()
   assert.deepEqual([r.state, r.payment_id, kept(), await returns()], ['paid', 'pi_other', 0, [{ why: 'second', cents: 40_000, done: true }]])
+  assert.deepEqual(await dueEmails(), [`returned:${pages()[0].paymentId}`])
+})
+
+test('a return on its way: told once, done when Stripe says so', db, async () => {
+  fake.state.refundStatus = 'pending'
+  fake.pay(await open(), { amount: 50_000 })
+  await confirmPayment(code, FOUNDER, NOW)
+  const mail = [`returned:${pages()[0].paymentId}`]
+  const back = async () => (await sql`select refund_id is not null as sent, done_at from intro_returns`)[0]
+  assert.deepEqual([await dueEmails(), { ...(await back()) }], [mail, { sent: true, done_at: null }])
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, waiting: 1 })
+  fake.settleRefund(pages()[0].paymentId!, 'succeeded')
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, refunded: 1 })
+  assert.deepEqual([await dueEmails(), (await back()).done_at], [mail, NOW])
 })
 
 test('a return that was cut off is finished by the sweep, once', db, async () => {
@@ -404,7 +549,7 @@ test('refunded by hand, or disputed, before we counted it: no name for it', db, 
   await fresh()
   fake.pay(await open())
   fake.dispute(pages()[0].paymentId!)
-  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: [code] })
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: 1 })
   assert.deepEqual([(await row()).state, (await returns())[0].done], ['yes', false])
 })
 
@@ -442,8 +587,8 @@ test('refunded by hand after it counted: asking for it back never pays twice', d
 test("a disputed payment is not refunded on top: it is the owner's", db, async () => {
   fake.dispute(await paid())
   await askRefund(code, FOUNDER, 'not_right', NOW)
-  assert.deepEqual(await doRefund(code, NOW), { state: 'refunding', owner: true })
-  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: [code] })
+  assert.deepEqual(await doRefund(code, NOW), { state: 'refunding' })
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: 1 })
   assert.deepEqual([(await row()).state, await dueEmails()], ['refunding', []])
 })
 
@@ -493,25 +638,168 @@ test('a refund on its way is not done until Stripe says so', db, async () => {
   fake.state.refundStatus = 'pending'
   assert.deepEqual(await doRefund(code, NOW), { state: 'refunding' })
   assert.deepEqual(await settleOpen(NOW), { ...COUNTS, waiting: 1 })
-  assert.deepEqual([(await row()).state, await dueEmails(), calls('refund')], ['refunding', [], 1])
+  assert.deepEqual([(await row()).state, await dueEmails(), calls('refund')], ['refunding', [`refund:${code}`], 1], 'on its way, and told so once')
   fake.settleRefund(pay, 'succeeded')
   assert.deepEqual(await settleOpen(NOW), { ...COUNTS, refunded: 1 })
   assert.deepEqual(await dueEmails(), [`refund:${code}`])
 })
 
-test("a refund that fails, or waits for money we don't have, is the owner's", db, async () => {
-  for (const [status, short] of [['failed', false], ['canceled', false], ['requires_action', false], ['pending', true]] as const) {
+test("a refund that fails is the owner's, until Stripe shows the money went back", db, async () => {
+  for (const status of ['failed', 'canceled', 'requires_action']) {
     await fresh()
     const pay = await paid()
     await askRefund(code, FOUNDER, 'not_right', NOW)
-    Object.assign(fake.state, { refundStatus: status, short })
-    assert.deepEqual(await doRefund(code, NOW), { state: 'refunding', owner: true }, status)
-    assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: [code] }, 'every hour')
+    fake.state.refundStatus = status
+    assert.deepEqual(await doRefund(code, NOW), { state: 'refunding' }, status)
+    assert.deepEqual(await problem(), ['failed', NOW])
+    assert.deepEqual(await settleOpen(later(NOW, 1)), { ...COUNTS, owner: 1 }, 'every hour')
+    assert.deepEqual(await problem(), ['failed', NOW], 'the same problem, since the same time')
     assert.deepEqual([calls('refund'), await dueEmails()], [1, []], 'not tried again by itself')
-    // The owner sends it from Stripe's dashboard, or the money arrives.
-    if (short) fake.settleRefund(pay, 'succeeded')
-    else fake.refundByHand(pay, 40_000)
+    fake.refundByHand(pay, 40_000)
     assert.deepEqual(await settleOpen(NOW), { ...COUNTS, refunded: 1 })
+    assert.deepEqual([await problem(), await dueEmails()], [null, [`refund:${code}`]])
+  }
+})
+
+test('a refund that fails after we said it is on its way: the owner is told', db, async () => {
+  const pay = await paid()
+  await askRefund(code, FOUNDER, 'not_right', NOW)
+  fake.state.refundStatus = 'pending'
+  await doRefund(code, NOW)
+  assert.equal((await row()).refund_id, fake.state.refunds.get(pay)![0].id)
+  fake.settleRefund(pay, 'failed')
+  assert.deepEqual(await settleOpen(later(NOW, 1)), { ...COUNTS, owner: 1 })
+  assert.deepEqual([await problem(), await dueEmails(), (await row()).state], [['failed', later(NOW, 1)], [`refund:${code}`], 'refunding'])
+  fake.refundByHand(pay, 40_000)
+  await settleOpen(NOW)
+  assert.deepEqual([await problem(), await dueEmails(), (await row()).state], [null, [`refund:${code}`], 'refunded'])
+})
+
+test('a refund that Stripe refused is not asked for again', db, async () => {
+  const pay = await paid()
+  await askRefund(code, FOUNDER, 'not_right', NOW)
+  failNext('refund', 'before', () => new StripeError(400, 'charge_disputed'))
+  await doRefund(code, NOW)
+  assert.deepEqual(await problem(), ['refused', NOW])
+  failNext('refundsOf', 'before', () => new StripeError(403)) // a look that is refused does not make us forget
+  await settleOpen(NOW)
+  assert.deepEqual([await settleOpen(NOW), calls('refund'), await problem()], [{ ...COUNTS, owner: 1 }, 1, ['refused', NOW]])
+  fake.refundByHand(pay, 10_000)
+  assert.deepEqual([await settleOpen(NOW), calls('refund')], [{ ...COUNTS, owner: 1 }, 1], 'part of it is not all of it')
+  fake.refundByHand(pay, 30_000)
+  assert.deepEqual([await settleOpen(NOW), await problem()], [{ ...COUNTS, refunded: 1 }, null])
+})
+
+test("Stripe refusing to show the refunds is the owner's, and solves itself once it does", db, async () => {
+  await paid()
+  await askRefund(code, FOUNDER, 'not_right', NOW)
+  failNext('refundsOf', 'before', () => new StripeError(403))
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: 1 })
+  assert.deepEqual([await problem(), calls('refund')], [['unreadable', NOW], 0])
+  assert.deepEqual([await settleOpen(NOW), await problem()], [{ ...COUNTS, refunded: 1 }, null])
+})
+
+test('no answer about a refund is an error, not a refund on its way', db, async () => {
+  await paid()
+  await askRefund(code, FOUNDER, 'not_right', NOW)
+  for (const op of ['refundsOf', 'refund']) for (const status of [0, 429, 500]) {
+    failNext(op, 'before', () => new StripeError(status))
+    assert.deepEqual(await settleOpen(NOW), { ...COUNTS, errors: 1 }, `${op} ${status}`)
+    assert.deepEqual([await problem(), await dueEmails()], [null, []])
+  }
+})
+
+test("a refund that waits for our balance is the owner's only after three days", db, async () => {
+  const pay = await paid()
+  await askRefund(code, FOUNDER, 'not_right', NOW)
+  Object.assign(fake.state, { refundStatus: 'pending', short: true })
+  await doRefund(code, NOW)
+  assert.deepEqual(await settleOpen(later(NOW, 3, -1)), { ...COUNTS, waiting: 1 })
+  assert.deepEqual([await problem(), await dueEmails()], [null, [`refund:${code}`]])
+  assert.deepEqual(await settleOpen(later(NOW, 3)), { ...COUNTS, owner: 1 })
+  assert.deepEqual(await settleOpen(later(NOW, 4)), { ...COUNTS, owner: 1 })
+  assert.deepEqual(await problem(), ['balance', later(NOW, 3)])
+  assert.equal(said(await settleByHand({ code }, BOSS, NOW)), NOTHING_STUCK, 'it may still arrive, and then it would go back twice')
+  fake.settleRefund(pay, 'succeeded')
+  assert.deepEqual([await settleOpen(later(NOW, 5)), await problem()], [{ ...COUNTS, refunded: 1 }, null])
+})
+
+test('part of it still on its way from a refund by hand: not done yet', db, async () => {
+  const pay = await paid()
+  fake.refundByHand(pay, 10_000, 'pending')
+  await askRefund(code, FOUNDER, 'not_right', NOW)
+  assert.deepEqual(await doRefund(code, NOW), { state: 'refunding' })
+  fake.settleRefund(pay, 'succeeded')
+  assert.deepEqual([await settleOpen(NOW), kept()], [{ ...COUNTS, refunded: 1 }, 0])
+})
+
+test("the refund's key is made from the intro", db, async () => {
+  const pay = await paid()
+  await askRefund(code, FOUNDER, 'not_right', NOW)
+  await doRefund(code, NOW)
+  assert.equal(fake.state.keys.get(`refund:${code}`)?.asked, pay)
+})
+
+// ---- the owner's hand ----
+
+test('the owner settles a stuck refund by hand, once, and nobody is mailed', db, async () => {
+  for (const why of ['refused', 'failed']) {
+    await fresh()
+    await paid()
+    await askRefund(code, FOUNDER, 'not_right', NOW)
+    assert.equal(said(await settleByHand({ code }, BOSS, NOW)), NOTHING_STUCK, 'nothing is wrong yet')
+    if (why === 'failed') fake.state.refundStatus = 'failed'
+    else failNext('refund', 'before', () => new StripeError(400))
+    await doRefund(code, NOW)
+    for (const who of [FOUNDER, PERSON, {}]) assert.equal(said(await settleByHand({ code }, who, NOW)), NOT_YOU)
+    assert.deepEqual(await settleByHand({ code }, BOSS, later(NOW, 1)), { state: 'refunded' })
+    const r = await row()
+    assert.deepEqual([r.refund_id, r.refunded_at, r.by_hand_why, r.by_hand_at, r.owner_why, await dueEmails()], [null, later(NOW, 1), why, later(NOW, 1), null, []])
+    assert.equal(said(await settleByHand({ code }, BOSS, NOW)), NOTHING_STUCK)
+    assert.deepEqual(await settleOpen(NOW), COUNTS)
+  }
+  assert.equal(said(await settleByHand({ code: 'aaaaaaaaaa' }, BOSS, NOW)), NOT_FOUND)
+})
+
+test('the owner settles a stuck return by hand', db, async () => {
+  fake.state.refundStatus = 'pending'
+  fake.pay(await open(), { amount: 50_000 })
+  await settleOpen(NOW)
+  assert.equal(said(await settleByHand({ paymentId: pages()[0].paymentId! }, BOSS, NOW)), NOTHING_STUCK, 'it is on its way')
+  await fresh()
+  fake.state.refundStatus = 'failed'
+  fake.pay(await open(), { amount: 50_000 })
+  await settleOpen(NOW)
+  const stuck = { paymentId: pages()[0].paymentId! }
+  assert.equal(said(await settleByHand(stuck, FOUNDER, NOW)), NOT_YOU)
+  assert.deepEqual(await settleByHand(stuck, BOSS, NOW), { ok: true })
+  assert.equal(said(await settleByHand(stuck, BOSS, NOW)), NOTHING_STUCK)
+  const [r] = await sql`select done_at, by_hand_why, by_hand_at, owner_why from intro_returns`
+  assert.deepEqual([r.done_at, r.by_hand_why, r.by_hand_at, r.owner_why, await dueEmails(), await settleOpen(NOW)], [NOW, 'failed', NOW, null, [], COUNTS])
+})
+
+test('the owner lets go of a page only when it can never be this intro\'s payment', db, async () => {
+  await sql`update intros set checkout_id = 'cs_unknown' where code = ${code}`
+  assert.equal(said(await settleByHand({ code }, BOSS, NOW)), NOTHING_STUCK, 'not before we asked Stripe')
+  await settleOpen(NOW)
+  assert.deepEqual(await problem(), ['page_unknown', NOW])
+  assert.deepEqual(await settleByHand({ code }, BOSS, NOW), { state: 'yes' })
+  const r = await row()
+  assert.deepEqual([r.checkout_id, r.by_hand_why, r.by_hand_at, r.owner_why, await dueEmails()], [null, 'page_unknown', NOW, null, []])
+  await open()
+  await fresh()
+  fake.pay(await open(), { intro: null })
+  await settleOpen(NOW)
+  assert.deepEqual(await problem(), ['page_other', NOW])
+  assert.equal(said(await settleByHand({ code }, BOSS, NOW)), 'moved to yes')
+  // A page that may still be, or have been, paid is kept.
+  for (const break_ of [() => failNext('readPage', 'before', () => new StripeError(403)), () => Object.assign(pages()[0], { status: 'complete' })]) {
+    await fresh()
+    await open()
+    break_()
+    await settleOpen(NOW)
+    assert.ok(await problem())
+    assert.equal(said(await settleByHand({ code }, BOSS, NOW)), NOTHING_STUCK)
   }
 })
 
@@ -519,7 +807,11 @@ test('a return that fails is told to the owner too', db, async () => {
   fake.state.refundStatus = 'failed'
   fake.pay(await open(), { amount: 50_000 })
   assert.deepEqual(await confirmPayment(code, FOUNDER, NOW), { error: SENT_BACK })
-  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: [code] })
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, owner: 1 })
+  assert.deepEqual([await returnProblem(), await dueEmails()], ['failed', []])
+  fake.refundByHand(pages()[0].paymentId!, 50_000)
+  assert.deepEqual(await settleOpen(NOW), { ...COUNTS, refunded: 1 })
+  assert.deepEqual([await returnProblem(), await dueEmails()], [null, [`returned:${pages()[0].paymentId}`]])
 })
 
 test('a second refund by the same card waits for the owner, though the founder is another', db, async () => {
@@ -552,4 +844,26 @@ test('what we log names nobody', db, async () => {
   await confirmPayment(code, FOUNDER, NOW)
   await settleOpen(NOW)
   assert.deepEqual(lines, ['open', 'confirm', 'sweep'].map((s) => `intros: ${s} failed Stripe failed: 500 api_error`))
+})
+
+// ---- an introduction that could not be sent ----
+
+test('the person stopped before the introduction went out: the money goes back, and it costs the founder nothing', db, async () => {
+  await fresh('introduced')
+  assert.equal(said(await notIntroduced(code, NOW)), MOVED_ON, 'they take our emails')
+  await stop('p@example.com')
+  await sql`insert into intro_emails (dedupe_key, kind, intro_id, sent_at) select ${`meet:${code}`}, 'meet', id, ${NOW} from intros`
+  assert.equal(said(await notIntroduced(code, NOW)), MOVED_ON, 'it did go out')
+  await sql`update intro_emails set sent_at = null`
+  assert.deepEqual(await notIntroduced(code, NOW), { state: 'refunding' })
+  const r = await row()
+  assert.deepEqual([r.refund_why, r.refunding_at], ['stopped', NOW])
+  assert.equal(said(await notIntroduced(code, NOW)), MOVED_ON)
+  const next = await seedIntro(f, await seedPerson(), 'paid', NOW)
+  assert.equal(said(await askRefund(next, FOUNDER, 'not_right', NOW)), 'moved to refunding', 'their first')
+  for (const state of ['yes', 'paid', 'met', 'refunded']) {
+    await fresh(state)
+    await stop('p@example.com')
+    assert.equal(said(await notIntroduced(code, NOW)), MOVED_ON, state)
+  }
 })

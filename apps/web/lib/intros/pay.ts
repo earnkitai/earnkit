@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { now as clockNow } from '../clock'
 import { sql } from '../db'
-import { inTx, type Asker } from './base'
+import { DAY_MS, inTx, queueReturned, type Asker, type OwnerWhy, type Tx } from './base'
 import { fakeStripe, fakeStripeOn } from './fake-stripe'
-import { isFounder, lockIntro, markPaid, markRefunded, mayPay, NOT_FOUND, type IntroRow, type IntroState, type Moved } from './intro'
-import { refused, stripeKey, stripeOver, StripeError, type Page, type Stripe } from './stripe'
+import {
+  ALREADY_PAID, isFounder, lockIntro, markPaid, markRefunded, markRefundSent, mayPay, MOVED_ON, NOT_FOUND, pass, type IntroRow, type IntroState, type Moved,
+} from './intro'
+import { refused, stripeKey, stripeOver, StripeError, type Page, type Refund, type Stripe } from './stripe'
 
 /**
  * Paying for an intro and giving the money back (v8.1). Stripe is never called while we hold a row: a slow answer would block
@@ -12,17 +14,19 @@ import { refused, stripeKey, stripeOver, StripeError, type Page, type Stripe } f
  *
  * - Opening a page: its key is stored first, then Stripe makes it, then its id is stored, and only then does anyone get to see its address.
  *   Cut off anywhere before that, at worst a page exists that nobody can open, so nobody can pay it.
- * - A page is let go of (checkout_id cleared) only when Stripe says it expired, which is final. So one intro never has two that can be paid.
+ * - A page is let go of (checkout_id cleared) when Stripe says it expired, which is final; when its payment was written to intro_returns, as a
+ *   paid page can't be paid again; or by the owner's hand, when Stripe doesn't know it or it names another intro. So one intro never has two that can be paid.
  * - A payment is read from Stripe and then counted under the row's lock. Cut off in between, checkout_id is still there and
  *   the sweep reads it again.
  * - Money back: that it is owed is stored first (refunding, or a row in intro_returns), then Stripe is asked, then it is stored as done.
  *   Before asking we look at the refunds the payment has, as Stripe forgets a key after a day.
+ * - What does not solve itself is stored for the owner (owner_why), and cleared once it is solved.
  */
 
 export const PAYMENTS_OFF = 'Payments are off right now. Nothing was charged. Please try again later.'
 export const NO_PAGE = "We couldn't open the payment page. Please try again in a minute."
 export const CHECKING = "We're still checking your payment. Refresh in a minute."
-export const SENT_BACK = "We couldn't use that payment, so all of it is going back to your card."
+export const SENT_BACK = "We couldn't use that payment, so all of it is on its way back to your card. Banks usually take 5 to 10 business days."
 
 /** Stripe, the fake one outside production (KIT_FAKE_STRIPE=1), or null: payments are off. */
 export function getStripe(): Stripe | null {
@@ -31,11 +35,20 @@ export function getStripe(): Stripe | null {
   return key ? stripeOver(key) : null
 }
 
-type Row = Record<string, any>
-/** owner: it does not solve itself. Someone has to look in Stripe's dashboard. */
-type Settled = ({ state: IntroState; url?: string } | { error: string }) & { owner?: true }
+/** What waiting for a page another click is making adds up to: about 10 seconds, as long as Stripe gets to answer. */
+const BUSY_MS = [500, 1000, 1500, 2000, 2500, 2500]
+/** A payment takes a few days to reach our Stripe balance, and a refund may wait for it. After this many the owner hears of it. */
+export const BALANCE_DAYS = 3
+
 const lookAt = (code: string) => inTx(async (tx) => (await lockIntro(tx, code)) ?? { error: NOT_FOUND })
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+/** Never more than what kind of call failed, and how. */
+function logged(step: string, e: unknown) {
+  console.error(`intros: ${step} failed ${e instanceof StripeError ? e.message : e instanceof Error ? e.name : 'unknown'}`)
+}
+/** Sets, or clears, what the owner has to solve. The same problem keeps the time it began. */
+const ownerIs = (why: OwnerWhy | null, now: Date) =>
+  sql`owner_since = case when ${why}::text is null then null when owner_why = ${why} then owner_since else ${now}::timestamptz end, owner_why = ${why}`
 
 // ---- paying ----
 
@@ -44,7 +57,7 @@ export async function startPayment(code: string, who: Asker, now: Date = clockNo
   const stripe = getStripe()
   if (!stripe) return { error: PAYMENTS_OFF }
   try {
-    for (let round = 0; round < 5; round++) {
+    for (let round = 0, busy = 0; round < 5 && busy < BUSY_MS.length; ) {
       const at = await inTx(async (tx): Promise<{ i: IntroRow; key: string } | { error: string }> => {
         const i = await lockIntro(tx, code)
         if (!i) return { error: NOT_FOUND }
@@ -56,14 +69,16 @@ export async function startPayment(code: string, who: Asker, now: Date = clockNo
       })
       if ('error' in at) return at
       if (at.i.checkoutId) {
-        const s = await settle(stripe, at.i, now)
+        const s = await settleNow(stripe, at.i, now)
         if ('error' in s) return { error: s.error }
         if (s.url) return { url: s.url }
         if (s.state !== 'yes') return { state: s.state }
+        round++
         continue // it had expired: a new one
       }
       const page = await newPage(stripe, at.i, at.key, now)
-      if (page === 'busy') await wait(200)
+      if (page === 'busy') await wait(BUSY_MS[busy++])
+      if (page === 'again') round++
       if (typeof page === 'string') continue
       const kept = await inTx(async (tx): Promise<{ url: string } | { error: string } | 'other'> => {
         const i = (await lockIntro(tx, code))!
@@ -75,6 +90,7 @@ export async function startPayment(code: string, who: Asker, now: Date = clockNo
         return { url: page.url! }
       })
       if (kept !== 'other') return kept
+      round++
     }
     return { error: NO_PAGE }
   } catch (e) {
@@ -111,7 +127,7 @@ export async function confirmPayment(code: string, who: Asker, now: Date = clock
   const stripe = getStripe()
   if (!stripe) return { error: CHECKING }
   try {
-    const s = await settle(stripe, i, now)
+    const s = await settleNow(stripe, i, now)
     return 'error' in s ? { error: s.error } : { state: s.state }
   } catch (e) {
     if (!(e instanceof StripeError)) throw e
@@ -120,167 +136,207 @@ export async function confirmPayment(code: string, who: Asker, now: Date = clock
   }
 }
 
-/** Reads the page an intro is waiting for and does what follows from it. Twice, or twice at once, ends the same. */
+/** "Not this time", and the Stripe page that may be open in another tab is closed. If that fails the pass stands, and the sweep closes it. */
+export async function passAndClose(code: string, who: Asker, now: Date = clockNow()): Promise<Moved> {
+  const moved = await pass(code, who, now)
+  if ('error' in moved) return moved
+  try {
+    const stripe = getStripe()
+    const i = await lookAt(code)
+    if (stripe && !('error' in i) && i.checkoutId && !i.paymentId) await settleNow(stripe, i, now)
+  } catch (e) {
+    logged('close', e)
+  }
+  return moved
+}
+
+/** returned: the payment was written to intro_returns. owner: the problem was stored for them. */
+type Settled = { state: IntroState; url?: string } | { error: string; returned?: string; owner?: true }
+
+/** settle, and what it found to be owed goes back at once. For a person who waits; the sweep has its own turn for refunds. */
+async function settleNow(stripe: Stripe, i: IntroRow, now: Date): Promise<Settled> {
+  const s = await settle(stripe, i, now)
+  if ('state' in s) return s.state === 'refunding' ? doRefund(i.code, now) : s
+  if (s.returned) await finishReturn(stripe, s.returned, now).catch(unanswered('return'))
+  return s
+}
+/** Stripe did not answer, or not now: what is owed is stored, so the sweep tries again. */
+const unanswered = (step: string) => (e: unknown) => {
+  if (!(e instanceof StripeError)) throw e
+  logged(step, e)
+}
+
+/** Reads the page an intro is waiting for and stores what follows from it. Twice, or twice at once, ends the same. */
 async function settle(stripe: Stripe, i: IntroRow, now: Date): Promise<Settled> {
-  let page = await stripe.readPage(i.checkoutId!)
-  // The intro ended while it was open. If it was paid just now, Stripe refuses, and we read it again.
-  if (page.status === 'open' && i.state !== 'yes') {
-    page = await stripe.expirePage(page.id).catch((e) => {
-      if (refused(e)) return stripe.readPage(page.id)
-      throw e
-    })
+  const id = i.checkoutId!
+  const owner = async (why: OwnerWhy | null) => {
+    if (why !== i.ownerWhy) await sql`update intros set ${ownerIs(why, now)} where id = ${i.id} and checkout_id = ${id} and payment_id is null`
+    return { error: CHECKING, owner: true } as const
+  }
+  let page: Page
+  try {
+    page = await stripe.readPage(id)
+  } catch (e) {
+    if (refused(e)) return owner(e.status === 404 ? 'page_unknown' : 'unreadable')
+    throw e
   }
   // Not a page for this intro. Whose money it is, is not for us to guess.
-  if (page.intro !== i.code) return { error: CHECKING, owner: true }
-  if (page.paid) return count(stripe, i, page, now)
+  if (page.intro !== i.code) return owner('page_other')
+  if (page.status === 'open' && i.state !== 'yes') {
+    // The intro ended while it was open. If it was paid just now, Stripe refuses, and we read it again.
+    page = await stripe.expirePage(id).catch((e) => {
+      if (refused(e)) return stripe.readPage(id)
+      throw e
+    })
+    if (page.status === 'open') return owner('page_stuck')
+  }
+  if (page.paid) return count(i, page, now)
+  if (page.status === 'complete') return owner('page_stuck') // cards are paid at once, so this should not happen
+  await owner(null)
   if (page.status === 'open') return { state: i.state, url: page.url! }
-  if (page.status === 'complete') return { error: CHECKING, owner: true } // cards are paid at once, so this should not happen
-  await sql`update intros set checkout_id = null where id = ${i.id} and checkout_id = ${page.id} and payment_id is null`
+  await sql`update intros set checkout_id = null where id = ${i.id} and checkout_id = ${id} and payment_id is null`
   return { state: i.state }
 }
 
-/** Counts a payment that is exactly what the row says. Any other goes back in full, and so does one the row has no use for. */
-async function count(stripe: Stripe, i: IntroRow, page: Page, now: Date): Promise<Settled> {
+/** Counts a payment that is exactly what the row says. Any other is written down to go back in full, and so is one the row has no use for. */
+async function count(i: IntroRow, page: Page, now: Date): Promise<Settled> {
+  const paymentId = page.paymentId!
   let why: 'amount' | 'undone' | 'second' = 'second'
   if (page.amount !== i.priceCents || page.currency !== 'usd') why = 'amount'
   else if (page.undone) why = 'undone'
   else {
-    const m = await markPaid(i.code, { checkoutId: page.id, paymentId: page.paymentId!, card: page.card }, now)
-    if ('state' in m) return m.state === 'refunding' ? refundIntro(stripe, i.code, now) : m
-    const at = await lookAt(i.code)
-    if ('error' in at) return at // busy: checkout_id is still there
+    const m = await markPaid(i.code, { checkoutId: page.id, paymentId, card: page.card }, now)
+    if ('state' in m) return m
+    // Only these two are final. After any other, checkout_id is still there and it is tried again.
+    if (m.error !== ALREADY_PAID && m.error !== MOVED_ON) return { error: CHECKING }
   }
-  const owed = await inTx(async (tx) => {
+  return inTx(async (tx): Promise<Settled> => {
     const at = (await lockIntro(tx, i.code))!
     // Counted by someone else since we read the page: it is the intro's payment now, and only askRefund gives it back.
-    if (at.paymentId === page.paymentId) return { state: at.state }
-    await tx`insert into intro_returns (payment_id, intro_id, why, cents, created_at) values (${page.paymentId}, ${i.id}, ${why}, ${page.amount}, ${now}) on conflict do nothing`
-    await tx`update intros set checkout_id = null where id = ${i.id} and checkout_id = ${page.id} and payment_id is null`
-    return null
+    if (at.paymentId === paymentId) return { state: at.state }
+    const [known] = await tx`select 1 from intro_returns where payment_id = ${paymentId}`
+    if (why === 'second' && !at.paymentId && !known) return { error: CHECKING } // second to nothing: never send that back
+    if (!known) await tx`insert into intro_returns (payment_id, intro_id, why, cents, created_at) values (${paymentId}, ${i.id}, ${why}, ${page.amount}, ${now})`
+    await tx`update intros set checkout_id = null, owner_why = null, owner_since = null where id = ${i.id} and checkout_id = ${page.id} and payment_id is null`
+    return { error: SENT_BACK, returned: paymentId }
   })
-  if (owed) return owed
-  const r = await finishReturn(stripe, { payment_id: page.paymentId, cents: page.amount }, now)
-  return { error: SENT_BACK, ...(r === 'owner' ? { owner: true } : {}) }
 }
 
 // ---- giving it back ----
 
-export type Refunded = ({ state: IntroState } | { error: string }) & { owner?: true }
-
 /**
- * Sends back the money of an intro in refunding, for whoever moved it there (askRefund, approveRefund) and for the sweep. Still refunding: it is
- * on its way, and the sweep looks again every hour. owner: Stripe refused it, it failed, or our Stripe balance is too low.
+ * Sends back the money of an intro in refunding, for whoever moved it there (askRefund, approveRefund, notIntroduced). Still refunding
+ * afterwards: it is on its way, or the sweep tries again, or it waits for the owner (owner_why). Never say it has arrived before refunded.
  */
-export async function doRefund(code: string, now: Date = clockNow()): Promise<Refunded> {
+export async function doRefund(code: string, now: Date = clockNow()): Promise<Moved> {
   const stripe = getStripe()
-  if (!stripe) {
-    const i = await lookAt(code)
-    return 'error' in i ? i : { state: i.state }
-  }
-  return refundIntro(stripe, code, now)
-}
-
-async function refundIntro(stripe: Stripe, code: string, now: Date): Promise<Refunded> {
+  if (stripe) await refundIntro(stripe, code, now).catch(unanswered('refund'))
   const i = await lookAt(code)
-  if ('error' in i) return i
-  if (i.state !== 'refunding') return { state: i.state }
-  let r: Back
-  try {
-    r = await giveBack(stripe, i.paymentId!, i.priceCents, `refund:${code}`)
-  } catch (e) {
-    if (!(e instanceof StripeError)) throw e
-    logged('refund', e)
-    return { state: 'refunding' }
-  }
-  if (r === 'owner') return { state: 'refunding', owner: true }
-  return r === 'waiting' ? { state: 'refunding' } : markRefunded(code, r.id, now)
+  return 'error' in i ? i : { state: i.state }
 }
 
-type Back = { id: string } | 'waiting' | 'owner'
-/** All of a payment back, once, whoever else is at it and whatever was refunded by hand. Done only when Stripe says succeeded. */
-async function giveBack(stripe: Stripe, paymentId: string, cents: number, key: string): Promise<Back> {
-  const made = await stripe.refundsOf(paymentId)
+type Count = 'refunded' | 'waiting' | 'owner' | 'errors'
+/** Throws when Stripe gave no usable answer: nothing is known, and the sweep tries again. */
+async function refundIntro(stripe: Stripe, code: string, now: Date): Promise<Count | null> {
+  const i = await lookAt(code)
+  if ('error' in i) return 'errors'
+  if (i.state !== 'refunding') return null
+  const r = await giveBack(stripe, i.paymentId!, i.priceCents, `refund:${code}`, i.ownerWhy)
+  if ('id' in r && 'error' in (await (r.done ? markRefunded : markRefundSent)(code, r.id, now))) return 'errors'
+  if ('id' in r && r.done) return 'refunded'
+  const why = ownerWhy(r, i.refundingAt!, now)
+  await sql`update intros set ${ownerIs(why, now)} where id = ${i.id} and state = 'refunding'`
+  return why ? 'owner' : 'waiting'
+}
+
+/** One payment we never counted. */
+async function finishReturn(stripe: Stripe, paymentId: string, now: Date): Promise<Count | null> {
+  const [owed] = await sql`select intro_id, cents, created_at, owner_why from intro_returns where payment_id = ${paymentId} and done_at is null`
+  if (!owed) return null
+  const r = await giveBack(stripe, paymentId, owed.cents, `return:${paymentId}`, owed.owner_why)
+  const done = 'id' in r && r.done
+  const why = done ? null : ownerWhy(r, owed.created_at, now)
+  await sql.begin(async (tx) => {
+    const [mine] = await tx`update intro_returns set ${ownerIs(why, now)} ${'id' in r ? sql`, refund_id = ${r.id}, done_at = ${done ? now : null}` : sql``}
+      where payment_id = ${paymentId} and done_at is null returning 1`
+    if (mine && 'id' in r) await queueReturned(tx as unknown as Tx, Number(owed.intro_id), paymentId, now)
+  })
+  return done ? 'refunded' : why ? 'owner' : 'waiting'
+}
+
+/** id: Stripe accepted a refund of everything. done: and it succeeded. short: it waits for money in our Stripe balance. */
+type Back = { id: string; done: boolean; short: boolean } | { owner: OwnerWhy }
+const ownerWhy = (r: Back, since: Date, now: Date): OwnerWhy | null =>
+  'owner' in r ? r.owner : r.short && now.getTime() - since.getTime() >= BALANCE_DAYS * DAY_MS ? 'balance' : null
+
+/** All of a payment back, once, whoever else is at it and whatever was refunded by hand. before: what the owner has to solve about it already. */
+async function giveBack(stripe: Stripe, paymentId: string, cents: number, key: string, before: OwnerWhy | null): Promise<Back> {
+  let made: Refund[]
+  try {
+    made = await stripe.refundsOf(paymentId)
+  } catch (e) {
+    if (refused(e)) return { owner: before ?? 'unreadable' } // an earlier refusal must stay known
+    throw e
+  }
   const done = made.filter((r) => r.status === 'succeeded')
-  if (done.length && done.reduce((n, r) => n + r.amount, 0) >= cents) return { id: done[0].id }
-  if (made.some((r) => r.status === 'pending')) return made.some((r) => r.short) ? 'owner' : 'waiting'
-  // Failed, canceled, or waiting for the founder: a new one would most likely end the same, so the owner decides.
-  if (made.length > done.length) return 'owner'
+  const pending = made.filter((r) => r.status === 'pending')
+  const sum = (some: Refund[]) => some.reduce((n, r) => n + r.amount, 0)
+  if (done.length && sum(done) >= cents) return { id: done[0].id, done: true, short: false }
+  if (pending.length && sum(done) + sum(pending) >= cents) return { id: pending[0].id, done: false, short: pending.some((r) => r.short) }
+  // Failed, canceled, or waiting for the founder: a new one would most likely end the same, so the owner decides. Refused: the same.
+  if (made.length > done.length + pending.length) return { owner: 'failed' }
+  if (before === 'refused') return { owner: 'refused' }
   try {
     const r = await stripe.refund(paymentId, key)
-    return r.status === 'succeeded' ? { id: r.id } : r.status === 'pending' && !r.short ? 'waiting' : 'owner'
+    if (r.status !== 'succeeded' && r.status !== 'pending') return { owner: 'failed' }
+    return { id: r.id, done: r.status === 'succeeded' && !pending.length, short: r.short || pending.some((x) => x.short) }
   } catch (e) {
-    if (refused(e)) return 'owner'
+    if (refused(e)) return { owner: 'refused' }
     throw e
   }
 }
 
-/** One payment we never counted. */
-async function finishReturn(stripe: Stripe, owed: Row, now: Date): Promise<'done' | 'waiting' | 'owner'> {
-  let r: Back
-  try {
-    r = await giveBack(stripe, owed.payment_id, owed.cents, `return:${owed.payment_id}`)
-  } catch (e) {
-    if (!(e instanceof StripeError)) throw e
-    logged('return', e)
-    return 'waiting'
-  }
-  if (typeof r === 'string') return r
-  await sql`update intro_returns set refund_id = ${r.id}, done_at = ${now} where payment_id = ${owed.payment_id} and done_at is null`
-  return 'done'
-}
-
 // ---- the clock ----
 
-/** Never more than what kind of call failed, and how. */
-function logged(step: string, e: unknown) {
-  console.error(`intros: ${step} failed ${e instanceof StripeError ? e.message : e instanceof Error ? e.name : 'unknown'}`)
-}
-
-export type OpenCounts = {
-  /** Payments off, though something may be waiting. */
-  off: boolean
-  paid: number
-  /** Pages that expired unpaid, or were closed as the intro had ended. */
-  closed: number
-  refunded: number
-  /** Still open, or on its way: looked at again next hour. */
-  waiting: number
-  errors: number
-  /** Codes of intros whose money needs the owner to look in Stripe. Again every hour until it is solved. */
-  owner: string[]
-}
+/** How many of each. waiting: a page still open, or a refund on its way. owner: stored for them (owner_why), and counted every hour until it is solved. */
+export type OpenCounts = { /** Payments are off, though something may be waiting. */ off: boolean; paid: number; /** Pages that expired unpaid, or were closed as the intro had ended. */ closed: number } & Record<Count, number>
+/** After this many calls in a row without an answer Stripe is down, and the rest of that list waits for the next hour. */
+const NO_ANSWERS = 3
 
 /** The hourly sweep: every open Stripe page, in any state, and every refund that is not finished. Run it before expireDue. */
 export async function settleOpen(now: Date = clockNow()): Promise<OpenCounts> {
-  const c: OpenCounts = { off: false, paid: 0, closed: 0, refunded: 0, waiting: 0, errors: 0, owner: [] }
+  const c: OpenCounts = { off: false, paid: 0, closed: 0, refunded: 0, waiting: 0, owner: 0, errors: 0 }
   const stripe = getStripe()
   if (!stripe) return { ...c, off: true }
-  const each = async (rows: Row[], run: (r: Row) => Promise<Settled | 'done' | 'waiting' | 'owner'>) => {
-    for (const r of rows) {
+  const each = async (ids: string[], run: (id: string) => Promise<Count | 'paid' | 'closed' | null>) => {
+    let silent = 0
+    for (const id of ids) {
+      if (silent === NO_ANSWERS) break
       try {
-        const s = await run(r)
-        const o = typeof s === 'string' ? { state: s === 'done' ? 'refunded' : 'refunding', owner: s === 'owner' } : s
-        if (o.owner) c.owner.push(r.code)
-        if ('error' in o) c.errors += o.error === SENT_BACK || o.owner ? 0 : 1
-        else if (o.state === 'paid') c.paid++
-        else if (o.state === 'refunded') c.refunded++
-        else if (o.state === 'refunding' || 'url' in o) c.waiting += o.owner ? 0 : 1
-        else c.closed++
+        const what = await run(id)
+        if (what) c[what]++
+        silent = 0
       } catch (e) {
-        // Refused: Stripe does not know this page, or our key may not read it. That stays so until someone looks.
-        if (refused(e)) c.owner.push(r.code)
-        else c.errors++
+        c.errors++
+        silent = e instanceof StripeError && e.status === 0 ? silent + 1 : 0
         logged('sweep', e)
       }
     }
   }
-  await each(await sql`select code from intros where checkout_id is not null and payment_id is null order by id`, async (r) => {
-    const i = await lookAt(r.code)
-    if ('error' in i) return i
-    return i.paymentId || !i.checkoutId ? { state: i.state } : settle(stripe, i, now)
+  const pages = await sql`select code from intros where checkout_id is not null and payment_id is null order by id`
+  await each(pages.map((r) => r.code), async (code) => {
+    const i = await lookAt(code)
+    if ('error' in i) return 'errors'
+    if (i.paymentId || !i.checkoutId) return null
+    const s = await settle(stripe, i, now)
+    if ('error' in s) return s.returned ? null : s.owner ? 'owner' : 'errors'
+    if (s.url) return 'waiting'
+    return s.state === 'paid' ? 'paid' : s.state === 'refunding' ? null : 'closed'
   })
-  // Read after the pages above, so what they sent back and did not finish is tried once more.
-  await each(await sql`select code from intros where state = 'refunding' order by id`, (r) => refundIntro(stripe, r.code, now))
-  await each(await sql`select r.payment_id, r.cents, i.code from intro_returns r join intros i on i.id = r.intro_id where r.done_at is null order by r.created_at, r.payment_id`, (r) => finishReturn(stripe, r, now))
-  return { ...c, owner: [...new Set(c.owner)] }
+  // Read after the pages, so what they found to be owed goes back now, and is counted here only.
+  const refunds = await sql`select code from intros where state = 'refunding' order by id`
+  await each(refunds.map((r) => r.code), (code) => refundIntro(stripe, code, now))
+  const returns = await sql`select payment_id from intro_returns where done_at is null order by created_at, payment_id`
+  await each(returns.map((r) => r.payment_id), (id) => finishReturn(stripe, id, now))
+  return c
 }
