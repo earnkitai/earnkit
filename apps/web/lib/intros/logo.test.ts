@@ -49,6 +49,20 @@ test('the icon for phones comes first, and SVG never', () => {
   assert.deepEqual(iconsIn('<link rel="stylesheet" href="a.css"><link rel=icon><link rel="icon" href="https://[">', new URL('https://acme.example')), [])
 })
 
+test('a page made to be slow to read is read as fast as any other', () => {
+  const full = (s: string) => s.repeat(Math.ceil((512 * 1024) / s.length))
+  const slow = {
+    'never closed': full('<link'), 'closed at the end': `${full('<link ')}>`, 'long tags': full(`<link ${'a '.repeat(990)}>`), spaces: full(`<link rel${' '.repeat(1990)}>`), quotes: full(`<link ${" a=' b=\"".repeat(240)}>`),
+    'one name': full(`<link ${'a'.repeat(1990)}>`), 'no equals': full(`<link${' href'.repeat(390)}>`), icons: full('<link rel=icon href=a>'),
+  }
+  for (const [what, html] of Object.entries(slow)) {
+    const from = performance.now()
+    iconsIn(html, new URL('https://acme.example'))
+    const ms = performance.now() - from
+    assert.ok(ms < 250, `${what}: ${Math.round(ms)} ms`)
+  }
+})
+
 test('finds the icon a page names, or the usual one, and gives up quietly', async () => {
   const ok = web({ 'https://acme.example/': () => answer(HOME, 'text/html; charset=utf-8'), 'https://acme.example/big.png?a=1&b=2': () => answer('<svg/>', 'image/png'), 'https://acme.example/small.png': () => answer(png(64, 64), 'text/plain') })
   assert.equal((await findLogo('https://acme.example', ok))?.type, 'image/png')
@@ -110,6 +124,23 @@ test('on the home page: only who turned it on, with a confirmed address and a ph
   await setShown({ link: await linkTo('person', yes) }, false)
   assert.deepEqual(await shownPeople(), [])
   assert.equal(await shownLogo(yes), null)
+})
+
+test('nobody stands on a tower while a founder is asked to guess: asked, or said yes and not paid for', db, async () => {
+  const f = await seedPerson({ x: null })
+  const p = await seedNeeder({ name: 'First name' })
+  await sql`update intro_people set shown = true, logo = ${png()}, logo_type = 'image/png'`
+  const code = await seedIntro(f, p, 'asked', NOW)
+  const there = async () => [(await shownPeople()).length, !!(await shownLogo(p))]
+  assert.deepEqual(await there(), [0, false])
+  await sql`update intros set state = 'yes', answered_at = ${NOW}, kind = 'developers', team = 'small', timing = 'month' where code = ${code}`
+  assert.deepEqual(await there(), [0, false])
+  await sql`update intros set state = 'passed', ended_at = ${NOW} where code = ${code}`
+  assert.deepEqual(await there(), [1, true])
+  // The founder, who is not the one to be guessed, stays.
+  await sql`update intro_people set photo_url = 'https://img.example/f.jpg' where id = ${f}`
+  await sql`update intros set state = 'asked' where code = ${code}`
+  assert.equal((await shownPeople()).length, 1)
 })
 
 test('never more people than the city has places for', db, async () => {

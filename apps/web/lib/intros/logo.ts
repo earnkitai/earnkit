@@ -38,15 +38,17 @@ export function asLogo(bytes: Buffer): Logo | null {
 /** The icons a page names, best first: those for phones, then the largest. */
 export function iconsIn(html: string, base: URL): URL[] {
   const found: { url: URL; rank: number }[] = []
-  for (const [tag] of html.matchAll(/<link\b[^>]{0,2000}>/gi)) {
-    const attr = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag)?.slice(1).find((v) => v !== undefined) ?? ''
-    const rel = attr('rel').toLowerCase().split(/\s+/)
+  // Both patterns can start only where the last one stopped, so the worst page takes no longer than a long one.
+  for (const [, tag] of html.matchAll(/<link\b([^<>]{0,2000})>/gi)) {
+    const attr: Record<string, string> = {}
+    for (const [, name, a, b, c] of tag.matchAll(/\s([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)) attr[name.toLowerCase()] ??= a ?? b ?? c
+    const rel = (attr.rel ?? '').toLowerCase().split(/\s+/)
     const phone = rel.some((r) => r.startsWith('apple-touch-icon'))
     if (!phone && !rel.includes('icon')) continue
-    const href = attr('href').replace(/&amp;/g, '&')
-    if (!href || /svg/i.test(attr('type')) || /\.(svg|ico)(\?|$)/i.test(href)) continue
+    const href = (attr.href ?? '').replace(/&amp;/g, '&')
+    if (!href || /svg/i.test(attr.type ?? '') || /\.(svg|ico)(\?|$)/i.test(href)) continue
     try {
-      found.push({ url: new URL(href, base), rank: (phone ? 10_000 : 0) + (parseInt(attr('sizes'), 10) || 0) })
+      found.push({ url: new URL(href, base), rank: (phone ? 10_000 : 0) + (parseInt(attr.sizes ?? '', 10) || 0) })
     } catch { /* not an address */ }
   }
   return found.sort((a, b) => b.rank - a.rank).map((f) => f.url)

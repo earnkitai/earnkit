@@ -96,6 +96,17 @@ test('what is wrong is said beside its box, and nothing is saved', db, async () 
   assert.equal((await all()).length, 0)
 })
 
+test('of several things that are wrong, the first from the top is said', db, async () => {
+  const wrong = { meets: ['other'], kind: 'other', builds: 'other', needs: ['other'], other: {}, name: '', site: '', email: '' } as unknown as PersonInput
+  const right: Partial<PersonInput>[] = [{ meets: ['ai'] }, { kind: 'founders' }, { builds: 'security' }, { needs: [] }, { name: 'Ana' }, { site: 'acme.example' }]
+  let now = wrong
+  for (const field of ['meets', 'kind', 'builds', 'needs', 'name', 'site', 'email']) {
+    const r = await savePerson(now, someone(), NOW)
+    assert.equal('field' in r && r.field, field)
+    now = { ...now, ...right.shift() }
+  }
+})
+
 test('a name keeps what names have, and loses what cannot be seen', db, async () => {
   for (const [typed, name] of [['J.R. Smith', 'J.R. Smith'], ["  Ana\n O'Neil-Paz Jr. ", "Ana O'Neil-Paz Jr."], ['\u202eAna\u0000 \u200bTest', 'Ana Test'], ['李雷', '李雷']]) {
     await send({ name: typed, email: `n${ip}@example.com` })

@@ -83,7 +83,7 @@ function siteOf(v: string): string | null {
 /** Their own words where they picked "Something else" (or someone), and only there. */
 function ownWords(input: Other | undefined, on: Record<keyof Other, boolean>): Other | Refused {
   const other: Other = {}
-  for (const k of ['kind', 'meets', 'builds', 'needs'] as const) {
+  for (const k of ['meets', 'kind', 'builds', 'needs'] as const) {
     if (!on[k]) continue
     const words = clean(input?.[k])
     if (!hasWord(words)) return { error: k === 'meets' ? 'Who is it?' : 'What is it?', field: k }
@@ -93,10 +93,20 @@ function ownWords(input: Other | undefined, on: Record<keyof Other, boolean>): O
   return other
 }
 
+function badName(name: string): Refused | null {
+  if (!hasWord(name)) return { error: 'Add your name.', field: 'name' }
+  if (name.length > MAX_NAME) return { error: `There's room for ${MAX_NAME} characters here.`, field: 'name' }
+  if (hasAddress(name)) return { error: 'Just your name here. Your website has its own box.', field: 'name' }
+  if (mixed(name)) return { error: 'Please write your name in one alphabet.', field: 'name' }
+  // It goes to strangers in our email.
+  if (/\p{N}/u.test(name) || hasMoney(name) || hasBrand(name)) return { error: 'Just your own name here, in letters.', field: 'name' }
+  return null
+}
+
 type Answers = { kind: Meet; meets: Meet[]; builds: Field; needs: Field[]; other: Other; site: string; email: string }
 
-/** What the form says, checked and tidied; or what is wrong with it, and in which box. */
-function checked(input: PersonInput): Refused | (Answers & { error?: undefined }) {
+/** What the form says, checked and tidied; or what is wrong with it, and in which box: the first one from the top. name: what is wrong with that, for who types one. */
+function checked(input: PersonInput, name: Refused | null): Refused | (Answers & { error?: undefined }) {
   const meets = picks(input?.meets, isMeet)
   if (!meets?.length) return { error: 'Who would you love to meet?', field: 'meets' }
   if (!isMeet(input?.kind)) return { error: 'Which one are you?', field: 'kind' }
@@ -105,6 +115,7 @@ function checked(input: PersonInput): Refused | (Answers & { error?: undefined }
   if (!needs) return { error: `Up to ${MAX_PICKS} is enough.`, field: 'needs' }
   const other = ownWords(input.other, { kind: input.kind === 'other', meets: meets.includes('other'), builds: input.builds === 'other', needs: needs.includes('other') })
   if ('error' in other) return other
+  if (name) return name
   const site = siteOf(clean(input?.site))
   if (!site || site.length > MAX_SITE) return { error: 'Add your website, so they can see what you build.', field: 'site' }
   const raw = clean(input?.email)
@@ -216,9 +227,10 @@ export type Saved = { ok: true; confirm: boolean; waiting: string | null }
  * also for someone we know: the code takes it into their row (confirmPerson). ip: clientIp of the visitor.
  */
 export async function savePerson(input: PersonInput, who: Asker & { ip: string }, now: Date = clockNow()): Promise<Saved | Refused> {
-  const p = checked(input)
-  if (p.error !== undefined) return p
   const xUserId = who.xUserId || null
+  const typed = xUserId ? '' : cleanName(input?.name)
+  const p = checked(input, xUserId ? null : badName(typed))
+  if (p.error !== undefined) return p
   const [own] = xUserId ? await sql`select id from intro_people where x_user_id = ${xUserId}` : []
   const me = own ? Number(own.id) : null
 
@@ -229,13 +241,7 @@ export async function savePerson(input: PersonInput, who: Asker & { ip: string }
     const name = cleanName(x.name).slice(0, MAX_NAME)
     is = { name: hasWord(name) && !hasAddress(name) && !hasBrand(name) && !hasMoney(name) && !mixed(name) ? name : x.handle, photo_url: x.avatar_url, handle: x.handle }
   } else {
-    is = { name: cleanName(input.name), photo_url: null, handle: null }
-    if (!hasWord(is.name)) return { error: 'Add your name.', field: 'name' }
-    if (is.name.length > MAX_NAME) return { error: `There's room for ${MAX_NAME} characters here.`, field: 'name' }
-    if (hasAddress(is.name)) return { error: 'Just your name here. Your website has its own box.', field: 'name' }
-    if (mixed(is.name)) return { error: 'Please write your name in one alphabet.', field: 'name' }
-    // It goes to strangers in our email.
-    if (/\p{N}/u.test(is.name) || hasMoney(is.name) || hasBrand(is.name)) return { error: 'Just your own name here, in letters.', field: 'name' }
+    is = { name: typed, photo_url: null, handle: null }
   }
   if (!ipLeft(who.ip)) return { error: TOO_MANY }
 
