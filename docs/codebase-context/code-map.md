@@ -724,3 +724,4 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `apps/web/public/hero/`: videos, stills, `hero.json`
 - `apps/web/lib/docs-copy.ts`, `lib/llms.ts`, `app/terms`, `app/privacy`: calls first, then posts
 - Tests: `lib/front/people.test.ts`, `lib/front/flight.test.ts`, `e2e/front.spec.ts`
+- `apps/web/scripts/sepolia-calls.mts`: three whole calls (person calls off, founder calls off, paid out) with real test money on Base Sepolia, or on a fork through `KIT_RPC_URL`
