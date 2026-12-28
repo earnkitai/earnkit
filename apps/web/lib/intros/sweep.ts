@@ -28,8 +28,8 @@ export async function queueByTime(now: Date = clockNow()): Promise<number> {
 const BUDGET_MS = 150_000
 
 /**
- * The intros' part of the hourly sweep (app/api/sweep). The order matters: payments first, so that no yes expires that was just
- * paid; what the time makes due and new matches before the emails; the owner last, with what this run found. A step that fails
+ * The intros' part of the hourly sweep (app/api/sweep). The order matters: payments first, as a yes whose payment
+ * page has just ended unpaid may then expire; what the time makes due and new matches before the emails; the owner last, with what this run found. A step that fails
  * is logged and the others go on; what is left waits for the next hour. Safe to run twice at once. Null when intros are off.
  */
 export async function sweepIntros(now: Date = clockNow(), budgetMs = BUDGET_MS): Promise<Record<string, unknown> | null> {

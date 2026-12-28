@@ -355,11 +355,14 @@ test('the founder stopped, but the introduction may have gone out: given up, nev
 test('the row is busy just then: tried again, neither given up nor closed', db, async () => {
   await fresh('introduced')
   await due('meet')
+  fails(0)
+  await run()
+  works()
   await stop('p@example.com')
-  await whileHeld((tx) => tx`select 1 from intros for update`, () => run(), async (tx) => { await tx`select pg_sleep(5.2)` })
+  await whileHeld((tx) => tx`select 1 from intros for update`, () => run(later(NOW, 0, 5 * MIN)), async (tx) => { await tx`select pg_sleep(5.2)` })
   const r = await mailRow()
   assert.ok(!r.gave_up_at && !r.closed_at && !r.sent_at)
-  assert.equal((await run(later(NOW, 0, 5 * MIN))).closed, 1)
+  assert.equal((await run(later(NOW, 0, 10 * MIN))).closed, 1)
 })
 
 // ---- who stopped our emails ----

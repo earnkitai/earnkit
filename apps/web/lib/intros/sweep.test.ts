@@ -229,6 +229,13 @@ test('one run: a payment is counted before the yes can expire, and what is found
   await sweepIntros(later(NOW, 9))
   assert.deepEqual(subjects().slice(1), ['Ready to meet Person Name?'])
 })
+test('a yes whose payment page ended unpaid expires in the same run', db, async () => {
+  await fresh('yes')
+  await startPayment(code, FOUNDER, NOW)
+  fake.expire([...fake.state.pages.keys()][0])
+  await sweepIntros(later(NOW, 8))
+  assert.equal((await intro()).state, 'expired')
+})
 test('a step that fails does not stop the next', db, async () => {
   await introduced()
   // Payments, the time and matching all break; the introduction still goes out.
