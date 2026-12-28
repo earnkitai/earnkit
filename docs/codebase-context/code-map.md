@@ -729,7 +729,7 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 ### v8.1 intros: the screens (Task 4)
 
 - `apps/web/app/(intros)/`: `layout.tsx` (city, nav, the switch), `parts.tsx` (Screen, Title, Go, Quiet, Trouble, PersonCard, Switch, `useAct`), `says.ts` (small sentences about people), `actions.ts` (every server action), `intros.css`, `error.tsx`
-- `app/(intros)/intro/`: `page.tsx`, `IntroSteps.tsx` (questions and code), `draft.ts` (answers kept in the browser)
+- `app/(intros)/intro/`: `page.tsx`, `IntroSteps.tsx` (questions and code), `draft.ts` (answers kept in the browser), `switch/` (a link for one person, opened where somebody else is)
 - `app/(intros)/i/[code]/`: `page.tsx`, `FounderIntro.tsx`, `PersonIntro.tsx`, `not-found.tsx`, `logo/route.ts`
 - `app/(intros)/intros/`: `page.tsx` (list), `Settings.tsx`, `needs/`
 - `app/intro/`: `open/route.ts` (every email's link), `off/route.ts`, `logo/[id]/route.ts`, `opengraph-image.tsx`, `intro.css`

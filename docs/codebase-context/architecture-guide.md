@@ -3880,7 +3880,12 @@ EarnKit introduces founders to people who already need what they build, for $400
   emails link to it. Pages, `Nav` and `Footer` ask the switch at request time (`await connection()`), never while building.
 - **Who is asking** is read from cookies in one place, `lib/intros/who.ts`. `kit_intro` holds a signed link (from an email, or from typing the code),
   `kit_intro_waiting` says which row this browser may type the code for. Both are HttpOnly. `asker()` is for everything but the code, `waiter()` for the code
-  alone. A token is never in a page, and in an address only at `/intro/open`, which sets the cookie and goes on to a clean one. Signing out clears both.
+  alone. The token is in an address only at `/intro/open`, which sets the cookie and goes on to a clean one.
+- **An opened link never switches people by itself.** Where the browser is somebody else already (`lookAtLink`: another person's link, or an X session with its own
+  row), `/intro/open` sets nothing and goes to `/intro/switch`, which names both. Only its POST, "Continue as", sets the cookie. That page alone holds a token, in its
+  form, and takes it out of the address. While a link decides, the layout says "Here as <their own name>" with "Not you?" (`dropLink`). The form saves as the X
+  session (`signedInAs`) and then ends the link. Signing in with X and signing out clear both cookies (`forgetLinks`): an X account is linked to a row by its own
+  form and code, which go by the session, so the waiting cookie of a form sent without an account is not needed for it.
 - **The pages** are in `app/(intros)`: one layout (the city, the short nav, the switch), so the city and the bar stay while the glass changes. `/intro` (five
   questions, then the code), `/intros` (the list and the settings), `/intros/needs`, `/i/<code>` (one intro, for either side). They hold no rules: a page draws
   what `viewIntro` or `myIntros` returned, and `actions.ts` calls `lib/intros`. Opening a page never answers, pays or introduces; `?say=` only puts one button first.
