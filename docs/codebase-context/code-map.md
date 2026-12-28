@@ -728,7 +728,7 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 
 ### v8.1 intros: the screens (Task 4)
 
-- `apps/web/app/(intros)/`: `layout.tsx` (city, nav, the switch), `parts.tsx` (Screen, Title, Go, Quiet, Trouble, PersonCard, Switch, `useAct`), `says.ts` (small sentences about people), `actions.ts` (every server action), `intros.css`, `error.tsx`
+- `apps/web/app/(intros)/`: `layout.tsx` (city, nav, the switch), `parts.tsx` (Screen, Title, Go, Quiet, Trouble, PersonCard, Switch, `useAct`), `says.ts` (small sentences about people), `actions.ts` (every server action), `on.ts` (the switch, first in each page), `intros.css`, `error.tsx`
 - `app/(intros)/intro/`: `page.tsx`, `IntroSteps.tsx` (questions and code), `draft.ts` (answers kept in the browser), `switch/` (a link for one person, opened where somebody else is)
 - `app/(intros)/i/[code]/`: `page.tsx`, `FounderIntro.tsx`, `PersonIntro.tsx`, `not-found.tsx`, `logo/route.ts`
 - `app/(intros)/intros/`: `page.tsx` (list), `Settings.tsx`, `needs/`
@@ -737,4 +737,5 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `lib/intros/who.ts` (cookies), `logo.ts`, `shown.ts` (towers), `money-back.ts` (its words, safe in the browser); `lib/safe-fetch.ts`
 - `app/ui/CreatorsHome.tsx`: `/` for creators with intros off, `/creators/join` with them on; `app/ui/front/CallsHome.tsx`: the v8.0 calls home, off only
 - `lib/front/meta.ts` + `lib/og/city-card.tsx`: titles and cards of both home pages
+- `app/ui/Forgets.tsx`: a form that also clears the answers of `/intro` saved in this browser
 - `e2e/intros/` + `playwright.intros.config.ts`; `e2e/intros-off.spec.ts`

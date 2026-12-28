@@ -133,7 +133,7 @@ export function Flight({ people = NOBODY, still, calls = false }: { people?: Tow
             a = calm ? 1 : shows(spot, shown, clamp((seen - 1500) / 900));
             // Never over the words while they can be read.
             const gap = Math.min(...text.map((r) => Math.max(r.l - (mid + w / 2), mid - w / 2 - r.r, r.t - y + lift - (Y - 24), Y - 24 - h - (r.b - y + lift))));
-            a *= Math.max(1 - fade, calm ? +(gap > 0) : clamp((gap - 12) / 8)) * leaving;
+            a *= Math.max(1 - fade, calm ? +(gap > 0) : clamp((gap - (calls ? 0 : 12)) / 8)) * leaving;
             c.style.transform = `translate3d(${mid}px,${Y - 24 + (calm ? 0 : 10 * (1 - a))}px,0) translate(-50%,-100%) scale(${k})`;
             c.style.setProperty('--pin', `${(X - mid) / k}px`);
           }

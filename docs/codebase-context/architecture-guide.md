@@ -3876,27 +3876,29 @@ EarnKit introduces founders to people who already need what they build, for $400
 `docs/design-docs-and-implementation-plans/v8.1-intros-design.md`.
 
 - **The switch.** `introsOn()` (`lib/intros/base.ts`): in production only with `KIT_INTROS=1`, elsewhere unless `KIT_INTROS=0`. Off: the site is v8.0 as it
-  was (`/`, `/people/welcome`, nav, footer, sitemap, the card on `/home`), and every page of the intros is a 404. Only `/intro/off` always works, as sent
+  was (`/`, `/people/welcome`, nav, footer, sitemap, the card on `/home`), and every page of the intros is a 404, and reads nothing: `onlyWhenOn()` comes first in each, as Next runs a page beside its layout. Only `/intro/off` always works, as sent
   emails link to it. Pages, `Nav` and `Footer` ask the switch at request time (`await connection()`), never while building.
-- **Who is asking** is read from cookies in one place, `lib/intros/who.ts`. `kit_intro` holds a signed link (from an email, or from typing the code),
+- **Who is asking** is read from cookies in one place, `lib/intros/who.ts`. `kit_intro` holds a person link (from an email, or from typing the code), `kit_intro_at_<code>` the link of one intro, at most twenty, all of one person and address,
   `kit_intro_waiting` says which row this browser may type the code for. Both are HttpOnly. `asker()` is for everything but the code, `waiter()` for the code
   alone. The token is in an address only at `/intro/open`, which sets the cookie and goes on to a clean one.
 - **An opened link never switches people by itself.** Where the browser is somebody else already (`lookAtLink`: another person's link, or an X session with its own
   row), `/intro/open` sets nothing and goes to `/intro/switch`, which names both. Only its POST, "Continue as", sets the cookie. That page alone holds a token, in its
   form, and takes it out of the address. While a link decides, the layout says "Here as <their own name>" with "Not you?" (`dropLink`). The form saves as the X
-  session (`signedInAs`) and then ends the link. Signing in with X and signing out clear both cookies (`forgetLinks`): an X account is linked to a row by its own
+  session (`signedInAs`) and then ends the links. Signing in with X and signing out clear both cookies (`forgetLinks`): an X account is linked to a row by its own
   form and code, which go by the session, so the waiting cookie of a form sent without an account is not needed for it.
 - **The pages** are in `app/(intros)`: one layout (the city, the short nav, the switch), so the city and the bar stay while the glass changes. `/intro` (five
   questions, then the code), `/intros` (the list and the settings), `/intros/needs`, `/i/<code>` (one intro, for either side). They hold no rules: a page draws
   what `viewIntro` or `myIntros` returned, and `actions.ts` calls `lib/intros`. Opening a page never answers, pays or introduces; `?say=` only puts one button first.
 - **`/intro` steps** live in `?q=`, moved with `history.pushState`, so Back and a reload work. How deep an entry is is kept on the history entry itself. The answers
   wait in `localStorage` for an hour (`draft.ts`), over the way to X too. A form saves as the X session, never as an opened link.
-- **Money.** `pay` returns Stripe's page. Back at `/i/<code>?paid=1` the page asks our server, which asks Stripe; the address proves nothing. "Not this time" is
+- **Money.** `pay` returns Stripe's page. Back at `/i/<code>?paid=1` the page asks our server, which asks Stripe; the address proves nothing. In a browser that lost our cookies that address says the same for every code (`Returned`), and `settleReturn` counts what Stripe says was paid. "Not this time" is
   `passAndClose`, never `pass`. After every move `after()` sends what is due (`sendNow`).
 - **Before the payment** nothing of the person reaches the browser: not in the HTML, the data, an action's answer or the logo's address. `e2e/intros/journey.spec.ts` reads
   them all for it.
-- **People on the towers** (`lib/intros/shown.ts`): who turned "Show me on EarnKit" on, has a confirmed address and an X photo. At most four, others each time, and
+- **People on the towers** (`lib/intros/shown.ts`): who turned "Show me on EarnKit" on, has a confirmed address and an X photo, and is not the person of an intro that is asked or waits for the payment, so no founder can guess. At most four, others each time, and
   nobody after a second of waiting. No field says what they look for.
+- **Steps.** `Screen` ignores taps for 400 ms after a new screen (`data-hold`), and gives the focus to the box that is wrong, else to the title. `Forgets` is a form after which
+  the browser may be somebody else's (sign out, "Not you?", "Continue as"): it clears the saved answers.
 - **Logos** (`lib/intros/logo.ts`): the icon their own website names, fetched once per website after the address is confirmed. `lib/safe-fetch.ts` is the guard for any
   address somebody typed: https on 443, all addresses public, connected to the one that was checked, each redirect checked again, one deadline, a size limit. Only a PNG
   or JPEG by its own bytes is stored. Served at `/intro/logo/<id>` for people who are shown, and at `/i/<code>/logo` for whoever sees that name.

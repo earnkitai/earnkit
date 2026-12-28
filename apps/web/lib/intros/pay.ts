@@ -144,6 +144,22 @@ export async function confirmPayment(code: string, who: Asker, now: Date = clock
   }
 }
 
+/**
+ * For whoever comes back from Stripe in a browser we don't know any more: what was paid is counted now, as the sweep would within the
+ * hour. It needs no identity, as Stripe says what is true, and it answers nothing about the intro. True: Stripe may still change its answer.
+ */
+export async function settleReturn(code: string, now: Date = clockNow()): Promise<boolean> {
+  const i = await lookAt(code)
+  const stripe = getStripe()
+  if ('error' in i || i.paymentId || !i.checkoutId || !stripe) return false
+  try {
+    return 'url' in (await settleNow(stripe, i, now))
+  } catch (e) {
+    unanswered('return')(e)
+    return true
+  }
+}
+
 /** "Not this time", and the Stripe page that may be open in another tab is closed. If that fails the pass stands, and the sweep closes it. */
 export async function passAndClose(code: string, who: Asker, now: Date = clockNow()): Promise<Moved> {
   const moved = await pass(code, who, now)

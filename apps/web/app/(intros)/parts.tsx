@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useTransition, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ArrowLeft } from '@phosphor-icons/react';
@@ -9,12 +9,17 @@ import { XGlyph } from '../ui/XGlyph';
 import { useReady } from '../ui/use-ready';
 import type { Face } from '../../lib/intros/view';
 import type { Answer, Failed } from './actions';
-import { hostOf } from './says';
+import { hostOf } from '../../lib/intro-terms';
 
 /** What the pages of an intro share. */
 export const FAILED = 'Something went wrong. Try again.';
 /** Our sentences are written with a straight apostrophe in lib. */
 export const curly = (s: string) => s.replace(/'/g, '’');
+
+/** A second tap that was meant for the screen before, on what now stands in its place, does nothing (.icard[data-hold]). The keyboard still works. */
+const HOLD_MS = 400;
+/** The first screen of a page load replaces nothing. */
+let begun = false;
 
 /**
  * One screen on the glass. The glass stays when id changes; what is on it comes in, and its title is read out, so the keyboard goes on
@@ -23,10 +28,24 @@ export const curly = (s: string) => s.replace(/'/g, '’');
 export function Screen({ id, top, wide, children }: { id: string; top?: ReactNode; wide?: boolean; children: ReactNode }) {
   const box = useRef<HTMLElement>(null);
   const shown = useRef(id);
+  const [first] = useState(!begun);
+  const held = useRef(first ? id : null);
+  useLayoutEffect(() => {
+    begun = true;
+    if (held.current === id) return;
+    held.current = null;
+    const el = box.current!;
+    el.dataset.hold = '';
+    const t = setTimeout(() => delete el.dataset.hold, HOLD_MS);
+    return () => {
+      clearTimeout(t);
+      delete el.dataset.hold;
+    };
+  }, [id]);
   useEffect(() => {
     if (shown.current === id) return;
     shown.current = id;
-    (box.current?.querySelector<HTMLElement>('[data-first]') ?? box.current?.querySelector('h1'))?.focus({ preventScroll: true });
+    (box.current?.querySelector<HTMLElement>('[aria-invalid=true]') ?? box.current?.querySelector<HTMLElement>('[data-first]') ?? box.current?.querySelector('h1'))?.focus({ preventScroll: true });
     scrollTo(0, 0);
   }, [id]);
   return (
@@ -70,8 +89,13 @@ export function useAct() {
 /** Beside what it is about. fix: where they can do something about it. */
 export function Trouble({ id = 'ierr', bad, next }: { id?: string; bad: Failed | null; /** After signing in, when not this page. */ next?: string }) {
   const path = usePathname();
+  const line = useRef<HTMLParagraphElement>(null);
+  // The box it is about, when there is one: that is where they go on.
+  useEffect(() => {
+    if (bad) line.current?.closest('.istep')?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus();
+  }, [bad]);
   return (
-    <p className="ierr" id={id} role="alert">
+    <p className="ierr" id={id} role="alert" ref={line}>
       {bad && curly(bad.error)}
       {bad?.fix === 'settings' && <> <Link href="/intros">Your settings</Link></>}
       {bad?.fix === 'sign_in' && <> <a href={`/x/start?next=${encodeURIComponent(next ?? path)}`}>Continue with X</a></>}

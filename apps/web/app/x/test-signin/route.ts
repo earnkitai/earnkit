@@ -13,6 +13,6 @@ export async function GET(request: Request) {
   await upsertCreatorFromX(u)
   const res = NextResponse.redirect(new URL(safeNext(url.searchParams.get('next')), url.origin))
   res.cookies.set(SESSION_COOKIE, signSession({ xUserId: u.id, handle: u.handle }), cookieOptions())
-  forgetLinks(res)
+  forgetLinks(request, res)
   return res
 }

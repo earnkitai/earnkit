@@ -1,5 +1,8 @@
 /** The choices and words of an intro request, for the steps, the home page, the docs and the connector. Safe in the browser. */
 
+/** "acme.com" for https://www.acme.com/x */
+export const hostOf = (site: string): string => { try { return new URL(site).hostname.replace(/^www\./, '') } catch { return '' } }
+
 /** Dollars for one meeting that happens. */
 export const INTRO_PRICE = 400
 export const INTRO_TERMS = `It's free to ask. A meeting is $${INTRO_PRICE}, and you get it all back if they're not the right person, or if you don't meet.`

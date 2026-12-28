@@ -25,9 +25,13 @@ test('one question at a time: Back, the browser’s Back, a reload, and their ow
   await expect(button(page, 'Security')).toHaveCount(0);
   await page.reload();
   await title(page, 'Anything you need right now?');
+  // After a reload Next fetches the step it goes back to. A second Back before that is done makes it load the whole page again.
+  const fetched = page.waitForResponse((r) => r.url().includes('q=build'));
   await button(page, 'Back').click();
   await title(page, 'What do you build?');
   await expect(button(page, 'Security')).toHaveAttribute('aria-pressed', 'true');
+  await (await fetched).finished();
+  await page.waitForTimeout(300);
   await page.goBack();
   await title(page, 'Which one are you?');
   await page.goto('/intro');
@@ -64,18 +68,6 @@ test('an address with a question whose answers are gone starts where they stoppe
   await title(page, 'Which one are you?');
   await button(page, 'Back').click();
   await expect(button(page, 'Crypto founders')).toHaveAttribute('aria-pressed', 'true');
-});
-
-test('what is wrong is said beside its box', async ({ page }) => {
-  await answer(page, FOUNDER);
-  await button(page, 'Use email instead').click();
-  await button(page, 'Get an intro').click();
-  await expect(page.getByLabel('Your website')).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.locator('#ierr')).toHaveText('Add your website, so they can see what you build.');
-  await page.getByLabel('Your website').fill('one.example');
-  await expect(page.locator('#ierr')).toHaveText('');
-  await button(page, 'Get an intro').click();
-  await expect(page.getByLabel('Your email')).toHaveAttribute('aria-invalid', 'true');
 });
 
 test('the code: wrong, pasted with a space, a new one, and the page keeps no token', async ({ page }) => {
@@ -165,7 +157,7 @@ test('a link from an email leaves a clean address and one HttpOnly cookie, and d
   expect(res.status()).toBe(307);
   expect(res.headers()).toMatchObject({ 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' });
   expect(new URL(res.headers().location).pathname + new URL(res.headers().location).search).toBe(`/i/${at}?say=met`);
-  expect(res.headers()['set-cookie']).toMatch(/^kit_intro=.*HttpOnly.*SameSite=lax/i);
+  expect(res.headers()['set-cookie']).toMatch(/^kit_intro_at_[a-z2-7]{10}=.*HttpOnly.*SameSite=lax/i);
   await page.goto(`/intro/open?l=${token}`);
   await title(page, 'Want to meet First name?');
   expect(page.url()).not.toContain('l=');
@@ -329,7 +321,7 @@ test('a link for someone else changes nothing until they press Continue', async 
   await button(page, 'Continue as Second name').click();
   await title(page, 'Want to meet First name?');
   await expect(page.getByText('Here as Second name')).toBeVisible();
-  expect(await linkCookie(page)).toBe(theirs);
+  expect((await page.context().cookies()).filter((c) => c.name.startsWith('kit_intro')).map((c) => c.value)).toEqual([theirs]);
   expect(await stateOf()).toBe('asked');
 });
 

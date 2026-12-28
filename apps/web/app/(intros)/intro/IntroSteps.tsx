@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type InputHTMLAttributes } from 'react';
 import { Tiles } from '../../ui/front/Tiles';
 import { BUILD_TILES, FIELD_LABEL, INTRO_TERMS, KIND_LABEL, MAX_NAME, MAX_PICKS, MAX_SITE, MEET_LABEL, MEET_TILES, needTiles, type Other } from '../../../lib/intro-terms';
 import { useEarlyText } from '../../ui/use-ready';
@@ -108,6 +108,13 @@ export function IntroSteps({ link, signedIn, signinFailed, mine, waiting, codeEl
   const toggle = <T,>(all: T[], v: T): T[] => (all.includes(v) ? all.filter((x) => x !== v) : [...all, v].slice(-MAX_PICKS));
   const field = (bad as { field?: keyof PersonInput } | null)?.field;
   const mark = (f: keyof PersonInput) => (field === f ? { 'aria-invalid': true, 'aria-describedby': 'ierr' } : {});
+  /** A box of the last question, with what is wrong with it right under it. */
+  const box = (k: 'name' | 'site' | 'email', of: InputHTMLAttributes<HTMLInputElement>) => (
+    <>
+      <input {...of} name={k} value={a[k] ?? ''} onChange={(e) => change({ [k]: e.target.value })} {...mark(k)} />
+      {field === k && <Trouble bad={bad} next={REACH} />}
+    </>
+  );
   const own = (k: keyof Other, label: string, ask: string, on: boolean, tap: () => void) => ({ label, ask, on, toggle: tap, value: other[k] ?? '', set: (v: string) => change({ other: { ...other, [k]: v } }), bad: mark(k) });
   const said = (k: keyof Other) => !!other[k]?.trim();
 
@@ -165,7 +172,7 @@ export function IntroSteps({ link, signedIn, signinFailed, mine, waiting, codeEl
   );
 
   return (
-    <Screen id={step} top={top}>
+    <Screen id={step === 'reach' && !withFields ? 'last' : step} top={top}>
       {step === 'who' && (
         <>
           <Title hint={`Pick up to ${MAX_PICKS}`}>Who would you love to meet?</Title>
@@ -213,12 +220,12 @@ export function IntroSteps({ link, signedIn, signinFailed, mine, waiting, codeEl
           {signedIn ? <Title hint="So we can tell you when we find someone.">Where should we write?</Title> : <Title>Where can we reach you?</Title>}
           {told}
           <div className="ifields">
-            {!signedIn && <input name="name" aria-label="Your name" placeholder="Your name" autoComplete="name" maxLength={MAX_NAME} value={a.name ?? ''} onChange={(e) => change({ name: e.target.value })} {...mark('name')} />}
-            <input name="site" aria-label="Your website" placeholder="yourcompany.com" inputMode="url" autoComplete="url" autoCapitalize="none" maxLength={MAX_SITE} value={a.site ?? ''} onChange={(e) => change({ site: e.target.value })} {...mark('site')} />
-            <input name="email" aria-label="Your email" placeholder="you@yourcompany.com" type="email" autoComplete="email" maxLength={254} value={a.email ?? ''} onChange={(e) => change({ email: e.target.value })} {...mark('email')} />
+            {!signedIn && box('name', { 'aria-label': 'Your name', placeholder: 'Your name', autoComplete: 'name', maxLength: MAX_NAME })}
+            {box('site', { 'aria-label': 'Your website', placeholder: 'yourcompany.com', inputMode: 'url', autoComplete: 'url', autoCapitalize: 'none', maxLength: MAX_SITE })}
+            {box('email', { 'aria-label': 'Your email', placeholder: 'you@yourcompany.com', type: 'email', autoComplete: 'email', maxLength: 254 })}
           </div>
           {!signedIn && mine.email && a.email && a.email.trim().toLowerCase() !== mine.email.toLowerCase() && <p className="inote" role="status">Another address starts a new profile. Your intros stay with {mine.email}.</p>}
-          <Trouble bad={bad} next={REACH} />
+          {!field && <Trouble bad={bad} next={REACH} />}
           <Go submit busy={pending}>Get an intro</Go>
           {!signedIn && <Quiet onClick={() => { setBad(null); setByEmail(false); }}>Use X instead</Quiet>}
           <p className="iterms">{curly(INTRO_TERMS)}</p>

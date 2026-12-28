@@ -7,7 +7,7 @@ import { fake, noAnswer } from './fake-stripe'
 import { NOT_YOU } from '../booking/admin'
 import { approveRefund, askRefund, expireDue, markPaid, MOVED_ON, NOT_FOUND, notIntroduced, pass, TOO_LATE, UNREACHABLE } from './intro'
 import {
-  ASK_AGAIN, CHECKING, confirmPayment, doRefund, getStripe, NO_PAGE, NOTHING_STUCK, passAndClose, PAYMENTS_OFF, SENT_BACK, settleByHand, settleOpen, startPayment, STILL_DISPUTED, STILL_MOVING, WENT_BACK,
+  ASK_AGAIN, CHECKING, confirmPayment, doRefund, getStripe, NO_PAGE, NOTHING_STUCK, passAndClose, PAYMENTS_OFF, SENT_BACK, settleByHand, settleOpen, settleReturn, startPayment, STILL_DISPUTED, STILL_MOVING, WENT_BACK,
 } from './pay'
 import type { Page } from './stripe'
 import { StripeError } from './stripe'
@@ -115,6 +115,21 @@ test('only the founder may start or confirm', db, async () => {
   assert.equal(fake.state.calls.length, length, 'Stripe is not asked')
   assert.equal((await row()).state, 'yes')
   assert.equal(said(await confirmPayment(code, { link: await linkTo('intro', f, code) }, NOW)), 'moved to paid')
+})
+
+test('back in a browser we do not know: what was paid is counted, what was not changes nothing, and nothing is said', db, async () => {
+  const id = await open()
+  const before = await row()
+  assert.equal(await settleReturn(code, NOW), true, 'still open')
+  assert.deepEqual(await row(), before)
+  failNext('readPage', 'before')
+  assert.equal(await settleReturn(code, NOW), true, 'no answer')
+  fake.pay(id)
+  assert.equal(await settleReturn(code, NOW), false)
+  assert.equal((await row()).state, 'paid')
+  const { length } = fake.state.calls
+  for (const c of [code, 'aaaaaaaaaa', '', null as unknown as string]) assert.equal(await settleReturn(c, NOW), false)
+  assert.equal(fake.state.calls.length, length, 'Stripe is not asked again')
 })
 
 test('a double click, two tabs and five at once: one page', db, async () => {

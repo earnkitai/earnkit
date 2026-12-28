@@ -5,6 +5,12 @@
 .ipage .btn[aria-busy]{cursor:progress}
 .ipage .iown{min-height:44px;margin-top:14px}
 .istep{width:100%}
+.icard[data-hold]{pointer-events:none}
+/* Names, websites and addresses can be one long word. */
+.icard{overflow-wrap:anywhere}
+.istep .btn{white-space:normal;max-width:100%}
+.ipage .icard :is(input[aria-invalid=true],input[aria-invalid=true]:focus){border-color:#D6303F;box-shadow:0 0 0 3px #FFB3A8}
+.ifields .ierr{margin:0 0 6px}
 .istep .btn svg{vertical-align:-2px}
 .ierr a,.iset a:hover b{text-decoration:underline;text-underline-offset:4px}
 .inote{font-size:16px;line-height:1.5;max-width:28em;margin:18px auto 0;text-wrap:balance}

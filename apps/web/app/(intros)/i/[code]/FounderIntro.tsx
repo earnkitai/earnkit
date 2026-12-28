@@ -6,8 +6,8 @@ import { useEffect, useRef, useState } from 'react';
 import { MONEY_BACK_SAYS, type MoneyBack } from '../../../../lib/intros/money-back';
 import { useEarlyText } from '../../../ui/use-ready';
 import type { FounderView } from '../../../../lib/intros/view';
-import { checkPayment, introduceUs, moneyBack, notThisTime, pay, weMet, type Failed } from '../../actions';
-import { curly, FAILED, Go, Links, PersonCard, Quiet, Screen, Title, Trouble, useAct } from '../../parts';
+import { cameBack, checkPayment, introduceUs, moneyBack, notThisTime, pay, weMet, type Failed } from '../../actions';
+import { ContinueWithX, curly, FAILED, Go, Links, PersonCard, Quiet, Screen, Title, Trouble, useAct } from '../../parts';
 import { dollars, needLine, oneOf, roleOf, teamOf } from '../../says';
 
 const Mine = ({ quiet }: { quiet?: boolean }) => <Link href="/intros" className={quiet ? 'ilink' : 'btn wgo inext'}>See your intros</Link>;
@@ -93,7 +93,8 @@ function Checking({ code }: { code: string }) {
         if (i) await new Promise((r) => setTimeout(r, 2_000));
         const r = await checkPayment(code).catch((): Failed => ({ error: FAILED }));
         if ('error' in r) return setStuck(r);
-        if (r.paid) return router.replace(`/i/${code}`);
+        // Still with ?paid=1, which Name takes away: were their cookies gone by now, Returned is what they see.
+        if (r.paid) return router.refresh();
       }
       setStuck({ error: 'If you paid, it can take a minute to arrive.' });
     })();
@@ -110,6 +111,17 @@ function Checking({ code }: { code: string }) {
       <Title hint={curly(stuck.error)}>We don’t see your payment yet.</Title>
       <Go onClick={() => { setStuck(null); setRound(round + 1); }}>Check again</Go>
       <Link href={`/i/${code}`} className="ilink">I didn’t pay</Link>
+    </Screen>
+  );
+}
+
+/** Back from Stripe where we don't know them any more. */
+export function Returned({ code }: { code: string }) {
+  useEffect(() => void cameBack(code).catch(() => {}), [code]);
+  return (
+    <Screen id="returned">
+      <Title hint="It can take a minute. Then open our newest email to see who it is.">We’re checking your payment.</Title>
+      <ContinueWithX next={`/i/${code}?paid=1`} />
     </Screen>
   );
 }
@@ -146,7 +158,7 @@ function Name({ v, back }: { v: Known; back: boolean }) {
       <form noValidate onSubmit={(e) => { e.preventDefault(); run(() => introduceUs(v.code, book)); }}>
         <p className="ihint">Have a booking link? Add it, and they can pick a time.</p>
         <div className="ifields">
-          <input ref={box} aria-label="Your booking link, if you have one" placeholder="calendly.com/you" inputMode="url" autoComplete="off" autoCapitalize="none" maxLength={300} value={book} onChange={(e) => { setBook(e.target.value); setBad(null); }} aria-invalid={bad ? true : undefined} aria-describedby="ierr" />
+          <input ref={box} aria-label="Your booking link, if you have one" placeholder="calendly.com/you" inputMode="url" autoComplete="off" autoCapitalize="none" maxLength={300} value={book} onChange={(e) => { setBook(e.target.value); setBad(null); }} aria-invalid={bad?.fix === 'link' || undefined} aria-describedby="ierr" />
         </div>
         <Trouble bad={bad} />
         <Go submit busy={pending}>Introduce us</Go>
