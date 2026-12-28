@@ -417,6 +417,81 @@ test('the route is a 500 when a step failed, or when there is no way to send', d
   assert.equal(broken.status, 500)
   assert.equal((await post()).status, 200)
 })
+// ---- with intros switched off ----
+
+const switchedOff = async <T>(run: () => Promise<T>): Promise<T> => {
+  process.env.KIT_INTROS = '0'
+  try { return await run() } finally { delete process.env.KIT_INTROS }
+}
+/** Every step that ran, sorted. */
+const ran = (r: object | null) => r && Object.keys(r).filter((k) => k !== 'ok').sort()
+const MONEY = ['emails', 'owner', 'payments', 'refunds']
+
+test('switched off with no money open, the sweep does nothing', db, async () => {
+  for (const state of ['found', 'asked', 'yes', 'no', 'introduced', 'met']) {
+    await fresh(state)
+    assert.equal(await switchedOff(() => sweepIntros(later(NOW, 8))), null, state)
+    assert.equal((await intro()).state, state)
+  }
+  assert.deepEqual(subjects(), [])
+})
+test('switched off, a founder who paid at Stripe and never came back is counted, and nobody else is written to', db, async () => {
+  await fresh('yes')
+  const other = await seedIntro(await seedPerson({ builds: 'security' }), await seedNeeder(), 'asked', NOW)
+  await sql`insert into intro_emails (dedupe_key, kind, intro_id, created_at) select 'ask:' || code, 'ask', id, ${NOW} from intros where code = ${other}`
+  await seedPerson({ builds: 'design' })
+  await seedNeeder({ needs: ['design'] })
+  await startPayment(code, FOUNDER, NOW)
+  fake.pay([...fake.state.pages.keys()][0])
+  const r = await switchedOff(() => sweepIntros(NOW))
+  assert.deepEqual(ran(r), MONEY)
+  assert.equal(r!.ok, true)
+  assert.equal((await intro()).state, 'paid')
+  await switchedOff(() => sweepIntros(later(NOW, 8)))
+  assert.deepEqual(subjects(), ['A founder paid a week ago and wasn’t introduced yet'])
+  assert.equal((await intro(other)).state, 'asked')
+  assert.equal((await sql`select 1 from intros`).length, 2, 'no new match')
+})
+test('switched off, a payment for an intro that is over goes back and both the founder and the owner hear of their part', db, async () => {
+  await fresh('yes')
+  await startPayment(code, FOUNDER, NOW)
+  fake.pay([...fake.state.pages.keys()][0])
+  await sql`update intros set state = 'passed', ended_at = ${NOW}`
+  await switchedOff(() => sweepIntros(NOW))
+  assert.equal((await intro()).state, 'refunded')
+  assert.equal(fakeMail.state.sent.filter((m) => m.to === 'f@example.com').length, 1)
+  // Weeks later the bank refuses it.
+  fake.settleRefund((await intro()).payment_id, 'failed')
+  await switchedOff(() => sweepIntros(later(NOW, 2)))
+  assert.equal(toOwner().at(-1)!.subject, 'Something needs you on EarnKit')
+  assert.deepEqual(ran(await switchedOff(() => sweepIntros(later(NOW, 60)))), MONEY, 'open until it is solved')
+})
+test('switched off, a payment of the wrong amount goes back, and that is looked at again for 30 days', db, async () => {
+  await fresh('yes')
+  await startPayment(code, FOUNDER, NOW)
+  fake.pay([...fake.state.pages.keys()][0], { amount: 100 })
+  await switchedOff(() => sweepIntros(NOW))
+  const [b] = await sql`select payment_id, done_at from intro_returns`
+  assert.ok(b.done_at)
+  // The yes ended, so this return is all there is.
+  await sql`update intros set state = 'expired', checkout_id = null, ended_at = ${NOW}`
+  assert.deepEqual(ran(await switchedOff(() => sweepIntros(later(NOW, 29)))), MONEY)
+  assert.equal(await switchedOff(() => sweepIntros(later(NOW, 31))), null)
+})
+test('who asks to be on the home page goes with the matches, once for each look, and only while intros are on', db, async () => {
+  await sql`update intro_people set shown = true where id = ${f}`
+  await switchedOff(async () => assert.equal(await queueOwnerNews(NOW), 0))
+  assert.equal(await queueOwnerNews(NOW), 1)
+  await mail(NOW)
+  assert.equal(toOwner()[0].subject, 'Someone would like to be on the home page')
+  assert.match(toOwner()[0].text, /Founder Name \(site\d+\.example\) would like to be on the home page\./)
+  assert.equal(await queueOwnerNews(later(NOW, 2)), 0)
+  await sql`update intro_people set name = 'Other Name' where id = ${f}`
+  await seedIntro(f, await seedPerson({ kind: 'shops' }), 'found', NOW)
+  assert.equal(await queueOwnerNews(later(NOW, 2)), 1)
+  await mail(later(NOW, 2))
+  assert.equal(subjects().at(-1), '2 things wait for your yes')
+})
 test('the intros get what the bookings leave of the time', db, async (t) => {
   process.env.KIT_CRON_SECRET = 'secret'
   const request = new Request('http://localhost/api/sweep', { method: 'POST', headers: { authorization: 'Bearer secret' } })

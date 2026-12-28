@@ -6,7 +6,7 @@ import { sendDue } from './mail'
 import { findMatches } from './match'
 import { queueOwnerNews } from './owner-mail'
 import { dropForms } from './people'
-import { checkRefunds, settleOpen } from './pay'
+import { CHECK_DAYS, checkRefunds, settleOpen } from './pay'
 
 /** Days after the introduction went out until we ask whether they met. */
 export const MET_DAYS = 5
@@ -25,6 +25,17 @@ export async function queueByTime(now: Date = clockNow()): Promise<number> {
   return rows.length
 }
 
+/** Whether anybody's money is not where it belongs yet, or a refund could still fail (checkRefunds). */
+async function moneyOpen(now: Date): Promise<boolean> {
+  const since = new Date(now.getTime() - CHECK_DAYS * DAY_MS)
+  const [r] = await sql`select exists (select 1 from intros where (checkout_id is not null and payment_id is null) or owner_why is not null or state in ('paid', 'refund_asked', 'refunding')
+      or (state = 'refunded' and refunded_at > ${since} and by_hand_at is null))
+    or exists (select 1 from intro_returns where done_at is null or (done_at > ${since} and by_hand_at is null)) as open`
+  return r.open
+}
+/** The steps that also run while intros are off: they ask nobody and introduce nobody. */
+const MONEY_STEPS = ['payments', 'emails', 'refunds', 'owner']
+
 /** The route's caller waits 5 minutes for everything, the bookings' sweep included. */
 const BUDGET_MS = 150_000
 /** For the owner, who hears of trouble also when that trouble took all the time. On top of the budget, if need be. */
@@ -34,10 +45,12 @@ const OWNER_MS = 10_000
  * The intros' part of the hourly sweep (app/api/sweep). The order matters: payments first, as a yes whose payment
  * page has just ended unpaid may then expire; what the time makes due and new matches before the emails; the owner last, with what this run found. A step that fails
  * is logged and the others go on; what is left waits for the next hour. Safe to run twice at once. ok: every step ran without
- * failing, and there is a way to send email. Null when intros are off.
+ * failing, and there is a way to send email. While intros are off only money is looked after (MONEY_STEPS, and MONEY_MAIL in mail.ts), for whoever
+ * paid before; null when there is none of it.
  */
 export async function sweepIntros(now: Date = clockNow(), budgetMs = BUDGET_MS): Promise<{ ok: boolean; [step: string]: unknown } | null> {
-  if (!introsOn()) return null
+  const on = introsOn()
+  if (!on && !(await moneyOpen(now))) return null
   const end = performance.now() + budgetMs
   // In tests the emails see the time the sweep was given; in real life the time that passes.
   const offset = now.getTime() - clockNow().getTime()
@@ -54,6 +67,7 @@ export async function sweepIntros(now: Date = clockNow(), budgetMs = BUDGET_MS):
     ['owner', OWNER_MS, async (ms) => { await queueOwnerNews(now); return sendDue({ ms, now: clock }) }],
   ]
   for (const [name, most, run] of steps) {
+    if (!on && !MONEY_STEPS.includes(name)) continue
     const left = Math.max(end - performance.now(), name === 'owner' ? OWNER_MS : 0)
     if (left <= 0) {
       out[name] = 'no time'
