@@ -8,7 +8,7 @@ import { useEarlyText } from '../../../ui/use-ready';
 import type { FounderView } from '../../../../lib/intros/view';
 import { cameBack, checkPayment, introduceUs, moneyBack, notThisTime, pay, weMet, type Failed } from '../../actions';
 import { ContinueWithX, curly, FAILED, Go, Links, PersonCard, Quiet, Screen, Title, Trouble, useAct } from '../../parts';
-import { dollars, needLine, oneOf, roleOf, teamOf } from '../../says';
+import { dollars, kindOf, needLine, oneOf, teamOf } from '../../says';
 
 const Mine = ({ quiet }: { quiet?: boolean }) => <Link href="/intros" className={quiet ? 'ilink' : 'btn wgo inext'}>See your intros</Link>;
 const Again = () => <Link href="/intro" className="btn wgo inext">Meet someone else</Link>;
@@ -127,7 +127,7 @@ export function Returned({ code }: { code: string }) {
 }
 
 const Them = ({ v, line = true }: { v: Known; line?: boolean }) => (
-  <PersonCard name={v.person!.name} role={roleOf(v.kind, v.person!.site)} photo={v.person!.photoUrl} logo={v.person!.logo ? `/i/${v.code}/logo` : undefined}>
+  <PersonCard name={v.person!.name} role={kindOf(v.kind)} photo={v.person!.photoUrl} logo={v.person!.logo ? `/i/${v.code}/logo` : undefined}>
     {line && <p>{needLine(v.need, v.timing)}</p>}
     <Links of={v.person!} />
   </PersonCard>

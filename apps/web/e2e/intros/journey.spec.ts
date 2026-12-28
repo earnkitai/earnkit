@@ -34,7 +34,7 @@ test('two email people: form, code, yes, pay, name, introduction, five days, met
   await page.goto(await mailLink(page, FOUNDER.email, /./));
   await title(page, 'They’d like to meet you.');
   await expect(page.locator('.iperson')).toContainText('In a team of 2 to 10 people');
-  await expect(page.locator('.iperson')).toContainText('Needs security. Choosing this month.');
+  await expect(page.locator('.iperson')).toContainText('Needs a security tool. Choosing this month.');
   await look(page, 'match');
   const at = new URL(page.url()).pathname;
 

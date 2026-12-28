@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useTransition, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowLeft } from '@phosphor-icons/react';
+import { ArrowLeft, User } from '@phosphor-icons/react';
 import { Avatar } from '../ui/Avatar';
 import { XGlyph } from '../ui/XGlyph';
 import { useReady } from '../ui/use-ready';
@@ -123,7 +123,7 @@ export const ContinueWithX = ({ next }: { next: string }) => (
 
 /** Their photo, or the first letter of their name. No name: someone who isn't named yet. */
 export function Photo({ name = '', url = null, size = 72 }: { name?: string; url?: string | null; size?: number }) {
-  return name ? <Avatar url={url} label={name} size={size} className="iface" fallbackClassName="iface idot" style={{ width: size, height: size, fontSize: Math.round(size * 0.38) }} /> : <span className="iface idot" style={{ width: size, height: size }} aria-hidden="true" />;
+  return name ? <Avatar url={url} label={name} size={size} className="iface" fallbackClassName="iface idot" style={{ width: size, height: size, fontSize: Math.round(size * 0.38) }} /> : <span className="iface idot" style={{ width: size, height: size }} aria-hidden="true"><User size={Math.round(size * 0.5)} weight="light" /></span>;
 }
 
 /** Someone, or the kind of someone: a photo, a line under the name, and what else is known. */
