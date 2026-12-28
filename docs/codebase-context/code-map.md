@@ -737,5 +737,7 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `lib/intros/who.ts` (cookies), `logo.ts`, `shown.ts` (towers), `money-back.ts` (its words, safe in the browser); `lib/safe-fetch.ts`
 - `app/ui/CreatorsHome.tsx`: `/` for creators with intros off, `/creators/join` with them on; `app/ui/front/CallsHome.tsx`: the v8.0 calls home, off only
 - `lib/front/meta.ts` + `lib/og/city-card.tsx`: titles and cards of both home pages
+- `app/admin/`: `IntroDesk.tsx`, `intro-actions.ts`, `desk.css`, `logo/[id]/`; `lib/intros/desk.ts`; `app/(intros)/i/[code]/OwnerIntro.tsx` (read-only)
+- `lib/intro-link.ts` (answers in a link), `lib/mcp/tools.ts` (`get_intro`), `lib/docs-intros.ts`, `lib/docs-now.ts`, `lib/legal-intros.ts` (terms and privacy)
 - `app/ui/Forgets.tsx`: a form that also clears the answers of `/intro` saved in this browser
 - `e2e/intros/` + `playwright.intros.config.ts`; `e2e/intros-off.spec.ts`

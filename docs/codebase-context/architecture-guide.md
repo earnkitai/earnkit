@@ -3904,5 +3904,9 @@ EarnKit introduces founders to people who already need what they build, for $400
   or JPEG by its own bytes is stored. Served at `/intro/logo/<id>` for people who are shown, and at `/i/<code>/logo` for whoever sees that name.
 - **Walking it locally.** With `KIT_FAKE_STRIPE=1` and `KIT_FAKE_MAIL=1` (both refused in production) `/test` lets one browser be both people, `/test/mail` reads the
   emails, `/test/pay/<id>` stands in for Stripe. The fakes live in the server's memory: a restart forgets payments and emails.
+- **The owner** (`/admin`): `lib/intros/desk.ts` reads what waits, `app/admin/intro-actions.ts` acts. Each action asks the session for the owner, compares Origin
+  with our host (Next lets a call without one pass), and `lib/intros` checks both the owner and the state again. `/admin/logo/<id>` is the owner's too.
+- **Words follow the switch.** `docsNow()` picks `INTROS_DOCS` or `CALLS_DOCS`; terms, privacy, `llms.txt`, the layout's metadata and the MCP server ask `introsOn()` at
+  request time. `get_intro` and the links it makes are `lib/mcp/tools.ts` and `lib/intro-link.ts`.
 - **Tests.** `lib/intros/*.test.ts`, `lib/safe-fetch.test.ts`. e2e runs twice: `playwright.config.ts` with intros off, `playwright.intros.config.ts`
   (`e2e/intros/`) with them on. Two `next dev` can't share this folder: stop yours first.
