@@ -10,6 +10,8 @@ export const metadata: Metadata = {
   title: 'Find people to talk to',
   description: 'Founders, operators, investors and engineers who take 15 minute video calls. Free to ask.',
   alternates: { canonical: '/people' },
+  // Calls are not offered on the site right now (v8.1): the page works for who has the link.
+  robots: { index: false, follow: true },
 };
 export const dynamic = 'force-dynamic';
 

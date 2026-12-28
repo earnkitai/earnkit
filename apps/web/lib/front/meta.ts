@@ -1,13 +1,13 @@
 import type { Metadata } from 'next'
 import { SITE_CARD_SIZE } from '../site'
 
-const TITLE = "EarnKit: What you've built deserves to be seen"
-const DESCRIPTION = "Meet founders, operators and investors who'd like to hear about what you've built. 15 minute video calls, free to ask."
-export const CALLS_CARD_ALT = "EarnKit: What you've built deserves to be seen."
-const CARD = { url: '/people/welcome/opengraph-image', ...SITE_CARD_SIZE, alt: CALLS_CARD_ALT }
+const TITLE = "EarnKit: Meet the people you're building for"
+const DESCRIPTION = 'Talk to people who already want what you make.'
+export const INTROS_CARD_ALT = "EarnKit: Meet the people you're building for."
+const CARD = { url: '/intro/opengraph-image', ...SITE_CARD_SIZE, alt: INTROS_CARD_ALT }
 
-/** Title, description and card of the calls home page, at / and at /people/welcome. */
-export const callsMeta = (): Metadata => ({
+/** Title, description and card of the home page. */
+export const introsMeta = (): Metadata => ({
   title: { absolute: TITLE },
   description: DESCRIPTION,
   alternates: { canonical: '/' },

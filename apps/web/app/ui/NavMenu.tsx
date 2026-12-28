@@ -4,17 +4,15 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { List, X } from '@phosphor-icons/react';
 
-export function NavMenu({ calls = false, signedIn = false, bookings = false }: { calls?: boolean; signedIn?: boolean; bookings?: boolean }) {
+export function NavMenu({ signedIn = false, bookings = false }: { signedIn?: boolean; bookings?: boolean }) {
   const [open, setOpen] = useState(false);
-  const links: [string, string][] = calls
-    ? [
-        ...(signedIn ? [['/home', 'Home'] as [string, string]] : []),
-        ['/people', 'Find people'],
-        ...(bookings ? [['/bookings', 'Bookings'] as [string, string]] : []),
-        ['/creators', 'Creators'],
-        ['/docs', 'Docs'],
-      ]
-    : [['/creators', 'Find creators'], ['/docs', 'Docs']];
+  const links: [string, string][] = [
+    ...(signedIn ? [['/home', 'Home'] as [string, string]] : []),
+    ['/', 'Intros'],
+    ['/creators', 'Creators'],
+    ...(bookings ? [['/bookings', 'Bookings'] as [string, string]] : []),
+    ['/docs', 'Docs'],
+  ];
   return (
     <div className="navmenu">
       <button type="button" className="burger" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}>

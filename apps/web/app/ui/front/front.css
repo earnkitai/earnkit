@@ -11,11 +11,11 @@ body:has(.wpage){background:#2a1b3c}
 .wshade{position:absolute;inset:0;background:linear-gradient(rgba(50,34,96,.80),rgba(84,48,104,.62) 28%,rgba(150,84,96,.30) 52%,rgba(255,190,140,0) 72%);mix-blend-mode:multiply}
 
 /* Someone on a tower */
-.wk{position:absolute;left:0;top:0;display:flex;align-items:center;gap:14px;padding:16px 26px 16px 16px;border-radius:30px;white-space:nowrap;background:linear-gradient(150deg,rgba(255,255,255,.88),rgba(255,250,247,.70));border:1px solid rgba(255,255,255,.92);box-shadow:0 24px 60px rgba(40,16,50,.34);opacity:0;visibility:hidden;will-change:transform,opacity}
+.wk{position:absolute;left:0;top:0;display:flex;align-items:center;gap:14px;padding:16px 26px 16px 16px;border-radius:30px;white-space:nowrap;color:#fff;background:linear-gradient(150deg,rgba(255,255,255,.26),rgba(255,255,255,.06) 55%,rgba(255,255,255,.14)),rgba(74,42,84,.46);-webkit-backdrop-filter:blur(18px) saturate(1.3);backdrop-filter:blur(18px) saturate(1.3);border:1px solid rgba(255,255,255,.42);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 18px 44px rgba(40,16,50,.24);opacity:0;visibility:hidden;will-change:transform,opacity}
 .wk>span:last-child{min-width:0;max-width:230px}
 .wk b,.wk i{display:block;overflow:hidden;text-overflow:ellipsis}
 .wk b{font-weight:600;font-size:18px}
-.wk i{font-style:normal;font-size:15px;color:var(--ink2);margin-top:2px}
+.wk i{font-style:normal;font-size:15px;color:rgba(255,255,255,.9);margin-top:2px}
 .wk:before,.wk:after{content:"";position:absolute;left:calc(50% + var(--pin,0px))}
 .wk:after{top:100%;width:2px;height:26px;margin-left:-1px;background:linear-gradient(#fff,rgba(255,214,150,.2));border-radius:2px}
 .wk:before{top:calc(100% + 21px);width:10px;height:10px;margin-left:-5px;border-radius:50%;background:#ffe9c2;box-shadow:0 0 18px 8px rgba(255,200,120,.75)}
@@ -23,14 +23,14 @@ body:has(.wpage){background:#2a1b3c}
 /* The bar on top, in light */
 .wpage .nav .links,.wpage .nav .logolink,.wpage .nav .bellbtn,.wpage .nav .burger{color:#fff}
 .wpage .nav .bellbtn:hover{background:rgba(255,255,255,.14)}
-.wpage .nav .navbtn{background:#fff;color:var(--ink)}
+.wpage .nav .signin{color:#fff;background:linear-gradient(150deg,rgba(255,255,255,.26),rgba(255,255,255,.10));border-color:rgba(255,255,255,.42);box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
 .wpage .nav .menusheet,.wpage .nav .bellpanel{color:var(--ink);background:rgba(255,250,248,.96)}
 .wpage :is(a,button):focus-visible{outline:2px solid #fff;outline-offset:3px;border-radius:12px}
 .wpage .btn:focus-visible{border-radius:999px;outline-offset:4px}
 .wpage :is(.menusheet,.bellpanel,.wgc) :is(a,button):focus-visible{outline-color:var(--ink)}
 
 .wmain{position:relative;z-index:1;width:100%;max-width:1080px;margin:0 auto;padding:0 24px}
-.whero{height:190vh;height:190svh;text-align:center}
+.whero{height:106vh;height:106svh;text-align:center}
 .wsay{padding-top:clamp(140px,17.5vh,190px);padding-top:clamp(140px,17.5svh,190px);will-change:transform,opacity}
 .wsay{position:relative}
 /* Dusk behind the words, so they read over the brightest sky of the flight too: a wide faint one, and one close to the letters */
@@ -44,7 +44,7 @@ body:has(.wpage){background:#2a1b3c}
 .btn.wgo:hover{background:#fff6ef}
 
 /* Glass that comes forward over the city */
-.whow{margin-top:64px}
+.whow{margin-top:0}
 .whow>h2,.whello h2{color:#fff;font-weight:500;letter-spacing:-.03em}
 .whow>h2{position:relative;font-size:clamp(25px,3vw,36px);line-height:1.2;text-align:center;margin-bottom:44px}
 .wst{position:relative;border-radius:40px;padding:48px;border:1px solid rgba(255,255,255,.34);background:linear-gradient(150deg,rgba(255,255,255,.24),rgba(255,255,255,.07) 45%,rgba(255,255,255,.14)),rgba(52,28,68,.52);box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 40px 90px rgba(30,12,44,.30);-webkit-backdrop-filter:blur(26px) saturate(1.5);backdrop-filter:blur(26px) saturate(1.5);will-change:transform}
@@ -96,9 +96,8 @@ body:has(.wpage){background:#2a1b3c}
 @media (max-width:760px){
   .wpage{--ar:calc(var(--par));--low:.5}
   .wmain{padding:0 22px}
-  .whero{height:175vh;height:175svh}
-  .wsay{padding-top:clamp(116px,18.7vh,158px);padding-top:clamp(116px,18.7svh,158px)}
-  .whow{margin-top:44px}
+  .whero{height:98vh;height:98svh}
+  .wsay{padding-top:clamp(96px,12.6vh,112px);padding-top:clamp(96px,12.6svh,112px)}
   .wst{padding:30px 20px 20px;border-radius:32px;background:linear-gradient(150deg,rgba(255,255,255,.2),rgba(255,255,255,.07) 45%,rgba(255,255,255,.14)),rgba(52,28,68,.56)}
   .wst h3{padding:0 6px}
   .w1{grid-template-columns:minmax(0,1fr);gap:26px}
@@ -117,9 +116,50 @@ body:has(.wpage){background:#2a1b3c}
 }
 /* No video and no movement: a shorter way down past a still city. */
 .wstill .wscene{filter:brightness(.9)}
-.wstill .whero{height:118vh;height:118svh}
+.wstill .whero{height:100vh;height:100svh}
 @media (prefers-reduced-motion:reduce){
   .wscene{filter:brightness(.9)}
-  .whero{height:118vh;height:118svh}
+  .whero{height:100vh;height:100svh}
   .wscene video{transition:none}
 }
+
+/* v8.1: the choices, as even tiles of glass */
+.itiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;width:100%;max-width:620px;margin:36px auto 0}
+.itile{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:18px;min-height:112px;padding:18px 20px;border-radius:26px;font:inherit;font-size:17px;font-weight:500;text-align:left;color:#fff;cursor:pointer;background-color:rgba(255,255,255,.06);background-image:linear-gradient(150deg,rgba(255,255,255,.17),rgba(255,255,255,.02) 55%,rgba(255,255,255,.09));border:1px solid rgba(255,255,255,.36);box-shadow:inset 0 1px 0 rgba(255,255,255,.4);transition:background-color .18s,color .18s}
+/* Only the colour under the sheen moves: a gradient can't fade, so changing it would blink. */
+@media (hover:hover){.itile:not([aria-pressed=true]):hover{background-color:rgba(255,255,255,.18)}}
+.itile[aria-pressed=true]{background-color:#fff;color:var(--ink);border-color:#fff}
+.wpage .itile:focus-visible{border-radius:26px;outline-offset:3px}
+.iown{border:0;background:none;font:inherit;font-size:16px;color:#fff;cursor:pointer;margin-top:20px;min-height:32px;text-decoration:underline;text-underline-offset:4px;text-decoration-color:rgba(255,255,255,.5)}
+@media (max-width:760px){.itiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:26px}.itile{min-height:100px;padding:16px;font-size:16px}}
+@media (prefers-reduced-motion:reduce){.itile{transition:none}}
+.wpage .nav .links a.on{color:#fff}
+@media (max-width:760px){.ipills{gap:9px}.ipill{min-height:46px;padding:0 18px;font-size:15.5px}}
+@media (prefers-reduced-motion:reduce){.ipill{transition:none}}
+.wlogo{width:52px;height:52px;border-radius:15px;flex:none}
+
+/* How it works: three even cards, with the pictures drawn on the same glass */
+.wthree{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
+.wthree .wst{padding:28px;border-radius:32px;display:flex;flex-direction:column}
+.wthree h3{margin-top:28px;font-size:21px}
+.wthree p{color:rgba(255,255,255,.86);font-size:16px;line-height:1.45;margin-top:8px;text-wrap:balance}
+.wart{height:230px;display:flex;align-items:center;justify-content:center;color:#fff}
+.wpick{flex-direction:column;gap:9px}
+.wpick span,.wjoin span{background:linear-gradient(150deg,rgba(255,255,255,.24),rgba(255,255,255,.08) 55%,rgba(255,255,255,.16));border:1px solid rgba(255,255,255,.38);box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+.wpick span{width:100%;max-width:230px;padding:14px 20px;border-radius:20px;font-size:16px}
+.wpick .on{background:#fff;color:var(--ink);border-color:#fff}
+.wjoin{flex-direction:column}
+.wjoin span{width:100%;max-width:230px;padding:15px 20px;border-radius:22px;font-size:18px;font-weight:600}
+.wjoin i{display:block;font-style:normal;font-weight:400;font-size:14px;color:rgba(255,255,255,.86);margin-bottom:2px}
+.wjoin b{position:relative;width:2px;height:44px;background:linear-gradient(rgba(255,255,255,.5),#ffe9c2,rgba(255,255,255,.5))}
+.wjoin b:after{content:"";position:absolute;left:-5px;top:16px;width:12px;height:12px;border-radius:50%;background:#ffe9c2;box-shadow:0 0 22px 9px rgba(255,200,120,.65)}
+.wday{flex-direction:column;gap:8px}
+.wday i{font-style:normal;font-size:19px}
+.wday b{font-size:clamp(46px,5.2vw,66px);font-weight:500;letter-spacing:-.045em;line-height:1;text-shadow:0 0 44px rgba(255,200,130,.75)}
+.wend{margin-top:140px}
+.foot.wfoot{margin-top:140px}
+@media (max-width:960px){.wthree{grid-template-columns:minmax(0,1fr);gap:14px}.wart{height:200px}.wthree .wst{padding:24px}.wthree h3{padding:0;margin-top:20px}.wend{margin-top:88px}.foot.wfoot{margin-top:88px}}
+/* A face, with the company as its badge */
+.wface{position:relative;flex:none;width:58px;height:58px}
+.wface img:first-child{width:58px;height:58px;border-radius:50%;object-fit:cover;display:block}
+.wface img+img{position:absolute;right:-5px;bottom:-4px;width:26px;height:26px;border-radius:9px;box-shadow:0 0 0 1.5px rgba(255,255,255,.85)}

@@ -3,10 +3,12 @@
 import { useEffect, useRef } from 'react';
 import hero from '../../../public/hero/hero.json';
 import { REST, PHONE_MAX, clamp, ease, scene, shows, spots, towerAt, type Hero } from '../../../lib/front/flight';
-import type { FrontPerson } from '../../../lib/front/people';
-import { CreatorAvatar } from '../CreatorAvatar';
+
+/** Someone on a tower: they are on EarnKit and said they can be shown. Never with what they are looking for. */
+export type TowerPerson = { name: string; photo: string; role: string; company: string; logo: string };
 
 const H = hero as unknown as Hero;
+const NOBODY: TowerPerson[] = [];
 const file = (name: string) => `/hero/${name}`;
 
 /** The connection asked for less data. Not every browser tells. */
@@ -20,7 +22,7 @@ const savesData = () => (navigator as Navigator & { connection?: { saveData?: bo
  *
  * still: no video and no movement (reduced motion, or a connection that saves data).
  */
-export function Flight({ people, still }: { people: FrontPerson[]; still: boolean }) {
+export function Flight({ people = NOBODY, still }: { people?: TowerPerson[]; still: boolean }) {
   const layer = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -111,7 +113,7 @@ export function Flight({ people, still }: { people: FrontPerson[]; still: boolea
         say.style.pointerEvents = s > 0.45 ? 'none' : '';
       }
 
-      const stand = spots(cards.length, calm)[phone ? 'phone' : 'desktop'];
+      const stand = spots(cards.length, calm, W / Hh < 1.25)[phone ? 'phone' : 'desktop'];
       const leaving = 1 - clamp((s - 0.78) / 0.2);
       const k = phone ? 0.72 : 0.86;
       cards.forEach((c, i) => {
@@ -130,7 +132,7 @@ export function Flight({ people, still }: { people: FrontPerson[]; still: boolea
             a = calm ? 1 : shows(spot, shown, clamp((seen - 1500) / 900));
             // Never over the words while they can be read.
             const gap = Math.min(...text.map((r) => Math.max(r.l - (mid + w / 2), mid - w / 2 - r.r, r.t - y + lift - (Y - 24), Y - 24 - h - (r.b - y + lift))));
-            a *= Math.max(1 - fade, calm ? +(gap > 0) : clamp(gap / 8)) * leaving;
+            a *= Math.max(1 - fade, calm ? +(gap > 0) : clamp((gap - 12) / 8)) * leaving;
             c.style.transform = `translate3d(${mid}px,${Y - 24 + (calm ? 0 : 10 * (1 - a))}px,0) translate(-50%,-100%) scale(${k})`;
             c.style.setProperty('--pin', `${(X - mid) / k}px`);
           }
@@ -273,11 +275,16 @@ export function Flight({ people, still }: { people: FrontPerson[]; still: boolea
       </div>
       <div className="wshade" />
       {people.map((c) => (
-        <div className="wk" key={c.handle}>
-          <CreatorAvatar name={c.name} handle={c.handle} url={c.avatarUrl} size={56} />
+        <div className="wk" key={c.name}>
+          <span className="wface">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={c.photo} alt="" width={58} height={58} />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={c.logo} alt="" width={26} height={26} />
+          </span>
           <span>
             <b>{c.name}</b>
-            <i>{c.roles}</i>
+            <i>{c.role}, {c.company}</i>
           </span>
         </div>
       ))}

@@ -7,6 +7,7 @@ import { payQuote } from '../booking/quote'
 import { now as clockNow } from '../clock'
 import { plainEmail } from '../email-address'
 import { authSecret } from '../auth/session'
+import { makeLimiter } from '../rate-limit'
 import { BOTH_KINDS, displayName, noticeCopy, type Notice, type NoticeBooking, type NoticeKind, type NotifyKind, type Person } from './copy'
 import { CALL_MONEY_KINDS, CALL_NOTICE_KINDS, callNoticeCopy, callNotices, emailLimit, missedDeadline, TIME_KINDS, unlink, type CallBooking, type CallNoticeKind, type Due } from './call-copy'
 import { EMAIL_FROM, EMAIL_ORIGIN, renderEmail, type RenderedEmail } from './email-html'
@@ -586,6 +587,23 @@ export async function notify(kind: NotifyKind, booking: NoticeSource): Promise<v
     await record(kind, booking, `${booking.code}:${kind}`)
   } catch (e) {
     logged(kind, e)
+  }
+}
+
+/** Emails about intro requests in a day. /admin has every one. */
+const DAILY_INTRO_EMAILS = 50
+const introMail = makeLimiter(DAILY_INTRO_EMAILS, 24 * 3600_000)
+
+/** One email to the owner about something that isn't a booking (an intro request), in the background. Never throws. */
+export function tellOwner(n: Notice, key: string): void {
+  try {
+    const to = process.env.KIT_OWNER_EMAIL?.trim()
+    const send = sender()
+    if (!to || !send || !introMail('all')) return
+    const m = renderEmail(n, { handle: null, offUrl: null })
+    track(send({ to, from: EMAIL_FROM, ...m, idempotencyKey: key }).catch((e) => logged('owner email', e)))
+  } catch (e) {
+    logged('owner email', e)
   }
 }
 
