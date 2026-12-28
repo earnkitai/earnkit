@@ -8,6 +8,9 @@ export type Tx = TransactionSql
 
 export const DAY_MS = 86_400_000
 
+/** Whether intros run at all: their emails, and their part of the hourly sweep. KIT_INTROS: in production only when it is 1; elsewhere unless it is 0. */
+export const introsOn = (env: Record<string, string | undefined> = process.env): boolean => (env.NODE_ENV === 'production' ? env.KIT_INTROS?.trim() === '1' : env.KIT_INTROS?.trim() !== '0')
+
 /** Who is asking, as the server knows it: the X session's account, and the link they came with (readLink). Never from the page's data. */
 export type Asker = { xUserId?: string | null; link?: Link | null }
 
@@ -43,10 +46,10 @@ export async function inTx<T>(run: (tx: Tx) => Promise<T>): Promise<T | { error:
  * is paired with whom (confirming, pairing, asking). refund: whose first refund it is. Taken before any row lock, but for refund,
  * whose holders wait for nothing else.
  */
-export const oneAtATime = (tx: Tx, what: 'people' | 'refund') => tx`select pg_advisory_xact_lock(hashtext(${`kit.intros:${what}`}))`
+export const oneAtATime = (tx: Tx, what: 'people' | 'refund' | 'owner') => tx`select pg_advisory_xact_lock(hashtext(${`kit.intros:${what}`}))`
 
-export type IntroEmailKind = 'ask' | 'yes' | 'meet' | 'refund'
-/** An email about an intro is due: written with the move, sent from the table (Task 3). Once ever for each kind. */
+export type IntroEmailKind = 'ask' | 'yes' | 'meet' | 'remind_1' | 'remind_5' | 'did_you_meet' | 'refund'
+/** An email about an intro is due: written with the move, sent from the table (lib/intros/mail.ts). Once ever for each kind. */
 export const queue = (tx: Tx, kind: IntroEmailKind, intros: { id: number; code: string }[], now: Date) =>
   tx`insert into intro_emails ${tx(intros.map((i) => ({ dedupe_key: `${kind}:${i.code}`, kind, intro_id: i.id, created_at: now })))} on conflict do nothing`
 /** The email about a payment we never counted and sent back, once for each payment. Its key ends in the payment's id. */

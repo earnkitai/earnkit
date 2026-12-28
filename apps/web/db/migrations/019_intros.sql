@@ -81,6 +81,7 @@ create table if not exists kit.intros (
   refund_asked_at timestamptz,
   refunding_at timestamptz,
   refunded_at timestamptz,
+  refund_checked_at timestamptz, -- when we last looked whether a refund that had arrived failed after all (checkRefunds in lib/intros/pay.ts)
   -- What only the owner can solve about this payment, and since when; null once it is solved (OwnerWhy in lib/intros/base.ts).
   owner_why text check (owner_why in ('page_unknown', 'page_other', 'page_stuck', 'unreadable', 'refused', 'failed', 'balance')),
   owner_since timestamptz,
@@ -117,6 +118,7 @@ create table if not exists kit.intro_returns (
   refund_id text check (char_length(refund_id) <= 255),
   created_at timestamptz not null default now(),
   done_at timestamptz,
+  refund_checked_at timestamptz,
   owner_why text check (owner_why in ('unreadable', 'refused', 'failed', 'balance')),
   owner_since timestamptz,
   by_hand_why text,
@@ -129,20 +131,36 @@ create table if not exists kit.intro_returns (
 -- The emails to send, each once: written with the move that makes it due, in the same transaction. Whom it goes to and what it
 -- says is read from the rows when it is sent. address (a hash, as above) and nonce: what a confirm email is for;
 -- once that person's row waits for another address or code, it is not sent (confirmToSend in lib/intros/people.ts).
+-- A row ends in one of three ways (lib/intros/mail.ts): sent_at; closed_at, when its moment had passed; gave_up_at, for the owner.
+-- next_at: not before then; also how a run keeps a row to itself while it sends. maybe_at: the first try that may have gone out
+-- without us knowing. error: what went wrong, or why it was closed.
 create table if not exists kit.intro_emails (
   dedupe_key text primary key check (char_length(dedupe_key) <= 100),
-  kind text not null check (kind in ('confirm', 'ask', 'yes', 'meet', 'did_you_meet', 'refund', 'returned')),
+  kind text not null check (kind in ('confirm', 'ask', 'yes', 'meet', 'remind_1', 'remind_5', 'did_you_meet', 'refund', 'returned', 'owner')),
   intro_id bigint references kit.intros (id),
   person_id bigint references kit.intro_people (id) on delete cascade,
   address text check (char_length(address) = 22),
   nonce text check (char_length(nonce) <= 40),
   created_at timestamptz not null default now(),
   sent_at timestamptz,
+  closed_at timestamptz,
+  gave_up_at timestamptz,
   tries int not null default 0,
+  next_at timestamptz,
+  maybe_at timestamptz,
   error text check (char_length(error) <= 300),
+  check (num_nonnulls(sent_at, closed_at, gave_up_at) <= 1),
   check (case when kind = 'confirm' then person_id is not null and address is not null and nonce is not null and intro_id is null
-    else intro_id is not null and person_id is null and address is null and nonce is null end)
+    else (intro_id is null) = (kind = 'owner') and person_id is null and address is null and nonce is null end)
 );
 create index if not exists intro_emails_intro_idx on kit.intro_emails (intro_id);
 create index if not exists intro_emails_person_idx on kit.intro_emails (person_id);
-create index if not exists intro_emails_unsent_idx on kit.intro_emails (created_at) where sent_at is null;
+create index if not exists intro_emails_unsent_idx on kit.intro_emails (coalesce(next_at, created_at)) where sent_at is null and closed_at is null and gave_up_at is null;
+
+-- What the owner was told, each thing once (lib/intros/owner-mail.ts). email: the one that says it; when that one is given up, these go
+-- too, so that the next one says it.
+create table if not exists kit.intro_told (
+  what text primary key check (char_length(what) <= 400),
+  email text not null references kit.intro_emails (dedupe_key) on delete cascade
+);
+create index if not exists intro_told_email_idx on kit.intro_told (email);
