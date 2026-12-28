@@ -3877,7 +3877,7 @@ EarnKit introduces founders to people who already need what they build, for $400
 
 - **The switch.** `introsOn()` (`lib/intros/base.ts`): in production only with `KIT_INTROS=1`, elsewhere unless `KIT_INTROS=0`. Off: the site is v8.0 as it
   was (`/`, `/people/welcome`, nav, footer, sitemap, the card on `/home`), and every page of the intros is a 404, and reads nothing: `onlyWhenOn()` comes first in each, as Next runs a page beside its layout. Only `/intro/off` always works, as sent
-  emails link to it. Pages, `Nav` and `Footer` ask the switch at request time (`await connection()`), never while building.
+  emails link to it, and the hourly sweep still settles money that is open (`MONEY_STEPS` in `sweep.ts`, `MONEY_MAIL` in `base.ts`). On: calls can't be asked for (`offered()` in `lib/creator-page.ts`, `askCallAction`); booked ones go on. Pages, `Nav` and `Footer` ask the switch at request time (`await connection()`), never while building.
 - **Who is asking** is read from cookies in one place, `lib/intros/who.ts`. `kit_intro` holds a person link (from an email, or from typing the code), `kit_intro_at_<code>` the link of one intro, at most twenty, all of one person and address,
   `kit_intro_waiting` says which row this browser may type the code for. Both are HttpOnly. `asker()` is for everything but the code, `waiter()` for the code
   alone. The token is in an address only at `/intro/open`, which sets the cookie and goes on to a clean one.
@@ -3890,12 +3890,12 @@ EarnKit introduces founders to people who already need what they build, for $400
   questions, then the code), `/intros` (the list and the settings), `/intros/needs`, `/i/<code>` (one intro, for either side). They hold no rules: a page draws
   what `viewIntro` or `myIntros` returned, and `actions.ts` calls `lib/intros`. Opening a page never answers, pays or introduces; `?say=` only puts one button first.
 - **`/intro` steps** live in `?q=`, moved with `history.pushState`, so Back and a reload work. How deep an entry is is kept on the history entry itself. The answers
-  wait in `localStorage` for an hour (`draft.ts`), over the way to X too. A form saves as the X session, never as an opened link.
+  wait in `localStorage` for an hour (`draft.ts`), over the way to X too. What a link filled in (`lib/intro-link.ts`) is kept only once something is pressed on that page, so a link opened in a second tab can't replace the answers of the first; `fromLink` keeps the summary on the last step. A form saves as the X session, never as an opened link.
 - **Money.** `pay` returns Stripe's page. Back at `/i/<code>?paid=1` the page asks our server, which asks Stripe; the address proves nothing. In a browser that lost our cookies that address says the same for every code (`Returned`), and `settleReturn` counts what Stripe says was paid. "Not this time" is
   `passAndClose`, never `pass`. After every move `after()` sends what is due (`sendNow`).
 - **Before the payment** nothing of the person reaches the browser: not in the HTML, the data, an action's answer or the logo's address. `e2e/intros/journey.spec.ts` reads
   them all for it.
-- **People on the towers** (`lib/intros/shown.ts`): who turned "Show me on EarnKit" on, has a confirmed address and an X photo, and is not the person of an intro that is asked or waits for the payment, so no founder can guess. At most four, others each time, and
+- **People on the towers** (`lib/intros/shown.ts`): who turned "Show me on EarnKit" on, has a confirmed address and an X photo, and has the owner's yes to exactly what is shown (`front_look` is that text, compared with the row at every read, so any change takes them away at once). Never add a condition about their intros: a face that comes or goes with one tells a founder who was asked. At most four, others each time, and
   nobody after a second of waiting. No field says what they look for.
 - **Steps.** `Screen` ignores taps for 400 ms after a new screen (`data-hold`), and gives the focus to the box that is wrong, else to the title. `Forgets` is a form after which
   the browser may be somebody else's (sign out, "Not you?", "Continue as"): it clears the saved answers.
@@ -3905,7 +3905,8 @@ EarnKit introduces founders to people who already need what they build, for $400
 - **Walking it locally.** With `KIT_FAKE_STRIPE=1` and `KIT_FAKE_MAIL=1` (both refused in production) `/test` lets one browser be both people, `/test/mail` reads the
   emails, `/test/pay/<id>` stands in for Stripe. The fakes live in the server's memory: a restart forgets payments and emails.
 - **The owner** (`/admin`): `lib/intros/desk.ts` reads what waits, `app/admin/intro-actions.ts` acts. Each action asks the session for the owner, compares Origin
-  with our host (Next lets a call without one pass), and `lib/intros` checks both the owner and the state again. `/admin/logo/<id>` is the owner's too.
+  with our host (Next lets a call without one pass), and `lib/intros` checks both the owner and the state again. `/admin/logo/<id>` is the owner's too. On `/i/<code>` `viewOrLook`
+  adds the owner's read-only view where an opened link has no part; any other view through the X session is thrown away.
 - **Words follow the switch.** `docsNow()` picks `INTROS_DOCS` or `CALLS_DOCS`; terms, privacy, `llms.txt`, the layout's metadata and the MCP server ask `introsOn()` at
   request time. `get_intro` and the links it makes are `lib/mcp/tools.ts` and `lib/intro-link.ts`.
 - **Tests.** `lib/intros/*.test.ts`, `lib/safe-fetch.test.ts`. e2e runs twice: `playwright.config.ts` with intros off, `playwright.intros.config.ts`
