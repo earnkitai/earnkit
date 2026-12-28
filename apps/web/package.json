@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "next start",
     "test": "tsx --test --test-concurrency=1 \"lib/**/*.test.ts\"",
-    "e2e": "playwright test",
+    "e2e": "playwright test && playwright test -c playwright.intros.config.ts",
     "migrate": "tsx scripts/migrate.mts",
     "brand-assets": "tsx scripts/brand-assets.mts"
   },
