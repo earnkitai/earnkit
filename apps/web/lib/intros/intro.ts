@@ -38,12 +38,12 @@ export const UNREACHABLE = "We can't reach this person any more, so we can't int
 
 export type IntroRow = {
   id: number; code: string; founderId: number; personId: number; founderX: string | null; personX: string | null; founderEmail: string; personEmail: string
-  byHand: boolean; state: IntroState; need: Field | null; kind: Meet | null; team: Team | null; timing: Timing | null; priceCents: number; bookingLink: string | null; checkoutId: string | null; paymentId: string | null
+  byHand: boolean; state: IntroState; need: Field | null; kind: Meet | null; team: Team | null; timing: Timing | null; priceCents: number; bookingLink: string | null; checkoutId: string | null; checkoutKey: string | null; paymentId: string | null
   refundId: string | null; refundWhy: RefundWhy | null; askedAt: Date | null; answeredAt: Date | null; introducedAt: Date | null
 }
 export const toIntro = (r: Record<string, any>): IntroRow => ({
   id: Number(r.id), code: r.code, founderId: Number(r.founder_id), personId: Number(r.person_id), founderX: r.founder_x, personX: r.person_x, founderEmail: r.founder_email, personEmail: r.person_email,
-  byHand: r.by_hand, state: r.state, need: r.need, kind: r.kind, team: r.team, timing: r.timing, priceCents: r.price_cents, bookingLink: r.booking_link, checkoutId: r.checkout_id, paymentId: r.payment_id,
+  byHand: r.by_hand, state: r.state, need: r.need, kind: r.kind, team: r.team, timing: r.timing, priceCents: r.price_cents, bookingLink: r.booking_link, checkoutId: r.checkout_id, checkoutKey: r.checkout_key, paymentId: r.payment_id,
   refundId: r.refund_id, refundWhy: r.refund_why, askedAt: r.asked_at, answeredAt: r.answered_at, introducedAt: r.introduced_at,
 })
 
@@ -67,7 +67,7 @@ export const overdue = (i: IntroRow, now: Date): boolean =>
   (i.state === 'yes' && !i.checkoutId && now.getTime() >= i.answeredAt!.getTime() + PAY_DAYS * DAY_MS)
 
 /** An intro with who its two people are, for toIntro. */
-export const COLUMNS = `i.id, i.code, i.founder_id, i.person_id, i.by_hand, i.state, i.need, i.kind, i.team, i.timing, i.price_cents, i.booking_link, i.checkout_id, i.payment_id,
+export const COLUMNS = `i.id, i.code, i.founder_id, i.person_id, i.by_hand, i.state, i.need, i.kind, i.team, i.timing, i.price_cents, i.booking_link, i.checkout_id, i.checkout_key, i.payment_id,
   i.refund_id, i.refund_why, i.asked_at, i.answered_at, i.introduced_at, f.x_user_id as founder_x, p.x_user_id as person_x, f.email as founder_email, p.email as person_email`
 
 /** The intro with its row locked until the transaction ends. Also for the payment steps, which keep their checkout on it. */
@@ -207,13 +207,15 @@ export async function approveRefund(code: string, who: Asker, now: Date = clockN
 /**
  * Stripe says this intro is paid; the caller has checked amount, currency and metadata. After a yes it counts, however late. On an
  * intro that has ended the money goes straight back (state refunding). card: Stripe's fingerprint of the card, when it gives one.
- * Twice is fine; a second, different payment is refused with ALREADY_PAID, for the caller to return.
+ * Twice is fine; a second, different payment is refused with ALREADY_PAID, for the caller to return. One that is already on its
+ * way back (intro_returns) never counts.
  */
 export async function markPaid(code: string, paid: { checkoutId: string; paymentId: string; card?: string | null }, now: Date = clockNow()): Promise<Moved> {
   return inTx(async (tx): Promise<Moved> => {
     const i = await lockIntro(tx, code)
     if (!i) return { error: NOT_FOUND }
     if (i.paymentId) return i.paymentId === paid.paymentId ? { state: i.state } : { error: ALREADY_PAID }
+    if ((await tx`select 1 from intro_returns where payment_id = ${paid.paymentId}`).length) return { error: MOVED_ON }
     const set = { checkout_id: paid.checkoutId, payment_id: paid.paymentId, card_fingerprint: paid.card ?? null, founder_address: addressKey(i.founderEmail), paid_at: now }
     if (i.state === 'yes') return save(tx, i, { to: 'paid', set }, now)
     if (['expired', 'passed', 'dropped', 'no'].includes(i.state)) return save(tx, i, { to: 'refunding', set: { ...set, refund_why: 'late', refunding_at: now } }, now)

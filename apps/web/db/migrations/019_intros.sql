@@ -64,6 +64,7 @@ create table if not exists kit.intros (
   price_cents int not null check (price_cents > 0),
   booking_link text check (char_length(booking_link) <= 300),
   checkout_id text unique check (char_length(checkout_id) <= 255), -- on a yes: an open Stripe page, until it is settled (cleared)
+  checkout_key text check (char_length(checkout_key) <= 60), -- the idempotency key of the page being made; none once it is saved
   payment_id text unique check (char_length(payment_id) <= 255),
   -- Who paid, however their row changes later: a hash of the founder's address, and Stripe's fingerprint of the card.
   founder_address text check (char_length(founder_address) = 22),
@@ -95,6 +96,19 @@ create index if not exists intros_person_idx on kit.intros (person_id, asked_at)
 create index if not exists intros_state_idx on kit.intros (state);
 create index if not exists intros_founder_address_idx on kit.intros (founder_address) where refund_why is not null;
 create index if not exists intros_card_idx on kit.intros (card_fingerprint) where refund_why is not null;
+
+-- Payments we never counted, so all of it goes back (lib/intros/pay.ts): amount, not the price of the intro; second, it was paid
+-- already; undone, refunded or disputed before we counted it. Written before Stripe is asked, done_at once the money is back.
+create table if not exists kit.intro_returns (
+  payment_id text primary key check (char_length(payment_id) <= 255),
+  intro_id bigint not null references kit.intros (id),
+  why text not null check (why in ('amount', 'second', 'undone')),
+  cents int not null check (cents > 0),
+  refund_id text check (char_length(refund_id) <= 255),
+  created_at timestamptz not null default now(),
+  done_at timestamptz,
+  check ((done_at is null) = (refund_id is null))
+);
 
 -- The emails to send, each once: written with the move that makes it due, in the same transaction. Whom it goes to and what it
 -- says is read from the rows when it is sent. address (a hash, as above) and nonce: what a confirm email is for;
