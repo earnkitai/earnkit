@@ -5,7 +5,7 @@ import { now as clockNow } from '../clock'
 import { plainEmail } from '../email-address'
 import { SIGN_IN } from '../home'
 import { isField, isMeet, MAX_NAME, MAX_OTHER, MAX_PICKS, MAX_SITE, type Field, type Meet, type Other } from '../intro-terms'
-import { makeLimiter } from '../rate-limit'
+import { introsPerHour, makeLimiter } from '../rate-limit'
 import { DAY_MS, inTx, oneAtATime, queueConfirm, type Asker, type Tx } from './base'
 import { addressKey, signLink, type Link, type LinkKind } from './links'
 
@@ -24,7 +24,7 @@ import { addressKey, signLink, type Link, type LinkKind } from './links'
 
 const HOUR_MS = 3600_000
 /** Forms an hour from one visitor. */
-export const INTROS_PER_HOUR = 5
+export const INTROS_PER_HOUR = introsPerHour({})
 /** Codes to one address in 24 hours, whoever asks. Counted in the database: the limit above is forgotten at each deploy. */
 export const CONFIRMS_A_DAY = 3
 export const CODE_MINUTES = 30
@@ -35,7 +35,7 @@ const FORM_DAYS = 1
 type Limiter = ReturnType<typeof makeLimiter>
 /** One store per process, even across route bundles. */
 const g = globalThis as { __kitIntros?: Limiter }
-const ipLeft: Limiter = (k) => (g.__kitIntros ??= makeLimiter(INTROS_PER_HOUR, HOUR_MS, 10_000, { evict: true }))(k)
+const ipLeft: Limiter = (k) => (g.__kitIntros ??= makeLimiter(introsPerHour(), HOUR_MS, 10_000, { evict: true }))(k)
 export function forgetIntroLimitsForTests(): void {
   g.__kitIntros = undefined
 }
@@ -178,6 +178,9 @@ async function waitingRow(who: Asker, db: Tx | typeof sql = sql): Promise<number
 
 // ---- saving ----
 
+/** The logo belongs to the website: with another one it is fetched again (lib/intros/logo.ts). */
+const logoFor = (site: string) => sql`logo = case when site = ${site} then logo end, logo_type = case when site = ${site} then logo_type end`
+
 /**
  * confirm: a code is asked for next. The same for an address that stopped our emails, which gets none. waiting: for an HttpOnly
  * cookie in this browser, without which the code does nothing; null for an X account, whose session does that. Never for the page.
@@ -220,7 +223,7 @@ export async function savePerson(input: PersonInput, who: Asker & { ip: string }
 
     let id: number
     if (me) {
-      await tx`update intro_people set ${tx(row)} where id = ${me}`
+      await tx`update intro_people set ${tx(row)}, ${logoFor(p.site)} where id = ${me}`
       id = me
     } else {
       if (!xUserId) await tx`delete from intro_people where x_user_id is null and email is null and created_at < ${new Date(now.getTime() - FORM_DAYS * DAY_MS)}`
@@ -309,7 +312,7 @@ export async function confirmPerson(who: Asker, code: string, now: Date = clockN
       const changed = known.name !== w.name || known.photo_url !== w.photo_url || known.site !== w.site
       await tx`update intro_people set ${tx({
         x_user_id: w.x_user_id, name: w.name, photo_url: w.photo_url, handle: w.handle, kind: w.kind, meets: w.meets, builds: w.builds, needs: w.needs, other: tx.json(w.other), site: w.site,
-      })}, shown = shown and ${!changed} where id = ${id}`
+      })}, shown = shown and ${!changed}, ${logoFor(w.site)} where id = ${id}`
     }
     await tx`update intro_people set email = ${email}, pending_email = null, code_nonce = null, updated_at = ${now} where id = ${id}`
     // The other forms for this address would put older answers back.
@@ -360,11 +363,21 @@ export async function stopEmails(who: Asker, now: Date = clockNow()): Promise<{ 
   return { ok: true }
 }
 
-export type MySettings = { name: string; needs: Field[]; otherNeeds: string | null; shown: boolean; email: string | null; pendingEmail: string | null; emailsOff: boolean }
+/** Their form as they last sent it, to change it or to send it again. That of the X session; without one, that of a person link. waits: an address of this X account waits for its code. */
+export async function myAnswers(who: Asker): Promise<(PersonInput & { waits: boolean }) | null> {
+  const [mine] = who.xUserId ? await sql`select id from intro_people where x_user_id = ${who.xUserId}` : []
+  const id = mine ? Number(mine.id) : await personIdOf({ link: who.link }, ['person'])
+  if (!id) return null
+  const [r] = await sql`select name, kind, meets, builds, needs, other, site, email, pending_email from intro_people where id = ${id}`
+  // An address that waits belongs to the session that typed it.
+  return { name: r.name, kind: r.kind, meets: r.meets, builds: r.builds, needs: r.needs, other: r.other, site: r.site, email: (mine && r.pending_email) || r.email, waits: !!mine && !!r.pending_email }
+}
+
+export type MySettings = { name: string; /** Without one nobody can be shown. */ photo: boolean; builds: Field; needs: Field[]; otherNeeds: string | null; shown: boolean; email: string | null; pendingEmail: string | null; emailsOff: boolean }
 /** Their own settings, for them alone. name: whose they are, as an opened link may be somebody else's. pendingEmail: only for the X session that typed it. emailsOff is about their confirmed address only: one they just typed says nothing. */
 export async function mySettings(who: Asker): Promise<MySettings | null> {
   const id = await personIdOf(who)
   if (!id) return null
-  const [r] = await sql`select x_user_id, name, needs, other, shown, email, pending_email from intro_people where id = ${id}`
-  return { name: r.name, needs: r.needs, otherNeeds: r.other.needs ?? null, shown: r.shown, email: r.email, pendingEmail: r.x_user_id && r.x_user_id === who.xUserId ? r.pending_email : null, emailsOff: r.email ? await hasStopped(r.email) : false }
+  const [r] = await sql`select x_user_id, name, photo_url, builds, needs, other, shown, email, pending_email from intro_people where id = ${id}`
+  return { name: r.name, photo: !!r.photo_url, builds: r.builds, needs: r.needs, otherNeeds: r.other.needs ?? null, shown: r.shown, email: r.email, pendingEmail: r.x_user_id && r.x_user_id === who.xUserId ? r.pending_email : null, emailsOff: r.email ? await hasStopped(r.email) : false }
 }

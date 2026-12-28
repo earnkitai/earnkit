@@ -12,7 +12,8 @@ import {
 import type { Page } from './stripe'
 import { StripeError } from './stripe'
 import { dueEmails, later, linkTo, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
-import { MONEY_BACK_SAYS, viewIntro, type MoneyBack } from './view'
+import { MONEY_BACK_SAYS, type MoneyBack } from './money-back'
+import { viewIntro } from './view'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
 const NOW = new Date('2027-01-10T10:00:00Z')

@@ -83,6 +83,9 @@ export const pastesPerHour = (env: Record<string, string | undefined> = process.
 /** Actions one person may take on bookings a minute, payment steps too: 20. KIT_ACT_PER_MINUTE raises it in e2e. */
 export const actsPerMinute = (env: Record<string, string | undefined> = process.env) => limit(env, 'KIT_ACT_PER_MINUTE', 20)
 
+/** Forms an hour from one visitor who asks for an intro: 5. KIT_INTROS_PER_HOUR raises it for e2e and local use. */
+export const introsPerHour = (env: Record<string, string | undefined> = process.env) => limit(env, 'KIT_INTROS_PER_HOUR', 5)
+
 const DAY_MS = 86_400_000
 const DEFAULT_COLD_PER_DAY = 10
 

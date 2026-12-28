@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { Avatar } from '../Avatar';
 import hero from '../../../public/hero/hero.json';
 import { REST, PHONE_MAX, clamp, ease, scene, shows, spots, towerAt, type Hero } from '../../../lib/front/flight';
 
 /** Someone on a tower: they are on EarnKit and said they can be shown. Never with what they are looking for. */
-export type TowerPerson = { name: string; photo: string; role: string; company: string; logo: string };
+export type TowerPerson = { name: string; photo: string | null; role: string; company?: string; logo?: string };
 
 const H = hero as unknown as Hero;
 const NOBODY: TowerPerson[] = [];
@@ -22,7 +23,7 @@ const savesData = () => (navigator as Navigator & { connection?: { saveData?: bo
  *
  * still: no video and no movement (reduced motion, or a connection that saves data).
  */
-export function Flight({ people = NOBODY, still }: { people?: TowerPerson[]; still: boolean }) {
+export function Flight({ people = NOBODY, still, calls = false }: { people?: TowerPerson[]; still: boolean; /** On the calls home page. */ calls?: boolean }) {
   const layer = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -113,7 +114,7 @@ export function Flight({ people = NOBODY, still }: { people?: TowerPerson[]; sti
         say.style.pointerEvents = s > 0.45 ? 'none' : '';
       }
 
-      const stand = spots(cards.length, calm, W / Hh < 1.25)[phone ? 'phone' : 'desktop'];
+      const stand = spots(cards.length, calm, W / Hh < 1.25, calls)[phone ? 'phone' : 'desktop'];
       const leaving = 1 - clamp((s - 0.78) / 0.2);
       const k = phone ? 0.72 : 0.86;
       cards.forEach((c, i) => {
@@ -259,7 +260,7 @@ export function Flight({ people = NOBODY, still }: { people?: TowerPerson[]; sti
       video.load();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [still, people.length]);
+  }, [still, calls, people.length]);
 
   return (
     <div className="wfly" aria-hidden="true" ref={layer}>
@@ -274,17 +275,16 @@ export function Flight({ people = NOBODY, still }: { people?: TowerPerson[]; sti
         <video muted playsInline preload="none" tabIndex={-1} disablePictureInPicture />
       </div>
       <div className="wshade" />
-      {people.map((c) => (
-        <div className="wk" key={c.name}>
+      {people.map((c, i) => (
+        <div className="wk" key={i}>
           <span className="wface">
+            <Avatar url={c.photo} label={c.name} size={58} />
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={c.photo} alt="" width={58} height={58} />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={c.logo} alt="" width={26} height={26} />
+            {c.logo && <img src={c.logo} alt="" width={26} height={26} />}
           </span>
           <span>
             <b>{c.name}</b>
-            <i>{c.role}, {c.company}</i>
+            <i>{[c.role, c.company].filter(Boolean).join(', ')}</i>
           </span>
         </div>
       ))}

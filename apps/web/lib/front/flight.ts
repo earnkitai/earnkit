@@ -46,15 +46,20 @@ export type Spot = { tower: string; from: number; to: number }
 
 /**
  * Where `n` people stand, first person first. Never more spots than people, so a tower without someone
- * has no card. square: the window cuts off the towers at the sides, so the ones in the middle come first. still: the picture stays on its first frame, where only these towers have room around them.
+ * has no card. calls: the calls home page, whose words have gone before anyone stands near them. square: the window cuts off the towers at the sides, so the ones in the middle come first. still: the picture stays on its first frame, where only these towers have room around them.
  */
-export function spots(n: number, still = false, square = false): { desktop: Spot[]; phone: Spot[] } {
+export function spots(n: number, still = false, square = false, calls = false): { desktop: Spot[]; phone: Spot[] } {
   const plaza = { tower: 'plaza', from: 0, to: 0.27 }
   const wfc = { tower: 'wfc', from: 0.08, to: 0.58 }
   // These two are near the words: where there is room they are there from the start, elsewhere once the words have gone.
   const chase = { tower: 'chase', from: 0, to: 0.74 }
   const woolworth = { tower: 'woolworth', from: 0, to: 0.8 }
   if (still) return { desktop: [wfc, plaza].slice(0, Math.max(0, n)), phone: n > 0 ? [woolworth] : [] }
+  if (calls) {
+    const late = [{ ...chase, from: 0.27 }, { ...woolworth, from: 0.42 }]
+    const phone = [{ ...woolworth, from: 0.26, to: n === 1 ? 1 : 0.36 }, { tower: 'esb', from: 0.36, to: 1 }]
+    return { desktop: (n <= 2 ? [wfc, plaza] : [plaza, wfc, ...late]).slice(0, Math.max(0, n)), phone: phone.slice(0, Math.max(0, n)) }
+  }
   // With one or two people, both are on the first screen, and the first one stays in sight the longest.
   const desktop = square ? [chase, woolworth, wfc, plaza] : n <= 2 ? [wfc, plaza] : [plaza, wfc, chase, woolworth]
   // A phone has room for one card at a time, under the words.

@@ -4,6 +4,8 @@ import { sql } from '../db'
 import type { Field, Meet, Other, Team, Timing } from '../intro-terms'
 import type { Asker, RefundWhy } from './base'
 import { COLUMNS, isCode, isFounder, isPerson, overdue, toIntro, type IntroRow, type IntroState } from './intro'
+import { toLogo, type Logo } from './logo'
+import type { MoneyBack } from './money-back'
 import { personIdOf, stoppedOf } from './people'
 
 /**
@@ -16,18 +18,7 @@ import { personIdOf, stoppedOf } from './people'
  */
 
 /** Someone as the other side sees them once they may. */
-export type Face = { name: string; photoUrl: string | null; handle: string | null; site: string }
-
-/** Where the founder's money is once it goes back. delayed: something went wrong and we are on it, also after we mailed that it is on its way. */
-export type MoneyBack = 'on_its_way' | 'delayed' | 'card' | 'another_way' | 'bank'
-/** What their page says about it. */
-export const MONEY_BACK_SAYS: Record<MoneyBack, string> = {
-  on_its_way: 'Your money is on its way back. Banks usually take 5 to 10 business days.',
-  delayed: "Your refund is taking longer than usual. We're on it.",
-  card: 'Your money went back to the card you paid with. Banks usually take 5 to 10 business days to show it.',
-  another_way: 'We sent your money back another way, not to the card you paid with.',
-  bank: 'Your bank gave you your money back.',
-}
+export type Face = { name: string; photoUrl: string | null; handle: string | null; site: string; /** Their company's, at /i/<code>/logo. */ logo: boolean }
 
 export type FounderView =
   | { side: 'founder'; code: string; state: 'waiting'; kind: Meet }
@@ -65,6 +56,7 @@ export type PersonView = {
   /** What the founder builds, and in their own words where they gave them. */
   builds: Field
   buildsWords: string | null
+  founderKind: Meet
   founder: Face
   bookingLink: string | null
 }
@@ -93,7 +85,7 @@ const PERSON_STATE: Record<IntroState, PersonView['state'] | null> = {
 /** While we hold the founder's money for this meeting. */
 const REVEALED: IntroState[] = ['paid', 'introduced', 'met', 'refund_asked']
 
-const face = (p: Row): Face => ({ name: p.name, photoUrl: p.photo_url ?? null, handle: p.handle ?? null, site: p.site })
+const face = (p: Row): Face => ({ name: p.name, photoUrl: p.photo_url ?? null, handle: p.handle ?? null, site: p.site, logo: p.has_logo === true })
 const side = (p: Row): Side => ({ ...face(p), id: p.id, kind: p.kind, builds: p.builds, needs: p.needs, other: p.other, email: p.email })
 
 function moneyBack(i: IntroRow): MoneyBack | null {
@@ -121,7 +113,7 @@ function personView(i: IntroRow, founder: Row): PersonView | null {
   const state = i.askedAt ? PERSON_STATE[i.state] : null
   if (!state) return null
   return {
-    side: 'person', code: i.code, state, need: i.need, builds: founder.builds, buildsWords: founder.other.builds ?? null, founder: face(founder),
+    side: 'person', code: i.code, state, need: i.need, builds: founder.builds, buildsWords: founder.other.builds ?? null, founderKind: founder.kind, founder: face(founder),
     bookingLink: state === 'introduced' ? i.bookingLink : null,
   }
 }
@@ -131,7 +123,7 @@ const ownerView = (i: IntroRow, founder: Row, person: Row): OwnerView => ({
 })
 
 const someone = (t: 'f' | 'p') =>
-  `jsonb_build_object(${['id', 'name', 'photo_url', 'handle', 'site', 'kind', 'builds', 'needs', 'other', 'email'].map((c) => `'${c}', ${t}.${c}`).join(', ')})`
+  `jsonb_build_object(${['id', 'name', 'photo_url', 'handle', 'site', 'kind', 'builds', 'needs', 'other', 'email'].map((c) => `'${c}', ${t}.${c}`).join(', ')}, 'has_logo', ${t}.logo is not null)`
 const PAIR = `select ${COLUMNS}, ${someone('f')} as founder, ${someone('p')} as person, exists (select 1 from intro_returns b where b.intro_id = i.id) as returned
   from intros i join intro_people f on f.id = i.founder_id join intro_people p on p.id = i.person_id`
 
@@ -151,6 +143,15 @@ export async function viewIntro(code: string, who: Asker, now: Date = clockNow()
   if (isFounder(who, i)) return founderView(i, r, await stoppedOf([i.personEmail]))
   if (isPerson(who, i)) return personView(i, r.founder)
   return isOwner(who.xUserId) ? ownerView(i, r.founder, r.person) : null
+}
+
+/** The logo of the other side's company, for whoever sees their face now. */
+export async function logoOfOther(code: string, who: Asker, now: Date = clockNow()): Promise<Logo | null> {
+  const v = await viewIntro(code, who, now)
+  const other = v?.side === 'founder' && 'person' in v && v.person ? 'person' : v?.side === 'person' ? 'founder' : null
+  if (!other) return null
+  const [r] = await sql`select logo, logo_type from intro_people p join intros i on p.id = ${other === 'person' ? sql`i.person_id` : sql`i.founder_id`} where i.code = ${code}`
+  return toLogo(r)
 }
 
 /**

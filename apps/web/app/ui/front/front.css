@@ -23,7 +23,8 @@ body:has(.wpage){background:#2a1b3c}
 /* The bar on top, in light */
 .wpage .nav .links,.wpage .nav .logolink,.wpage .nav .bellbtn,.wpage .nav .burger{color:#fff}
 .wpage .nav .bellbtn:hover{background:rgba(255,255,255,.14)}
-.wpage .nav .signin{color:#fff;background:linear-gradient(150deg,rgba(255,255,255,.26),rgba(255,255,255,.10));border-color:rgba(255,255,255,.42);box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+.wpage .nav .navbtn{background:#fff;color:var(--ink)}
+.wpage .nav .signin:where(:not(.btn)){color:#fff;background:linear-gradient(150deg,rgba(255,255,255,.26),rgba(255,255,255,.10));border-color:rgba(255,255,255,.42);box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
 .wpage .nav .menusheet,.wpage .nav .bellpanel{color:var(--ink);background:rgba(255,250,248,.96)}
 .wpage :is(a,button):focus-visible{outline:2px solid #fff;outline-offset:3px;border-radius:12px}
 .wpage .btn:focus-visible{border-radius:999px;outline-offset:4px}
@@ -161,5 +162,21 @@ body:has(.wpage){background:#2a1b3c}
 @media (max-width:960px){.wthree{grid-template-columns:minmax(0,1fr);gap:14px}.wart{height:200px}.wthree .wst{padding:24px}.wthree h3{padding:0;margin-top:20px}.wend{margin-top:88px}.foot.wfoot{margin-top:88px}}
 /* A face, with the company as its badge */
 .wface{position:relative;flex:none;width:58px;height:58px}
-.wface img:first-child{width:58px;height:58px;border-radius:50%;object-fit:cover;display:block}
-.wface img+img{position:absolute;right:-5px;bottom:-4px;width:26px;height:26px;border-radius:9px;box-shadow:0 0 0 1.5px rgba(255,255,255,.85)}
+.wface .av{width:58px;height:58px;border-radius:50%;object-fit:cover;display:flex;font-size:22px}
+.wface .av+img{position:absolute;right:-5px;bottom:-4px;width:26px;height:26px;border-radius:9px;box-shadow:0 0 0 1.5px rgba(255,255,255,.85)}
+
+/* The calls home page (v8.0), shown while intros are off: white cards, and a longer way down. */
+.wcalls .wk{color:var(--ink);background:linear-gradient(150deg,rgba(255,255,255,.88),rgba(255,250,247,.70));-webkit-backdrop-filter:none;backdrop-filter:none;border-color:rgba(255,255,255,.92);box-shadow:0 24px 60px rgba(40,16,50,.34)}
+.wcalls .wk i{color:var(--ink2)}
+.wcalls .wface,.wcalls .wface .av{width:56px;height:56px;font-size:21px}
+.wcalls .whero{height:190vh;height:190svh}
+.wcalls .whow{margin-top:64px}
+.wcalls .wend{margin-top:22vh;margin-top:22svh}
+.wcalls .foot.wfoot{margin-top:20vh;margin-top:20svh}
+@media (max-width:760px){
+  .wcalls .whero{height:175vh;height:175svh}
+  .wcalls .wsay{padding-top:clamp(116px,18.7vh,158px);padding-top:clamp(116px,18.7svh,158px)}
+  .wcalls .whow{margin-top:44px}
+}
+.wcalls.wstill .whero{height:118vh;height:118svh}
+@media (prefers-reduced-motion:reduce){.wcalls .whero{height:118vh;height:118svh}}

@@ -14,6 +14,10 @@ export const MEET_LABEL = {
   shops: 'Online stores',
   other: 'Someone else',
 } as const
+/** The same six for "Which one are you?", and for how someone is named to the other side. Other says nothing by itself. */
+export const KIND_LABEL: Record<Meet, string> = {
+  founders: 'Startup founder', crypto: 'Crypto founder', developers: 'Developer', ai: 'AI team', marketing: 'Marketing team', shops: 'Online store', other: 'Someone else',
+}
 /** One of them, for "We found a developer". Not more than they told us: a team is not its lead. */
 export const ONE_OF: Record<Meet, string> = {
   founders: 'startup founder', crypto: 'crypto founder', developers: 'developer', ai: 'someone on an AI team', marketing: 'someone on a marketing team', shops: 'someone with an online store', other: 'someone',
