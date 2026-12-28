@@ -3,7 +3,7 @@ import { sql } from '../db'
 import type { Field, Meet, Other } from '../intro-terms'
 import { oneAtATime, type Tx } from './base'
 import { addressKey, readLink, signLink, type Link, type LinkKind } from './links'
-import { confirmToSend } from './people'
+import { confirmToSend, lookOf } from './people'
 
 /** Test people and intros, written straight to the tables: only for lib/intros/*.test.ts. */
 export type Seed = {
@@ -30,7 +30,12 @@ export const seedNeeder = (o: Seed = {}) => seedPerson({ kind: 'developers', mee
 
 export const OWNER = 'x-owner'
 const D = 86_400_000
-/** One intro in any state, with everything that state needs. at: when it got there (and every step before it). */
+/** As if the owner had looked at them just now. */
+export async function approveNow(id: number): Promise<void> {
+  const [f] = await sql`select name, photo_url, site from intro_people where id = ${id}`
+  await sql`update intro_people set approved = ${lookOf(f)} where id = ${id}`
+}
+/** One intro in any state, with everything that state needs, also the owner's approval of the founder once someone was asked. at: when it got there (and every step before it). */
 export async function seedIntro(founderId: number, personId: number, state: string, at: Date, o: { byHand?: boolean; need?: Field | null; why?: string; address?: string; card?: string; checkout?: string } = {}): Promise<string> {
   const code = newCode()
   const paid = ['paid', 'introduced', 'met', 'refund_asked', 'refunding', 'refunded'].includes(state)
@@ -45,6 +50,7 @@ export async function seedIntro(founderId: number, personId: number, state: stri
     introduced_at: ['introduced', 'met'].includes(state) ? at : null, met_at: state === 'met' ? at : null,
     refund_why: back ? (o.why ?? 'not_right') : null, refund_id: state === 'refunded' ? `re_${code}` : null, refunding_at: ['refunding', 'refunded'].includes(state) ? at : null,
   })}`
+  if (asked) await approveNow(founderId)
   return code
 }
 export const later = (at: Date, days: number, ms = 0) => new Date(at.getTime() + days * D + ms)

@@ -7,7 +7,7 @@ import type { Tx } from './base'
 import { NOT_YOU } from '../booking/admin'
 import { ask, sayNo } from './intro'
 import { findMatches, fits, FOUNDER_OPEN, OWNER_CHECKS, pairByHand, type Fitting } from './match'
-import { dueEmails, later, OWNER, seedIntro, seedNeeder, seedPerson, stop, whileHeld } from './test-people'
+import { approveNow, dueEmails, later, OWNER, seedIntro, seedNeeder, seedPerson, stop, whileHeld } from './test-people'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
 const NOW = new Date('2027-01-10T10:00:00Z')
@@ -141,6 +141,50 @@ test("a founder's first matches wait for the owner, also after the first ten, un
   const next = (await find()).made
   assert.deepEqual(await dueEmails(), [`ask:${made[0]}`, `ask:${next[0]}`].sort())
 })
+test("the owner's yes holds for the name, photo and website they saw", db, async () => {
+  await ownerIsDone()
+  const f = await seedPerson()
+  await approveNow(f)
+  const asks = async () => (await dueEmails()).length
+  for (const [what, set] of [['name', sql`name = 'Another Name'`], ['photo', sql`photo_url = 'https://img.example/new.jpg'`], ['website', sql`site = 'https://new.example'`]] as const) {
+    await sql`delete from intro_emails`
+    await sql`delete from intros where founder_id = ${f}`
+    await sql`delete from intro_people where needs <> '{}'`
+    await approveNow(f)
+    await seedNeeder()
+    await find()
+    const before = await asks()
+    assert.ok(before > 0, 'approved')
+    await sql`update intro_people set ${set} where id = ${f}`
+    await seedNeeder()
+    const [next] = (await find()).made
+    assert.equal(await asks(), before, `${what} changed`)
+    assert.ok('state' in (await ask(next, owner, NOW)))
+    await sql`update intros set state = 'no', answered_at = ${NOW} where founder_id = ${f}`
+    await seedNeeder()
+    await find()
+    assert.equal(await asks(), before + 2, `${what} approved`)
+  }
+})
+test('pairing by hand is an approval too', db, async () => {
+  await ownerIsDone()
+  const f = await seedPerson()
+  assert.ok('code' in (await pairByHand(owner, f, await seedPerson({ kind: 'other', builds: 'other' }), NOW)))
+  await seedNeeder()
+  const { made } = await find()
+  assert.deepEqual(await dueEmails(), [`ask:${made[0]}`])
+})
+test('with our name in the handle each match waits, but not for the owner', db, async () => {
+  await ownerIsDone()
+  const [fake, mine] = [await seedPerson({ builds: 'ai' }), await seedPerson({ x: OWNER })]
+  await sql`update intro_people set handle = 'the_Earn_Kit' where id in ${sql([fake, mine])}`
+  for (const id of [fake, mine]) await approveNow(id)
+  await seedNeeder({ needs: ['ai'] })
+  const p = await seedNeeder()
+  await find()
+  assert.deepEqual((await sql`select person_id from intros where state = 'asked'`).map((r) => Number(r.person_id)), [p])
+})
+
 test('matching stops when its time is up, and goes on in the next run', db, async () => {
   await seedPerson()
   await seedNeeder()

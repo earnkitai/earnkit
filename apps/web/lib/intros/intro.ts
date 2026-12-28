@@ -5,7 +5,7 @@ import { sql } from '../db'
 import { isTeam, isTiming, type Field, type Meet, type Team, type Timing } from '../intro-terms'
 import { DAY_MS, inTx, oneAtATime, queue, type Asker, type IntroEmailKind, type OwnerWhy, type RefundWhy, type Tx } from './base'
 import { addressKey } from './links'
-import { mayAsk, statedNeed, stillGood, toFitting } from './match'
+import { approve, mayAsk, statedNeed, stillGood, toFitting } from './match'
 import { hasStopped, opens, stoppedOf } from './people'
 
 /**
@@ -108,17 +108,29 @@ function move(code: string, now: Date, may: (i: IntroRow) => boolean, from: Intr
 
 // ---- the owner ----
 
-/** The owner lets the person be asked. What changed since they were paired ends it here: the email must be true when it goes. */
+/** The owner lets the person be asked, and the founder's name, photo and website go out as they are now. What changed since they were paired ends it here: the email must be true when it goes. */
 export async function ask(code: string, who: Asker, now: Date = clockNow()): Promise<Moved> {
   if (!isOwner(who.xUserId)) return { error: NOT_YOU }
   return move(code, now, () => true, ['found'], async (i, tx) => {
-    const rows = await tx`select id, kind, meets, builds, needs, email from intro_people where id in ${tx([i.founderId, i.personId])}`
+    const rows = await tx`select id, kind, meets, builds, needs, email, name, photo_url, site from intro_people where id in ${tx([i.founderId, i.personId])}`
     const [f, p] = [i.founderId, i.personId].map((id) => rows.find((r) => Number(r.id) === id)!)
     if (!stillGood(i, f, p, await stoppedOf([f.email, p.email], tx))) return { to: 'dropped', set: { ended_at: now }, says: NO_LONGER_FITS }
     if (!(await mayAsk(tx, i.personId, now))) return { error: 'We asked this person in the last two weeks.' }
+    await approve(tx, f)
     return { to: 'asked', set: { asked_at: now, need: statedNeed(toFitting(f), toFitting(p)) }, email: 'ask' }
   }, 'people')
 }
+
+/** The founder changed their name, photo or website before the question went out: it waits for the owner again, who hears of it anew. */
+export const askLater = (code: string): Promise<{ ok: true } | { error: string }> =>
+  inTx(async (tx) => {
+    const i = await lockIntro(tx, code)
+    if (i?.state !== 'asked') return { ok: true as const }
+    await tx`update intros set state = 'found', asked_at = null where id = ${i.id}`
+    await tx`delete from intro_emails where dedupe_key = ${`ask:${code}`}`
+    await tx`delete from intro_told where what = ${`match:${code}`}`
+    return { ok: true as const }
+  })
 
 /** The owner drops a pair before anyone hears of it. */
 export async function drop(code: string, who: Asker, now: Date = clockNow()): Promise<Moved> {

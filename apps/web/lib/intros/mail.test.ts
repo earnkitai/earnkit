@@ -7,11 +7,12 @@ import { GET, POST } from '../../app/intro/off/route'
 import { introsOn, queue, queueReturned, type Asker, type IntroEmailKind, type Tx } from './base'
 import { fakeMail, fakeMailOn } from './fake-mail'
 import { fake } from './fake-stripe'
-import { FOUNDER_EMAILS_OFF, introduce, markRefunded, markRefundSent, sayYes } from './intro'
+import { ask, FOUNDER_EMAILS_OFF, introduce, markRefunded, markRefundSent, sayYes } from './intro'
 import { readLink, signLink } from './links'
 import { sendAgain, sendDue, sendNow } from './mail'
+import { queueOwnerNews } from './owner-mail'
 import { confirmPerson, savePerson, forgetIntroLimitsForTests } from './people'
-import { whileHeld, later, linkTo, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
+import { approveNow, whileHeld, later, linkTo, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
 import { FIELDS, type Field } from '../intro-terms'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
@@ -105,7 +106,8 @@ test('a process that died while sending: the row is free again after five minute
   assert.equal((await run(later(NOW, 0, 5 * MIN))).sent, 1)
 })
 test('a name changed after a try that did go out: refused as other words, and counted as sent', db, async () => {
-  await due('ask')
+  await fresh('introduced')
+  await due('meet')
   fails(0, null, 'after')
   await run()
   works()
@@ -433,6 +435,37 @@ test('the row is busy just then: tried again, neither given up nor closed', db, 
 
 // ---- who stopped our emails ----
 
+test('a founder who looks different since the yes of the owner: the question waits for the owner again', db, async () => {
+  for (const set of [sql`name = 'Free Money'`, sql`site = 'https://other.example'`, sql`photo_url = 'https://img.example/other.jpg'`]) {
+    await fresh()
+    await sql`insert into intro_emails (dedupe_key, kind) values ('owner:match:x', 'owner')`
+    await sql`update intro_emails set sent_at = ${NOW}`
+    await sql`insert into intro_told (what, email) values (${`match:${code}`}, 'owner:match:x')`
+    await due('ask')
+    await sql`update intro_people set ${set} where id = ${f}`
+    await run()
+    assert.equal(sent().length, 0)
+    const [i] = await sql`select state, asked_at from intros`
+    assert.deepEqual([i.state, i.asked_at], ['found', null])
+    assert.equal((await sql`select 1 from intro_told`).length, 0, 'the owner hears of it again')
+    await sql`update intros set by_hand = true`
+    process.env.KIT_OWNER_EMAIL = 'owner@example.com'
+    assert.equal(await queueOwnerNews(later(NOW, 2)), 1, 'also of one paired by hand')
+    assert.ok('state' in (await ask(code, { xUserId: OWNER }, later(NOW, 2))))
+    await run(later(NOW, 2))
+    assert.equal(sent().filter((m) => m.to !== 'owner@example.com').length, 1)
+  }
+})
+test('it may have gone out as it was approved: not again with something else, and the owner looks', db, async () => {
+  await due('ask')
+  fails(503)
+  await run()
+  works()
+  await sql`update intro_people set name = 'Free Money' where id = ${f}`
+  assert.equal((await run(later(NOW, 1))).gaveUp, 1)
+  assert.equal(sent().length, 0)
+})
+
 test('no more news of a refund that is refused, failed, disputed or was settled by hand; when it arrives after all, it is due again', db, async () => {
   for (const [why, byHand] of [['refused', false], ['failed', false], ['disputed', false], ['failed', true]] as const) {
     const stuck = byHand ? sql`by_hand_why = ${why}, by_hand_at = ${NOW}` : sql`owner_why = ${why}, owner_since = ${NOW}`
@@ -612,6 +645,7 @@ test('what people typed cannot break the HTML, a subject or a header', db, async
   for (const [kind, state] of [['ask', 'asked'], ['meet', 'introduced'], ['did_you_meet', 'introduced'], ['remind_1', 'paid'], ['refund', 'refunded']] as const) {
     await fresh(state)
     await sql`update intro_people set name = ${evil}, photo_url = 'javascript:alert(1)', other = ${sql.json({ builds: 'evil-words.example' })}`
+    await approveNow(f)
     await due(kind)
     await run()
     const m = only()

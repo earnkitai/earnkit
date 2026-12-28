@@ -12,7 +12,7 @@ import { sendDue } from './mail'
 import { queueOwnerNews } from './owner-mail'
 import { BALANCE_DAYS, checkRefunds, confirmPayment, startPayment, settleByHand } from './pay'
 import { queueByTime, sweepIntros } from './sweep'
-import { dueEmails, later, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
+import { approveNow, dueEmails, later, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
 const NOW = new Date('2027-01-10T10:00:00Z')
@@ -107,7 +107,9 @@ test('two sweeps at once tell the owner once', db, async () => {
 })
 test('a pair the owner made by hand is no news to them', db, async () => {
   await resetKitForTests()
-  await seedIntro(await seedPerson(), await seedPerson(), 'found', NOW, { byHand: true })
+  const by = await seedPerson()
+  await seedIntro(by, await seedPerson(), 'found', NOW, { byHand: true })
+  await approveNow(by)
   assert.equal(await queueOwnerNews(NOW), 0)
 })
 test('each kind has its own email', db, async () => {

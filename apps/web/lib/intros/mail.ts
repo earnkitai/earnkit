@@ -10,11 +10,11 @@ import { isOwner, NOT_YOU } from '../booking/admin'
 import { siteUrl } from '../site'
 import { introsOn, isStuck, type Asker } from './base'
 import { fakeMailOn, fakeSend } from './fake-mail'
-import { COLUMNS, MOVED_ON, notIntroduced, overdue, toIntro, type IntroRow } from './intro'
+import { askLater, COLUMNS, MOVED_ON, notIntroduced, overdue, toIntro, type IntroRow } from './intro'
 import { offUrl, openUrl, signLink } from './links'
 import { ownerEmail } from './owner-mail'
 import { doRefund } from './pay'
-import { CODE_MINUTES, confirmToSend, stoppedOf } from './people'
+import { CODE_MINUTES, confirmToSend, lookOf, stoppedOf } from './people'
 
 /**
  * The outbox (v8.1): sends what is due in kit.intro_emails, each row once.
@@ -106,6 +106,12 @@ async function prepare(e: Row, now: Date): Promise<Next> {
       if (i.state !== 'asked' || overdue(i, now)) return { close: 'over' }
       // Nor when the founder stopped: they would never hear of a yes.
       if (off(i.founderEmail) || off(i.personEmail)) return { close: 'stopped' }
+      if (founder.approved !== lookOf(founder)) {
+        // The person may have it as it was approved. Another one would say something else.
+        if (e.maybe_at) return { up: 'the founder changed their name, photo or website, but it may have gone out' }
+        if ('error' in (await askLater(i.code))) throw new Error('busy')
+        return { gone: true }
+      }
       return toOne(i.personEmail, i.personId, at, askEmail({ founder: faceOf(founder), needs, href: openUrl(link(i.personId, i.personEmail)) }))
     case 'yes':
       if (i.state !== 'yes' || overdue(i, now)) return { close: 'over' }

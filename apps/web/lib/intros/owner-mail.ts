@@ -2,6 +2,7 @@ import { now as clockNow } from '../clock'
 import { sql } from '../db'
 import { siteUrl } from '../site'
 import { DAY_MS, oneAtATime, OWNER_SAYS, type OwnerWhy, type Tx } from './base'
+import { lookOf } from './people'
 
 /**
  * What the owner has to hear about intros (v8.1): plain emails to KIT_OWNER_EMAIL, through the same outbox (mail.ts). Each thing is
@@ -26,8 +27,9 @@ type Item = { what: string; line: string; /** Told before for another reason, an
 async function open(kind: OwnerNews, now: Date, db: Tx | typeof sql = sql): Promise<Item[]> {
   const pair = db`from intros i join intro_people f on f.id = i.founder_id join intro_people p on p.id = i.person_id`
   if (kind === 'match') {
-    // One they paired by hand is no news to them.
-    return (await db`select i.code, f.name as f, p.name as p ${pair} where i.state = 'found' and not i.by_hand order by i.id`).map((r) => ({ what: `match:${r.code}`, line: `${r.f} would meet ${r.p}. Intro ${r.code}.` }))
+    const rows = await db`select i.code, i.by_hand, f.name as f, p.name as p, f.name, f.photo_url, f.site, f.approved ${pair} where i.state = 'found' order by i.id`
+    // One they paired by hand is no news to them, unless the founder looks different since.
+    return rows.filter((r) => !r.by_hand || r.approved !== lookOf(r)).map((r) => ({ what: `match:${r.code}`, line: `${r.f} would meet ${r.p}. Intro ${r.code}.` }))
   }
   if (kind === 'refund') {
     return (await db`select i.code, i.refund_why, f.name as f ${pair} where i.state = 'refund_asked' order by i.refund_asked_at, i.id`).map((r) => ({
