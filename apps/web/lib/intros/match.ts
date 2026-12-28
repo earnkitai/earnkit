@@ -20,9 +20,14 @@ export const ASK_EVERY_DAYS = 14
 export const OWNER_CHECKS = 10
 
 /** Whether the owner has let this founder's name, photo and website go out as they are now. Never for good with our name in the handle. */
-const approved = (f: Row): boolean => f.approved === lookOf(f) && (!hasBrand(f.handle ?? '') || isOwner(f.x_user_id))
-/** The owner has seen this founder, and lets a match of theirs go on. */
-export const approve = (tx: Tx, f: Row) => tx`update intro_people set approved = ${lookOf(f)} where id = ${f.id}`
+const approved = (f: Row): boolean => f.approved === lookOf(f.name, f.site, f.photo_url) && (!hasBrand(f.handle ?? '') || isOwner(f.x_user_id))
+export const LOOKS_DIFFERENT = 'They changed their profile. Have a look again.'
+/** The owner lets this founder go out as they saw them (seen: lookOf), if that is how they are now. Run with their row locked. */
+export async function approve(tx: Tx, f: Row, seen: string): Promise<boolean> {
+  if (seen !== lookOf(f.name, f.site, f.photo_url)) return false
+  await tx`update intro_people set approved = ${seen} where id = ${f.id}`
+  return true
+}
 
 /** The columns of intro_people the rule reads. */
 export type Fitting = { id: number; kind: Meet; meets: Meet[]; builds: Field; needs: Field[] }
@@ -146,21 +151,21 @@ export async function findMatches(now: Date = clockNow(), ms = Infinity): Promis
   })
 }
 
-/** The owner pairs any two, fitting or not. It still waits to be asked (ask), and the limits hold. */
-export async function pairByHand(who: Asker, founderId: number, personId: number, now: Date = clockNow()): Promise<{ code: string } | { error: string }> {
+/** The owner pairs any two, fitting or not. It still waits to be asked (ask), and the limits hold. seen: the founder as shown to them (lookOf). */
+export async function pairByHand(who: Asker, founderId: number, personId: number, seen: string, now: Date = clockNow()): Promise<{ code: string } | { error: string }> {
   if (!isOwner(who.xUserId)) return { error: NOT_YOU }
   if (!Number.isSafeInteger(founderId) || !Number.isSafeInteger(personId) || founderId === personId) return { error: 'Pick two people.' }
   return inTx(async (tx) => {
     await oneAtATime(tx, 'people')
-    const rows = await tx`select id, kind, meets, builds, needs, email, name, photo_url, site from intro_people where id in ${tx([founderId, personId])} and email is not null`
+    const rows = await tx`select id, kind, meets, builds, needs, email, name, photo_url, site from intro_people where id in ${tx([founderId, personId])} and email is not null for update`
     const [f, p] = [founderId, personId].map((id) => rows.find((r) => Number(r.id) === id))
     if (!f || !p || (await stoppedOf([f.email, p.email], tx)).size) return { error: 'One of them has no confirmed address, or stopped our emails.' }
     const [had] = await tx`select 1 from intros where least(founder_id, person_id) = ${Math.min(founderId, personId)} and greatest(founder_id, person_id) = ${Math.max(founderId, personId)}`
     if (had) return { error: 'These two were paired before.' }
     const [{ open }] = await tx`select count(*)::int as open from intros where founder_id = ${founderId} and state in ${tx(OPEN)}`
     if (open >= FOUNDER_OPEN) return { error: `They have ${FOUNDER_OPEN} intros open already.` }
+    if (!(await approve(tx, f, seen))) return { error: LOOKS_DIFFERENT }
     const code = newCode()
-    await approve(tx, f)
     await insertPairs(tx, [{ code, f: toFitting(f), p: toFitting(p) }], now, { byHand: true })
     return { code }
   })

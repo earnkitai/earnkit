@@ -7,12 +7,12 @@ import { GET, POST } from '../../app/intro/off/route'
 import { introsOn, queue, queueReturned, type Asker, type IntroEmailKind, type Tx } from './base'
 import { fakeMail, fakeMailOn } from './fake-mail'
 import { fake } from './fake-stripe'
-import { ask, FOUNDER_EMAILS_OFF, introduce, markRefunded, markRefundSent, sayYes } from './intro'
+import { FOUNDER_EMAILS_OFF, introduce, markRefunded, markRefundSent, sayYes } from './intro'
 import { readLink, signLink } from './links'
 import { sendAgain, sendDue, sendNow } from './mail'
 import { queueOwnerNews } from './owner-mail'
 import { confirmPerson, savePerson, forgetIntroLimitsForTests } from './people'
-import { approveNow, whileHeld, later, linkTo, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
+import { lookAndAsk, approveNow, whileHeld, later, linkTo, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
 import { FIELDS, type Field } from '../intro-terms'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
@@ -451,10 +451,18 @@ test('a founder who looks different since the yes of the owner: the question wai
     await sql`update intros set by_hand = true`
     process.env.KIT_OWNER_EMAIL = 'owner@example.com'
     assert.equal(await queueOwnerNews(later(NOW, 2)), 1, 'also of one paired by hand')
-    assert.ok('state' in (await ask(code, { xUserId: OWNER }, later(NOW, 2))))
+    assert.ok('state' in (await lookAndAsk(code, { xUserId: OWNER }, later(NOW, 2))))
     await run(later(NOW, 2))
     assert.equal(sent().filter((m) => m.to !== 'owner@example.com').length, 1)
   }
+})
+test('news of a refund that is still being tried is not started over', db, async () => {
+  await fresh('refunded')
+  await due('refund')
+  fails(503)
+  await run()
+  await due('refund')
+  assert.equal((await mailRow()).tries, 1)
 })
 test('it may have gone out as it was approved: not again with something else, and the owner looks', db, async () => {
   await due('ask')

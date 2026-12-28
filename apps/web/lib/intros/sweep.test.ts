@@ -7,12 +7,12 @@ import { POST } from '../../app/api/sweep/route'
 import type { Asker } from './base'
 import { fakeMail } from './fake-mail'
 import { fake, noAnswer } from './fake-stripe'
-import { ask, introduce } from './intro'
+import { introduce } from './intro'
 import { sendDue } from './mail'
 import { queueOwnerNews } from './owner-mail'
 import { BALANCE_DAYS, checkRefunds, confirmPayment, startPayment, settleByHand } from './pay'
 import { queueByTime, sweepIntros } from './sweep'
-import { approveNow, dueEmails, later, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
+import { lookAndAsk, approveNow, dueEmails, later, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
 const NOW = new Date('2027-01-10T10:00:00Z')
@@ -92,7 +92,7 @@ test('one email of a kind a day, each thing told once, in the next one what came
   assert.equal(await queueOwnerNews(NOW), 1)
   await mail(NOW)
   assert.deepEqual(subjects(), ['A match waits for your yes'])
-  assert.match(toOwner()[0].text, /Founder Name would meet Person Name\. Intro \w{10}\./)
+  assert.match(toOwner()[0].text, /Founder Name \(site\d+\.example\) would meet Person Name\. Intro \w{10}\./)
   for (let i = 0; i < 2; i++) await seedIntro(f, await seedPerson({ kind: 'shops' }), 'found', NOW)
   assert.equal(await queueOwnerNews(later(NOW, 1, -1)), 0, 'not twice in a day')
   assert.equal(await queueOwnerNews(later(NOW, 1)), 1)
@@ -136,7 +136,7 @@ test('a problem that is solved before the email goes is not told; one that comes
 })
 test('an email that was given up is a problem for the owner', db, async () => {
   await fresh('found')
-  assert.deepEqual(await ask(code, { xUserId: OWNER }, NOW), { error: 'This no longer fits, or one of them stopped our emails. We dropped it.' })
+  assert.deepEqual(await lookAndAsk(code, { xUserId: OWNER }, NOW), { error: 'This no longer fits, or one of them stopped our emails. We dropped it.' })
   await sql`insert into intro_emails (dedupe_key, kind, intro_id, gave_up_at, error) select 'meet:x', 'meet', id, ${NOW}, 'failed: 422' from intros`
   assert.equal(await queueOwnerNews(NOW), 1)
   await mail(NOW)

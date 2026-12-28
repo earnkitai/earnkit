@@ -29,7 +29,7 @@ async function open(kind: OwnerNews, now: Date, db: Tx | typeof sql = sql): Prom
   if (kind === 'match') {
     const rows = await db`select i.code, i.by_hand, f.name as f, p.name as p, f.name, f.photo_url, f.site, f.approved ${pair} where i.state = 'found' order by i.id`
     // One they paired by hand is no news to them, unless the founder looks different since.
-    return rows.filter((r) => !r.by_hand || r.approved !== lookOf(r)).map((r) => ({ what: `match:${r.code}`, line: `${r.f} would meet ${r.p}. Intro ${r.code}.` }))
+    return rows.filter((r) => !r.by_hand || r.approved !== lookOf(r.name, r.site, r.photo_url)).map((r) => ({ what: `match:${r.code}`, line: `${r.f} (${r.site.replace(/^https?:\/\//, '')}) would meet ${r.p}. Intro ${r.code}.` }))
   }
   if (kind === 'refund') {
     return (await db`select i.code, i.refund_why, f.name as f ${pair} where i.state = 'refund_asked' order by i.refund_asked_at, i.id`).map((r) => ({

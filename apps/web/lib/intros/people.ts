@@ -59,8 +59,11 @@ export const hasBrand = (s: string) => EARNKIT.test(s.normalize('NFKD').replace(
 const hasMoney = (s: string) => /\p{Sc}/u.test(s)
 /** Letters that look the same: "Аna" with a Cyrillic A. */
 const mixed = (s: string) => /\p{Script=Latin}/u.test(s) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(s)
-/** What our emails show of someone, as one hash: what the owner approved holds while this stays the same. */
-export const lookOf = (p: Record<string, any>) => createHash('sha256').update(JSON.stringify([p.name, p.photo_url, p.site])).digest('base64url').slice(0, 22)
+/**
+ * What our emails show of someone, as one hash. The owner's page makes it from what it shows, and sends it along with their yes
+ * (ask, pairByHand); what they approved holds while it stays the same.
+ */
+export const lookOf = (name: string, site: string, photoUrl: string | null) => createHash('sha256').update(JSON.stringify([name, site, photoUrl])).digest('base64url').slice(0, 22)
 /** The known keys once each, or null when there is anything else or too many. */
 function picks<T extends string>(v: unknown, is: (x: unknown) => x is T): T[] | null {
   if (!Array.isArray(v) || !v.every(is)) return null

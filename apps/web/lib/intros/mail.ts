@@ -106,7 +106,7 @@ async function prepare(e: Row, now: Date): Promise<Next> {
       if (i.state !== 'asked' || overdue(i, now)) return { close: 'over' }
       // Nor when the founder stopped: they would never hear of a yes.
       if (off(i.founderEmail) || off(i.personEmail)) return { close: 'stopped' }
-      if (founder.approved !== lookOf(founder)) {
+      if (founder.approved !== lookOf(founder.name, founder.site, founder.photo_url)) {
         // The person may have it as it was approved. Another one would say something else.
         if (e.maybe_at) return { up: 'the founder changed their name, photo or website, but it may have gone out' }
         if ('error' in (await askLater(i.code))) throw new Error('busy')

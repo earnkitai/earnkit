@@ -6,12 +6,12 @@ import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { inTx, type Asker } from './base'
 import {
-  ALREADY_PAID, approveRefund, ask, askRefund, drop, EMAILS_OFF, expireDue, introduce, lockIntro, markPaid, markRefunded, mayPay, MOVED_ON, NO_LONGER_FITS, NOT_FOUND, pass, sayMet, sayNo, sayYes, TOO_LATE, UNREACHABLE,
+  ALREADY_PAID, approveRefund, askRefund, drop, EMAILS_OFF, expireDue, introduce, lockIntro, markPaid, markRefunded, mayPay, MOVED_ON, NO_LONGER_FITS, NOT_FOUND, pass, sayMet, sayNo, sayYes, TOO_LATE, UNREACHABLE,
   type IntroState, type Moved,
 } from './intro'
 import { addressKey, type Link } from './links'
 import { viewIntro, type FounderView } from './view'
-import { dueEmails, later, linkTo, OWNER, seedIntro, seedNeeder, seedPerson, stop, whileHeld } from './test-people'
+import { lookAndAsk, dueEmails, later, linkTo, OWNER, seedIntro, seedNeeder, seedPerson, stop, whileHeld } from './test-people'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
 const NOW = new Date('2027-01-10T10:00:00Z')
@@ -44,7 +44,7 @@ const error = (r: Moved) => ('error' in r ? r.error : `moved to ${r.state}`)
 /** Every move: from where, who may, where it goes, and the email it makes due. */
 type Case = { run: (code: string, who: Asker, now?: Date) => Promise<Moved>; who: Asker; from: IntroState[]; to: IntroState; at: string; email?: string }
 const MOVES: Record<string, Case> = {
-  ask: { run: (c, w, n = NOW) => ask(c, w, n), who: BOSS, from: ['found'], to: 'asked', at: 'asked_at', email: 'ask' },
+  ask: { run: (c, w, n = NOW) => lookAndAsk(c, w, n), who: BOSS, from: ['found'], to: 'asked', at: 'asked_at', email: 'ask' },
   drop: { run: (c, w, n = NOW) => drop(c, w, n), who: BOSS, from: ['found'], to: 'dropped', at: 'ended_at' },
   sayYes: { run: (c, w, n = NOW) => sayYes(c, w, SAYS, n), who: PERSON, from: ['asked'], to: 'yes', at: 'answered_at', email: 'yes' },
   sayNo: { run: (c, w, n = NOW) => sayNo(c, w, n), who: PERSON, from: ['asked'], to: 'no', at: 'answered_at' },
@@ -162,7 +162,7 @@ test('what is no longer true is dropped instead of asked', db, async () => {
     await fresh()
     const code = await seedIntro(f, p, 'found', NOW, { byHand })
     await change()
-    assert.equal(error(await ask(code, BOSS, NOW)), NO_LONGER_FITS)
+    assert.equal(error(await lookAndAsk(code, BOSS, NOW)), NO_LONGER_FITS)
     assert.deepEqual([(await row(code)).state, (await row(code)).ended_at, await dueEmails()], ['dropped', NOW, []])
   }
   await dropped(() => sql`update intro_people set needs = '{ai}' where id = ${p}`)
@@ -177,9 +177,9 @@ test('what is no longer true is dropped instead of asked', db, async () => {
 test('nobody is asked twice in two weeks', db, async () => {
   const code = await seedIntro(f, p, 'found', NOW, { byHand: true })
   await seedIntro(await seedPerson(), p, 'no', later(NOW, -13.9))
-  assert.match(error(await ask(code, BOSS, NOW)), /two weeks/)
+  assert.match(error(await lookAndAsk(code, BOSS, NOW)), /two weeks/)
   assert.equal((await row(code)).state, 'found')
-  assert.equal(error(await ask(code, BOSS, later(NOW, 0.1))), 'moved to asked')
+  assert.equal(error(await lookAndAsk(code, BOSS, later(NOW, 0.1))), 'moved to asked')
 })
 
 test('a pair made by hand is asked as it is, with a need only if the person says so now', db, async () => {
@@ -187,7 +187,7 @@ test('a pair made by hand is asked as it is, with a need only if the person says
     await fresh()
     const code = await seedIntro(f, p, 'found', NOW, { byHand: true, need: needs.length ? null : 'security' })
     await sql`update intro_people set needs = ${needs as unknown as string[]} where id = ${p}`
-    assert.equal(error(await ask(code, BOSS, NOW)), 'moved to asked')
+    assert.equal(error(await lookAndAsk(code, BOSS, NOW)), 'moved to asked')
     assert.equal((await row(code)).need, need)
   }
 })
@@ -195,20 +195,20 @@ test('a pair made by hand is asked as it is, with a need only if the person says
 test('asking waits its turn, and then sees who was asked meanwhile', db, async () => {
   const code = await seedIntro(f, p, 'found', NOW)
   const other = await seedIntro(await seedPerson(), p, 'found', NOW)
-  const r = await whileHeld('people', () => ask(code, BOSS, NOW), (tx) => tx`update intros set state = 'asked', asked_at = ${NOW} where code = ${other}`)
+  const r = await whileHeld('people', () => lookAndAsk(code, BOSS, NOW), (tx) => tx`update intros set state = 'asked', asked_at = ${NOW} where code = ${other}`)
   assert.match(error(r), /two weeks/)
 })
 
 test('two founders for one person asked at once: one question', db, async () => {
   const a = await seedIntro(f, p, 'found', NOW)
   const b = await seedIntro(await seedPerson(), p, 'found', NOW)
-  const out = await Promise.all([ask(a, BOSS, NOW), ask(b, BOSS, NOW)])
+  const out = await Promise.all([lookAndAsk(a, BOSS, NOW), lookAndAsk(b, BOSS, NOW)])
   assert.equal(out.filter((r) => 'state' in r).length, 1)
 })
 
 test('two moves at once end in one, with one set of emails', db, async () => {
   const races: [IntroState, ((c: string) => Promise<Moved>)[]][] = [
-    ['found', [(c) => ask(c, BOSS, NOW), (c) => drop(c, BOSS, NOW)]],
+    ['found', [(c) => lookAndAsk(c, BOSS, NOW), (c) => drop(c, BOSS, NOW)]],
     ['asked', [(c) => sayYes(c, PERSON, SAYS, NOW), (c) => sayNo(c, PERSON, NOW), (c) => sayYes(c, PERSON, SAYS, NOW)]],
     ['paid', [(c) => introduce(c, FOUNDER, null, NOW), (c) => askRefund(c, FOUNDER, 'not_right', NOW), (c) => introduce(c, FOUNDER, null, NOW)]],
     ['introduced', [(c) => sayMet(c, FOUNDER, NOW), (c) => askRefund(c, FOUNDER, 'not_met', NOW), (c) => askRefund(c, FOUNDER, 'not_met', NOW)]],
@@ -390,7 +390,7 @@ test('a move and its email are saved together, or not at all', db, async () => {
   const code = await seedIntro(f, p, 'found', NOW)
   await sql`alter table intro_emails add constraint refuse_all check (false) not valid`
   try {
-    await assert.rejects(ask(code, BOSS, NOW), /refuse_all/)
+    await assert.rejects(lookAndAsk(code, BOSS, NOW), /refuse_all/)
   } finally {
     await sql`alter table intro_emails drop constraint refuse_all`
   }

@@ -5,7 +5,7 @@ import { sql } from '../db'
 import { isTeam, isTiming, type Field, type Meet, type Team, type Timing } from '../intro-terms'
 import { DAY_MS, inTx, oneAtATime, queue, type Asker, type IntroEmailKind, type OwnerWhy, type RefundWhy, type Tx } from './base'
 import { addressKey } from './links'
-import { approve, mayAsk, statedNeed, stillGood, toFitting } from './match'
+import { approve, LOOKS_DIFFERENT, mayAsk, statedNeed, stillGood, toFitting } from './match'
 import { hasStopped, opens, stoppedOf } from './people'
 
 /**
@@ -108,15 +108,15 @@ function move(code: string, now: Date, may: (i: IntroRow) => boolean, from: Intr
 
 // ---- the owner ----
 
-/** The owner lets the person be asked, and the founder's name, photo and website go out as they are now. What changed since they were paired ends it here: the email must be true when it goes. */
-export async function ask(code: string, who: Asker, now: Date = clockNow()): Promise<Moved> {
+/** The owner lets the person be asked, and the founder's name, photo and website go out as shown to them (seen: lookOf). What changed since they were paired ends it here: the email must be true when it goes. */
+export async function ask(code: string, who: Asker, seen: string, now: Date = clockNow()): Promise<Moved> {
   if (!isOwner(who.xUserId)) return { error: NOT_YOU }
   return move(code, now, () => true, ['found'], async (i, tx) => {
-    const rows = await tx`select id, kind, meets, builds, needs, email, name, photo_url, site from intro_people where id in ${tx([i.founderId, i.personId])}`
+    const rows = await tx`select id, kind, meets, builds, needs, email, name, photo_url, site from intro_people where id in ${tx([i.founderId, i.personId])} for update`
     const [f, p] = [i.founderId, i.personId].map((id) => rows.find((r) => Number(r.id) === id)!)
     if (!stillGood(i, f, p, await stoppedOf([f.email, p.email], tx))) return { to: 'dropped', set: { ended_at: now }, says: NO_LONGER_FITS }
     if (!(await mayAsk(tx, i.personId, now))) return { error: 'We asked this person in the last two weeks.' }
-    await approve(tx, f)
+    if (!(await approve(tx, f, seen))) return { error: LOOKS_DIFFERENT }
     return { to: 'asked', set: { asked_at: now, need: statedNeed(toFitting(f), toFitting(p)) }, email: 'ask' }
   }, 'people')
 }
