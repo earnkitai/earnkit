@@ -3869,3 +3869,33 @@ A founder pays for a 15 minute video call. Design: `docs/design-docs-and-impleme
 - **The way back is forward.** Once a call is paid, never redeploy code from before v8.0: it would refund a call with no time as a missed post, and never pay out one that happened. Stop new calls (`update kit.creators set call_on = false`), then fix. Old code is safe only while `select count(*) from kit.bookings where format = 'call'` is 0.
 - **The timer.** A small Railway cron service posts to `/api/sweep` every hour. GitHub's schedule (`kit-sweep.yml`) stays as a spare: it ran only every 4 to 8 hours in December 2026. Two sweeps at once are safe.
 - **Before a release that touches money**: `KIT_ANVIL=1` tests on both forks, then `scripts/sepolia-calls.mts` on Base Sepolia.
+
+### v8.1 intros (in progress, branch `v8.1-intros`)
+
+EarnKit introduces founders to people who already need what they build, for $400 a meeting. The design is in
+`docs/design-docs-and-implementation-plans/v8.1-intros-design.md`.
+
+- **The switch.** `introsOn()` (`lib/intros/base.ts`): in production only with `KIT_INTROS=1`, elsewhere unless `KIT_INTROS=0`. Off: the site is v8.0 as it
+  was (`/`, `/people/welcome`, nav, footer, sitemap, the card on `/home`), and every page of the intros is a 404. Only `/intro/off` always works, as sent
+  emails link to it. Pages, `Nav` and `Footer` ask the switch at request time (`await connection()`), never while building.
+- **Who is asking** is read from cookies in one place, `lib/intros/who.ts`. `kit_intro` holds a signed link (from an email, or from typing the code),
+  `kit_intro_waiting` says which row this browser may type the code for. Both are HttpOnly. `asker()` is for everything but the code, `waiter()` for the code
+  alone. A token is never in a page, and in an address only at `/intro/open`, which sets the cookie and goes on to a clean one. Signing out clears both.
+- **The pages** are in `app/(intros)`: one layout (the city, the short nav, the switch), so the city and the bar stay while the glass changes. `/intro` (five
+  questions, then the code), `/intros` (the list and the settings), `/intros/needs`, `/i/<code>` (one intro, for either side). They hold no rules: a page draws
+  what `viewIntro` or `myIntros` returned, and `actions.ts` calls `lib/intros`. Opening a page never answers, pays or introduces; `?say=` only puts one button first.
+- **`/intro` steps** live in `?q=`, moved with `history.pushState`, so Back and a reload work. How deep an entry is is kept on the history entry itself. The answers
+  wait in `localStorage` for an hour (`draft.ts`), over the way to X too. A form saves as the X session, never as an opened link.
+- **Money.** `pay` returns Stripe's page. Back at `/i/<code>?paid=1` the page asks our server, which asks Stripe; the address proves nothing. "Not this time" is
+  `passAndClose`, never `pass`. After every move `after()` sends what is due (`sendNow`).
+- **Before the payment** nothing of the person reaches the browser: not in the HTML, the data, an action's answer or the logo's address. `e2e/intros/journey.spec.ts` reads
+  them all for it.
+- **People on the towers** (`lib/intros/shown.ts`): who turned "Show me on EarnKit" on, has a confirmed address and an X photo. At most four, others each time, and
+  nobody after a second of waiting. No field says what they look for.
+- **Logos** (`lib/intros/logo.ts`): the icon their own website names, fetched once per website after the address is confirmed. `lib/safe-fetch.ts` is the guard for any
+  address somebody typed: https on 443, all addresses public, connected to the one that was checked, each redirect checked again, one deadline, a size limit. Only a PNG
+  or JPEG by its own bytes is stored. Served at `/intro/logo/<id>` for people who are shown, and at `/i/<code>/logo` for whoever sees that name.
+- **Walking it locally.** With `KIT_FAKE_STRIPE=1` and `KIT_FAKE_MAIL=1` (both refused in production) `/test` lets one browser be both people, `/test/mail` reads the
+  emails, `/test/pay/<id>` stands in for Stripe. The fakes live in the server's memory: a restart forgets payments and emails.
+- **Tests.** `lib/intros/*.test.ts`, `lib/safe-fetch.test.ts`. e2e runs twice: `playwright.config.ts` with intros off, `playwright.intros.config.ts`
+  (`e2e/intros/`) with them on. Two `next dev` can't share this folder: stop yours first.
