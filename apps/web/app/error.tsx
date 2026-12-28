@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect } from 'react';
-import { Nav } from './ui/Nav';
-import { Footer } from './ui/Footer';
+import { NavBar } from './ui/NavBar';
+import { FootBar } from './ui/FootBar';
 import { Button } from './ui/Button';
 
 export default function ErrorPage({ error, retry }: { error: unknown; retry: () => void }) {
@@ -11,12 +11,12 @@ export default function ErrorPage({ error, retry }: { error: unknown; retry: () 
   }, [error]);
   return (
     <div className="sky page">
-      <Nav />
+      <NavBar />
       <main className="lost">
         <h1 className="ext">Something went wrong.</h1>
         <Button onClick={() => retry()}>Try again</Button>
       </main>
-      <Footer />
+      <FootBar />
     </div>
   );
 }

@@ -714,3 +714,13 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `apps/web/lib/booking/list.ts`: `ListedBooking.needsYou`, `call`, `callsNeedingYou`, `byDeadline`; `lib/booking/admin.ts`: `OwnerItem.callPriceCents`; `lib/home.ts`: `emailState(xUserId)`; `app/home/actions.ts`: `saveEmailOn`; `lib/notify`: `reviewWhy`, `WHY_UNSENT`
 - `apps/web/app/admin/`: `forgetEmailAction`, `ForgetEmail`
 - Tests: `lib/calls/{view,says,when,private-link}.test.ts`, `e2e/calls-booking.spec.ts`, `e2e/helpers/look.ts` (`look`, `slowScripts`)
+
+### v8.0 calls (Task 6)
+
+- `apps/web/lib/front/people.ts`: `callsHomeOn`, `isCallsHome`, `frontPeople`, `pickFront`; `lib/front/flight.ts`: `scene`, `towerAt`, `spots`, `shows`; `lib/front/meta.ts`: `callsMeta`; `lib/og/calls-card.tsx`
+- `apps/web/app/ui/front/`: `CallsHome.tsx` (the page), `Flight.tsx` (video, scroll, cards on towers), `front.css` (all classes start with `w`)
+- `apps/web/app/people/welcome/`: the page until it is the home page, and its card image
+- `apps/web/app/ui/NavBar.tsx`, `FootBar.tsx` (draw), `Nav.tsx`, `Footer.tsx` (ask the switch)
+- `apps/web/public/hero/`: videos, stills, `hero.json`
+- `apps/web/lib/docs-copy.ts`, `lib/llms.ts`, `app/terms`, `app/privacy`: calls first, then posts
+- Tests: `lib/front/people.test.ts`, `lib/front/flight.test.ts`, `e2e/front.spec.ts`

@@ -18,7 +18,7 @@ export default async function PeoplePage() {
   const [signedIn, people] = await Promise.all([getSignedInNav(), listCallPeople()]);
   return (
     <div className="sky page kc">
-      <Nav signedIn={signedIn} />
+      <Nav signedIn={signedIn} active="people" />
       <main className="kfind">
         <FindPeople everyone={people} />
       </main>

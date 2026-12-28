@@ -4,8 +4,17 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { List, X } from '@phosphor-icons/react';
 
-export function NavMenu() {
+export function NavMenu({ calls = false, signedIn = false, bookings = false }: { calls?: boolean; signedIn?: boolean; bookings?: boolean }) {
   const [open, setOpen] = useState(false);
+  const links: [string, string][] = calls
+    ? [
+        ...(signedIn ? [['/home', 'Home'] as [string, string]] : []),
+        ['/people', 'Find people'],
+        ...(bookings ? [['/bookings', 'Bookings'] as [string, string]] : []),
+        ['/creators', 'Creators'],
+        ['/docs', 'Docs'],
+      ]
+    : [['/creators', 'Find creators'], ['/docs', 'Docs']];
   return (
     <div className="navmenu">
       <button type="button" className="burger" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -13,8 +22,9 @@ export function NavMenu() {
       </button>
       {open && (
         <div className="menusheet g">
-          <Link href="/creators" onClick={() => setOpen(false)}>Find creators</Link>
-          <Link href="/docs" onClick={() => setOpen(false)}>Docs</Link>
+          {links.map(([href, label]) => (
+            <Link key={href} href={href} onClick={() => setOpen(false)}>{label}</Link>
+          ))}
         </div>
       )}
     </div>
