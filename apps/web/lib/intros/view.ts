@@ -150,6 +150,17 @@ export async function viewIntro(code: string, who: Asker, now: Date = clockNow()
   return isOwner(who.xUserId) ? ownerView(i, r.founder, r.person) : null
 }
 
+/**
+ * The page of one intro. A link opened in this browser decides, but where it has nothing to see the owner still looks, as xUserId. Only ever the
+ * owner's view: what is another account's own is not mixed into the pages of whoever's link it is.
+ */
+export async function viewOrLook(code: string, who: Asker, xUserId: string | null | undefined, now: Date = clockNow()): Promise<FounderView | PersonView | OwnerView | null> {
+  const v = await viewIntro(code, who, now)
+  if (v || !isOwner(xUserId)) return v
+  const look = await viewIntro(code, { xUserId }, now)
+  return look?.side === 'owner' ? look : null
+}
+
 /** Every intro in this state, oldest first, for the owner's page (desk.ts). */
 export async function introsForOwner(who: Asker, state: IntroState): Promise<OwnerView[]> {
   if (!isOwner(who.xUserId)) return []

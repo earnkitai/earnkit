@@ -78,6 +78,8 @@
 
 /* Whose link was opened here. Above the card, so it is there on every page without scrolling. */
 .ipage .ihere{position:absolute;z-index:2;top:66px;left:0;right:0;display:flex;align-items:center;justify-content:center;gap:2px;padding:0 16px;font-size:15px;color:#fff}
+/* The owner looks as the owner, whoever's link this browser opened. */
+.imain:has(.iowner) .ihere{display:none}
 .ihere span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ipage .ihere .ilink{margin:0;font-size:15px;flex:none}
 

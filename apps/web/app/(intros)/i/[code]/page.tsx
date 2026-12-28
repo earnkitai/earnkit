@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { viewIntro } from '../../../../lib/intros/view';
+import { getSession } from '../../../../lib/auth/session';
+import { viewOrLook } from '../../../../lib/intros/view';
 import { asker } from '../../../../lib/intros/who';
 import { onlyWhenOn } from '../../on';
 import { FounderIntro, Returned } from './FounderIntro';
@@ -16,7 +17,7 @@ type Props = { params: Promise<{ code: string }>; searchParams: Promise<Record<s
 export default async function IntroPage({ params, searchParams }: Props) {
   await onlyWhenOn();
   const [{ code }, sp] = await Promise.all([params, searchParams]);
-  const v = await viewIntro(code, await asker(code));
+  const v = await viewOrLook(code, await asker(code), (await getSession())?.xUserId);
   // Someone who just paid, in a browser that lost our cookies, is told what to do. The same for any code, so it says nothing about this one.
   if (!v && sp.paid === '1') return <Returned code={code} />;
   if (!v) notFound();

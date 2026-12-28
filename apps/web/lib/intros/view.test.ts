@@ -5,7 +5,7 @@ import { isTestDb, resetKitForTests } from '../test-db'
 import type { IntroState } from './intro'
 import { lookOf } from './people'
 import { approveNow, later, linkTo, lookNow, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
-import { logoOfOther, myIntros, viewIntro, type FounderView, type OwnerView, type PersonView } from './view'
+import { logoOfOther, myIntros, viewIntro, viewOrLook, type FounderView, type OwnerView, type PersonView } from './view'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
 const NOW = new Date('2027-01-10T10:00:00Z')
@@ -199,6 +199,17 @@ test('the owner sees both in every state; nobody else sees anything', db, async 
   }
   assert.equal(await viewIntro('aaaaaaaaaa', { xUserId: OWNER }, NOW), null)
   assert.equal(await viewIntro('nope', { xUserId: OWNER }, NOW), null)
+})
+
+test('over a link that has no part in it the owner still looks, and nobody else sees their own', db, async () => {
+  const code = await seedIntro(f, p, 'yes', NOW)
+  const link = await linkTo('person', await seedPerson({ name: 'Third' }))
+  const see = async (who: Parameters<typeof viewIntro>[1], x: string | null) => (await viewOrLook(code, who, x, NOW))?.side
+  assert.equal(await see({ xUserId: null, link }, OWNER), 'owner')
+  for (const x of ['x-f', 'marker-xid', 'x-else', null]) assert.equal(await see({ xUserId: null, link }, x), undefined, String(x))
+  assert.equal(await see({ xUserId: null, link: await linkTo('person', p) }, OWNER), 'person', 'whose link it is comes first')
+  await sql`update intro_people set x_user_id = ${OWNER} where id = ${f}`
+  assert.equal(await see({ xUserId: null, link }, OWNER), undefined, 'their own side is not mixed in either')
 })
 
 test('an owner who is the founder still learns the name by paying', db, async () => {
