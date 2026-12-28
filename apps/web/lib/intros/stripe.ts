@@ -63,6 +63,7 @@ const pageParams = (p: NewPage): Record<string, string> => ({
   'line_items[0][price_data][product_data][description]': "All of it back if they're not the right person, or if you don't meet.",
   // Cards only: they are paid, or not, at once, and have the fingerprint that finds an earlier refund.
   'allowed_payment_method_types[0]': 'card',
+  'wallet_options[link][display]': 'never',
   'adaptive_pricing[enabled]': 'false',
   customer_email: p.email,
   'metadata[intro]': p.code,

@@ -2,7 +2,7 @@ import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { fake, fakeStripeOn } from './fake-stripe'
 import { getStripe } from './pay'
-import { refused, returnUrls, STRIPE_VERSION, StripeError, stripeKey, stripeOver } from './stripe'
+import { refused, returnUrls, StripeError, stripeKey, stripeOver } from './stripe'
 
 const KEY = 'sk_test_abc123'
 const NEW = { code: 'abcdefghij', email: 'f+1@example.com', cents: 40_000 }
@@ -38,7 +38,7 @@ test('a page asks for one card payment in dollars, and says which intro it is fo
   assert.deepEqual([page.id, page.url, page.status, page.paid, page.intro, page.expiresAt.getTime()], ['cs_1', SESSION.url, 'open', false, NEW.code, 1_800_000_000_000])
   const [{ url, init, form }] = sent
   assert.equal(url, 'https://api.stripe.com/v1/checkout/sessions')
-  assert.deepEqual(init.headers, { Authorization: `Bearer ${KEY}`, 'Stripe-Version': STRIPE_VERSION, 'Content-Type': 'application/x-www-form-urlencoded', 'Idempotency-Key': 'key-1' })
+  assert.deepEqual(init.headers, { Authorization: `Bearer ${KEY}`, 'Stripe-Version': '2026-12-16.endive', 'Content-Type': 'application/x-www-form-urlencoded', 'Idempotency-Key': 'key-1' })
   assert.equal(init.redirect, 'error')
   assert.ok(init.signal)
   // All of it, so nothing about the person the founder will meet can slip in.
@@ -46,7 +46,7 @@ test('a page asks for one card payment in dollars, and says which intro it is fo
     mode: 'payment', 'line_items[0][quantity]': '1', 'line_items[0][price_data][currency]': 'usd', 'line_items[0][price_data][unit_amount]': '40000',
     'line_items[0][price_data][product_data][name]': 'EarnKit intro',
     'line_items[0][price_data][product_data][description]': "All of it back if they're not the right person, or if you don't meet.",
-    'allowed_payment_method_types[0]': 'card', 'adaptive_pricing[enabled]': 'false', customer_email: NEW.email,
+    'allowed_payment_method_types[0]': 'card', 'wallet_options[link][display]': 'never', 'adaptive_pricing[enabled]': 'false', customer_email: NEW.email,
     'metadata[intro]': NEW.code, 'payment_intent_data[metadata][intro]': NEW.code, 'payment_intent_data[statement_descriptor_suffix]': 'EARNKIT',
     success_url: `https://site.example/i/${NEW.code}?paid=1`, cancel_url: `https://site.example/i/${NEW.code}`, 'expand[0]': 'payment_intent.latest_charge',
   })
