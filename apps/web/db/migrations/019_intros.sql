@@ -1,16 +1,87 @@
--- v8.1 intros: what a founder builds, who they would love to meet and what they need now. The keys are in lib/intro-terms.ts;
--- builds and needs share one list, so one founder's need can be matched with what another builds.
-create table if not exists kit.intro_requests (
+-- v8.1 intros: a founder says who they would love to meet, EarnKit asks that person first, and introduces the two once the
+-- founder has paid. The keys (kind, meets, builds, needs, team, timing) are in lib/intro-terms.ts. Additive and idempotent.
+
+-- One row per X account. Someone without one has a row for each thing they sent, unusable until its email address is confirmed
+-- (confirmed_at), and then one row per address (lib/intros/people.ts).
+create table if not exists kit.intro_people (
   id bigserial primary key,
-  meets text[] not null check (cardinality(meets) between 1 and 3),
-  builds text not null,
-  needs text[] not null default '{}' check (cardinality(needs) <= 3),
-  other jsonb not null default '{}', -- their own words where they picked other: meets, builds, needs
-  site text not null check (char_length(site) <= 200),
-  email text not null check (char_length(email) <= 254),
-  via text not null default 'web' check (via in ('web', 'agent')),
-  x_user_id text,
-  at timestamptz not null default now()
+  x_user_id text unique,
+  name text not null check (char_length(name) between 1 and 60),
+  photo_url text,
+  handle text,
+  kind text not null check (kind in ('founders', 'crypto', 'developers', 'ai', 'marketing', 'shops', 'other')),
+  meets text[] not null check (cardinality(meets) between 1 and 3
+    and meets <@ '{founders,crypto,developers,ai,marketing,shops,other}'::text[]),
+  builds text not null check (builds in ('devtools', 'ai', 'security', 'finance', 'growth', 'hiring', 'design', 'other')),
+  needs text[] not null default '{}' check (cardinality(needs) <= 3
+    and needs <@ '{devtools,ai,security,finance,growth,hiring,design,other}'::text[]),
+  other jsonb not null default '{}' check (jsonb_typeof(other) = 'object' and char_length(other::text) <= 2000), -- their own words where they picked other: kind, meets, builds, needs
+  site text not null check (char_length(site) between 1 and 200),
+  email text not null check (char_length(email) between 3 and 254),
+  confirmed_at timestamptz,
+  shown boolean not null default false,
+  logo bytea check (octet_length(logo) <= 262144),
+  logo_type text check (char_length(logo_type) <= 40),
+  emails_off boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  check (x_user_id is null or confirmed_at is not null),
+  check (not shown or confirmed_at is not null)
 );
-create index if not exists intro_requests_at_idx on kit.intro_requests (at desc);
-create index if not exists intro_requests_needs_idx on kit.intro_requests using gin (needs);
+create unique index if not exists intro_people_address_idx on kit.intro_people (lower(email)) where x_user_id is null and confirmed_at is not null;
+create index if not exists intro_people_email_idx on kit.intro_people (lower(email));
+create index if not exists intro_people_waiting_idx on kit.intro_people (created_at) where confirmed_at is null;
+
+-- One pair, once, whichever of the two is the founder. The states and who moves them are in lib/intros/intro.ts.
+create table if not exists kit.intros (
+  id bigserial primary key,
+  code text not null unique check (code ~ '^[a-z2-7]{10}$'),
+  founder_id bigint not null references kit.intro_people (id),
+  person_id bigint not null references kit.intro_people (id),
+  by_hand boolean not null default false,
+  state text not null default 'found' check (state in (
+    'found', 'asked', 'yes', 'paid', 'introduced', 'met', 'dropped', 'no', 'expired', 'passed', 'refund_asked', 'refunding', 'refunded')),
+  need text not null check (need in ('devtools', 'ai', 'security', 'finance', 'growth', 'hiring', 'design', 'other')),
+  team text check (team in ('solo', 'small', 'medium', 'large')),
+  timing text check (timing in ('month', 'soon', 'looking')),
+  price_cents int not null check (price_cents > 0),
+  booking_link text check (char_length(booking_link) <= 300),
+  checkout_id text check (char_length(checkout_id) <= 255),
+  payment_id text unique check (char_length(payment_id) <= 255),
+  refund_id text unique check (char_length(refund_id) <= 255),
+  refund_why text check (refund_why in ('not_right', 'not_met', 'late')),
+  found_at timestamptz not null default now(),
+  asked_at timestamptz,
+  answered_at timestamptz,
+  paid_at timestamptz,
+  introduced_at timestamptz,
+  met_at timestamptz,
+  ended_at timestamptz, -- dropped, expired or passed
+  refund_asked_at timestamptz,
+  refunding_at timestamptz,
+  refunded_at timestamptz,
+  check (founder_id <> person_id),
+  check (state not in ('yes', 'paid', 'introduced', 'met') or (team is not null and timing is not null)),
+  check ((state in ('paid', 'introduced', 'met', 'refund_asked', 'refunding', 'refunded')) = (payment_id is not null and paid_at is not null)),
+  check ((state in ('refund_asked', 'refunding', 'refunded')) = (refund_why is not null)),
+  check ((state = 'refunded') = (refund_id is not null))
+);
+create unique index if not exists intros_pair_idx on kit.intros (least(founder_id, person_id), greatest(founder_id, person_id));
+create index if not exists intros_founder_idx on kit.intros (founder_id);
+create index if not exists intros_person_idx on kit.intros (person_id, asked_at);
+create index if not exists intros_state_idx on kit.intros (state);
+
+-- Each email once: the row is written before it is sent. About an intro, or for a person whose address waits to be confirmed.
+create table if not exists kit.intro_emails (
+  dedupe_key text primary key check (char_length(dedupe_key) <= 100),
+  intro_id bigint references kit.intros (id),
+  person_id bigint references kit.intro_people (id) on delete cascade,
+  kind text not null check (kind in ('confirm', 'ask', 'yes', 'meet', 'did_you_meet', 'refund')),
+  sent_at timestamptz,
+  tries int not null default 0,
+  error text check (char_length(error) <= 300),
+  check (intro_id is not null or person_id is not null)
+);
+create index if not exists intro_emails_intro_idx on kit.intro_emails (intro_id);
+create index if not exists intro_emails_person_idx on kit.intro_emails (person_id);
+create index if not exists intro_emails_unsent_idx on kit.intro_emails (tries) where sent_at is null;
