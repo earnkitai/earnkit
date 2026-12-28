@@ -14,6 +14,10 @@ export const MEET_LABEL = {
   shops: 'Online stores',
   other: 'Someone else',
 } as const
+/** One of them, for "We found a developer". Not more than they told us: a team is not its lead. */
+export const ONE_OF: Record<Meet, string> = {
+  founders: 'startup founder', crypto: 'crypto founder', developers: 'developer', ai: 'someone on an AI team', marketing: 'someone on a marketing team', shops: 'someone with an online store', other: 'someone',
+}
 /** What someone builds, and what someone needs: one list, so the two can be matched. */
 export const FIELD_LABEL = {
   devtools: 'Dev tools',

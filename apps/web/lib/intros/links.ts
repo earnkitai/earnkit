@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { authSecret } from '../auth/session'
 import { now as clockNow } from '../clock'
+import { siteUrl } from '../site'
 
 /**
  * The signed links in our emails, for people who may have no account to sign in with. A link says who it is for, which address
@@ -39,6 +40,14 @@ export function signLink(link: ToSign, now: Date = clockNow()): string {
   const body = `${link.kind}.${link.personId}.${link.kind === 'intro' ? link.code : ''}.${addressKey(link.email)}.${Math.floor(now.getTime() / 1000)}`
   return `${body}.${mac(body)}`
 }
+
+/**
+ * Where an email's button goes: /intro/open keeps the token in a cookie and sends them on to a clean address (Task 4). say: which
+ * of two buttons it was, so that page can ask "are you sure?" about the right one. Opening it decides nothing.
+ */
+export const openUrl = (token: string, say?: 'met' | 'not_met') => `${siteUrl()}/intro/open?l=${token}${say ? `&say=${say}` : ''}`
+/** "Stop these emails" (app/intro/off): a page with one button, and what a mail program posts to by itself. */
+export const offUrl = (token: string) => `${siteUrl()}/intro/off?l=${token}`
 
 /** What a token opens, or null for one that is changed, too old, or not ours. */
 export function readLink(token: string | null | undefined, now: Date = clockNow()): Link | null {
