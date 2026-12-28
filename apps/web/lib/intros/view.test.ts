@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import type { IntroState } from './intro'
-import { later, linkTo, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
-import { myIntros, viewIntro, type FounderView, type OwnerView, type PersonView } from './view'
+import { lookOf } from './people'
+import { approveNow, later, linkTo, lookNow, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
+import { logoOfOther, myIntros, viewIntro, type FounderView, type OwnerView, type PersonView } from './view'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
 const NOW = new Date('2027-01-10T10:00:00Z')
@@ -97,6 +98,42 @@ test('the person sees who would like to meet them, and nothing about money or pr
   const v = (await viewIntro(code, PERSON, NOW)) as PersonView
   assert.deepEqual([v.side, v.state, v.need, v.builds, v.buildsWords, v.founder.name], ['person', 'asked', 'security', 'security', null, 'Fay Founder'])
   assert.doesNotMatch(JSON.stringify(v), /fay@|fay-private|x-f|price|refund/i)
+})
+
+test('the person sees the founder as the owner approved them, whatever changed since', db, async () => {
+  for (const state of ['asked', 'yes', 'paid', 'introduced', 'met'] as const) {
+    await fresh()
+    await sql`update intro_people set other = ${sql.json({ builds: 'Audits' })} where id = ${f}`
+    const code = await seedIntro(f, p, state, NOW)
+    const seen = async () => [(await viewIntro(code, PERSON, NOW)) as PersonView, (await myIntros(PERSON, NOW))[0] as PersonView]
+    const before = await seen()
+    assert.equal(before[0].buildsWords, 'Audits')
+    await sql`update intro_people set name = 'Changed', handle = 'changed', site = 'https://changed.example', photo_url = 'https://img.example/changed.jpg', builds = 'ai', other = ${sql.json({ builds: 'Changed' })} where id = ${f}`
+    assert.deepEqual(await seen(), before, state)
+    assert.equal(((await viewIntro(code, { xUserId: OWNER }, NOW)) as OwnerView).founder.name, 'Changed', 'the owner sees the change')
+    const owners = (await viewIntro(code, { xUserId: OWNER }, NOW)) as OwnerView
+    assert.equal(lookOf(owners.founder), await lookNow(f), 'what the page makes is what ask compares')
+    await approveNow(f)
+    for (const v of await seen()) {
+      assert.deepEqual([v.builds, v.buildsWords, v.founder], ['ai', 'Changed', { name: 'Changed', photoUrl: 'https://img.example/changed.jpg', handle: 'changed', site: 'https://changed.example', logo: false }], state)
+    }
+  }
+})
+test('a new logo waits for the owner with the new website', db, async () => {
+  const code = await seedIntro(f, p, 'asked', NOW)
+  await sql`update intro_people set logo = '\\x01', logo_type = 'image/png' where id = ${f}`
+  const logo = async () => [((await viewIntro(code, PERSON, NOW)) as PersonView).founder.logo, (await logoOfOther(code, PERSON, NOW)) !== null]
+  assert.deepEqual(await logo(), [true, true])
+  await sql`update intro_people set site = 'https://changed.example' where id = ${f}`
+  assert.deepEqual(await logo(), [false, false])
+  await approveNow(f)
+  assert.deepEqual(await logo(), [true, true])
+})
+test('a founder nobody approved is shown to nobody', db, async () => {
+  const code = await seedIntro(f, p, 'asked', NOW)
+  await sql`update intro_people set approved = null`
+  assert.equal(await viewIntro(code, PERSON, NOW), null)
+  assert.deepEqual(await myIntros(PERSON, NOW), [])
 })
 
 test('the booking link reaches the person only with the introduction', db, async () => {

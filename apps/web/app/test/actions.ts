@@ -10,7 +10,7 @@ import { ask } from '../../lib/intros/intro'
 import { signLink } from '../../lib/intros/links'
 import { sendNow } from '../../lib/intros/mail'
 import { findMatches } from '../../lib/intros/match'
-import { lookOf } from '../../lib/intros/people'
+import { lookOfRow } from '../../lib/intros/people'
 import { MET_DAYS, sweepIntros } from '../../lib/intros/sweep'
 import { returnUrls } from '../../lib/intros/stripe'
 import { arrived, forgetLinksHere } from '../../lib/intros/who'
@@ -44,8 +44,8 @@ export async function match() {
   guard()
   await findMatches()
   const owner = { xUserId: process.env.KIT_OWNER_X_IDS?.split(',')[0]?.trim() }
-  const found = await sql`select i.code, f.name, f.site, f.photo_url from intros i join intro_people f on f.id = i.founder_id where i.state = 'found' order by i.id`
-  for (const i of found) await ask(i.code, owner, lookOf(i.name, i.site, i.photo_url))
+  const found = await sql`select i.code, f.name, f.photo_url, f.handle, f.site, f.kind, f.builds, f.other from intros i join intro_people f on f.id = i.founder_id where i.state = 'found' order by i.id`
+  for (const i of found) await ask(i.code, owner, lookOfRow(i))
   await sendNow()
   refresh()
 }

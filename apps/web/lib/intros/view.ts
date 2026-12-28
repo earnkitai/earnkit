@@ -6,7 +6,7 @@ import type { Asker, RefundWhy } from './base'
 import { COLUMNS, isCode, isFounder, isPerson, overdue, toIntro, type IntroRow, type IntroState } from './intro'
 import { toLogo, type Logo } from './logo'
 import type { MoneyBack } from './money-back'
-import { personIdOf, stoppedOf } from './people'
+import { approvedLook, personIdOf, stoppedOf } from './people'
 
 /**
  * What each side may see of an intro (v8.1). A page gets one of these and nothing else, so what is not in here cannot leak: every
@@ -111,9 +111,13 @@ function founderView(i: IntroRow, { person, returned }: Row, stopped: Set<string
 }
 function personView(i: IntroRow, founder: Row): PersonView | null {
   const state = i.askedAt ? PERSON_STATE[i.state] : null
-  if (!state) return null
+  // As the owner approved them, whatever they changed since.
+  const look = approvedLook(founder)
+  if (!state || !look) return null
   return {
-    side: 'person', code: i.code, state, need: i.need, builds: founder.builds, buildsWords: founder.other.builds ?? null, founderKind: founder.kind, founder: face(founder),
+    side: 'person', code: i.code, state, need: i.need, builds: look.builds, buildsWords: look.words, founderKind: look.kind,
+    // The logo we have is that of the website they have now.
+    founder: { name: look.name, photoUrl: look.photoUrl, handle: look.handle, site: look.site, logo: founder.has_logo === true && look.site === founder.site },
     bookingLink: state === 'introduced' ? i.bookingLink : null,
   }
 }
@@ -123,7 +127,7 @@ const ownerView = (i: IntroRow, founder: Row, person: Row): OwnerView => ({
 })
 
 const someone = (t: 'f' | 'p') =>
-  `jsonb_build_object(${['id', 'name', 'photo_url', 'handle', 'site', 'kind', 'builds', 'needs', 'other', 'email'].map((c) => `'${c}', ${t}.${c}`).join(', ')}, 'has_logo', ${t}.logo is not null)`
+  `jsonb_build_object(${['id', 'name', 'photo_url', 'handle', 'site', 'kind', 'builds', 'needs', 'other', 'email', 'approved'].map((c) => `'${c}', ${t}.${c}`).join(', ')}, 'has_logo', ${t}.logo is not null)`
 const PAIR = `select ${COLUMNS}, ${someone('f')} as founder, ${someone('p')} as person, exists (select 1 from intro_returns b where b.intro_id = i.id) as returned
   from intros i join intro_people f on f.id = i.founder_id join intro_people p on p.id = i.person_id`
 
@@ -148,7 +152,7 @@ export async function viewIntro(code: string, who: Asker, now: Date = clockNow()
 /** The logo of the other side's company, for whoever sees their face now. */
 export async function logoOfOther(code: string, who: Asker, now: Date = clockNow()): Promise<Logo | null> {
   const v = await viewIntro(code, who, now)
-  const other = v?.side === 'founder' && 'person' in v && v.person ? 'person' : v?.side === 'person' ? 'founder' : null
+  const other = v?.side === 'founder' && 'person' in v && v.person?.logo ? 'person' : v?.side === 'person' && v.founder.logo ? 'founder' : null
   if (!other) return null
   const [r] = await sql`select logo, logo_type from intro_people p join intros i on p.id = ${other === 'person' ? sql`i.person_id` : sql`i.founder_id`} where i.code = ${code}`
   return toLogo(r)
