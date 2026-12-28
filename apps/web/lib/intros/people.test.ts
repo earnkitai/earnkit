@@ -653,7 +653,7 @@ test('a typed name holds no digit, no money, not our own name and one alphabet',
   const one = 'Please write your name in one alphabet.'
   const bad: [string, string[]][] = [
     [own, ['Free $500 bonus', 'Free \u20ac bonus', 'Call 415 now', 'Ana \u0665']],
-    [own, ['EarnKit', 'The EARNKIT team', 'Earn Kit support', 'E.a.r.n-K.i.t', 'E\u200Barnkit', 'Ear\u0301nk\u00eet', '\uff25\uff41\uff52\uff4e\uff2b\uff49\uff54', 'MyEarnKit', 'Earn\u3164Kit']],
+    [own, ['EarnKit', 'The EARNKIT team', 'Earn Kit support', 'E.a.r.n-K.i.t', 'E\u200Barnkit', 'Ear\u0301nk\u00eet', '\uff25\uff41\uff52\uff4e\uff2b\uff49\uff54', 'MyEarnKit', 'MyEa\u0301rnKit', 'Earn\u3164Kit']],
     [one, ['\u0410na Test', 'E\u0430rnKit', 'Ana T\u03b5st']],
   ]
   for (const [error, names] of bad) for (const name of names) assert.deepEqual(await savePerson({ ...FORM, name }, someone(), NOW), { error, field: 'name' }, name)
