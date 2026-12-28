@@ -5,6 +5,7 @@ import { expireDue } from './intro'
 import { sendDue } from './mail'
 import { findMatches } from './match'
 import { queueOwnerNews } from './owner-mail'
+import { dropForms } from './people'
 import { checkRefunds, settleOpen } from './pay'
 
 /** Days after the introduction went out until we ask whether they met. */
@@ -45,6 +46,7 @@ export async function sweepIntros(now: Date = clockNow(), budgetMs = BUDGET_MS):
   const steps: [string, number, (ms: number) => Promise<unknown>][] = [
     ['payments', 60_000, (ms) => settleOpen(now, ms)],
     ['expired', 0, () => expireDue(now)],
+    ['forms', 0, () => dropForms(now)],
     ['due', 0, () => queueByTime(now)],
     ['matches', 30_000, async (ms) => { const m = await findMatches(now, ms); if ('error' in m) throw new Error('busy'); return { made: m.made.length, dropped: m.dropped } }],
     ['emails', 45_000, async (ms) => { const m = await sendDue({ ms, now: clock }); if (m.off) out.ok = false; return m }],

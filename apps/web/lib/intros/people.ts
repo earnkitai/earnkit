@@ -228,6 +228,10 @@ async function waitingRow(who: Asker, db: Tx | typeof sql = sql): Promise<number
 
 // ---- saving ----
 
+/** Forms without an account that nobody confirmed in time. The privacy page promises it, so the sweep does it too. Returns how many. */
+export const dropForms = async (now: Date = clockNow(), db: Tx | typeof sql = sql): Promise<number> =>
+  (await db`delete from intro_people where x_user_id is null and email is null and created_at < ${new Date(now.getTime() - FORM_DAYS * DAY_MS)} returning 1`).length
+
 /** The logo belongs to the website: with another one it is fetched again (lib/intros/logo.ts). */
 const logoFor = (site: string) => sql`logo = case when site = ${site} then logo end, logo_type = case when site = ${site} then logo_type end`
 
@@ -274,7 +278,7 @@ export async function savePerson(input: PersonInput, who: Asker & { ip: string }
       await tx`update intro_people set ${tx(row)}, ${logoFor(p.site)} where id = ${me}`
       id = me
     } else {
-      if (!xUserId) await tx`delete from intro_people where x_user_id is null and email is null and created_at < ${new Date(now.getTime() - FORM_DAYS * DAY_MS)}`
+      if (!xUserId) await dropForms(now, tx)
       const first = { ...row, pending_email: p.email }
       // An X account's first form sent twice at once is one row.
       const [made] = await tx`insert into intro_people ${tx({ ...first, x_user_id: xUserId, created_at: now })} on conflict (x_user_id) do update set ${tx(first)} returning id`

@@ -326,11 +326,18 @@ test('a step that fails does not stop the next', db, async () => {
     await sql`alter table intro_people rename column gone to created_at`
   }
 })
+test('a form nobody confirmed is gone after a day; one with an account, or confirmed, stays', db, async () => {
+  const old = { confirmed: false, at: new Date(NOW.getTime() - 25 * 3600_000) }
+  const [form, account] = [await seedPerson({ ...old, x: null }), await seedPerson(old)]
+  assert.equal((await sweepIntros(NOW))!.forms, 1)
+  const left = (await sql`select id from intro_people`).map((r) => Number(r.id))
+  assert.ok(!left.includes(form) && left.includes(account) && left.includes(f))
+})
 test('when the time is used up the rest waits for the next hour', db, async () => {
   await introduced()
   const r = (await sweepIntros(NOW, 0))!
   const { ok, owner, ...rest } = r
-  assert.ok(ok && Object.values(rest).length === 6 && Object.values(rest).every((x) => x === 'no time'))
+  assert.ok(ok && Object.values(rest).length === 7 && Object.values(rest).every((x) => x === 'no time'))
   // The owner's turn comes all the same, and takes one waiting email along.
   assert.equal((owner as { sent: number }).sent, 1)
 })
