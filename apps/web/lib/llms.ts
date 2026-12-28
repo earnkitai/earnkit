@@ -1,25 +1,8 @@
+import { INTRO_PRICE } from './intro-terms';
 import { WORTH } from './worth/config';
 import { ESCROW_ADDRESS, ESCROW_BASESCAN, X_URL } from './site';
 
-/** /llms.txt in the llmstxt.org format: H1, a quoted summary, then sections of links. */
-export function llmsTxt(site: string): string {
-  return `# EarnKit
-
-> Founders book 15 minute one to one video calls with founders, operators, investors and others who take them, at the price each person sets. Asking is free; the founder pays only after a yes, in USDC on Base, locked in an audited escrow contract until after the call. The person gets their whole price; the founder pays 25% on top. Creators on X set their price for sponsored posts too.
-
-## Calls
-
-- Who: people who set up calls with their X account. Each page shows what they can be booked for, what they don't take calls for, and their price for 15 minutes ($50 to $100,000).
-- Cost: the person's price plus 25%. A $200 call costs the founder $250 and the person gets $200. The fee is taken only when the person is paid, so every refund is the full amount.
-- Asking: free. The person has 72h to say yes, no or suggest one other price (the founder has 48h to answer that). After a yes, the founder has 48h to pay. Otherwise the request closes and nothing is charged.
-- Time: after paying, the founder gets the person's booking link, books there and enters the time on EarnKit. 14 days to pick a time, up to 30 days after the payment. No time after 14 days: full refund.
-- Moving: at least 24h notice, 5 moves a side. The founder can move it until 24h before it starts, the person until it starts.
-- Calling off: the person any time before it starts, with a full refund right away. The founder until 24h before it starts (until it starts when the person picked the time), with a full refund after 24h. When the call was less than 48h away, the refund comes 24h after it would have ended.
-- Payout: 24h after the call ends, or as soon as the founder says it went fine.
-- No-show: either side can report it until 24h after the call ends, and the other has 24h to answer. EarnKit decides when they disagree, and in some cases when there is no answer. No decision within 7 days: the founder is refunded in full.
-- EarnKit does not host or record calls. The booking link is never public.
-
-## Posts: reach and prices
+const POSTS = `## Posts: reach and prices
 
 - Typical reach: the median views of a creator's last ${WORTH.postsConsidered} original posts from the past ${WORTH.windowDays} days (no replies or reposts). Fewer than ${WORTH.minPosts} posts means not enough data yet.
 - Prices: each creator sets their own for each format. EarnKit never sets or suggests one. Minimum $${WORTH.minPostPrice}, or $${WORTH.minQuotePrice} for a quote post.
@@ -47,7 +30,27 @@ export function llmsTxt(site: string): string {
 - If the creator is on EarnKit with a saved wallet, the founder can sign ahead; the money moves only when they say yes.
 - Until it is paid out, the founder can flag a deleted post, a missing must-have or the wrong account. EarnKit reviews flags within 2 days.
 
-## Pages
+`;
+
+/** /llms.txt in the llmstxt.org format: H1, a quoted summary, then sections of links. */
+export function llmsTxt(site: string): string {
+  return `# EarnKit
+
+> Founders book 15 minute one to one video calls with founders, operators, investors and others who take them, at the price each person sets. Asking is free; the founder pays only after a yes, in USDC on Base, locked in an audited escrow contract until after the call. The person gets their whole price; the founder pays 25% on top. Creators on X set their price for sponsored posts too.
+
+## Calls
+
+- Who: people who set up calls with their X account. Each page shows what they can be booked for, what they don't take calls for, and their price for 15 minutes ($50 to $100,000).
+- Cost: the person's price plus 25%. A $200 call costs the founder $250 and the person gets $200. The fee is taken only when the person is paid, so every refund is the full amount.
+- Asking: free. The person has 72h to say yes, no or suggest one other price (the founder has 48h to answer that). After a yes, the founder has 48h to pay. Otherwise the request closes and nothing is charged.
+- Time: after paying, the founder gets the person's booking link, books there and enters the time on EarnKit. 14 days to pick a time, up to 30 days after the payment. No time after 14 days: full refund.
+- Moving: at least 24h notice, 5 moves a side. The founder can move it until 24h before it starts, the person until it starts.
+- Calling off: the person any time before it starts, with a full refund right away. The founder until 24h before it starts (until it starts when the person picked the time), with a full refund after 24h. When the call was less than 48h away, the refund comes 24h after it would have ended.
+- Payout: 24h after the call ends, or as soon as the founder says it went fine.
+- No-show: either side can report it until 24h after the call ends, and the other has 24h to answer. EarnKit decides when they disagree, and in some cases when there is no answer. No decision within 7 days: the founder is refunded in full.
+- EarnKit does not host or record calls. The booking link is never public.
+
+${POSTS}## Pages
 
 - [Docs](${site}/docs): calls, prices, times, calling off, refunds, then paid posts and FAQ
 - [Find people](${site}/people): who takes calls, with what they talk about and their price
@@ -58,6 +61,42 @@ export function llmsTxt(site: string): string {
 ## For agents
 
 - MCP server: ${site}/mcp (no sign-in, read-only). find_creators(query, topic, max_price) lists live creators with prices and a page URL. Booking through agents is coming next.
+
+## Optional
+
+- [EarnKit on X](${X_URL}): questions by DM
+`;
+}
+
+/** The same while intros are on (introsOn). */
+export function introsLlmsTxt(site: string): string {
+  return `# EarnKit
+
+> EarnKit introduces founders to people who already want what they build. Asking is free. A meeting is $${INTRO_PRICE}, paid only after that person said yes, and all of it comes back if they're not the right person or the two don't meet. Creators on X set their price for sponsored posts too.
+
+## Intros
+
+- Who: a founder says who they'd love to meet (startup founders, crypto founders, developers, AI teams, marketing teams, online stores, or their own words), which one they are, what they build and what they need. With an X account or an email address.
+- How: EarnKit finds someone who fits and asks them first. After a yes the founder sees what they do, the size of their team and when they're choosing, and decides. Once paid, the founder sees who it is, and EarnKit introduces the two by email.
+- Cost: free to ask, and free for the person met, who is never paid. $${INTRO_PRICE} a meeting for the founder, by card.
+- Money back: all of it, when it's not the right person or the two don't meet. The first refund is approved without asking; later ones after a look. Banks usually take 5 to 10 business days.
+- Times: 7 days to answer, then 7 days to pay. Otherwise the intro closes and nothing is charged.
+- Private: a founder never learns who said no or didn't answer. Nobody is shown on EarnKit unless they turned that on.
+- Nobody is promised a customer: a yes is a yes to meeting.
+
+${POSTS}## Pages
+
+- [Get an intro](${site}/intro): say who you'd love to meet
+- [Docs](${site}/docs): intros, price, refunds, what each side sees, then paid posts and FAQ
+- [Creators](${site}/creators): creators on X with their reach and prices
+- [For creators](${site}/creators/join): set your price for posts
+- [Brand kit](${site}/brand): logo, colours and the "Book me on EarnKit" badge
+- [Terms](${site}/terms) and [Privacy](${site}/privacy)
+- [Full docs as text](${site}/llms-full.txt)
+
+## For agents
+
+- MCP server: ${site}/mcp (no sign-in, changes nothing). get_intro(meet, kind, builds, needs) returns a link to the form with the answers filled in, which the person checks and sends themselves. find_creators(query, topic, max_price) lists live creators with prices and a page URL.
 
 ## Optional
 

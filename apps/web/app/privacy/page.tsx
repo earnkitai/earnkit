@@ -1,10 +1,15 @@
+import { connection } from 'next/server';
 import { LegalPage } from '../ui/LegalPage';
+import { introsOn } from '../../lib/intros/base';
+import { INTROS_UPDATED, PRIVACY } from '../../lib/legal-intros';
 import { pageMeta } from '../../lib/meta';
 
 export const dynamic = 'force-dynamic';
 export const metadata = pageMeta('Privacy', 'What EarnKit reads, what it keeps and what it never does.');
 
-export default function PrivacyPage() {
+export default async function PrivacyPage() {
+  await connection();
+  if (introsOn()) return <LegalPage title="Privacy" lede="What we read, what we keep, and what we never do." updated={INTROS_UPDATED} sections={PRIVACY} />;
   return (
     <LegalPage
       title="Privacy"

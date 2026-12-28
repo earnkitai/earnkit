@@ -8,6 +8,8 @@ import { ESCROW_ADDRESS, ESCROW_BASESCAN } from './site';
 export type DocBlock = { h?: string; p: string[] };
 export type DocSection = { id: string; title: string; blocks: DocBlock[] };
 export type Faq = { q: string; a: string };
+/** Everything on /docs. CALLS_DOCS below while intros are off; INTROS_DOCS (docs-intros.ts) once they are on. */
+export type Docs = { title: string; description: string; lede: string; intro: string; sections: DocSection[]; faq: Faq[] };
 
 
 export const DOCS_INTRO =
@@ -271,6 +273,15 @@ export const FAQ: Faq[] = [
   },
 ];
 
+export const CALLS_DOCS: Docs = {
+  title: 'Docs',
+  description: 'How calls on EarnKit work: what they cost, picking a time, calling off, refunds and when you are paid. Paid posts on X too.',
+  lede: 'Everything you may want to check before you book or get booked.',
+  intro: DOCS_INTRO,
+  sections: DOCS_SECTIONS,
+  faq: FAQ,
+};
+
 /** Inline [text](url) links as plain text, for JSON-LD. */
 export const stripLinks = (s: string) => s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1');
 
@@ -289,11 +300,11 @@ export function linkParts(s: string): ({ text: string } | { text: string; href: 
 }
 
 /** FAQPage JSON-LD. */
-export function faqJsonLd() {
+export function faqJsonLd(faq: Faq[] = FAQ) {
   return {
     '@context': 'https://schema.org',
     '@type': 'FAQPage',
-    mainEntity: FAQ.map((f) => ({
+    mainEntity: faq.map((f) => ({
       '@type': 'Question',
       name: f.q,
       acceptedAnswer: { '@type': 'Answer', text: stripLinks(f.a) },
@@ -302,10 +313,10 @@ export function faqJsonLd() {
 }
 
 /** The whole Docs as markdown, for /llms-full.txt. Site-relative links become absolute. */
-export function docsMarkdown(site: string): string {
+export function docsMarkdown(site: string, docs: Docs = CALLS_DOCS): string {
   const abs = (s: string) => s.replace(/\]\((\/[^)]*)\)/g, (_m, p) => `](${site}${p})`);
-  const lines = ['# EarnKit Docs', '', `> ${DOCS_INTRO}`, ''];
-  for (const s of DOCS_SECTIONS) {
+  const lines = ['# EarnKit Docs', '', `> ${docs.intro}`, ''];
+  for (const s of docs.sections) {
     lines.push(`## ${s.title}`, '');
     for (const b of s.blocks) {
       if (b.h) lines.push(`### ${b.h}`, '');
@@ -313,6 +324,6 @@ export function docsMarkdown(site: string): string {
     }
   }
   lines.push('## FAQ', '');
-  for (const f of FAQ) lines.push(`### ${f.q}`, '', abs(f.a), '');
+  for (const f of docs.faq) lines.push(`### ${f.q}`, '', abs(f.a), '');
   return lines.join('\n');
 }

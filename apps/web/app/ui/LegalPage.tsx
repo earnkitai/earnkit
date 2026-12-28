@@ -8,7 +8,7 @@ export type LegalSection = { title: string; p: string[] };
 export const LAST_UPDATED = 'Last updated 28 December 2026';
 
 /** Terms and Privacy: one short column, plain words. */
-export async function LegalPage({ title, lede, sections }: { title: string; lede: string; sections: LegalSection[] }) {
+export async function LegalPage({ title, lede, updated = LAST_UPDATED, sections }: { title: string; lede: string; updated?: string; sections: LegalSection[] }) {
   const signedIn = await getSignedInNav();
   return (
     <div className="sky page">
@@ -18,7 +18,7 @@ export async function LegalPage({ title, lede, sections }: { title: string; lede
           <article className="prose">
             <h1 className="ext">{title}</h1>
             <p className="lede">{lede}</p>
-            <p className="upd">{LAST_UPDATED}</p>
+            <p className="upd">{updated}</p>
             {sections.map((s) => (
               <section key={s.title} style={{ marginTop: 44 }}>
                 <h2 className="ext" style={{ fontSize: 22 }}>{s.title}</h2>
