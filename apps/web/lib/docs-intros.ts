@@ -18,7 +18,7 @@ const INTROS: DocSection[] = [
         h: 'For founders',
         p: [
           "[Tell us who you'd love to meet](/intro), which one you are, what you build and what you need. It takes a minute, and it's free.",
-          "When we find someone, we ask them first. If they'd like to meet you, we email you. You see what they do, the size of their team, when they're choosing, and what they need if they told us. Then you decide.",
+          "When we find someone, we ask them first. If they'd like to meet you, we email you. You see what they do, the size of their team, when they're choosing, and what they need if they picked it from our list. Then you decide.",
           `If you'd like to meet them, you pay ${PRICE} and see who it is. Tell us when you're ready, and we introduce you both by email. You can add your booking link, so they can pick a time.`,
           'You can have three intros open at a time.',
         ],
@@ -57,7 +57,7 @@ const INTROS: DocSection[] = [
           `Not the right person? Tell us before we introduce you, and you get all ${PRICE} back.`,
           `Introduced, but the two of you didn't meet? Tell us, and you get all ${PRICE} back.`,
           'Your first refund is approved without asking. We have a look at any later one first.',
-          "If we can't reach that person any more before we've introduced you, you get everything back too, and it doesn't count as your first.",
+          "If that person stops our emails before we could introduce you, you can have everything back too, and it doesn't count as your first.",
           `The money goes back to the card you paid with. ${BANKS}`,
           'Once you tell us that you two met, the payment is final.',
         ],
@@ -71,9 +71,9 @@ const INTROS: DocSection[] = [
       {
         p: [
           'The person we ask sees your name, photo, website and X handle, which one you are and what you build.',
-          "Before you pay, you see what they do, the size of their team and when they're choosing, and what they need if they told us. Once you've paid, you see their name, photo, website and X handle.",
+          "Before you pay, you see what they do, the size of their team and when they're choosing, and what they need if they picked it from our list. Once you've paid, you see their name, photo, website and X handle.",
           'The introduction is one email to you both, so from then on you have each other\'s email address.',
-          '"Show me on EarnKit" is off until you turn it on. Then your name, photo and company can be on our home page. What you need or look for is never shown there.',
+          '"Show me on EarnKit" is off until you turn it on. Once we’ve had a look, your name, photo, which one you are and your company can be on our home page. What you need or look for is never shown there.',
         ],
       },
     ],
@@ -117,7 +117,7 @@ const AGENTS: DocSection = {
     {
       p: [
         'Connect EarnKit to Claude, or to any other assistant, at https://earnkit.com/mcp. No sign-in.',
-        "Ask it for an intro in your own words. You get a link with your answers filled in: look them over, add your website and email, and send it. Until you do, nothing is stored and nobody is asked. News comes by email.",
+        "Ask it for an intro in your own words. You get a link with your answers filled in: look them over, add your website and email, and send it. Until you do, we don't save them and nobody is asked. News comes by email.",
         'Two tools, and neither changes anything: get_intro (meet, kind, builds, needs) returns that link, and find_creators (query, topic, max_price) lists creators with their reach, prices and page.',
         'Claude Code: claude mcp add --transport http earnkit https://earnkit.com/mcp',
         'Other clients: {"mcpServers": {"earnkit": {"type": "http", "url": "https://earnkit.com/mcp"}}}',

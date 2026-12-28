@@ -26,8 +26,9 @@ test('get_intro end to end: a link, the answers in it, and nothing stored until 
   await expect(page.locator('.itold')).toContainText('Startup founder');
   await look(page, 'intro-from-link');
   expect(await rows()).toBe(0);
+  await button(page, 'Change').click();
+  await title(page, 'Who would you love to meet?');
   expect(new URL(page.url()).search).not.toContain('meet=');
-  await expect(button(page, 'Change')).toBeVisible();
   // Asked for nothing we know: an error for the assistant, not a link.
   expect((await rpc(request, 'tools/call', { name: 'get_intro', arguments: { meet: [] } })).isError).toBe(true);
 });
@@ -40,7 +41,7 @@ test('docs, terms, privacy and the files for assistants sell intros, and no call
   await look(page, 'docs');
   for (const [path, words] of [
     ['/terms', ['$400', 'Nobody is promised a customer', '5 to 10 business days', 'first refund is approved without asking']],
-    ['/privacy', ['Stripe', 'Resend', 'Show me on EarnKit', 'Stop these emails']],
+    ['/privacy', ['Stripe', 'Resend', 'Show me on EarnKit', 'Stop these emails', 'they are in its address']],
     ['/llms.txt', ['$400', 'get_intro']],
     ['/llms-full.txt', ['## Intros', 'get_intro']],
   ] as const) {

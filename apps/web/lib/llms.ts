@@ -77,11 +77,11 @@ export function introsLlmsTxt(site: string): string {
 ## Intros
 
 - Who: a founder says who they'd love to meet (startup founders, crypto founders, developers, AI teams, marketing teams, online stores, or their own words), which one they are, what they build and what they need. With an X account or an email address.
-- How: EarnKit finds someone who fits and asks them first. After a yes the founder sees what they do, the size of their team and when they're choosing, and decides. Once paid, the founder sees who it is, and EarnKit introduces the two by email.
+- How: EarnKit finds someone who fits and asks them first. After a yes the founder sees what they do, the size of their team, when they're choosing, and what they need if they picked it from the list, and decides. Once paid, the founder sees who it is, and EarnKit introduces the two by email.
 - Cost: free to ask, and free for the person met, who is never paid. $${INTRO_PRICE} a meeting for the founder, by card.
-- Money back: all of it, when it's not the right person or the two don't meet. The first refund is approved without asking; later ones after a look. Banks usually take 5 to 10 business days.
+- Money back: all of it, when it's not the right person or the two don't meet. The first refund is approved without asking; later ones after a look. Also all of it when that person stops EarnKit's emails before the introduction and the founder asks for it. Banks usually take 5 to 10 business days.
 - Times: 7 days to answer, then 7 days to pay. Otherwise the intro closes and nothing is charged.
-- Private: a founder never learns who said no or didn't answer. Nobody is shown on EarnKit unless they turned that on.
+- Private: a founder never learns who said no or didn't answer. Nobody is shown on EarnKit unless they turned that on and EarnKit had a look.
 - Nobody is promised a customer: a yes is a yes to meeting.
 
 ${POSTS}## Pages
