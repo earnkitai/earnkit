@@ -334,7 +334,8 @@ test('POST /api/sweep: 503 without the secret set, 401 without or with a wrong B
   assert.equal((await sweepRoute(req('Bearer wrong'))).status, 401)
   assert.equal((await sweepRoute(req('s3cret-value'))).status, 401)
   assert.equal((await sweepRoute(req('bearer s3cret-value'))).status, 401)
-  const ok = await sweepRoute(req('Bearer s3cret-value'))
+  process.env.KIT_INTROS = '0' // theirs is tested in lib/intros, and needs a way to send
+  const ok = await sweepRoute(req('Bearer s3cret-value')).finally(() => delete process.env.KIT_INTROS)
   assert.equal(ok.status, 200)
   assert.equal(typeof (await ok.json()).moved, 'number')
   assert.equal('GET' in sweepRouteModule, false)

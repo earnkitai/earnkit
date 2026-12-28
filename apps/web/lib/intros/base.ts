@@ -26,6 +26,9 @@ export type RefundWhy = 'not_right' | 'not_met' | 'stopped' | 'late'
  * refused: Stripe refused the refund. failed: the refund did not arrive. disputed: the founder asked their bank for the money. balance: it has waited days for money in our Stripe balance.
  */
 export type OwnerWhy = 'page_unknown' | 'page_other' | 'page_stuck' | 'unreadable' | 'refused' | 'failed' | 'disputed' | 'balance'
+/** What a refund is stored as when it does not go by itself any more, and the owner may close it by hand (settleByHand). Nothing may say then that it is on its way. */
+export type Stuck = 'refused' | 'failed' | 'disputed'
+export const isStuck = (why: OwnerWhy | null): why is Stuck => why === 'refused' || why === 'failed' || why === 'disputed'
 /** What the owner should do about it, for their email and /admin. */
 export const OWNER_SAYS: Record<OwnerWhy, string> = {
   page_unknown: "Stripe doesn't know this payment page. Check that KIT_STRIPE_KEY belongs to the account that made it. With the right key this solves itself.",
@@ -60,12 +63,15 @@ export async function inTx<T>(run: (tx: Tx) => Promise<T>): Promise<T | { error:
 export const oneAtATime = (tx: Tx, what: 'people' | 'refund' | 'owner') => tx`select pg_advisory_xact_lock(hashtext(${`kit.intros:${what}`}))`
 
 export type IntroEmailKind = 'ask' | 'yes' | 'meet' | 'remind_1' | 'remind_5' | 'did_you_meet' | 'refund'
+/** Due again: the news of a refund that was closed unsent, as the refund had failed, and that arrives after all. */
+const dueAgain = (tx: Tx, now: Date) => tx`on conflict (dedupe_key) do update set closed_at = null, error = null, tries = 0, next_at = ${now}, created_at = case when intro_emails.maybe_at is null then ${now} else intro_emails.created_at end
+  where intro_emails.closed_at is not null and intro_emails.kind in ('refund', 'returned')`
 /** An email about an intro is due: written with the move, sent from the table (lib/intros/mail.ts). Once ever for each kind. */
 export const queue = (tx: Tx, kind: IntroEmailKind, intros: { id: number; code: string }[], now: Date) =>
-  tx`insert into intro_emails ${tx(intros.map((i) => ({ dedupe_key: `${kind}:${i.code}`, kind, intro_id: i.id, created_at: now })))} on conflict do nothing`
+  tx`insert into intro_emails ${tx(intros.map((i) => ({ dedupe_key: `${kind}:${i.code}`, kind, intro_id: i.id, created_at: now })))} ${dueAgain(tx, now)}`
 /** The email about a payment we never counted and sent back, once for each payment. Its key ends in the payment's id. */
 export const queueReturned = (tx: Tx, introId: number, paymentId: string, now: Date) =>
-  tx`insert into intro_emails (dedupe_key, kind, intro_id, created_at) values (${`returned:${paymentId}`}, 'returned', ${introId}, ${now}) on conflict do nothing`
+  tx`insert into intro_emails (dedupe_key, kind, intro_id, created_at) values (${`returned:${paymentId}`}, 'returned', ${introId}, ${now}) ${dueAgain(tx, now)}`
 /** The email with a code is due, for this row, this address (addressKey) and this nonce. */
 export const queueConfirm = (tx: Tx, personId: number, address: string, nonce: string, now: Date) =>
   tx`insert into intro_emails (dedupe_key, kind, person_id, address, nonce, created_at) values (${`confirm:${personId}:${nonce}`}, 'confirm', ${personId}, ${address}, ${nonce}, ${now})`

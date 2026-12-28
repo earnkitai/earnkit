@@ -3,7 +3,7 @@ import { newCode } from '../booking/code'
 import { now as clockNow } from '../clock'
 import { INTRO_PRICE, type Field, type Meet } from '../intro-terms'
 import { DAY_MS, inTx, oneAtATime, queue, type Asker, type Tx } from './base'
-import { stoppedOf } from './people'
+import { hasBrand, lookOf, stoppedOf } from './people'
 
 /**
  * Who should meet whom (v8.1). fits is the rule, findMatches applies it to everyone within the limits, and the owner can pair
@@ -16,8 +16,18 @@ export const FOUNDER_OPEN = 3
 export const OPEN = ['found', 'asked', 'yes', 'paid']
 /** A person hears of at most one new founder in this many days. */
 export const ASK_EVERY_DAYS = 14
-/** Until this many people have been asked, the owner looks at each pair first. */
+/** Until this many people have been asked, the owner looks at each pair first. After that only at those of a founder they have not approved as they look now (approved). */
 export const OWNER_CHECKS = 10
+
+/** Whether the owner has let this founder's name, photo and website go out as they are now. Never for good with our name in the handle. */
+const approved = (f: Row): boolean => f.approved === lookOf(f.name, f.site, f.photo_url) && (!hasBrand(f.handle ?? '') || isOwner(f.x_user_id))
+export const LOOKS_DIFFERENT = 'They changed their profile. Have a look again.'
+/** The owner lets this founder go out as they saw them (seen: lookOf), if that is how they are now. Run with their row locked. */
+export async function approve(tx: Tx, f: Row, seen: string): Promise<boolean> {
+  if (seen !== lookOf(f.name, f.site, f.photo_url)) return false
+  await tx`update intro_people set approved = ${seen} where id = ${f.id}`
+  return true
+}
 
 /** The columns of intro_people the rule reads. */
 export type Fitting = { id: number; kind: Meet; meets: Meet[]; builds: Field; needs: Field[] }
@@ -59,11 +69,12 @@ const WORK_MS = 40
 
 /**
  * Drops what the owner no longer has to look at, then makes every pair the limits allow now, among confirmed addresses that take
- * our emails. The first ten wait for the owner (found, then ask in intro.ts); after those the person is asked at once. Whoever
+ * our emails. The first ten wait for the owner (found, then ask in intro.ts), and so do those of a founder the owner has not approved; otherwise the person is asked at once. Whoever
  * waited longest is matched first, and founders take turns: the next person goes to the one with the fewest open intros, and of
- * those to the one matched longest ago, or never.
+ * those to the one matched longest ago, or never. ms: when they are up, the people not looked at yet wait for the next run.
  */
-export async function findMatches(now: Date = clockNow()): Promise<{ made: string[]; dropped: number } | { error: string }> {
+export async function findMatches(now: Date = clockNow(), ms = Infinity): Promise<{ made: string[]; dropped: number } | { error: string }> {
+  const end = performance.now() + ms
   return inTx(async (tx) => {
     let since = performance.now()
     const breathe = async () => {
@@ -72,7 +83,7 @@ export async function findMatches(now: Date = clockNow()): Promise<{ made: strin
       since = performance.now()
     }
     await oneAtATime(tx, 'people')
-    const all = await tx`select id, kind, meets, builds, needs, email from intro_people where email is not null order by created_at, id`
+    const all = await tx`select id, kind, meets, builds, needs, email, name, photo_url, site, handle, x_user_id, approved from intro_people where email is not null order by created_at, id`
     const stopped = await stoppedOf(all.map((r) => r.email), tx)
     const byId = new Map(all.map((r) => [Number(r.id), r]))
 
@@ -116,6 +127,7 @@ export async function findMatches(now: Date = clockNow()): Promise<{ made: strin
     const turn = (a: Founder, b: Founder) => a.open - b.open || a.last - b.last || a.joined - b.joined
     const made: Pair[] = []
     for (const person of reachable) {
+      if (performance.now() >= end) break
       if (taken.has(person.id)) continue
       let next: Founder | null = null
       for (const need of person.needs) {
@@ -132,24 +144,27 @@ export async function findMatches(now: Date = clockNow()): Promise<{ made: strin
       }
       await breathe()
     }
-    await insertPairs(tx, made, now, { asked: asked >= OWNER_CHECKS })
+    const atOnce = (m: Pair) => asked >= OWNER_CHECKS && approved(byId.get(m.f.id)!)
+    await insertPairs(tx, made.filter(atOnce), now, { asked: true })
+    await insertPairs(tx, made.filter((m) => !atOnce(m)), now, {})
     return { made: made.map((m) => m.code), dropped: gone.length }
   })
 }
 
-/** The owner pairs any two, fitting or not. It still waits to be asked (ask), and the limits hold. */
-export async function pairByHand(who: Asker, founderId: number, personId: number, now: Date = clockNow()): Promise<{ code: string } | { error: string }> {
+/** The owner pairs any two, fitting or not. It still waits to be asked (ask), and the limits hold. seen: the founder as shown to them (lookOf). */
+export async function pairByHand(who: Asker, founderId: number, personId: number, seen: string, now: Date = clockNow()): Promise<{ code: string } | { error: string }> {
   if (!isOwner(who.xUserId)) return { error: NOT_YOU }
   if (!Number.isSafeInteger(founderId) || !Number.isSafeInteger(personId) || founderId === personId) return { error: 'Pick two people.' }
   return inTx(async (tx) => {
     await oneAtATime(tx, 'people')
-    const rows = await tx`select id, kind, meets, builds, needs, email from intro_people where id in ${tx([founderId, personId])} and email is not null`
+    const rows = await tx`select id, kind, meets, builds, needs, email, name, photo_url, site from intro_people where id in ${tx([founderId, personId])} and email is not null for update`
     const [f, p] = [founderId, personId].map((id) => rows.find((r) => Number(r.id) === id))
     if (!f || !p || (await stoppedOf([f.email, p.email], tx)).size) return { error: 'One of them has no confirmed address, or stopped our emails.' }
     const [had] = await tx`select 1 from intros where least(founder_id, person_id) = ${Math.min(founderId, personId)} and greatest(founder_id, person_id) = ${Math.max(founderId, personId)}`
     if (had) return { error: 'These two were paired before.' }
     const [{ open }] = await tx`select count(*)::int as open from intros where founder_id = ${founderId} and state in ${tx(OPEN)}`
     if (open >= FOUNDER_OPEN) return { error: `They have ${FOUNDER_OPEN} intros open already.` }
+    if (!(await approve(tx, f, seen))) return { error: LOOKS_DIFFERENT }
     const code = newCode()
     await insertPairs(tx, [{ code, f: toFitting(f), p: toFitting(p) }], now, { byHand: true })
     return { code }

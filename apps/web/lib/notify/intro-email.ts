@@ -46,7 +46,7 @@ export const confirmEmail = (o: { code: string; minutes: number }): IntroEmail =
 
 /** To the person someone would love to meet. */
 export const askEmail = (o: { founder: EmailPerson; needs: string | null; href: string }): IntroEmail => {
-  const body = o.needs ? `You said you need ${o.needs}. ${o.founder.name} builds exactly that.` : 'Have a look at what they build, and see if you’d like to meet.'
+  const body = o.needs ? `You said you need ${o.needs}. ${o.founder.name} builds that.` : 'Have a look at what they build, and see if you’d like to meet.'
   return {
     subject: `${o.founder.name} would like to meet you`,
     preview: body,
@@ -79,7 +79,7 @@ export const meetEmail = (o: { founder: EmailPerson; person: EmailPerson; needs:
   subject: `${o.founder.name}, meet ${o.person.name}`,
   preview: 'You both said yes. Say hello and pick a time.',
   title: `${o.founder.name}, meet ${o.person.name}.`,
-  body: `${o.needs ? `${o.person.name} needs ${o.needs}, and ${o.founder.name} builds exactly that.` : 'You both said yes to meeting.'} ${o.book ? 'Pick a time below, or reply all to say hello.' : 'Reply all to say hello and pick a time.'}`,
+  body: `${o.needs ? `${o.person.name} needs ${o.needs}, and ${o.founder.name} builds that.` : 'You both said yes to meeting.'} ${o.book ? 'Pick a time below, or reply all to say hello.' : 'Reply all to say hello and pick a time.'}`,
   people: [o.founder, o.person],
   buttons: o.book ? [{ label: `Pick a time with ${o.founder.name}`, href: o.book }] : [],
   why: 'You both got this because you both said yes to this intro on EarnKit.',

@@ -25,6 +25,7 @@ create table if not exists kit.intro_people (
   code_nonce text check (char_length(code_nonce) <= 40),
   code_at timestamptz,
   code_tries int not null default 0 check (code_tries between 0 and 5),
+  approved text check (char_length(approved) = 22), -- the name, photo and website the owner last let go out in an email, as a hash (lookOf in lib/intros/people.ts)
   shown boolean not null default false,
   logo bytea check (octet_length(logo) <= 262144),
   logo_type text check (char_length(logo_type) <= 40),

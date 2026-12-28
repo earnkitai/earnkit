@@ -33,6 +33,10 @@ export const FIELD_LABEL = {
   design: 'Design',
   other: 'Something else',
 } as const
+/** The same, as it reads after "needs". Null for their own words: those stay out of every sentence of ours. */
+export const NEED_WORDS: Record<keyof typeof FIELD_LABEL, string | null> = {
+  devtools: 'a dev tool', ai: 'an AI tool', security: 'a security tool', finance: 'a finance tool', growth: 'a marketing tool', hiring: 'a hiring tool', design: 'a design tool', other: null,
+}
 export type Meet = keyof typeof MEET_LABEL
 export type Field = keyof typeof FIELD_LABEL
 export const MEETS = Object.keys(MEET_LABEL) as Meet[]

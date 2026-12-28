@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { authSecret } from '../auth/session'
 import { sql } from '../db'
 import { now as clockNow } from '../clock'
@@ -50,9 +50,20 @@ export type Refused = { error: string; field?: keyof PersonInput }
 const clean = (v: unknown) => (typeof v === 'string' ? v.replace(/[\s\p{Cc}]+/gu, ' ').trim() : '')
 const hasWord = (s: string) => /[\p{L}\p{N}]/u.test(s)
 /** A name goes into subject lines to people who don't know them: no invisible or direction-changing characters. */
-const cleanName = (v: unknown) => clean(typeof v === 'string' ? v.normalize('NFKC').replace(/\p{Cf}/gu, '') : '')
+const cleanName = (v: unknown) => clean(typeof v === 'string' ? v.normalize('NFKC').replace(/[\p{Cf}\p{DI}]/gu, '') : '')
 /** Anything a mail program could turn into a link. "J.R. Smith" is a name. */
 const hasAddress = (s: string) => /[@/\\]|www\.|[\p{L}\p{N}-]\.\p{L}{2,}/iu.test(s)
+const EARNKIT = new RegExp(`(?<![\\p{L}\\p{N}])${[...'earnkit'].join('[^\\p{L}\\p{N}]*')}|earnkit`, 'iu')
+/** Our own name, however it is spaced, accented or styled. Two names that only meet in it, as in "Ahearn Kitson", are fine. */
+export const hasBrand = (s: string) => EARNKIT.test(s.normalize('NFKD').replace(/[\p{M}\p{Cf}\p{DI}]/gu, ''))
+const hasMoney = (s: string) => /\p{Sc}/u.test(s)
+/** Letters that look the same: "Аna" with a Cyrillic A. */
+const mixed = (s: string) => /\p{Script=Latin}/u.test(s) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(s)
+/**
+ * What our emails show of someone, as one hash. The owner's page makes it from what it shows, and sends it along with their yes
+ * (ask, pairByHand); what they approved holds while it stays the same.
+ */
+export const lookOf = (name: string, site: string, photoUrl: string | null) => createHash('sha256').update(JSON.stringify([name, site, photoUrl])).digest('base64url').slice(0, 22)
 /** The known keys once each, or null when there is anything else or too many. */
 function picks<T extends string>(v: unknown, is: (x: unknown) => x is T): T[] | null {
   if (!Array.isArray(v) || !v.every(is)) return null
@@ -216,12 +227,15 @@ export async function savePerson(input: PersonInput, who: Asker & { ip: string }
     const [x] = await sql`select handle, name, avatar_url from creators where x_user_id = ${xUserId}`
     if (!x) return { error: SIGN_IN }
     const name = cleanName(x.name).slice(0, MAX_NAME)
-    is = { name: hasWord(name) && !hasAddress(name) ? name : x.handle, photo_url: x.avatar_url, handle: x.handle }
+    is = { name: hasWord(name) && !hasAddress(name) && !hasBrand(name) && !hasMoney(name) && !mixed(name) ? name : x.handle, photo_url: x.avatar_url, handle: x.handle }
   } else {
     is = { name: cleanName(input.name), photo_url: null, handle: null }
     if (!hasWord(is.name)) return { error: 'Add your name.', field: 'name' }
     if (is.name.length > MAX_NAME) return { error: `There's room for ${MAX_NAME} characters here.`, field: 'name' }
     if (hasAddress(is.name)) return { error: 'Just your name here. Your website has its own box.', field: 'name' }
+    if (mixed(is.name)) return { error: 'Please write your name in one alphabet.', field: 'name' }
+    // It goes to strangers in our email.
+    if (/\p{N}/u.test(is.name) || hasMoney(is.name) || hasBrand(is.name)) return { error: 'Just your own name here, in letters.', field: 'name' }
   }
   if (!ipLeft(who.ip)) return { error: TOO_MANY }
 
