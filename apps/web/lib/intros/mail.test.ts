@@ -4,15 +4,15 @@ import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { MailError, resendSender, type OutgoingEmail } from '../notify/send'
 import { GET, POST } from '../../app/intro/off/route'
-import { introsOn, queue, type Asker, type IntroEmailKind, type Tx } from './base'
+import { introsOn, queue, queueReturned, type Asker, type IntroEmailKind, type Tx } from './base'
 import { fakeMail, fakeMailOn } from './fake-mail'
 import { fake } from './fake-stripe'
-import { FOUNDER_EMAILS_OFF, introduce, markRefunded, sayYes } from './intro'
+import { FOUNDER_EMAILS_OFF, introduce, markRefunded, markRefundSent, sayYes } from './intro'
 import { readLink, signLink } from './links'
 import { sendAgain, sendDue, sendNow } from './mail'
 import { confirmPerson, savePerson, forgetIntroLimitsForTests } from './people'
 import { whileHeld, later, linkTo, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
-import type { Field } from '../intro-terms'
+import { FIELDS, type Field } from '../intro-terms'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
 const NOW = new Date('2027-01-10T10:00:00Z')
@@ -130,7 +130,7 @@ test('one that was refused for sure is tried for longer than a day', db, async (
   await due('ask')
   let at = NOW
   fails(429, 'daily_quota_exceeded')
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 9; i++) {
     assert.equal((await run(at)).failed, 1, `try ${i + 1}`)
     at = (await mailRow()).next_at
   }
@@ -150,7 +150,7 @@ test('the waits grow, and then it is given up', db, async () => {
     gaps.push((next.getTime() - at.getTime()) / MIN)
     at = next
   }
-  assert.deepEqual(gaps, [5, 30, 60, 120, 240, 480, 720])
+  assert.deepEqual(gaps, [2_000 / MIN, 10_000 / MIN, 5, 30, 60, 120, 240, 480, 720])
   assert.equal((await mailRow()).error, 'failed: 429')
 })
 test('words or an address the service refuses are given up at once', db, async () => {
@@ -158,6 +158,53 @@ test('words or an address the service refuses are given up at once', db, async (
   fails(422, 'validation_error')
   assert.equal((await run()).gaveUp, 1)
   assert.equal((await mailRow()).error, 'failed: 422 validation_error')
+})
+test('a 400 is trouble with the service: tried again, and three of them stop a run', db, async () => {
+  for (let i = 0; i < 5; i++) { code = await seedIntro(f, await seedNeeder(), 'asked', NOW); await due('ask') }
+  fails(400, 'validation_error')
+  assert.deepEqual({ ...(await run()) }, { off: false, sent: 0, closed: 0, failed: 3, gaveUp: 0 })
+  works()
+  assert.equal((await run(later(NOW, 0, MIN))).sent, 5)
+})
+test('what may have gone out is remembered as that, and what was refused is not', db, async () => {
+  for (const [status, maybe] of [[0, true], [408, true], [409, true], [500, true], [503, true], [400, false], [401, false], [403, false], [429, false]] as const) {
+    await fresh()
+    await due('ask')
+    fails(status)
+    await run()
+    assert.equal((await mailRow()).maybe_at !== null, maybe, String(status))
+  }
+})
+test('a row that was only claimed, never handed to the service, did not go out', db, async () => {
+  await fresh('introduced')
+  await due('meet')
+  await stop('f@example.com')
+  await whileHeld((tx) => tx`select 1 from intros for update`, () => run(), async (tx) => { await tx`select pg_sleep(5.2)` })
+  assert.equal((await mailRow()).maybe_at, null)
+  await run(later(NOW, 0, 5 * MIN))
+  assert.equal((await sql`select state from intros`)[0].state, 'paid', 'so the founder may press it again')
+})
+test('another run took the row over while this one was slow: this one sends nothing', db, async () => {
+  await due('ask')
+  // The row is read, then held here for longer than the lease: the other run has it, and has tried.
+  const slow = whileHeld((tx) => tx`lock table intros in access exclusive mode`, () => run(), async () => { await sql`update intro_emails set tries = tries + 1` })
+  assert.equal((await slow).sent, 0)
+  assert.equal(sent().length, 0)
+})
+test('three failures of our own in a row stop a run, and a row that always fails is given up', db, async () => {
+  await sql`create function kit.boom() returns trigger as $$ begin raise exception 'x'; end $$ language plpgsql`
+  await sql`create trigger boom before update of state on kit.intros for each row execute function kit.boom()`
+  try {
+    for (let i = 0; i < 4; i++) { code = await seedIntro(f, await seedPerson(), 'introduced', NOW); await due('meet') }
+    await stop('f@example.com')
+    assert.equal((await run()).failed, 3)
+    assert.equal((await sql`select 1 from intro_emails where tries > 0`).length, 3)
+    await sql`update intro_emails set tries = 20`
+    assert.equal((await run(later(NOW, 1))).gaveUp, 4)
+  } finally {
+    await sql`drop trigger boom on kit.intros`
+    await sql`drop function kit.boom()`
+  }
 })
 test('an address that is not one plain address is never sent to', db, async () => {
   await due('ask')
@@ -284,6 +331,25 @@ test('a code goes before everything else', db, async () => {
   assert.match(sent()[0].subject, /code/)
   assert.equal(sent().length, 2)
 })
+test('a code in its last 10 minutes is not sent, and a late one says how long it still works', db, async () => {
+  for (const [at, minutes] of [[0, 30], [5, 20], [12, 15], [19, 10]]) {
+    await fresh()
+    await savePerson(FORM, { ip: '1' }, NOW)
+    await run(later(NOW, 0, at * MIN))
+    assert.match(only().text, new RegExp(`It works for ${minutes} minutes\\.`))
+  }
+  await fresh()
+  await savePerson(FORM, { ip: '1' }, NOW)
+  assert.equal((await run(later(NOW, 0, 20 * MIN))).closed, 1)
+})
+test('sendNow tries every other email again too', db, async () => {
+  await due('ask')
+  let tries = 0
+  fakeMail.state.on = (w) => { if (w === 'before' && ++tries < 3) throw new MailError(503) }
+  let at = NOW.getTime()
+  await sendNow({ now: () => new Date((at += 6_000)), pauses: [1, 1] })
+  assert.equal(sent().length, 1)
+})
 test('sendNow tries a code again within seconds, and never throws', db, async () => {
   await savePerson(FORM, { ip: '1' }, NOW)
   let tries = 0
@@ -366,6 +432,41 @@ test('the row is busy just then: tried again, neither given up nor closed', db, 
 })
 
 // ---- who stopped our emails ----
+
+test('no more news of a refund that is refused, failed, disputed or was settled by hand; when it arrives after all, it is due again', db, async () => {
+  for (const [why, byHand] of [['refused', false], ['failed', false], ['disputed', false], ['failed', true]] as const) {
+    const stuck = byHand ? sql`by_hand_why = ${why}, by_hand_at = ${NOW}` : sql`owner_why = ${why}, owner_since = ${NOW}`
+    await fresh('refunding')
+    await markRefundSent(code, 're_1', NOW)
+    await sql`update intros set ${stuck}`
+    assert.equal((await run()).closed, 1, `refund ${why}`)
+    await sql`update intros set by_hand_why = null, by_hand_at = null, owner_why = null, owner_since = null`
+    await markRefunded(code, 're_2', later(NOW, 3))
+    assert.equal((await run(later(NOW, 3))).sent, 1, `refund after ${why}`)
+    await fresh('yes')
+    await returned()
+    await sql`update intro_returns set ${stuck}`
+    assert.equal((await run()).closed, 1, `returned ${why}`)
+    await sql`update intro_returns set by_hand_why = null, by_hand_at = null, owner_why = null, owner_since = null`
+    const again = async () => queueReturned(sql as unknown as Tx, Number((await sql`select id from intros`)[0].id), 'pi_back', later(NOW, 3))
+    await again()
+    assert.equal((await run(later(NOW, 3))).sent, 1, `returned after ${why}`)
+    await again()
+    assert.equal((await run(later(NOW, 4))).sent, 0, 'never twice')
+  }
+})
+test('a returned payment is no news before Stripe took the refund', db, async () => {
+  await fresh('yes')
+  await returned({ refund: null })
+  assert.equal((await run()).sent, 0)
+})
+test('only news of a refund is ever due again', db, async () => {
+  await fresh('no')
+  await due('ask')
+  await run()
+  await due('ask')
+  assert.equal((await run()).closed, 0)
+})
 
 const EVERY: [IntroEmailKind | 'returned', string, 'f' | 'p'][] = [
   ['ask', 'asked', 'p'], ['yes', 'yes', 'f'], ['remind_1', 'paid', 'f'], ['remind_5', 'paid', 'f'], ['did_you_meet', 'introduced', 'f'], ['refund', 'refunded', 'f'], ['returned', 'yes', 'f'],
@@ -474,9 +575,20 @@ test('no email claims a need nobody stated', db, async () => {
       await fresh(state, { need, byHand: true })
       await due(kind)
       await run()
-      assert.doesNotMatch(`${only().html}${only().text}`, /\bneeds?\b|exactly that|null|undefined/i, kind)
+      assert.doesNotMatch(`${only().html}${only().text}`, /\bneeds?\b|builds that|null|undefined/i, kind)
     }
   }
+})
+test('what they need reads as a sentence, for every pill', db, async () => {
+  for (const need of FIELDS.filter((n) => n !== 'other')) {
+    await fresh('yes', { need })
+    await due('yes')
+    await run()
+    assert.match(only().text, /We found a developer who needs an? (AI|dev|security|finance|marketing|hiring|design) tool, and they said yes\./)
+  }
+  await make('ask', 'asked')
+  await run()
+  assert.match(only().text, /You said you need a security tool\. Founder Name builds that\./)
 })
 test('no refund text promises a day', db, async () => {
   for (const kind of ['refund', 'returned'] as const) {

@@ -156,6 +156,33 @@ test('without an address nothing is written down as told', db, async () => {
   assert.equal(await queueOwnerNews(NOW), 1)
 })
 
+test('paid, introduced before the notice went, and paid again: told again, not a day later', db, async () => {
+  await fresh('paid')
+  const day = later(NOW, 8)
+  await queueOwnerNews(day)
+  await sql`update intros set state = 'introduced', introduced_at = ${day}`
+  assert.equal((await mail(day)).closed, 1)
+  await sql`update intros set state = 'paid', introduced_at = null`
+  assert.equal(await queueOwnerNews(later(day, 0, 3600_000)), 1)
+  assert.equal(await queueOwnerNews(later(day, 0, 7200_000)), 0)
+})
+test('what an email left out, as it was solved just then, was not told', db, async () => {
+  await fresh('found')
+  const other = await seedIntro(f, await seedPerson({ kind: 'shops' }), 'found', NOW)
+  await queueOwnerNews(NOW)
+  await sql`update intros set state = 'dropped' where code = ${other}`
+  await mail(NOW)
+  assert.deepEqual(subjects(), ['A match waits for your yes'])
+  assert.deepEqual((await sql`select what from intro_told`).map((r) => r.what), [`match:${code}`])
+})
+test('names are escaped in an email to the owner', db, async () => {
+  await fresh('found')
+  await sql`update intro_people set name = '<b>"A" & B</b>'`
+  await queueOwnerNews(NOW)
+  await mail(NOW)
+  assert.ok(toOwner()[0].html.includes('&lt;b&gt;&quot;A&quot; &amp; B&lt;/b&gt;') && !toOwner()[0].html.includes('<b>'))
+})
+
 // ---- a refund that failed after all ----
 
 const paidBack = async () => {
@@ -203,6 +230,52 @@ test('the same for a payment we never counted', db, async () => {
   const [r] = await sql`select done_at, owner_why from intro_returns`
   assert.deepEqual({ ...r }, { done_at: null, owner_why: 'failed' })
 })
+test('one that failed because of a dispute is not to be paid another way, for an intro and for a return', db, async () => {
+  for (const how of ['the refund says so', 'only the payment says so']) {
+    const payment = await paidBack()
+    fake.settleRefund(payment, 'failed', how === 'the refund says so')
+    fake.dispute(payment)
+    await checkRefunds(later(NOW, 2))
+    assert.equal((await intro()).owner_why, 'disputed', how)
+    await queueOwnerNews(later(NOW, 2))
+    await mail(later(NOW, 2))
+    assert.match(toOwner()[0].text, /do not send money another way/)
+  }
+  await fresh('yes')
+  await startPayment(code, FOUNDER, NOW)
+  fake.pay([...fake.state.pages.keys()][0], { amount: 100 })
+  await confirmPayment(code, FOUNDER, NOW)
+  const [b] = await sql`select payment_id from intro_returns`
+  fake.settleRefund(b.payment_id, 'failed')
+  fake.dispute(b.payment_id)
+  await checkRefunds(later(NOW, 2))
+  assert.equal((await sql`select owner_why from intro_returns`)[0].owner_why, 'disputed')
+})
+test('a failed refund that turns out to be disputed is told in the next sweep, not a day later', db, async () => {
+  const payment = await paidBack()
+  fake.settleRefund(payment, 'failed')
+  const day = later(NOW, 2)
+  await sweepIntros(day)
+  assert.match(toOwner()[0].text, /send the money another way/)
+  // Another new problem waits for its day.
+  await sql`insert into intro_emails (dedupe_key, kind, intro_id, gave_up_at, error) select 'ask:x', 'ask', id, ${day}, 'failed: 422' from intros`
+  await sweepIntros(later(day, 0, 3600_000))
+  assert.equal(toOwner().length, 1)
+  fake.dispute(payment)
+  await sweepIntros(later(day, 0, 2 * 3600_000))
+  assert.equal(toOwner().length, 2)
+  assert.match(toOwner()[1].text, /do not send money another way/)
+  await sweepIntros(later(day, 0, 3 * 3600_000))
+  assert.equal(toOwner().length, 2)
+})
+test('what was settled by hand is not looked at again', db, async () => {
+  await paidBack()
+  await sql`update intros set by_hand_why = 'refused', by_hand_at = ${NOW}`
+  await sql`insert into intro_returns (payment_id, intro_id, why, cents, done_at, by_hand_why, by_hand_at) select 'pi_hand', id, 'second', 500, ${NOW}, 'failed', ${NOW} from intros`
+  const before = fake.state.calls.length
+  assert.deepEqual({ ...(await checkRefunds(later(NOW, 2))) }, { off: false, fine: 0, failed: 0, errors: 0 })
+  assert.equal(fake.state.calls.length, before)
+})
 test('no answer from Stripe says nothing: it is looked at again', db, async () => {
   await paidBack()
   fake.state.on = (op) => { if (op === 'refundsOf') throw noAnswer() }
@@ -244,6 +317,7 @@ test('a step that fails does not stop the next', db, async () => {
   try {
     const r = (await sweepIntros(NOW))!
     assert.equal(r.matches, 'failed')
+    assert.equal(r.ok, false)
     assert.equal((r.emails as { sent: number }).sent, 1)
     assert.equal(typeof r.owner, 'object')
   } finally {
@@ -253,8 +327,41 @@ test('a step that fails does not stop the next', db, async () => {
 test('when the time is used up the rest waits for the next hour', db, async () => {
   await introduced()
   const r = (await sweepIntros(NOW, 0))!
-  assert.ok(Object.values(r).every((x) => x === 'no time'))
-  assert.equal(subjects().length, 0)
+  const { ok, owner, ...rest } = r
+  assert.ok(ok && Object.values(rest).length === 6 && Object.values(rest).every((x) => x === 'no time'))
+  // The owner's turn comes all the same, and takes one waiting email along.
+  assert.equal((owner as { sent: number }).sent, 1)
+})
+test('each step has its own limit', db, async (t) => {
+  let clock = 0
+  t.mock.method(performance, 'now', () => clock)
+  // Payments: 20 seconds for each of three lists.
+  for (let i = 0; i < 5; i++) await seedIntro(f, await seedPerson(), 'refunding', NOW)
+  fake.state.on = (_op, when) => { if (when === 'before') clock += 15_000; throw noAnswer() }
+  assert.equal((await sweepIntros(NOW))!.ok, true)
+  assert.equal(fake.state.calls.length, 2, 'payments')
+  // Emails: 45 seconds, and 10 for the owner. Each takes 20.
+  await fresh('asked')
+  for (let i = 0; i < 6; i++) {
+    const c = await seedIntro(f, await seedPerson(), 'asked', NOW)
+    await sql`insert into intro_emails (dedupe_key, kind, intro_id, created_at) select ${`ask:${c}`}, 'ask', id, ${NOW} from intros where code = ${c}`
+  }
+  fakeMail.state.on = (w) => { if (w === 'before') clock += 20_000 }
+  const r = (await sweepIntros(NOW))!
+  assert.deepEqual([(r.emails as { sent: number }).sent, (r.owner as { sent: number }).sent], [3, 1])
+  // Never more than what is left of it all.
+  await sql`update intro_emails set sent_at = null, next_at = null, maybe_at = null`
+  fakeMail.reset()
+  fakeMail.state.on = (w) => { if (w === 'before') clock += 20_000 }
+  assert.equal(((await sweepIntros(NOW, 30_000))!.emails as { sent: number }).sent, 2)
+  // Refunds that arrived: 25 seconds.
+  fakeMail.reset()
+  await fresh('refunded')
+  for (let i = 0; i < 5; i++) await seedIntro(f, await seedPerson(), 'refunded', NOW)
+  await sql`update intros set refunded_at = ${NOW}`
+  fake.state.on = (op, when) => { if (op === 'refundsOf' && when === 'before') clock += 15_000 }
+  const checked = (await sweepIntros(later(NOW, 2)))!.refunds as { failed: number; fine: number }
+  assert.equal(checked.failed + checked.fine, 2)
 })
 test('two whole runs at once: every email once', db, async () => {
   await introduced()
@@ -283,6 +390,31 @@ test('the route: its secret first, the bookings as before, and nothing of intros
   assert.ok(typeof off.settled === 'number' && !('intros' in off))
   assert.equal(subjects().length, 0)
   delete process.env.KIT_INTROS
-  const on = await (await post('secret')).json()
+  const good = await post('secret')
+  assert.equal(good.status, 200)
+  const on = await good.json()
   assert.ok(typeof on.settled === 'number' && typeof on.intros.emails === 'object')
+})
+test('the route is a 500 when a step failed, or when there is no way to send', db, async (t) => {
+  process.env.KIT_CRON_SECRET = 'secret'
+  const post = () => POST(new Request('http://localhost/api/sweep', { method: 'POST', headers: { authorization: 'Bearer secret' } }))
+  delete process.env.KIT_FAKE_MAIL
+  const off = await post()
+  process.env.KIT_FAKE_MAIL = '1'
+  assert.equal(off.status, 500)
+  assert.equal(typeof (await off.json()).settled, 'number', 'and says how far it came')
+  await sql`alter table intro_people rename column created_at to gone`
+  const broken = await post().finally(() => sql`alter table intro_people rename column gone to created_at`)
+  assert.equal(broken.status, 500)
+  assert.equal((await post()).status, 200)
+})
+test('the intros get what the bookings leave of the time', db, async (t) => {
+  process.env.KIT_CRON_SECRET = 'secret'
+  const request = new Request('http://localhost/api/sweep', { method: 'POST', headers: { authorization: 'Bearer secret' } })
+  let first = true
+  // The first look at the clock is the route's, before the bookings: they took 4 minutes.
+  t.mock.method(performance, 'now', () => { const at = first ? 0 : 240_000; first = false; return at })
+  const { intros } = await (await POST(request)).json()
+  assert.equal(intros.payments, 'no time')
+  assert.equal(typeof intros.owner, 'object')
 })

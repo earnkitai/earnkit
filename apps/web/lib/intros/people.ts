@@ -53,6 +53,8 @@ const hasWord = (s: string) => /[\p{L}\p{N}]/u.test(s)
 const cleanName = (v: unknown) => clean(typeof v === 'string' ? v.normalize('NFKC').replace(/\p{Cf}/gu, '') : '')
 /** Anything a mail program could turn into a link. "J.R. Smith" is a name. */
 const hasAddress = (s: string) => /[@/\\]|www\.|[\p{L}\p{N}-]\.\p{L}{2,}/iu.test(s)
+/** What a name of someone we know nothing of can't hold: it goes to strangers in our email, and "Free $500" or "EarnKit" is no name. */
+const notAName = (s: string) => /[\p{N}\p{Sc}]|earn\s*kit/iu.test(s)
 /** The known keys once each, or null when there is anything else or too many. */
 function picks<T extends string>(v: unknown, is: (x: unknown) => x is T): T[] | null {
   if (!Array.isArray(v) || !v.every(is)) return null
@@ -207,6 +209,7 @@ export async function savePerson(input: PersonInput, who: Asker & { ip: string }
     if (!hasWord(is.name)) return { error: 'Add your name.', field: 'name' }
     if (is.name.length > MAX_NAME) return { error: `There's room for ${MAX_NAME} characters here.`, field: 'name' }
     if (hasAddress(is.name)) return { error: 'Just your name here. Your website has its own box.', field: 'name' }
+    if (notAName(is.name)) return { error: 'Just your own name here, in letters.', field: 'name' }
   }
   if (!ipLeft(who.ip)) return { error: TOO_MANY }
 

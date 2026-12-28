@@ -5,7 +5,8 @@ import { DAY_MS, oneAtATime, OWNER_SAYS, type OwnerWhy, type Tx } from './base'
 
 /**
  * What the owner has to hear about intros (v8.1): plain emails to KIT_OWNER_EMAIL, through the same outbox (mail.ts). Each thing is
- * told once (kit.intro_told), and at most one email of each kind goes out in a day: what comes up meanwhile is in the next one.
+ * told once (kit.intro_told), and at most one email of each kind goes out in a day: what comes up meanwhile is in the next one. Only a
+ * payment they heard of that turns out to be disputed does not wait: what we told them to do about it is wrong now.
  */
 export type OwnerNews = 'problem' | 'match' | 'refund' | 'waiting'
 const NEWS: OwnerNews[] = ['problem', 'match', 'refund', 'waiting']
@@ -19,7 +20,7 @@ const MAIL: Record<string, string> = {
 }
 
 /** what: its name for good. The same trouble starting again later is a new one, as it carries the time it began. */
-type Item = { what: string; line: string }
+type Item = { what: string; line: string; /** Told before for another reason, and wrong since. */ urgent?: string }
 
 /** Everything of one kind that waits for the owner now, oldest first. */
 async function open(kind: OwnerNews, now: Date, db: Tx | typeof sql = sql): Promise<Item[]> {
@@ -45,13 +46,14 @@ async function open(kind: OwnerNews, now: Date, db: Tx | typeof sql = sql): Prom
   return rows.map((r) => {
     const at = `Since ${(r.since as Date).toISOString().slice(0, 10)}.`
     if (r.mail !== null) return { what: `email:${r.payment}:${r.since.getTime()}`, line: `${r.code ? `Intro ${r.code}` : 'Someone new'}: we couldn’t send ${MAIL[r.why]} (${r.mail}). ${at}` }
-    return { what: `${r.payment ?? r.code}:${r.why}:${r.since.getTime()}`, line: `Intro ${r.code}${r.payment ? ', a payment we sent back' : ''}: ${OWNER_SAYS[r.why as OwnerWhy]} ${at}` }
+    const of = `${r.payment ?? r.code}:`
+    return { urgent: r.why === 'disputed' ? of : undefined, what: `${of}${r.why}:${r.since.getTime()}`, line: `Intro ${r.code}${r.payment ? ', a payment we sent back' : ''}: ${OWNER_SAYS[r.why as OwnerWhy]} ${at}` }
   })
 }
 
 const to = () => process.env.KIT_OWNER_EMAIL?.trim() || null
 
-/** Makes an email due for each kind with something the owner hasn't heard, unless one of that kind went out in the last day. Returns how many. */
+/** Makes an email due for each kind with something the owner hasn't heard, unless one of that kind was made in the last day and not closed unsent. Returns how many. */
 export async function queueOwnerNews(now: Date = clockNow()): Promise<number> {
   if (!to()) return 0
   let n = 0
@@ -59,11 +61,15 @@ export async function queueOwnerNews(now: Date = clockNow()): Promise<number> {
     n += await sql.begin(async (t) => {
       const tx = t as unknown as Tx
       await oneAtATime(tx, 'owner')
-      if ((await tx`select 1 from intro_emails where kind = 'owner' and starts_with(dedupe_key, ${`owner:${kind}:`}) and created_at > ${new Date(now.getTime() - DAY_MS)} limit 1`).length) return 0
+      const today = (await tx`select 1 from intro_emails where kind = 'owner' and starts_with(dedupe_key, ${`owner:${kind}:`}) and created_at > ${new Date(now.getTime() - DAY_MS)} and closed_at is null limit 1`).length > 0
       const items = await open(kind, now, tx)
       const told = items.length ? new Set((await tx`select what from intro_told where what in ${tx(items.map((i) => i.what))}`).map((r) => r.what)) : new Set()
       const fresh = items.filter((i) => !told.has(i.what))
       if (!fresh.length) return 0
+      if (today) {
+        const changed = fresh.flatMap((i) => i.urgent ?? [])
+        if (!changed.length || !(await tx`select 1 from intro_told t join unnest(${changed}::text[]) c on starts_with(t.what, c) limit 1`).length) return 0
+      }
       const key = `owner:${kind}:${now.toISOString()}`
       await tx`insert into intro_emails (dedupe_key, kind, created_at) values (${key}, 'owner', ${now})`
       await tx`insert into intro_told ${tx(fresh.map((i) => ({ what: i.what, email: key })))}`
@@ -81,11 +87,13 @@ const TITLE: Record<OwnerNews, (n: number) => string> = {
 }
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-/** What this one says now. Null when everything in it is solved, or there is no address. */
+/** What this one says now. Null when everything in it is solved, or there is no address. What it no longer says was not told, so it may come again. */
 export async function ownerEmail(key: string, now: Date): Promise<{ to: string; subject: string; html: string; text: string } | null> {
   const kind = key.split(':')[1] as OwnerNews
   const mine = new Set((await sql`select what from intro_told where email = ${key}`).map((r) => r.what))
-  const lines = (await open(kind, now)).filter((i) => mine.has(i.what)).map((i) => i.line.replace(/[\p{Cc}\s]+/gu, ' '))
+  const still = (await open(kind, now)).filter((i) => mine.has(i.what))
+  await sql`delete from intro_told where email = ${key} and what <> all (${still.map((i) => i.what)}::text[])`
+  const lines = still.map((i) => i.line.replace(/[\p{Cc}\s]+/gu, ' '))
   const address = to()
   if (!lines.length || !address) return null
   const subject = TITLE[kind](lines.length)

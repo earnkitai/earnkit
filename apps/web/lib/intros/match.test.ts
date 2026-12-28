@@ -127,6 +127,27 @@ test('after the first ten people are asked at once', db, async () => {
   assert.deepEqual([row.state, row.asked_at, Number(row.person_id)], ['asked', NOW, p])
 })
 
+test("a founder's first matches wait for the owner, also after the first ten, until one of them was asked", db, async () => {
+  await ownerIsDone()
+  const f = await seedPerson()
+  await seedIntro(f, await seedPerson({ off: true }), 'dropped', later(NOW, -60))
+  await seedNeeder()
+  await seedNeeder()
+  const { made } = await find()
+  assert.equal(made.length, 2)
+  assert.deepEqual(await dueEmails(), [], 'not one the owner dropped, nor two at once')
+  await ask(made[0], owner, NOW)
+  await seedNeeder()
+  const next = (await find()).made
+  assert.deepEqual(await dueEmails(), [`ask:${made[0]}`, `ask:${next[0]}`].sort())
+})
+test('matching stops when its time is up, and goes on in the next run', db, async () => {
+  await seedPerson()
+  await seedNeeder()
+  assert.deepEqual(await findMatches(NOW, 0), { made: [], dropped: 0 })
+  assert.equal((await find()).made.length, 1)
+})
+
 test('only people who were asked count towards the first ten', db, async () => {
   await ownerIsDone(OWNER_CHECKS - 1)
   for (const state of ['found', 'dropped'] as const) for (let i = 0; i < OWNER_CHECKS; i++) await seedIntro(await seedPerson({ builds: 'design' }), await seedPerson({ builds: 'design' }), state, later(NOW, -60), { byHand: true })

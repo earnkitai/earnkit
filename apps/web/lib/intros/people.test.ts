@@ -647,3 +647,10 @@ test('no answer tells whether an address is known, waiting or stopped, not even 
     assert.match(said[0], /at most three/)
   }
 })
+
+test('a name without an X account holds no digit, no money and not our own name', db, async () => {
+  for (const name of ['Free $500 bonus', 'Free € bonus', 'Call 415 now', 'Ana \u0665', 'EarnKit', 'The EARNKIT team', 'Earn Kit support', 'E\u200Barnkit']) {
+    assert.deepEqual(await savePerson({ ...FORM, name }, someone(), NOW), { error: 'Just your own name here, in letters.', field: 'name' }, name)
+  }
+  for (const name of ['Ana Test', "J.R. O'Neil", 'Zoë Ağaoğlu', '李小龍']) good(await savePerson({ ...FORM, name, email: `${name.length}n@example.com` }, someone(), NOW))
+})

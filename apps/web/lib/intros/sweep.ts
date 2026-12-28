@@ -26,30 +26,33 @@ export async function queueByTime(now: Date = clockNow()): Promise<number> {
 
 /** The route's caller waits 5 minutes for everything, the bookings' sweep included. */
 const BUDGET_MS = 150_000
+/** For the owner, who hears of trouble also when that trouble took all the time. On top of the budget, if need be. */
+const OWNER_MS = 10_000
 
 /**
  * The intros' part of the hourly sweep (app/api/sweep). The order matters: payments first, as a yes whose payment
  * page has just ended unpaid may then expire; what the time makes due and new matches before the emails; the owner last, with what this run found. A step that fails
- * is logged and the others go on; what is left waits for the next hour. Safe to run twice at once. Null when intros are off.
+ * is logged and the others go on; what is left waits for the next hour. Safe to run twice at once. ok: every step ran without
+ * failing, and there is a way to send email. Null when intros are off.
  */
-export async function sweepIntros(now: Date = clockNow(), budgetMs = BUDGET_MS): Promise<Record<string, unknown> | null> {
+export async function sweepIntros(now: Date = clockNow(), budgetMs = BUDGET_MS): Promise<{ ok: boolean; [step: string]: unknown } | null> {
   if (!introsOn()) return null
   const end = performance.now() + budgetMs
   // In tests the emails see the time the sweep was given; in real life the time that passes.
   const offset = now.getTime() - clockNow().getTime()
   const clock = () => new Date(clockNow().getTime() + offset)
-  const out: Record<string, unknown> = {}
+  const out: { ok: boolean; [step: string]: unknown } = { ok: true }
   const steps: [string, number, (ms: number) => Promise<unknown>][] = [
     ['payments', 60_000, (ms) => settleOpen(now, ms)],
     ['expired', 0, () => expireDue(now)],
     ['due', 0, () => queueByTime(now)],
-    ['matches', 0, async () => { const m = await findMatches(now); return 'error' in m ? m : { made: m.made.length, dropped: m.dropped } }],
-    ['emails', 45_000, (ms) => sendDue({ ms, now: clock })],
+    ['matches', 30_000, async (ms) => { const m = await findMatches(now, ms); if ('error' in m) throw new Error('busy'); return { made: m.made.length, dropped: m.dropped } }],
+    ['emails', 45_000, async (ms) => { const m = await sendDue({ ms, now: clock }); if (m.off) out.ok = false; return m }],
     ['refunds', 25_000, (ms) => checkRefunds(now, ms)],
-    ['owner', 10_000, async (ms) => { await queueOwnerNews(now); return sendDue({ ms, now: clock }) }],
+    ['owner', OWNER_MS, async (ms) => { await queueOwnerNews(now); return sendDue({ ms, now: clock }) }],
   ]
   for (const [name, most, run] of steps) {
-    const left = end - performance.now()
+    const left = Math.max(end - performance.now(), name === 'owner' ? OWNER_MS : 0)
     if (left <= 0) {
       out[name] = 'no time'
       continue
@@ -59,6 +62,7 @@ export async function sweepIntros(now: Date = clockNow(), budgetMs = BUDGET_MS):
     } catch (e) {
       console.error(`intros: sweep ${name} failed ${e instanceof Error ? e.name : 'unknown'}`)
       out[name] = 'failed'
+      out.ok = false
     }
   }
   return out

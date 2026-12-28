@@ -1,14 +1,14 @@
 import { now as clockNow } from '../clock'
 import { sql } from '../db'
 import { plainEmail } from '../email-address'
-import { FIELD_LABEL, MEET_LABEL, ONE_OF, type Field, type Meet } from '../intro-terms'
+import { MEET_LABEL, NEED_WORDS, ONE_OF, type Meet } from '../intro-terms'
 import {
   askEmail, confirmEmail, didYouMeetEmail, meetEmail, refundEmail, remindEmail, renderIntroEmail, returnedEmail, unreachableEmail, yesEmail, type EmailPerson, type IntroEmail,
 } from '../notify/intro-email'
 import { MailError, resendKey, resendSender, type EmailSender, type OutgoingEmail } from '../notify/send'
 import { isOwner, NOT_YOU } from '../booking/admin'
 import { siteUrl } from '../site'
-import { DAY_MS, introsOn, type Asker } from './base'
+import { introsOn, isStuck, type Asker } from './base'
 import { fakeMailOn, fakeSend } from './fake-mail'
 import { COLUMNS, MOVED_ON, notIntroduced, overdue, toIntro, type IntroRow } from './intro'
 import { offUrl, openUrl, signLink } from './links'
@@ -34,10 +34,12 @@ const MINUTE = 60_000
 const LEASE_MS = 5 * MINUTE
 /** Resend remembers a key for 24 hours. An hour less, for a slow run. */
 const SURE_MS = 23 * 60 * MINUTE
+/** For sendNow, which waits a little longer than these. A code gets no more: whoever waits for it asks for a new one. */
+const CODE_WAITS = [2_000, 10_000]
 /** Until the next try. When they are used up, we give up. */
-const WAITS = [5, 30, 60, 120, 240, 480, 720].map((m) => m * MINUTE)
-/** A code lives for 30 minutes. */
-const CODE_WAITS = [2_000, 10_000, MINUTE, 5 * MINUTE, 10 * MINUTE]
+const WAITS = [...CODE_WAITS, ...[5, 30, 60, 120, 240, 480, 720].map((m) => m * MINUTE)]
+/** A code that works for less than this is not sent any more. */
+const CODE_LEFT = 10
 /** After this many tries in a row that all failed, the service is down: the rest waits for the next run. */
 const FAILS = 3
 
@@ -61,8 +63,6 @@ function getSender(): EmailSender | null {
 // ---- what each one says ----
 
 const dollars = (cents: number) => `$${cents % 100 ? (cents / 100).toFixed(2) : cents / 100}`
-/** The words of the pills, as in "you need dev tools". Their own words stay out of every email: they may hold anything. */
-const needWords = (need: Field | null) => (need && need !== 'other' ? FIELD_LABEL[need].toLowerCase().replace(/^ai/, 'AI') : null)
 const hostOf = (site: string) => { try { return new URL(site).hostname.replace(/^www\./, '') } catch { return '' } }
 const capital = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1)
 /** "Developer, acme.com" */
@@ -83,8 +83,11 @@ async function prepare(e: Row, now: Date): Promise<Next> {
   }
   const at: Date = e.created_at
   if (e.kind === 'confirm') {
-    const c = await confirmToSend(e.dedupe_key, now)
-    return c ? toOne(c.to, Number(e.person_id), at, confirmEmail({ code: c.code, minutes: CODE_MINUTES })) : { close: 'over' }
+    const late = Math.floor((now.getTime() - at.getTime()) / MINUTE)
+    const c = CODE_MINUTES - late > CODE_LEFT ? await confirmToSend(e.dedupe_key, now) : null
+    // What it says is true when it goes out late, too.
+    const minutes = late ? Math.floor((CODE_MINUTES - late - 1) / 5) * 5 : CODE_MINUTES
+    return c ? toOne(c.to, Number(e.person_id), at, confirmEmail({ code: c.code, minutes })) : { close: 'over' }
   }
 
   const [r] = await sql`select ${sql.unsafe(COLUMNS)}, to_jsonb(f) - 'logo' as founder, to_jsonb(p) - 'logo' as person
@@ -93,7 +96,7 @@ async function prepare(e: Row, now: Date): Promise<Next> {
   const [founder, person] = [r.founder, r.person] as [Row, Row]
   const stopped = await stoppedOf([i.founderEmail, i.personEmail])
   const off = (email: string) => stopped.has(email.toLowerCase())
-  const [needs, price] = [needWords(i.need), dollars(i.priceCents)]
+  const [needs, price] = [i.need && NEED_WORDS[i.need], dollars(i.priceCents)]
   const link = (id: number, email: string) => signLink({ kind: 'intro', personId: id, email, code: i.code }, at)
   const toFounder = (m: IntroEmail) => toOne(i.founderEmail, i.founderId, at, m)
   const theirs = () => link(i.founderId, i.founderEmail)
@@ -130,12 +133,12 @@ async function prepare(e: Row, now: Date): Promise<Next> {
       if (off(i.founderEmail)) return { close: 'stopped' }
       return toFounder(didYouMeetEmail({ person: person.name, price, met: openUrl(theirs(), 'met'), not: openUrl(theirs(), 'not_met') }))
     case 'refund':
-      // On its way or there; not when it failed since, which the owner is told.
-      if (!i.refundId || (i.state !== 'refunding' && i.state !== 'refunded') || i.ownerWhy === 'failed' || i.ownerWhy === 'refused') return { close: 'over' }
+      // On its way or there; not when it is stuck, or was. If it arrives after all, this is due again (dueAgain in base.ts).
+      if (!i.refundId || (i.state !== 'refunding' && i.state !== 'refunded') || isStuck(i.ownerWhy) || i.byHandWhy) return { close: 'over' }
       return toFounder(refundEmail({ person: i.refundWhy === 'late' ? null : person.name, price, href: `${siteUrl()}/intro` }))
     case 'returned': {
-      const [b] = await sql`select 1 from intro_returns where payment_id = ${e.dedupe_key.slice('returned:'.length)} and refund_id is not null and (owner_why is null or owner_why not in ('failed', 'refused'))`
-      if (!b) return { close: 'over' }
+      const [b] = await sql`select owner_why from intro_returns where payment_id = ${e.dedupe_key.slice('returned:'.length)} and refund_id is not null and by_hand_at is null`
+      if (!b || isStuck(b.owner_why)) return { close: 'over' }
       return toFounder(returnedEmail(i.state === 'yes' || i.state === 'paid' ? { href: openUrl(theirs()) } : {}))
     }
   }
@@ -144,27 +147,27 @@ async function prepare(e: Row, now: Date): Promise<Next> {
 
 /** The introduction can't be sent, as one of the two stopped our emails: see notIntroduced. */
 async function unmeet(i: IntroRow, e: Row, now: Date): Promise<Next> {
-  const moved = await notIntroduced(i.code, now, e.before !== null)
+  const moved = await notIntroduced(i.code, now, e.maybe_at !== null)
   if ('state' in moved) {
     // What is owed is stored: if this fails, the sweep sends it back.
     if (moved.state === 'refunding') await doRefund(i.code, now).catch((x) => logged('refund', x))
     return moved.state === 'paid' ? { gone: true } : { close: 'stopped' }
   }
   // The founder stopped, but an earlier try may have reached them both. Nobody can tell, so the owner looks.
-  if (moved.error === MOVED_ON && e.before !== null) return { up: 'stopped, but it may have gone out' }
+  if (moved.error === MOVED_ON && e.maybe_at !== null) return { up: 'stopped, but it may have gone out' }
   throw new Error('busy')
 }
 
 // ---- sending ----
 
-/** Takes the next row that is due, codes first, and keeps it from every other run for a while. before: when an earlier try may have gone out. */
+/** Takes the next row that is due, codes first, and keeps it from every other run for a while. maybe_at: when an earlier try may have gone out. */
 async function take(now: Date): Promise<Row | null> {
   const [e] = await sql`with due as (
-      select dedupe_key, maybe_at as before from intro_emails
+      select dedupe_key from intro_emails
       where sent_at is null and closed_at is null and gave_up_at is null and coalesce(next_at, created_at) <= ${now}
       order by kind = 'confirm' desc, coalesce(next_at, created_at), dedupe_key limit 1 for update skip locked)
-    update intro_emails e set tries = e.tries + 1, next_at = ${new Date(now.getTime() + LEASE_MS)}, maybe_at = coalesce(e.maybe_at, ${now})
-    from due where e.dedupe_key = due.dedupe_key returning e.*, due.before`
+    update intro_emails e set tries = e.tries + 1, next_at = ${new Date(now.getTime() + LEASE_MS)}
+    from due where e.dedupe_key = due.dedupe_key returning e.*`
   return e ?? null
 }
 const open = () => sql`sent_at is null and closed_at is null and gave_up_at is null`
@@ -180,6 +183,9 @@ async function giveUp(e: Row, why: string, now: Date): Promise<{ is: 'gaveUp' }>
 
 /** One row that take() gave us. quiet: the mail service itself seems to be the problem. */
 async function sendOne(send: EmailSender, e: Row, now: Date): Promise<{ is: 'sent' | 'closed' | 'failed' | 'gaveUp'; quiet?: boolean }> {
+  const waits = e.kind === 'confirm' ? CODE_WAITS : WAITS
+  // Before anything can fail again: a row that always does would hold up the others for ever.
+  if (e.tries > waits.length + 1) return giveUp(e, e.error ?? 'cut off each time', now)
   const next = await prepare(e, now)
   if ('gone' in next) return { is: 'closed' }
   if ('up' in next) return giveUp(e, next.up, now)
@@ -189,11 +195,12 @@ async function sendOne(send: EmailSender, e: Row, now: Date): Promise<{ is: 'sen
     await sql`update intro_emails set closed_at = ${now}, error = ${next.close} where dedupe_key = ${e.dedupe_key} and ${open()}`
     return { is: 'closed' }
   }
-  const waits = e.kind === 'confirm' ? CODE_WAITS : WAITS
-  if (e.before && now.getTime() - e.before.getTime() >= SURE_MS) return giveUp(e, 'it may have gone out', now)
-  if (e.tries > waits.length + 1) return giveUp(e, e.error ?? 'cut off each time', now)
+  if (e.maybe_at && now.getTime() - e.maybe_at.getTime() >= SURE_MS) return giveUp(e, 'it may have gone out', now)
   // Checked again right before sending: a header reads some of them as two.
   if (![next.mail.to].flat().every((to) => plainEmail(to) === to)) return giveUp(e, 'bad address', now)
+  // From here on nobody knows whether it went out, until we store an answer. Not ours any more: another run has it.
+  const ours = await sql`update intro_emails set maybe_at = coalesce(maybe_at, ${now}) where dedupe_key = ${e.dedupe_key} and tries = ${e.tries} and ${open()} returning 1`
+  if (!ours.length) return { is: 'closed' }
   try {
     await send({ from: INTRO_FROM, ...next.mail, idempotencyKey: `intro-${e.dedupe_key}` })
   } catch (x) {
@@ -202,9 +209,10 @@ async function sendOne(send: EmailSender, e: Row, now: Date): Promise<{ is: 'sen
       logged('email', x)
       const why = `failed: ${status}${code ? ` ${code}` : ''}`
       const refused = status >= 400 && status < 500 && status !== 408 && status !== 409
-      // These words or this address: asking the same again changes nothing.
-      if (status === 400 || status === 422 || e.tries > waits.length) return giveUp(e, why, now)
-      await sql`update intro_emails set error = ${why}, next_at = ${new Date(now.getTime() + waits[e.tries - 1])}, maybe_at = ${refused ? e.before : sql`maybe_at`} where dedupe_key = ${e.dedupe_key} and ${open()}`
+      // These words or this address: asking the same again changes nothing. A 400 is our key or our request, which may be mended.
+      if (status === 422) return giveUp(e, why, now)
+      if (e.tries > waits.length) return { ...(await giveUp(e, why, now)), quiet: true }
+      await sql`update intro_emails set error = ${why}, next_at = ${new Date(now.getTime() + waits[e.tries - 1])}, maybe_at = ${refused ? e.maybe_at : sql`maybe_at`} where dedupe_key = ${e.dedupe_key} and ${open()}`
       return { is: 'failed', quiet: true }
     }
   }

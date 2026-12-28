@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { isOwner, NOT_YOU } from '../booking/admin'
 import { now as clockNow } from '../clock'
 import { sql } from '../db'
-import { DAY_MS, inTx, queueReturned, type Asker, type OwnerWhy, type Tx } from './base'
+import { DAY_MS, inTx, isStuck, queueReturned, type Asker, type OwnerWhy, type Stuck, type Tx } from './base'
 import { fakeStripe, fakeStripeOn } from './fake-stripe'
 import {
   ALREADY_PAID, isFounder, lockIntro, markPaid, markRefunded, markRefundSent, mayPay, MOVED_ON, NOT_FOUND, pass, type IntroRow, type IntroState, type Moved,
@@ -279,10 +279,6 @@ type Back = { id: string; done: boolean; short: boolean } | { owner: OwnerWhy }
 const ownerWhy = (r: Back, since: Date, now: Date): OwnerWhy | null =>
   'owner' in r ? r.owner : r.short && now.getTime() - since.getTime() >= BALANCE_DAYS * DAY_MS ? 'balance' : null
 
-/** What a refund is stored as when it does not go by itself any more, and the owner may close it by hand (settleByHand). */
-type Stuck = 'refused' | 'failed' | 'disputed'
-const isStuck = (why: OwnerWhy | null): why is Stuck => why === 'refused' || why === 'failed' || why === 'disputed'
-
 /** cleared: won, or no more than a question. lost: the bank gave the founder all that is still owed. open: anything else, as the bank may still pay, or paid a part. */
 async function disputeOf(stripe: Stripe, paymentId: string, owed: number): Promise<'none' | 'cleared' | 'open' | 'lost'> {
   const all = await stripe.disputesOf(paymentId)
@@ -432,7 +428,7 @@ export type CheckCounts = { off: boolean; fine: number; /** Failed after all: th
 
 /**
  * Once a day each refund that Stripe called succeeded in the last 30 days: a card refund can still fail weeks later. Then it is
- * owed again (refunding, or not done), and the owner has to solve it (failed), as with one that failed at once.
+ * owed again (refunding, or not done), and the owner has to solve it (failed, or disputed), as with one that failed at once.
  */
 export async function checkRefunds(now: Date = clockNow(), ms = 30_000): Promise<CheckCounts> {
   const c: CheckCounts = { off: false, fine: 0, failed: 0, errors: 0 }
@@ -441,18 +437,19 @@ export async function checkRefunds(now: Date = clockNow(), ms = 30_000): Promise
   const [first, dayAgo] = [new Date(now.getTime() - CHECK_DAYS * DAY_MS), new Date(now.getTime() - DAY_MS)]
   // One that the owner paid back outside Stripe has failed at Stripe, and is solved.
   const rows = await sql`select payment_id, price_cents as cents, true as intro, coalesce(refund_checked_at, refunded_at) as at from intros
-      where state = 'refunded' and refunded_at > ${first} and coalesce(refund_checked_at, refunded_at) <= ${dayAgo} and coalesce(by_hand_why, '') not in ('refused', 'failed', 'disputed')
+      where state = 'refunded' and refunded_at > ${first} and coalesce(refund_checked_at, refunded_at) <= ${dayAgo} and by_hand_at is null
     union all select payment_id, cents, false, coalesce(refund_checked_at, done_at) from intro_returns
       where done_at > ${first} and coalesce(refund_checked_at, done_at) <= ${dayAgo} and by_hand_at is null
     order by at, payment_id`
   const byId = new Map(rows.map((r) => [r.payment_id as string, r]))
   await each(c, [...byId.keys()], ms, async (id) => {
     const r = byId.get(id)!
-    const there = (await stripe.refundsOf(id)).filter((x) => x.status === 'succeeded' || x.status === 'pending').reduce((n, x) => n + x.amount, 0)
-    const ok = there >= r.cents
-    const failed = sql`, owner_why = 'failed', owner_since = ${now}`
-    if (r.intro) await sql`update intros set refund_checked_at = ${now} ${ok ? sql`` : sql`, state = 'refunding', refunded_at = null ${failed}`} where payment_id = ${id} and state = 'refunded'`
-    else await sql`update intro_returns set refund_checked_at = ${now} ${ok ? sql`` : sql`, done_at = null ${failed}`} where payment_id = ${id} and done_at is not null`
+    const made = await stripe.refundsOf(id)
+    const done = sum(made.filter((x) => x.status === 'succeeded'))
+    const ok = done + sum(made.filter((x) => x.status === 'pending')) >= r.cents
+    const failed = ok ? null : sql`, ${ownerIs(await orDisputed(stripe, id, r.cents - done, made.some((x) => x.disputed) ? 'disputed' : 'failed', null), now)}`
+    if (r.intro) await sql`update intros set refund_checked_at = ${now} ${failed ? sql`, state = 'refunding', refunded_at = null ${failed}` : sql``} where payment_id = ${id} and state = 'refunded'`
+    else await sql`update intro_returns set refund_checked_at = ${now} ${failed ? sql`, done_at = null ${failed}` : sql``} where payment_id = ${id} and done_at is not null`
     return ok ? 'fine' : 'failed'
   })
   return c

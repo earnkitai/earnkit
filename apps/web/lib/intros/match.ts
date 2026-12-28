@@ -16,7 +16,7 @@ export const FOUNDER_OPEN = 3
 export const OPEN = ['found', 'asked', 'yes', 'paid']
 /** A person hears of at most one new founder in this many days. */
 export const ASK_EVERY_DAYS = 14
-/** Until this many people have been asked, the owner looks at each pair first. */
+/** Until this many people have been asked, the owner looks at each pair first. After that only at those of a founder nobody was asked for yet: their name and website go out in our email. */
 export const OWNER_CHECKS = 10
 
 /** The columns of intro_people the rule reads. */
@@ -59,11 +59,12 @@ const WORK_MS = 40
 
 /**
  * Drops what the owner no longer has to look at, then makes every pair the limits allow now, among confirmed addresses that take
- * our emails. The first ten wait for the owner (found, then ask in intro.ts); after those the person is asked at once. Whoever
+ * our emails. The first ten wait for the owner (found, then ask in intro.ts), and so do a founder's until one of theirs was asked; after those the person is asked at once. Whoever
  * waited longest is matched first, and founders take turns: the next person goes to the one with the fewest open intros, and of
- * those to the one matched longest ago, or never.
+ * those to the one matched longest ago, or never. ms: when they are up, the people not looked at yet wait for the next run.
  */
-export async function findMatches(now: Date = clockNow()): Promise<{ made: string[]; dropped: number } | { error: string }> {
+export async function findMatches(now: Date = clockNow(), ms = Infinity): Promise<{ made: string[]; dropped: number } | { error: string }> {
+  const end = performance.now() + ms
   return inTx(async (tx) => {
     let since = performance.now()
     const breathe = async () => {
@@ -88,6 +89,8 @@ export async function findMatches(now: Date = clockNow()): Promise<{ made: strin
     const last = new Map<number, number>()
     const taken = new Set<number>()
     let asked = 0
+    /** Founders the owner has let through once. */
+    const known = new Set<number>()
     for (const i of await tx`select founder_id, person_id, state, asked_at, found_at from intros`) {
       const [f, p] = [Number(i.founder_id), Number(i.person_id)]
       pairs.add(key(f, p))
@@ -95,7 +98,10 @@ export async function findMatches(now: Date = clockNow()): Promise<{ made: strin
       last.set(f, Math.max(last.get(f) ?? 0, i.found_at.getTime()))
       // Someone with a pair waiting for the owner is taken too: that is their next question.
       if (i.state === 'found' || i.state === 'asked' || i.asked_at > askedSince(now)) taken.add(p)
-      if (i.asked_at) asked++
+      if (i.asked_at) {
+        asked++
+        known.add(f)
+      }
     }
     await breathe()
 
@@ -116,6 +122,7 @@ export async function findMatches(now: Date = clockNow()): Promise<{ made: strin
     const turn = (a: Founder, b: Founder) => a.open - b.open || a.last - b.last || a.joined - b.joined
     const made: Pair[] = []
     for (const person of reachable) {
+      if (performance.now() >= end) break
       if (taken.has(person.id)) continue
       let next: Founder | null = null
       for (const need of person.needs) {
@@ -132,7 +139,9 @@ export async function findMatches(now: Date = clockNow()): Promise<{ made: strin
       }
       await breathe()
     }
-    await insertPairs(tx, made, now, { asked: asked >= OWNER_CHECKS })
+    const atOnce = (m: Pair) => asked >= OWNER_CHECKS && known.has(m.f.id)
+    await insertPairs(tx, made.filter(atOnce), now, { asked: true })
+    await insertPairs(tx, made.filter((m) => !atOnce(m)), now, {})
     return { made: made.map((m) => m.code), dropped: gone.length }
   })
 }
