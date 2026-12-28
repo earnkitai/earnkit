@@ -30,7 +30,7 @@ const WHY_ASKED = 'You got this because you asked for an intro on EarnKit.'
 const PRICE = `$${INTRO_PRICE}`
 const BANKS = 'Banks usually take 5 to 10 business days.'
 /** Names come from people: one line, without control or direction-changing characters, so none can break a subject or a header. */
-const line = (s: string) => s.replace(/[\p{Cc}\s]+/gu, ' ').replace(/\p{Cf}/gu, '').trim()
+const line = (s: string) => s.replace(/[\p{Cc}\s]+/gu, ' ').replace(/(?![\u200C\u200D])\p{Cf}/gu, '').trim()
 const aOr = (who: string) => (who.startsWith('someone') ? who : `${/^[aeiou]/i.test(who) ? 'an' : 'a'} ${who}`)
 
 /** To an address someone typed in the form. The code is in the subject too, so a notification is enough. */

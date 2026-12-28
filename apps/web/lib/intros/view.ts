@@ -4,7 +4,7 @@ import { sql } from '../db'
 import type { Field, Meet, Other, Team, Timing } from '../intro-terms'
 import type { Asker, RefundWhy } from './base'
 import { COLUMNS, isCode, isFounder, isPerson, overdue, toIntro, type IntroRow, type IntroState } from './intro'
-import { personIdOf, stoppedOf } from './people'
+import { approvedLook, personIdOf, stoppedOf } from './people'
 
 /**
  * What each side may see of an intro (v8.1). A page gets one of these and nothing else, so what is not in here cannot leak: every
@@ -119,9 +119,12 @@ function founderView(i: IntroRow, { person, returned }: Row, stopped: Set<string
 }
 function personView(i: IntroRow, founder: Row): PersonView | null {
   const state = i.askedAt ? PERSON_STATE[i.state] : null
-  if (!state) return null
+  // As the owner approved them, whatever they changed since.
+  const look = approvedLook(founder)
+  if (!state || !look) return null
   return {
-    side: 'person', code: i.code, state, need: i.need, builds: founder.builds, buildsWords: founder.other.builds ?? null, founder: face(founder),
+    side: 'person', code: i.code, state, need: i.need, builds: look.builds, buildsWords: look.words,
+    founder: { name: look.name, photoUrl: look.photoUrl, handle: look.handle, site: look.site },
     bookingLink: state === 'introduced' ? i.bookingLink : null,
   }
 }
@@ -131,7 +134,7 @@ const ownerView = (i: IntroRow, founder: Row, person: Row): OwnerView => ({
 })
 
 const someone = (t: 'f' | 'p') =>
-  `jsonb_build_object(${['id', 'name', 'photo_url', 'handle', 'site', 'kind', 'builds', 'needs', 'other', 'email'].map((c) => `'${c}', ${t}.${c}`).join(', ')})`
+  `jsonb_build_object(${['id', 'name', 'photo_url', 'handle', 'site', 'kind', 'builds', 'needs', 'other', 'email', 'approved'].map((c) => `'${c}', ${t}.${c}`).join(', ')})`
 const PAIR = `select ${COLUMNS}, ${someone('f')} as founder, ${someone('p')} as person, exists (select 1 from intro_returns b where b.intro_id = i.id) as returned
   from intros i join intro_people f on f.id = i.founder_id join intro_people p on p.id = i.person_id`
 

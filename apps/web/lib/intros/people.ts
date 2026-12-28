@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { authSecret } from '../auth/session'
 import { sql } from '../db'
 import { now as clockNow } from '../clock'
@@ -8,6 +8,7 @@ import { isField, isMeet, MAX_NAME, MAX_OTHER, MAX_PICKS, MAX_SITE, type Field, 
 import { makeLimiter } from '../rate-limit'
 import { DAY_MS, inTx, oneAtATime, queueConfirm, type Asker, type Tx } from './base'
 import { addressKey, signLink, type Link, type LinkKind } from './links'
+import type { Face } from './view'
 
 /**
  * The people of the intros (v8.1): what they build, who they would love to meet, what they need. One X account is one person,
@@ -49,21 +50,34 @@ export type Refused = { error: string; field?: keyof PersonInput }
 
 const clean = (v: unknown) => (typeof v === 'string' ? v.replace(/[\s\p{Cc}]+/gu, ' ').trim() : '')
 const hasWord = (s: string) => /[\p{L}\p{N}]/u.test(s)
+/** A letter or sign of a script that may need a joiner to be spelled right, as Persian and Sinhala do. */
+const JOINS = '(?![\\p{Script=Latin}\\p{Script=Cyrillic}\\p{Script=Greek}])[\\p{L}\\p{M}]'
+const INVISIBLE = new RegExp(`(?!(?<=${JOINS})[\\u200C\\u200D](?=${JOINS}))[\\p{Cf}\\p{DI}]`, 'gu')
 /** A name goes into subject lines to people who don't know them: no invisible or direction-changing characters. */
-const cleanName = (v: unknown) => clean(typeof v === 'string' ? v.normalize('NFKC').replace(/[\p{Cf}\p{DI}]/gu, '') : '')
-/** Anything a mail program could turn into a link. "J.R. Smith" is a name. */
-const hasAddress = (s: string) => /[@/\\]|www\.|[\p{L}\p{N}-]\.\p{L}{2,}/iu.test(s)
-const EARNKIT = new RegExp(`(?<![\\p{L}\\p{N}])${[...'earnkit'].join('[^\\p{L}\\p{N}]*')}|earnkit`, 'iu')
-/** Our own name, however it is spaced, accented or styled. Two names that only meet in it, as in "Ahearn Kitson", are fine. */
+const cleanName = (v: unknown) => clean(typeof v === 'string' ? v.normalize('NFKC').replace(INVISIBLE, '') : '')
+const hasAddress = (s: string) => /[@/\\]|www\./i.test(s)
+/** What a mail program could turn into a link: "acme.com", but also "S.Ravi". "J.R. Smith" is fine. */
+const hasTightDot = (s: string) => /[\p{L}\p{N}-]\.\p{L}{2,}/u.test(s)
+const EARNKIT = new RegExp(`(?<![\\p{L}\\p{N}])${[...'earnkit'].join('[^\\p{L}\\p{N}]*')}(?!\\p{L})|earnkit`, 'iu')
+/** Our own name, however it is spaced, accented or styled. Two names that only meet in it, as in "Ahearn Kitson" or "Earn Kittipong", are fine. */
 export const hasBrand = (s: string) => EARNKIT.test(s.normalize('NFKD').replace(/[\p{M}\p{Cf}\p{DI}]/gu, ''))
 const hasMoney = (s: string) => /\p{Sc}/u.test(s)
 /** Letters that look the same: "Аna" with a Cyrillic A. */
 const mixed = (s: string) => /\p{Script=Latin}/u.test(s) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(s)
+/** All that the person asked can see of a founder, in our emails and on the page. words: their own, for what they build. */
+export type Look = Face & { kind: Meet; builds: Field; words: string | null }
 /**
- * What our emails show of someone, as one hash. The owner's page makes it from what it shows, and sends it along with their yes
- * (ask, pairByHand); what they approved holds while it stays the same.
+ * A look as one string. The owner's page makes it from the founder it shows (OwnerView's, or the same fields), and sends it along
+ * with their yes (ask, pairByHand). It is stored as it is: until the owner approves a change, the person sees what it says.
  */
-export const lookOf = (name: string, site: string, photoUrl: string | null) => createHash('sha256').update(JSON.stringify([name, site, photoUrl])).digest('base64url').slice(0, 22)
+export const lookOf = (p: Face & { kind: Meet; builds: Field; other: Other }): string =>
+  JSON.stringify({ name: p.name, photoUrl: p.photoUrl, handle: p.handle, site: p.site, kind: p.kind, builds: p.builds, words: p.other.builds ?? null } satisfies Look)
+type Row = Record<string, any>
+/** The same from a row of intro_people. */
+export const lookOfRow = (r: Row): string => lookOf({ ...r, photoUrl: r.photo_url } as Parameters<typeof lookOf>[0])
+export const isApproved = (r: Row): boolean => !r.look_again && r.approved === lookOfRow(r)
+/** What the person may see of this founder. Null when the owner never approved them. */
+export const approvedLook = (r: Row): Look | null => JSON.parse(r.approved ?? 'null')
 /** The known keys once each, or null when there is anything else or too many. */
 function picks<T extends string>(v: unknown, is: (x: unknown) => x is T): T[] | null {
   if (!Array.isArray(v) || !v.every(is)) return null
@@ -212,12 +226,13 @@ export async function savePerson(input: PersonInput, who: Asker & { ip: string }
     const [x] = await sql`select handle, name, avatar_url from creators where x_user_id = ${xUserId}`
     if (!x) return { error: SIGN_IN }
     const name = cleanName(x.name).slice(0, MAX_NAME)
-    is = { name: hasWord(name) && !hasAddress(name) && !hasBrand(name) && !hasMoney(name) && !mixed(name) ? name : x.handle, photo_url: x.avatar_url, handle: x.handle }
+    is = { name: hasWord(name) && !hasAddress(name) && !hasTightDot(name) && !hasBrand(name) && !hasMoney(name) && !mixed(name) ? name : x.handle, photo_url: x.avatar_url, handle: x.handle }
   } else {
     is = { name: cleanName(input.name), photo_url: null, handle: null }
     if (!hasWord(is.name)) return { error: 'Add your name.', field: 'name' }
     if (is.name.length > MAX_NAME) return { error: `There's room for ${MAX_NAME} characters here.`, field: 'name' }
     if (hasAddress(is.name)) return { error: 'Just your name here. Your website has its own box.', field: 'name' }
+    if (hasTightDot(is.name)) return { error: 'Put a space after the dot.', field: 'name' }
     if (mixed(is.name)) return { error: 'Please write your name in one alphabet.', field: 'name' }
     // It goes to strangers in our email.
     if (/\p{N}/u.test(is.name) || hasMoney(is.name) || hasBrand(is.name)) return { error: 'Just your own name here, in letters.', field: 'name' }
@@ -323,7 +338,7 @@ export async function confirmPerson(who: Asker, code: string, now: Date = clockN
       const changed = known.name !== w.name || known.photo_url !== w.photo_url || known.site !== w.site
       await tx`update intro_people set ${tx({
         x_user_id: w.x_user_id, name: w.name, photo_url: w.photo_url, handle: w.handle, kind: w.kind, meets: w.meets, builds: w.builds, needs: w.needs, other: tx.json(w.other), site: w.site,
-      })}, shown = shown and ${!changed} where id = ${id}`
+      })}, shown = shown and ${!changed}, turned_away_at = coalesce(turned_away_at, ${w.turned_away_at}) where id = ${id}`
     }
     await tx`update intro_people set email = ${email}, pending_email = null, code_nonce = null, updated_at = ${now} where id = ${id}`
     // The other forms for this address would put older answers back.

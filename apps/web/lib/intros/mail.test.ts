@@ -436,7 +436,7 @@ test('the row is busy just then: tried again, neither given up nor closed', db, 
 // ---- who stopped our emails ----
 
 test('a founder who looks different since the yes of the owner: the question waits for the owner again', db, async () => {
-  for (const set of [sql`name = 'Free Money'`, sql`site = 'https://other.example'`, sql`photo_url = 'https://img.example/other.jpg'`]) {
+  for (const set of [sql`name = 'Free Money'`, sql`site = 'https://other.example'`, sql`photo_url = 'https://img.example/other.jpg'`, sql`handle = 'free_money'`, sql`other = ${sql.json({ builds: 'Free money' })}`]) {
     await fresh()
     await sql`insert into intro_emails (dedupe_key, kind) values ('owner:match:x', 'owner')`
     await sql`update intro_emails set sent_at = ${NOW}`
@@ -463,6 +463,43 @@ test('news of a refund that is still being tried is not started over', db, async
   await run()
   await due('refund')
   assert.equal((await mailRow()).tries, 1)
+})
+test('changed, sent back, and changed back again: the owner hears of a pair made by hand all the same', db, async () => {
+  await due('ask')
+  await sql`update intros set by_hand = true`
+  await sql`update intro_people set name = 'Other' where id = ${f}`
+  await run()
+  await sql`update intro_people set name = 'Founder Name' where id = ${f}`
+  process.env.KIT_OWNER_EMAIL = 'owner@example.com'
+  assert.equal(await queueOwnerNews(NOW), 1)
+  assert.ok('state' in (await lookAndAsk(code, { xUserId: OWNER }, NOW)))
+  await run()
+  assert.equal(sent().filter((m) => m.to !== 'owner@example.com').length, 1, 'approved again')
+})
+test('the introduction shows the founder as approved, until a change is approved too', db, async () => {
+  for (const approve of [false, true]) {
+    await fresh('introduced')
+    await due('meet')
+    await sql`update intro_people set name = 'Free Money', site = 'https://free-money.example', photo_url = 'https://img.example/free-money.jpg' where id = ${f}`
+    if (approve) await approveNow(f)
+    await run()
+    const m = only()
+    assert.equal(/free.money/i.test(m.subject + m.html + m.text), approve)
+    assert.equal(/Founder Name/.test(m.subject + m.html + m.text), !approve)
+  }
+})
+test('a refund email that may have gone out keeps its time when it is due again, one that did not gets a new one', db, async () => {
+  for (const [status, at] of [[503, NOW], [400, later(NOW, 3)]] as const) {
+    await fresh('refunded')
+    await due('refund')
+    fails(status)
+    await run()
+    works()
+    await sql`update intros set state = 'refunding', refunded_at = null, owner_why = 'failed', owner_since = ${NOW}`
+    assert.equal((await run(later(NOW, 1))).closed, 1)
+    await sql.begin(async (tx) => { await queue(tx as unknown as Tx, 'refund', [{ id: Number((await tx`select id from intros`)[0].id), code }], later(NOW, 3)) })
+    assert.deepEqual((await mailRow()).created_at, at, String(status))
+  }
 })
 test('it may have gone out as it was approved: not again with something else, and the owner looks', db, async () => {
   await due('ask')
@@ -662,6 +699,14 @@ test('what people typed cannot break the HTML, a subject or a header', db, async
     assert.match(m.html, /&lt;b&gt;&quot;A&quot; &amp; &#39;B&#39;&lt;\/b&gt;/, kind)
     assert.doesNotMatch(m.text, /^Bcc/m, kind)
   }
+})
+test('a joiner that a name is spelled with stays in the email', db, async () => {
+  const name = '\u0639\u0644\u06cc\u200c\u0646\u0645\u0648\u0646\u0647'
+  await sql`update intro_people set name = ${name} where id = ${f}`
+  await approveNow(f)
+  await due('ask')
+  await run()
+  assert.ok(only().subject.includes(name) && only().html.includes(name))
 })
 test('plain words: no emojis, no em dashes, no exclamation marks', db, async () => {
   for (const [kind, state] of [...EVERY, ['meet', 'introduced', 'f']] as typeof EVERY) {

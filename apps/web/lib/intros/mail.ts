@@ -14,7 +14,7 @@ import { askLater, COLUMNS, MOVED_ON, notIntroduced, overdue, toIntro, type Intr
 import { offUrl, openUrl, signLink } from './links'
 import { ownerEmail } from './owner-mail'
 import { doRefund } from './pay'
-import { CODE_MINUTES, confirmToSend, lookOf, stoppedOf } from './people'
+import { CODE_MINUTES, approvedLook, confirmToSend, isApproved, stoppedOf } from './people'
 
 /**
  * The outbox (v8.1): sends what is due in kit.intro_emails, each row once.
@@ -68,6 +68,8 @@ const capital = (s: string) => s.slice(0, 1).toUpperCase() + s.slice(1)
 /** "Developer, acme.com" */
 const roleOf = (kind: Meet, site: string) => [kind === 'other' ? '' : ONE_OF[kind].startsWith('someone') ? MEET_LABEL[kind].replace(/s$/, '') : capital(ONE_OF[kind]), hostOf(site)].filter(Boolean).join(', ')
 const faceOf = (p: Row): EmailPerson => ({ name: p.name, role: roleOf(p.kind, p.site), photo: /^https:\/\//.test(p.photo_url ?? '') ? p.photo_url : null })
+/** A founder, to the person: never something the owner has not seen. */
+const approvedFace = (f: Row) => { const l = approvedLook(f)!; return faceOf({ ...l, photo_url: l.photoUrl }) }
 
 /** One email to one address, with a link that stops them in the footer and for the mail program itself (RFC 8058). */
 function toOne(email: string, personId: number, at: Date, m: IntroEmail): Next {
@@ -106,13 +108,13 @@ async function prepare(e: Row, now: Date): Promise<Next> {
       if (i.state !== 'asked' || overdue(i, now)) return { close: 'over' }
       // Nor when the founder stopped: they would never hear of a yes.
       if (off(i.founderEmail) || off(i.personEmail)) return { close: 'stopped' }
-      if (founder.approved !== lookOf(founder.name, founder.site, founder.photo_url)) {
+      if (!isApproved(founder)) {
         // The person may have it as it was approved. Another one would say something else.
-        if (e.maybe_at) return { up: 'the founder changed their name, photo or website, but it may have gone out' }
+        if (e.maybe_at) return { up: 'the founder changed their profile, but it may have gone out' }
         if ('error' in (await askLater(i.code))) throw new Error('busy')
         return { gone: true }
       }
-      return toOne(i.personEmail, i.personId, at, askEmail({ founder: faceOf(founder), needs, href: openUrl(link(i.personId, i.personEmail)) }))
+      return toOne(i.personEmail, i.personId, at, askEmail({ founder: approvedFace(founder), needs, href: openUrl(link(i.personId, i.personEmail)) }))
     case 'yes':
       if (i.state !== 'yes' || overdue(i, now)) return { close: 'over' }
       // Nor when the person stopped: they can't be sold any more (mayPay).
@@ -125,7 +127,7 @@ async function prepare(e: Row, now: Date): Promise<Next> {
       return {
         mail: {
           to: [i.founderEmail, i.personEmail], replyTo: [i.founderEmail, i.personEmail], headers: {},
-          ...renderIntroEmail(meetEmail({ founder: faceOf(founder), person: faceOf(person), needs, book: i.bookingLink ?? undefined }), { origin: siteUrl(), offUrl: null }),
+          ...renderIntroEmail(meetEmail({ founder: approvedFace(founder), person: faceOf(person), needs, book: i.bookingLink ?? undefined }), { origin: siteUrl(), offUrl: null }),
         },
       }
     case 'remind_1': case 'remind_5':

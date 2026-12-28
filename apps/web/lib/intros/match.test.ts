@@ -5,8 +5,8 @@ import { isTestDb, resetKitForTests } from '../test-db'
 import { INTRO_PRICE } from '../intro-terms'
 import type { Tx } from './base'
 import { NOT_YOU } from '../booking/admin'
-import { ask, sayNo } from './intro'
-import { findMatches, fits, FOUNDER_OPEN, OWNER_CHECKS, pairByHand, type Fitting } from './match'
+import { ask, askLater, sayNo } from './intro'
+import { findMatches, fits, FOUNDER_OPEN, OWNER_CHECKS, pairByHand, turnAway, type Fitting } from './match'
 import { lookAndAsk, lookAndPair, lookNow, approveNow, dueEmails, later, OWNER, seedIntro, seedNeeder, seedPerson, stop, whileHeld } from './test-people'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
@@ -141,12 +141,12 @@ test("a founder's first matches wait for the owner, also after the first ten, un
   const next = (await find()).made
   assert.deepEqual(await dueEmails(), [`ask:${made[0]}`, `ask:${next[0]}`].sort())
 })
-test("the owner's yes holds for the name, photo and website they saw", db, async () => {
+test("the owner's yes holds for all of the founder the person can see", db, async () => {
   await ownerIsDone()
   const f = await seedPerson()
   await approveNow(f)
   const asks = async () => (await dueEmails()).length
-  for (const [what, set] of [['name', sql`name = 'Another Name'`], ['photo', sql`photo_url = 'https://img.example/new.jpg'`], ['website', sql`site = 'https://new.example'`]] as const) {
+  for (const [what, set] of [['name', sql`name = 'Another Name'`], ['photo', sql`photo_url = 'https://img.example/new.jpg'`], ['website', sql`site = 'https://new.example'`], ['handle', sql`handle = 'new_handle'`], ['kind', sql`kind = 'ai'`], ['own words', sql`other = ${sql.json({ builds: 'New words' })}`]] as const) {
     await sql`delete from intro_emails`
     await sql`delete from intros where founder_id = ${f}`
     await sql`delete from intro_people where needs <> '{}'`
@@ -359,4 +359,34 @@ test('years of history take no long time, and never hold everyone else up', db, 
     assert.ok(took < 2000, `took ${Math.round(took)} ms`)
     assert.ok(longest < 200, `held everyone up for ${Math.round(longest)} ms`)
   }
+})
+
+test('a founder the owner turned away gets no new intros, and what was asked goes on', db, async () => {
+  const f = await seedPerson({ needs: ['ai'] })
+  const [a, b, c] = [await seedNeeder(), await seedNeeder({ builds: 'design' }), await seedPerson({ kind: 'shops', meets: ['founders'], builds: 'ai' })]
+  const codes = [await seedIntro(f, a, 'found', NOW), await seedIntro(f, b, 'asked', NOW), await seedIntro(c, f, 'found', NOW, { need: 'ai' })]
+  const states = async () => Object.fromEntries((await sql`select code, state from intros`).map((r) => [r.code, r.state]))
+  await seedIntro(f, await seedPerson({ builds: 'design' }), 'introduced', NOW)
+  const before = await states()
+  for (const who of [{}, { xUserId: 'x-else' }]) assert.deepEqual(await turnAway(who, f, true, NOW), { error: NOT_YOU })
+  assert.deepEqual(await turnAway(owner, 9999999, true, NOW), { error: 'Pick someone.' })
+  assert.deepEqual(await states(), before)
+  assert.deepEqual(await turnAway(owner, f, true, NOW), { ok: true })
+  assert.deepEqual(await states(), { ...before, [codes[0]]: 'dropped', [codes[2]]: 'dropped' })
+  assert.deepEqual(await dueEmails(), [], 'they are told nothing')
+  await seedNeeder()
+  const other = await seedPerson({ kind: 'other', builds: 'other' })
+  assert.deepEqual((await find(later(NOW, 30))).made, [])
+  assert.deepEqual(await lookAndPair(owner, f, other, NOW), { error: 'You turned one of them away.' })
+  assert.deepEqual(await lookAndPair(owner, other, f, NOW), { error: 'You turned one of them away.' })
+  assert.deepEqual(await turnAway(owner, f, false, NOW), { ok: true })
+  assert.equal((await states())[codes[0]], 'dropped')
+  assert.equal((await find(later(NOW, 30))).made.length, 1)
+})
+test('a question that comes back to the owner after they turned the founder away is dropped', db, async () => {
+  const f = await seedPerson()
+  const code = await seedIntro(f, await seedNeeder(), 'asked', NOW)
+  await turnAway(owner, f, true, NOW)
+  assert.deepEqual(await askLater(code), { ok: true })
+  assert.equal((await find()).dropped, 1)
 })

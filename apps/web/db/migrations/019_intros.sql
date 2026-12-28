@@ -25,7 +25,9 @@ create table if not exists kit.intro_people (
   code_nonce text check (char_length(code_nonce) <= 40),
   code_at timestamptz,
   code_tries int not null default 0 check (code_tries between 0 and 5),
-  approved text check (char_length(approved) = 22), -- the name, photo and website the owner last let go out in an email, as a hash (lookOf in lib/intros/people.ts)
+  approved text, -- what the owner last let others see of them, as lookOf in lib/intros/people.ts writes it: the person sees this, whatever changed since
+  look_again boolean not null default false, -- the owner has to look again, also when it is all back as it was approved
+  turned_away_at timestamptz, -- the owner wants no new intros for them (turnAway in lib/intros/match.ts); they are not told
   shown boolean not null default false,
   logo bytea check (octet_length(logo) <= 262144),
   logo_type text check (char_length(logo_type) <= 40),

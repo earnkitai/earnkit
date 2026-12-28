@@ -5,7 +5,7 @@ import { oneAtATime, type Asker, type Tx } from './base'
 import { ask } from './intro'
 import { addressKey, readLink, signLink, type Link, type LinkKind } from './links'
 import { pairByHand } from './match'
-import { confirmToSend, lookOf } from './people'
+import { confirmToSend, lookOfRow } from './people'
 
 /** Test people and intros, written straight to the tables: only for lib/intros/*.test.ts. */
 export type Seed = {
@@ -34,10 +34,10 @@ export const OWNER = 'x-owner'
 const D = 86_400_000
 /** This person as the owner's page shows them now. */
 export async function lookNow(id: number): Promise<string> {
-  const [f] = Number.isSafeInteger(id) ? await sql`select name, photo_url, site from intro_people where id = ${id}` : []
-  return f ? lookOf(f.name, f.site, f.photo_url) : ''
+  const [f] = Number.isSafeInteger(id) ? await sql`select * from intro_people where id = ${id}` : []
+  return f ? lookOfRow(f) : ''
 }
-export const approveNow = async (id: number) => { await sql`update intro_people set approved = ${await lookNow(id)} where id = ${id}` }
+export const approveNow = async (id: number) => { await sql`update intro_people set approved = ${await lookNow(id)}, look_again = false where id = ${id}` }
 /** The owner looks, and then lets them be asked, or pairs them. */
 export async function lookAndAsk(code: string, who: Asker, now: Date) {
   const [i] = await sql`select founder_id from intros where code = ${code}`

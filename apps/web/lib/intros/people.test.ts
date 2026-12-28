@@ -654,13 +654,14 @@ test('a typed name holds no digit, no money, not our own name and one alphabet',
   const bad: [string, string[]][] = [
     [own, ['Free $500 bonus', 'Free \u20ac bonus', 'Call 415 now', 'Ana \u0665']],
     [own, ['EarnKit', 'The EARNKIT team', 'Earn Kit support', 'E.a.r.n-K.i.t', 'E\u200Barnkit', 'Ear\u0301nk\u00eet', '\uff25\uff41\uff52\uff4e\uff2b\uff49\uff54', 'MyEarnKit', 'MyEa\u0301rnKit', 'Earn\u3164Kit']],
+    ['Put a space after the dot.', ['S.Ravi', 'Md.Rahman', 'acme.com']],
     [one, ['\u0410na Test', 'E\u0430rnKit', 'Ana T\u03b5st']],
   ]
   for (const [error, names] of bad) for (const name of names) assert.deepEqual(await savePerson({ ...FORM, name }, someone(), NOW), { error, field: 'name' }, name)
   assert.deepEqual(await savePerson({ ...FORM, name: '\u3164' }, someone(), NOW), { error: 'Add your name.', field: 'name' })
 })
 test('made-up names in any one script pass', db, async () => {
-  const names = ['Ana Test', "J.R. O'Neverly", 'Zo\u00eb A\u011fao\u011flutest', 'Anne-Marie d\u2019Exemple', '\u0141ucja \u017b\u00f3\u0142tkowa', 'Nguy\u1ec5n Th\u1eed', '\u0130pek \u0131\u015f\u0131k', 'Ahearn Kitson',
+  const names = ['Ana Test', "J.R. O'Neverly", 'Zo\u00eb A\u011fao\u011flutest', 'Anne-Marie d\u2019Exemple', '\u0141ucja \u017b\u00f3\u0142tkowa', 'Nguy\u1ec5n Th\u1eed', '\u0130pek \u0131\u015f\u0131k', 'Ahearn Kitson', 'Earn Kittipong', 'S. Ravi',
     '\u0410\u043d\u043d\u0430 \u041f\u0440\u0438\u043c\u0435\u0440\u043e\u0432\u0430-\u0419\u043e\u0432\u0430', '\u0386\u03bd\u03bd\u03b1 \u03a0\u03b1\u03c1\u03ac\u03b4\u03b5\u03b9\u03b3\u03bc\u03b1', '\u674e\u4f8b\u5b50', '\u5c71\u7530 \u30c6\u30b9\u30c8', '\uae40\uc608\uc2dc', '\u0906\u0936\u093e \u0928\u092e\u0942\u0928\u093e', '\u0644\u064a\u0644\u0649 \u0645\u062b\u0627\u0644', '\u05d3\u05e0\u05d4 \u05d3\u05d5\u05d2\u05de\u05d4', '\u0e2a\u0e21\u0e0a\u0e32\u0e22 \u0e15\u0e31\u0e27\u0e2d\u0e22\u0e48\u0e32\u0e07', '\u0531\u0576\u0576\u0561 \u0555\u0580\u056b\u0576\u0561\u056f']
   for (const [i, name] of names.entries()) assert.equal('error' in (await savePerson({ ...FORM, name, email: `n${i}@example.com` }, { ...someone(), ip: `n${i}` }, NOW)), false, name)
 })
@@ -670,4 +671,28 @@ test('an X name with money, our name or two alphabets gives way to the handle; d
     assert.equal('error' in (await savePerson({ ...FORM, email: `x${i}@example.com` }, { ...someone(), xUserId: `xn${i}`, ip: `x${i}` }, NOW)), false)
     assert.equal((await sql`select name from intro_people where x_user_id = ${`xn${i}`}`)[0].name, shown === 'plain' ? `plain${i}` : shown)
   }
+})
+
+test('a joiner stays where the spelling needs it, and nowhere else', db, async () => {
+  const kept = ['\u0639\u0644\u06cc\u200c\u0646\u0645\u0648\u0646\u0647', '\u0dc1\u0dca\u200d\u0dbb\u0dd3 \u0db4\u0dbb']
+  const cases = [...kept.map((n) => [n, n]), ['An\u200da T\u200cest\u200d', 'Ana Test'], ['\u0410\u200d\u043d\u043d\u0430', '\u0410\u043d\u043d\u0430'], ['\u0639\u200c\u200c\u0639\u200c', '\u0639\u0639']]
+  for (const [i, [typed, name]] of cases.entries()) {
+    good(await savePerson({ ...FORM, name: typed, email: `j${i}@example.com` }, someone(), NOW))
+    assert.equal((await sql`select name from intro_people where id = ${await newest()}`)[0].name, name)
+  }
+})
+test('someone turned away stays so when their X account takes over the row', db, async () => {
+  const mine = await join()
+  await sql`update intro_people set turned_away_at = ${NOW} where id = ${mine}`
+  good(await savePerson(FORM, { ...someone(), xUserId: 'x1' }, NOW))
+  good(await typeX('x1'))
+  assert.equal((await sql`select turned_away_at from intro_people where id = ${mine}`)[0].turned_away_at !== null, true)
+  // And the other way round: it was the X account's own row that was turned away.
+  const other = await join({ email: 'other@example.com' })
+  await joinX('x2', 'x2@example.com')
+  await sql`update intro_people set turned_away_at = ${NOW} where x_user_id = 'x2'`
+  good(await savePerson({ ...FORM, email: 'other@example.com' }, { ...someone(), xUserId: 'x2' }, NOW))
+  good(await typeX('x2'))
+  const [r] = await sql`select id, turned_away_at from intro_people where x_user_id = 'x2'`
+  assert.deepEqual([Number(r.id), r.turned_away_at !== null], [other, true])
 })

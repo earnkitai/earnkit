@@ -108,11 +108,11 @@ function move(code: string, now: Date, may: (i: IntroRow) => boolean, from: Intr
 
 // ---- the owner ----
 
-/** The owner lets the person be asked, and the founder's name, photo and website go out as shown to them (seen: lookOf). What changed since they were paired ends it here: the email must be true when it goes. */
+/** The owner lets the person be asked, and the founder go out as shown to them (seen: lookOf). What changed since they were paired ends it here: the email must be true when it goes. */
 export async function ask(code: string, who: Asker, seen: string, now: Date = clockNow()): Promise<Moved> {
   if (!isOwner(who.xUserId)) return { error: NOT_YOU }
   return move(code, now, () => true, ['found'], async (i, tx) => {
-    const rows = await tx`select id, kind, meets, builds, needs, email, name, photo_url, site from intro_people where id in ${tx([i.founderId, i.personId])} for update`
+    const rows = await tx`select id, kind, meets, builds, needs, other, email, name, photo_url, site, handle, turned_away_at from intro_people where id in ${tx([i.founderId, i.personId])} for update`
     const [f, p] = [i.founderId, i.personId].map((id) => rows.find((r) => Number(r.id) === id)!)
     if (!stillGood(i, f, p, await stoppedOf([f.email, p.email], tx))) return { to: 'dropped', set: { ended_at: now }, says: NO_LONGER_FITS }
     if (!(await mayAsk(tx, i.personId, now))) return { error: 'We asked this person in the last two weeks.' }
@@ -121,7 +121,7 @@ export async function ask(code: string, who: Asker, seen: string, now: Date = cl
   }, 'people')
 }
 
-/** The founder changed their name, photo or website before the question went out: it waits for the owner again, who hears of it anew. */
+/** The founder changed what the person would see before the question went out: it waits for the owner again, who hears of it anew, also when the founder changes it back. */
 export const askLater = (code: string): Promise<{ ok: true } | { error: string }> =>
   inTx(async (tx) => {
     const i = await lockIntro(tx, code)
@@ -129,6 +129,7 @@ export const askLater = (code: string): Promise<{ ok: true } | { error: string }
     await tx`update intros set state = 'found', asked_at = null where id = ${i.id}`
     await tx`delete from intro_emails where dedupe_key = ${`ask:${code}`}`
     await tx`delete from intro_told where what = ${`match:${code}`}`
+    await tx`update intro_people set look_again = true where id = ${i.founderId}`
     return { ok: true as const }
   })
 
