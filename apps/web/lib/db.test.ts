@@ -42,6 +42,23 @@ test('concurrent migrate calls do not race', { skip: !runDb }, async () => {
   assert.equal(out.flat().length, 18)
 })
 
+test('a migration waits its turn: an action holding a booking and then reading creators is never stopped', { skip: !runDb }, async () => {
+  await migrate()
+  await sql`delete from kit.migrations where name = '017_calls.sql'`
+  let holding = () => {}
+  const held = new Promise<void>((r) => { holding = r })
+  const action = sql.begin(async (tx) => {
+    await tx`lock table kit.bookings in row exclusive mode`
+    holding()
+    await new Promise((r) => setTimeout(r, 1800))
+    return (await tx`select count(*)::int as n from kit.creators`).length
+  })
+  await held
+  const [applied, read] = await Promise.all([migrate(), action])
+  assert.deepEqual(applied, ['017_calls.sql'])
+  assert.equal(read, 1)
+})
+
 test('016 turns quote on for creators from before it, once, and allows both new formats on bookings', { skip: !runDb }, async () => {
   await migrate()
   await resetKitForTests()

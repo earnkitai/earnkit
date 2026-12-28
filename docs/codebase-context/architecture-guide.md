@@ -3860,4 +3860,12 @@ A founder pays for a 15 minute video call. Design: `docs/design-docs-and-impleme
 - **The flight** (`app/ui/front/Flight.tsx`; the sums are in `lib/front/flight.ts`, pure and tested). The still is in the HTML. After load the whole video is fetched as a blob, and it is never played: `currentTime` is set from a 9 second start plus the scroll. iOS shows nothing for a seek until a video has played once, so it is played and paused first; if that or a seek fails, the still stays. `data-flight` on `.wpage` says where it is: `poster`, `video` or `still`. Cards sit on towers through `hero.json`, which has each tower's place at 75 steps; the phone's picture is a crop, so it has its own places.
 - **New video:** `web.sh <frames folder> [public/hero folder]`, in the render project outside this repo, writes both videos, the stills and `hero.json`. Names carry a content hash and are cached for good (`next.config.ts`). Delete the old files: a test fails if `public/hero` holds anything `hero.json` doesn't name.
 - **`backdrop-filter`: write `-webkit-backdrop-filter` first.** The production build (Lightning CSS) keeps only the prefixed one when the plain one comes first, and Chrome then shows no blur. `next dev` doesn't show it.
+- A slow read of the people list holds a page up for at most a second, then who was known is shown.
 - Tests: `lib/front/*.test.ts`, `lib/docs-copy.test.ts` (the docs' times and prices against `call-rules.ts`), `e2e/front.spec.ts`.
+
+### v8.0 calls: releasing (Task 7)
+
+- **Migrations run before the new code** (Railway's predeploy, `pnpm --filter web migrate`). `migrate()` waits at most half a second for a lock, lets go and tries again, so it never stops someone's action on the live site.
+- **The way back is forward.** Once a call is paid, never redeploy code from before v8.0: it would refund a call with no time as a missed post, and never pay out one that happened. Stop new calls (`update kit.creators set call_on = false`), then fix. Old code is safe only while `select count(*) from kit.bookings where format = 'call'` is 0.
+- **The timer.** A small Railway cron service posts to `/api/sweep` every hour. GitHub's schedule (`kit-sweep.yml`) stays as a spare: it ran only every 4 to 8 hours in December 2026. Two sweeps at once are safe.
+- **Before a release that touches money**: `KIT_ANVIL=1` tests on both forks, then `scripts/sepolia-calls.mts` on Base Sepolia.

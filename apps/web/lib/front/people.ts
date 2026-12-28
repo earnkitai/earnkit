@@ -14,6 +14,8 @@ const READ = 12
 const KEEP_MS = 5 * 60_000
 /** After a failed read, what was known stands this long before the next try. */
 const RETRY_MS = 30_000
+/** The nav and footer of every page ask this, so a slow database holds a page up no longer than this. */
+const PATIENCE_MS = 1_000
 
 type Kept = { until: number; people: CallPerson[]; read: Promise<CallPerson[]> | null }
 // On globalThis: Next builds each page with its own copy of this module.
@@ -41,7 +43,10 @@ export async function frontPeople(read: () => Promise<CallPerson[]> = () => list
     }
     return k.people
   })()
-  return k.read
+  if (k.until === 0) return k.read // the first read: there is nothing older to show
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<CallPerson[]>((r) => { timer = setTimeout(() => r(k.people), PATIENCE_MS) })
+  return Promise.race([k.read, late]).finally(() => clearTimeout(timer))
 }
 
 export function forgetFrontPeopleForTests(): void {

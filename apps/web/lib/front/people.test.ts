@@ -46,6 +46,18 @@ test('a failed read keeps who was known, and with nobody known the page is just 
   assert.equal((await frontPeople(down)).length, 5)
 })
 
+test('a slow read shows who was known after a second, and the new list once it is there', async () => {
+  process.env.KIT_HOME_CACHE_MS = '0'
+  await frontPeople(async () => people(5))
+  let arrive = (_: CallPerson[]) => {}
+  const slow = () => new Promise<CallPerson[]>((r) => { arrive = r })
+  process.env.KIT_HOME_CACHE_MS = '60000'
+  assert.equal((await frontPeople(slow)).length, 5)
+  arrive(people(7))
+  await new Promise((r) => setImmediate(r))
+  assert.equal((await frontPeople(slow)).length, 7)
+})
+
 test('0, 1, 2, 5 and many people: fewer cards, never a made-up one, nobody twice in a list', () => {
   const none = pickFront([])
   assert.deepEqual(none, { star: null, list: [], towers: [] })
