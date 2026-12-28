@@ -3,8 +3,9 @@
 
 -- One row per X account, and one per confirmed address: whoever holds an address is one person. Someone without an X account
 -- first has a row for each form they sent, until one is confirmed.
--- email is only ever an address its owner confirmed, by a link sent to it: without one nobody is matched or written to.
--- pending_email is what was typed and waits for that (lib/intros/people.ts).
+-- email is only ever an address its owner confirmed, by typing the code sent to it where the form was sent: without one nobody is
+-- matched or written to. pending_email is what was typed and waits for that. code_nonce makes its code (codeFor in
+-- lib/intros/people.ts; the code itself is stored nowhere): null when there is none, or it was used.
 create table if not exists kit.intro_people (
   id bigserial primary key,
   x_user_id text unique,
@@ -21,19 +22,23 @@ create table if not exists kit.intro_people (
   site text not null check (char_length(site) between 1 and 200),
   email text check (char_length(email) between 3 and 254),
   pending_email text check (char_length(pending_email) between 3 and 254),
+  code_nonce text check (char_length(code_nonce) <= 40),
+  code_at timestamptz,
+  code_tries int not null default 0 check (code_tries between 0 and 5),
   shown boolean not null default false,
   logo bytea check (octet_length(logo) <= 262144),
   logo_type text check (char_length(logo_type) <= 40),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check (email is not null or pending_email is not null),
+  check (code_nonce is null or (pending_email is not null and code_at is not null)),
   check (not shown or email is not null or x_user_id is not null)
 );
 create unique index if not exists intro_people_email_idx on kit.intro_people (lower(email));
 create index if not exists intro_people_waiting_idx on kit.intro_people (lower(pending_email)) where x_user_id is null and email is null;
 create index if not exists intro_people_waiting_since_idx on kit.intro_people (created_at) where x_user_id is null and email is null;
 
--- What belongs to an address, whoever typed it: "Stop these emails", and when we last asked it to confirm (three a day at most).
+-- What belongs to an address, whoever typed it: "Stop these emails", and when we last mailed it a code (three a day at most).
 -- address: a hash of it in lowercase (addressKey in lib/intros/links.ts).
 create table if not exists kit.intro_addresses (
   address text primary key check (char_length(address) = 22),
@@ -92,21 +97,22 @@ create index if not exists intros_founder_address_idx on kit.intros (founder_add
 create index if not exists intros_card_idx on kit.intros (card_fingerprint) where refund_why is not null;
 
 -- The emails to send, each once: written with the move that makes it due, in the same transaction. Whom it goes to and what it
--- says is read from the rows when it is sent. address (a hash, as above): the one a confirm email is for; if that person's
--- pending_email is another one by then, it is not sent.
+-- says is read from the rows when it is sent. address (a hash, as above) and nonce: what a confirm email is for;
+-- once that person's row waits for another address or code, it is not sent (confirmToSend in lib/intros/people.ts).
 create table if not exists kit.intro_emails (
   dedupe_key text primary key check (char_length(dedupe_key) <= 100),
   kind text not null check (kind in ('confirm', 'ask', 'yes', 'meet', 'did_you_meet', 'refund')),
   intro_id bigint references kit.intros (id),
   person_id bigint references kit.intro_people (id) on delete cascade,
   address text check (char_length(address) = 22),
+  nonce text check (char_length(nonce) <= 40),
   created_at timestamptz not null default now(),
   sent_at timestamptz,
   tries int not null default 0,
   error text check (char_length(error) <= 300),
-  check (case when kind = 'confirm' then person_id is not null and address is not null and intro_id is null else intro_id is not null and person_id is null and address is null end)
+  check (case when kind = 'confirm' then person_id is not null and address is not null and nonce is not null and intro_id is null
+    else intro_id is not null and person_id is null and address is null and nonce is null end)
 );
 create index if not exists intro_emails_intro_idx on kit.intro_emails (intro_id);
 create index if not exists intro_emails_person_idx on kit.intro_emails (person_id);
-create index if not exists intro_emails_address_idx on kit.intro_emails (address) where kind = 'confirm';
 create index if not exists intro_emails_unsent_idx on kit.intro_emails (created_at) where sent_at is null;

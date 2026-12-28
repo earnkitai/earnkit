@@ -6,23 +6,25 @@ import { now as clockNow } from '../clock'
  * The signed links in our emails, for people who may have no account to sign in with. A link says who it is for, which address
  * it was sent to and what it opens; opening one never decides anything, every answer is a POST.
  *
- * intro: one person, one intro, and their own settings. person: everything of one person. confirm: this address is theirs,
- * for that one row. off: stops emails to this address, and nothing else.
+ * intro: one person, one intro, and their own settings. person: everything of one person. off: stops emails to this address,
+ * and nothing else.
+ *
+ * waiting is never mailed: it stays in an HttpOnly cookie of the browser that sent the form without an X account, and says
+ * which row that browser may type the code for (confirmPerson). It opens nothing.
  *
  * Intro and person links stop working when the person's address changes: whoever reads the old mailbox is out.
  *
  * How long they last: intro and person 30 days, as long as a sign-in. That outlasts every step an email asks for (7 days to
  * answer, 7 to pay, 5 until "did you meet?"), and each new email carries a new link, so an old inbox opens nothing for ever.
- * confirm 7 days, after which a form nobody confirmed is deleted. off never ends: a "Stop these emails" that stopped working
+ * waiting an hour: twice the life of a code, and a new code brings a new one. off never ends: a "Stop these emails" that stopped working
  * would be worse than one that can still be used.
  */
-export type LinkKind = 'intro' | 'person' | 'confirm' | 'off'
-/** code: the intro it opens, for an intro link only. address: addressKey of the address it was sent to. */
+export type LinkKind = 'intro' | 'person' | 'waiting' | 'off'
+/** code: the intro it opens, for an intro link only. address: addressKey of the address it was sent to, or that waits. */
 export type Link = { kind: LinkKind; personId: number; code: string | null; address: string }
 
 const DAY_S = 86_400
-export const CONFIRM_DAYS = 7
-const LASTS_S: Record<LinkKind, number> = { intro: 30 * DAY_S, person: 30 * DAY_S, confirm: CONFIRM_DAYS * DAY_S, off: Infinity }
+const LASTS_S: Record<LinkKind, number> = { intro: 30 * DAY_S, person: 30 * DAY_S, waiting: 3600, off: Infinity }
 
 /** Its own prefix, so nothing signed elsewhere with the same secret is ever a link. */
 const mac = (body: string) => createHmac('sha256', authSecret()).update(`kit-intro-link:${body}`).digest('base64url')
@@ -39,7 +41,7 @@ export function signLink(link: ToSign, now: Date = clockNow()): string {
 
 /** What a token opens, or null for one that is changed, too old, or not ours. */
 export function readLink(token: string | null | undefined, now: Date = clockNow()): Link | null {
-  const m = typeof token === 'string' && token.length <= 200 ? /^((intro|person|confirm|off)\.([1-9]\d{0,14})\.([a-z2-7]*)\.([\w-]{22})\.(\d{1,12}))\.([\w-]+)$/.exec(token) : null
+  const m = typeof token === 'string' && token.length <= 200 ? /^((intro|person|waiting|off)\.([1-9]\d{0,14})\.([a-z2-7]*)\.([\w-]{22})\.(\d{1,12}))\.([\w-]+)$/.exec(token) : null
   if (!m) return null
   const [, body, kind, personId, code, address, at, sig] = m
   const want = Buffer.from(mac(body))

@@ -143,7 +143,7 @@ test('the owner sees both in every state; nobody else sees anything', db, async 
     const v = (await viewIntro(code, { xUserId: OWNER }, NOW)) as OwnerView
     assert.deepEqual([v.side, v.state, v.founder.name, v.person.name, v.person.other.kind], ['owner', state, 'Fay Founder', 'Marker Name', 'marker-kind'])
     assert.doesNotMatch(JSON.stringify(v), /marker-(logo|xid)/)
-    const strangers = [{}, { xUserId: 'x-else' }, { link: await linkTo('off', p) }, { link: await linkTo('confirm', p) }, { link: await linkTo('confirm', f) }, { link: await linkTo('intro', p, 'aaaaaaaaaa') }, { link: { ...(await linkTo('person', p)), personId: f } }]
+    const strangers = [{}, { xUserId: 'x-else' }, { link: await linkTo('off', p) }, { link: await linkTo('waiting', p) }, { link: await linkTo('waiting', f) }, { link: await linkTo('intro', p, 'aaaaaaaaaa') }, { link: { ...(await linkTo('person', p)), personId: f } }]
     for (const who of strangers) {
       assert.equal(await viewIntro(code, who, NOW), null)
       assert.deepEqual(await myIntros(who, NOW), [])

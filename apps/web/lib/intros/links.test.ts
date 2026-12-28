@@ -14,7 +14,7 @@ const KEY = addressKey(MAIL)
 
 test('a link opens what it was signed for, and holds no address', () => {
   assert.deepEqual(readLink(signLink({ kind: 'intro', personId: 7, code: CODE, email: MAIL }, NOW), NOW), { kind: 'intro', personId: 7, code: CODE, address: KEY })
-  for (const kind of ['person', 'confirm', 'off'] as const) {
+  for (const kind of ['person', 'waiting', 'off'] as const) {
     const t = signLink({ kind, personId: 7, email: 'ANA@example.com' }, NOW)
     assert.deepEqual(readLink(t, NOW), { kind, personId: 7, code: null, address: KEY })
     assert.doesNotMatch(t, /ana|example/i)
@@ -25,17 +25,17 @@ test('a changed link opens nothing', () => {
   const t = signLink({ kind: 'intro', personId: 7, code: CODE, email: MAIL }, NOW)
   const at = `${NOW.getTime() / 1000}`
   const wrong = [
-    t.replace('.7.', '.8.'), t.replace(CODE, 'abcdefgh24'), t.replace('intro', 'person'), t.replace('intro', 'confirm'), t.replace(at, `${Number(at) + 5}`), t.replace(KEY, addressKey('eve@example.com')),
+    t.replace('.7.', '.8.'), t.replace(CODE, 'abcdefgh24'), t.replace('intro', 'person'), t.replace('intro', 'waiting'), t.replace(at, `${Number(at) + 5}`), t.replace(KEY, addressKey('eve@example.com')),
     t.slice(0, -1), `${t}A`, t.slice(0, t.lastIndexOf('.') + 1), '', 'x', '.....', 'a'.repeat(500), null, undefined,
   ]
   for (const w of wrong) assert.equal(readLink(w, NOW), null, String(w))
 })
 
 test('each kind lasts as long as it says', () => {
-  const at = (kind: 'intro' | 'person' | 'confirm' | 'off', days: number) => readLink(signLink({ kind, personId: 7, code: CODE, email: MAIL }, NOW), new Date(NOW.getTime() + days * DAY))
+  const at = (kind: 'intro' | 'person' | 'waiting' | 'off', days: number) => readLink(signLink({ kind, personId: 7, code: CODE, email: MAIL }, NOW), new Date(NOW.getTime() + days * DAY))
   assert.ok(at('intro', 30) && !at('intro', 30.01))
   assert.ok(at('person', 30) && !at('person', 30.01))
-  assert.ok(at('confirm', 7) && !at('confirm', 7.01))
+  assert.ok(at('waiting', 1 / 24) && !at('waiting', 1.01 / 24))
   assert.ok(at('off', 5000))
   assert.equal(at('off', -1), null, 'not signed in the future')
 })

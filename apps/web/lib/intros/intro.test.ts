@@ -83,7 +83,7 @@ for (const [name, m] of Object.entries(MOVES)) {
       const code = await seedIntro(f, p, state, later(NOW, -1))
       const before = await row(code)
       const links: Link[] = []
-      for (const id of [f, p]) links.push(await linkTo('off', id), await linkTo('confirm', id), await linkTo('intro', id, 'aaaaaaaaaa'))
+      for (const id of [f, p]) links.push(await linkTo('off', id), await linkTo('waiting', id), await linkTo('intro', id, 'aaaaaaaaaa'))
       for (const who of [FOUNDER, PERSON, OTHER, BOSS, {}, { xUserId: '' }, ...links.map((link) => ({ link }))]) {
         if (who === m.who) continue
         assert.equal(error(await m.run(code, who)), m.who === BOSS ? NOT_YOU : NOT_FOUND)

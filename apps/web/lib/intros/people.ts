@@ -1,3 +1,5 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { authSecret } from '../auth/session'
 import { sql } from '../db'
 import { now as clockNow } from '../clock'
 import { plainEmail } from '../email-address'
@@ -5,24 +7,29 @@ import { SIGN_IN } from '../home'
 import { isField, isMeet, MAX_NAME, MAX_OTHER, MAX_PICKS, MAX_SITE, type Field, type Meet, type Other } from '../intro-terms'
 import { makeLimiter } from '../rate-limit'
 import { DAY_MS, inTx, oneAtATime, queueConfirm, type Asker, type Tx } from './base'
-import { addressKey, CONFIRM_DAYS, type Link, type LinkKind } from './links'
+import { addressKey, signLink, type Link, type LinkKind } from './links'
 
 /**
  * The people of the intros (v8.1): what they build, who they would love to meet, what they need. One X account is one person,
  * and one confirmed address is one person (a unique index holds both).
  *
  * Nobody can sign somebody else up. Signing in with X says nothing about an email address, so for everyone a new or changed
- * address is pending until the link we mail to it is opened and its button pressed. Matching and every other email use the
- * confirmed one only, which stays in use while a change waits. "Stop these emails" belongs to the address, not to a row: only
- * a link its owner asked for afterwards (confirmAgain) undoes it. No answer tells whether we know an address, or whether it
- * stopped our emails, but for the page behind the link we mailed to it.
+ * address is pending until the code we mail to it is typed by whoever sent the form. A link would not do: its owner could press
+ * one that somebody else asked for, and so hand them the address. Matching and every other email use the confirmed address
+ * only, which stays in use while a change waits. "Stop these emails" belongs to the address, not to a row: only a code its owner
+ * asked for afterwards (confirmAgain) undoes it. No answer tells whether we know an address, or whether it stopped our emails,
+ * but to someone who has just typed the code we mailed to it.
  */
 
 const HOUR_MS = 3600_000
 /** Forms an hour from one visitor. */
 export const INTROS_PER_HOUR = 5
-/** Links to one address in 24 hours, whoever asks. Counted in the database: the limit above is forgotten at each deploy. */
+/** Codes to one address in 24 hours, whoever asks. Counted in the database: the limit above is forgotten at each deploy. */
 export const CONFIRMS_A_DAY = 3
+export const CODE_MINUTES = 30
+export const CODE_TRIES = 5
+/** A form nobody confirmed is deleted after this many days. */
+const FORM_DAYS = 1
 
 type Limiter = ReturnType<typeof makeLimiter>
 /** One store per process, even across route bundles. */
@@ -33,7 +40,7 @@ export function forgetIntroLimitsForTests(): void {
 }
 const TOO_MANY = 'We have a few from you already, thank you. You can send more in an hour.'
 /** True whoever asked for the three. */
-export const LINKS_USED = 'We send at most three links a day to one address. Try again tomorrow.'
+export const CODES_USED = 'We send at most three codes a day to one address. Try again tomorrow.'
 
 /** As the form sends it. kind: what they are themselves, null when not answered. name: only without an X account. */
 export type PersonInput = { kind: Meet | null; meets: Meet[]; builds: Field; needs: Field[]; other?: Other; site: string; email: string; name?: string }
@@ -101,8 +108,9 @@ function checked(input: PersonInput): Refused | (Answers & { error?: undefined }
 export const opens = (link: Link, row: { id: number; email: string | null }): boolean => link.personId === row.id && !!row.email && link.address === addressKey(row.email)
 
 /**
- * The row of whoever is asking. A person link they opened comes first, also when this browser is signed in to an X account of
- * somebody else; then their X account's; then an intro link's. Null for nobody.
+ * Whose intros and settings are shown to whoever is asking. A person link they opened comes first, also when this browser is
+ * signed in to an X account of somebody else; then their X account's; then an intro link's. Null for nobody. The settings change
+ * the row they show (setNeeds and the others below use this too). The form does not: see savePerson.
  */
 export async function personIdOf(who: Asker, kinds: LinkKind[] = ['person', 'intro']): Promise<number | null> {
   const l = who.link && kinds.includes(who.link.kind) ? who.link : null
@@ -126,8 +134,8 @@ export async function stoppedOf(emails: string[], db: Tx | typeof sql = sql): Pr
 }
 export const hasStopped = async (email: string, db: Tx | typeof sql = sql) => (await stoppedOf([email], db)).size > 0
 
-/** Takes one of the address's links of today. False when they are used up. One statement, so two at once can't share one. */
-async function takeLink(tx: Tx, email: string, now: Date): Promise<boolean> {
+/** Takes one of the address's codes of today. False when they are used up. One statement, so two at once can't share one. */
+async function takeCode(tx: Tx, email: string, now: Date): Promise<boolean> {
   const dayAgo = new Date(now.getTime() - DAY_MS)
   const rows = await tx`insert into intro_addresses as a (address, confirms) values (${addressKey(email)}, array[${now}::timestamptz])
     on conflict (address) do update set confirms = array(select t from unnest(a.confirms) t where t > ${dayAgo}) || ${now}::timestamptz
@@ -135,21 +143,57 @@ async function takeLink(tx: Tx, email: string, now: Date): Promise<boolean> {
   return rows.length > 0
 }
 
+// ---- codes ----
+
+/** The six digits for this row, address and nonce. Made again whenever they are needed, so they are stored nowhere. */
+export function codeFor(personId: number, email: string, nonce: string): string {
+  const mac = createHmac('sha256', authSecret()).update(`kit-intro-code:${personId}:${addressKey(email)}:${nonce}`).digest()
+  return String(mac.readUIntBE(0, 6) % 1_000_000).padStart(6, '0')
+}
+
+/** This address waits on this row now, with a new code that ends the one before. send: false for one that gets no email, and so has no code. */
+async function wait(tx: Tx, id: number, email: string, send: boolean, now: Date): Promise<void> {
+  const nonce = send ? randomBytes(16).toString('base64url') : null
+  await tx`update intro_people set pending_email = ${email}, code_nonce = ${nonce}, code_at = ${now}, code_tries = 0 where id = ${id}`
+  if (nonce) await queueConfirm(tx, id, addressKey(email), nonce, now)
+}
+
+/** For sending one confirm email (Task 3): where to and which code. Null when it is no longer worth sending: replaced, used, too old, or stopped since. */
+export async function confirmToSend(dedupeKey: string, now: Date = clockNow()): Promise<{ to: string; code: string } | null> {
+  const [r] = await sql`select p.id, p.pending_email, p.code_nonce, p.code_at from intro_emails e join intro_people p on p.id = e.person_id and p.code_nonce = e.nonce
+    where e.dedupe_key = ${dedupeKey} and not exists (select 1 from intro_addresses a where a.address = e.address and a.stopped_at > e.created_at)`
+  return r && fresh(r.code_at, now) ? { to: r.pending_email, code: codeFor(Number(r.id), r.pending_email, r.code_nonce) } : null
+}
+const fresh = (at: Date, now: Date) => now.getTime() < at.getTime() + CODE_MINUTES * 60_000
+
+/** The row whose code this browser may type: that of its X session, or the one whose form it sent without an account. */
+async function waitingRow(who: Asker, db: Tx | typeof sql = sql): Promise<number | null> {
+  const [x] = who.xUserId ? await db`select id from intro_people where x_user_id = ${who.xUserId} and pending_email is not null` : []
+  if (x) return Number(x.id)
+  if (who.link?.kind !== 'waiting') return null
+  const [w] = await db`select id, pending_email from intro_people where id = ${who.link.personId} and x_user_id is null`
+  return w && opens(who.link, { id: Number(w.id), email: w.pending_email }) ? Number(w.id) : null
+}
+
 // ---- saving ----
 
-/** confirm: the address still has to be confirmed. The same for one that stopped our emails, which gets nothing. */
-export type Saved = { ok: true; confirm: boolean }
+/**
+ * confirm: a code is asked for next. The same for an address that stopped our emails, which gets none. waiting: for an HttpOnly
+ * cookie in this browser, without which the code does nothing; null for an X account, whose session does that. Never for the page.
+ */
+export type Saved = { ok: true; confirm: boolean; waiting: string | null }
 
 /**
- * Saves the whole form, new or again. The answers of an X account, or of someone back through their own link (person), count at
- * once, and only a new address waits. Anyone else's form waits as a whole. ip: clientIp of the visitor.
+ * Saves the whole form, new or again. A signed-in X account always saves its own row, whatever link was opened here: a link may
+ * come from anyone. Someone without one, back through their own link (person), saves theirs. Those answers count at once, and
+ * only a new address waits. Anyone else's form waits as a whole. ip: clientIp of the visitor.
  */
 export async function savePerson(input: PersonInput, who: Asker & { ip: string }, now: Date = clockNow()): Promise<Saved | Refused> {
   const p = checked(input)
   if (p.error !== undefined) return p
-  const me = await personIdOf(who, ['person'])
-  const [mine] = me ? await sql`select x_user_id from intro_people where id = ${me}` : []
-  const xUserId: string | null = mine ? mine.x_user_id : (who.xUserId ?? null)
+  const xUserId = who.xUserId || null
+  const [own] = xUserId ? await sql`select id from intro_people where x_user_id = ${xUserId}` : []
+  const me = xUserId ? (own ? Number(own.id) : null) : await personIdOf(who, ['person'])
 
   let is: { name: string; photo_url: string | null; handle: string | null }
   if (xUserId) {
@@ -158,6 +202,8 @@ export async function savePerson(input: PersonInput, who: Asker & { ip: string }
     const name = cleanName(x.name).slice(0, MAX_NAME)
     is = { name: hasWord(name) && !hasAddress(name) ? name : x.handle, photo_url: x.avatar_url, handle: x.handle }
   } else {
+    // The row of an X account is changed by that account only: else a link its owner sent around would collect other people's addresses.
+    if (me && (await sql`select 1 from intro_people where id = ${me} and x_user_id is not null`).length) return { error: SIGN_IN }
     is = { name: cleanName(input.name), photo_url: null, handle: null }
     if (!hasWord(is.name)) return { error: 'Add your name.', field: 'name' }
     if (is.name.length > MAX_NAME) return { error: `There's room for ${MAX_NAME} characters here.`, field: 'name' }
@@ -168,131 +214,111 @@ export async function savePerson(input: PersonInput, who: Asker & { ip: string }
   const row = { ...is, kind: p.kind, meets: p.meets, builds: p.builds, needs: p.needs, other: sql.json(p.other), site: p.site, updated_at: now }
   return inTx(async (tx): Promise<Saved | Refused> => {
     const [r] = me ? await tx`select email from intro_people where id = ${me} for update` : []
+    if (me && !r) return { error: SIGN_IN }
     const confirmed = same(r?.email, p.email)
     // Before anything is saved, and counted for an address that stopped too: the fourth try answers the same for every address.
-    if (!confirmed && !(await takeLink(tx, p.email, now))) return { error: LINKS_USED, field: 'email' }
-    const stopped = !confirmed && (await hasStopped(p.email, tx))
+    if (!confirmed && !(await takeCode(tx, p.email, now))) return { error: CODES_USED, field: 'email' }
 
     let id: number
     if (me) {
-      if (!r) return { error: SIGN_IN }
-      // Back to their own address: a change that waited is off. (Their own one waiting again is confirmAgain's, and stays.)
-      const pending = confirmed ? tx`case when lower(pending_email) = lower(email) then pending_email end` : tx`${p.email}`
-      await tx`update intro_people set ${tx(row)}, pending_email = ${pending} where id = ${me}`
+      await tx`update intro_people set ${tx(row)} where id = ${me}`
       id = me
-    } else if (xUserId) {
+    } else {
+      if (!xUserId) await tx`delete from intro_people where x_user_id is null and email is null and created_at < ${new Date(now.getTime() - FORM_DAYS * DAY_MS)}`
       const first = { ...row, pending_email: p.email }
-      // Their first form sent twice at once is one row.
+      // An X account's first form sent twice at once is one row.
       const [made] = await tx`insert into intro_people ${tx({ ...first, x_user_id: xUserId, created_at: now })} on conflict (x_user_id) do update set ${tx(first)} returning id`
       id = Number(made.id)
-    } else {
-      await tx`delete from intro_people where x_user_id is null and email is null and created_at < ${new Date(now.getTime() - CONFIRM_DAYS * DAY_MS)}`
-      // Nothing will confirm it, so it is not kept.
-      if (stopped) return { ok: true, confirm: true }
-      const [made] = await tx`insert into intro_people ${tx({ ...row, pending_email: p.email, created_at: now })} returning id`
-      id = Number(made.id)
     }
-    if (!confirmed && !stopped) await queueConfirm(tx, id, addressKey(p.email), now)
-    return { ok: true, confirm: !confirmed }
+    if (confirmed) {
+      // Back to their own address: a change that waited is off. (Their own one waiting again is confirmAgain's, and stays.)
+      await tx`update intro_people set pending_email = null, code_nonce = null where id = ${id} and lower(pending_email) <> lower(email)`
+      return { ok: true, confirm: false, waiting: null }
+    }
+    await wait(tx, id, p.email, !(await hasStopped(p.email, tx)), now)
+    return { ok: true, confirm: true, waiting: xUserId ? null : signLink({ kind: 'waiting', personId: id, email: p.email }, now) }
   })
 }
 
 /**
- * "Send the link again": to the address that waits, unless that one stopped our emails. And the only way back after "Stop these
+ * "Send a new code": to the address that waits, unless that one stopped our emails. And the only way back after "Stop these
  * emails": to their own confirmed one.
  */
 export async function confirmAgain(who: Asker & { ip: string }, now: Date = clockNow()): Promise<Saved | { error: string }> {
   if (!ipLeft(who.ip)) return { error: TOO_MANY }
-  const id = await personIdOf(who)
+  const id = (await waitingRow(who)) ?? (await personIdOf(who))
   if (!id) return { error: SIGN_IN }
   return inTx(async (tx): Promise<Saved | { error: string }> => {
-    const [r] = await tx`select email, pending_email from intro_people where id = ${id} for update`
+    const [r] = await tx`select x_user_id, email, pending_email from intro_people where id = ${id} for update`
+    // Confirmed into another row meanwhile, or deleted with the forms nobody confirmed.
+    // Nor the row of an X account from a browser without its session: that one could not type the code.
+    if (!r || (r.x_user_id && r.x_user_id !== who.xUserId)) return { error: SIGN_IN }
     const stopped = await stoppedOf([r.email, r.pending_email].filter(Boolean), tx)
     const off = (e: string | null) => !!e && stopped.has(e.toLowerCase())
     const waits: string | null = same(r.pending_email, r.email) ? null : r.pending_email
-    // Their own address needs a link only when it stopped, or was asked to come back already.
+    // Their own address needs a code only when it stopped, or was asked to come back already.
     const own: string | null = off(r.email) || same(r.pending_email, r.email) ? r.email : null
     const to = waits && !off(waits) ? waits : own
-    if (!to && !waits) return { ok: true, confirm: false }
+    const address = to ?? waits
+    if (!address) return { ok: true, confirm: false, waiting: null }
     // Counted for a stopped one too, so that it answers like any other.
-    if (!(await takeLink(tx, to ?? waits!, now))) return { error: LINKS_USED }
-    if (to) {
-      await tx`update intro_people set pending_email = ${to} where id = ${id}`
-      await queueConfirm(tx, id, addressKey(to), now)
-    }
-    return { ok: true, confirm: true }
+    if (!(await takeCode(tx, address, now))) return { error: CODES_USED }
+    await wait(tx, id, address, to !== null, now)
+    return { ok: true, confirm: true, waiting: r.x_user_id ? null : signLink({ kind: 'waiting', personId: id, email: address }, now) }
   })
 }
 
 // ---- confirming ----
 
-const OLD_LINK = 'This link has been used or is too old. Fill in the form again, and we will send a new one.'
-/** Said only behind the link, to someone who has just proved the mailbox is theirs. */
+/** One answer for a wrong, old, replaced, used or used up code, and for a browser that did not ask for one. */
+export const WRONG_CODE = "That code doesn't work. Check it, or ask for a new one."
+/** Said only after the right code, to someone who has just proved the mailbox is theirs. */
 export const ALREADY_HERE = "You're already on EarnKit with this address."
 
 /**
- * The row a confirm link is about. done: its address is confirmed already, also when that form has since become part of the row
- * that held the address; the email that was sent for it then points to that row (confirmPerson), so a second press finds it.
- */
-async function behind(db: Tx | typeof sql, link: Link | null): Promise<{ row: Record<string, any>; done: boolean } | null> {
-  if (link?.kind !== 'confirm') return null
-  const is = (email: string | null) => !!email && addressKey(email) === link.address
-  const [w] = await db`select id, x_user_id, name, photo_url, handle, site, email, pending_email from intro_people where id = ${link.personId}`
-  if (w) return is(w.pending_email) ? { row: w, done: false } : is(w.email) ? { row: w, done: true } : null
-  const [k] = await db`select p.id, p.x_user_id, p.name, p.site, p.email from intro_emails e join intro_people p on p.id = e.person_id
-    where e.kind = 'confirm' and e.address = ${link.address} and starts_with(e.dedupe_key, ${`confirm:${link.personId}:`}) limit 1`
-  return k && is(k.email) ? { row: k, done: true } : null
-}
-
-/** What the page behind the link shows above its button: what was typed, perhaps not by them. Null for a link that is no good. */
-export async function toConfirm(link: Link | null): Promise<{ name: string; site: string } | null> {
-  const b = await behind(sql, link)
-  return b && { name: b.row.name, site: b.row.site }
-}
-
-/**
- * The button behind the confirm link (a POST: mail scanners open links). Twice is fine. personId: for a person link in their
- * cookie; null for an X account, which signs in with X.
+ * The code, typed where the form was sent: whoever asked also reads the mailbox. It works once. signIn: a person link for their
+ * cookie; null for an X account, which has its session.
  *
  * When another row holds the address, it is the same person, and that row stays, with the answers just confirmed:
  * - a form sent without an account is taken into a row without an X account;
  * - an X account that has no intros is linked to a row without one.
  * Anything else would mean moving intros: nothing changes, and they hear that they are here already.
  */
-export async function confirmPerson(link: Link | null, now: Date = clockNow()): Promise<{ ok: true; personId: number | null; name: string; site: string } | { error: string }> {
+export async function confirmPerson(who: Asker, code: string, now: Date = clockNow()): Promise<{ ok: true; signIn: string | null } | { error: string }> {
+  const typed = typeof code === 'string' ? code.replace(/\s/g, '') : ''
+  if (!/^\d{6}$/.test(typed)) return { error: WRONG_CODE }
   return inTx(async (tx) => {
     await oneAtATime(tx, 'people')
-    if (link) await tx`select 1 from intro_people where id = ${link.personId} for update`
-    const b = await behind(tx, link)
-    if (!b || !link) return { error: OLD_LINK }
-    const w = b.row
-    const said = (id: number) => ({ ok: true as const, personId: w.x_user_id ? null : id, name: w.name as string, site: w.site as string })
-    if (b.done) return said(Number(w.id))
+    const asked = await waitingRow(who, tx)
+    const [w] = asked ? await tx`select * from intro_people where id = ${asked} for update` : []
+    if (!asked || !w?.code_nonce || w.code_tries >= CODE_TRIES || !fresh(w.code_at, now)) return { error: WRONG_CODE }
+    if (!timingSafeEqual(Buffer.from(typed), Buffer.from(codeFor(asked, w.pending_email, w.code_nonce)))) {
+      await tx`update intro_people set code_tries = code_tries + 1 where id = ${asked}`
+      return { error: WRONG_CODE }
+    }
+    await tx`update intro_people set code_nonce = null where id = ${asked}`
 
     const email: string = w.pending_email
-    let id = Number(w.id)
+    let id = asked
     const [known] = await tx`select id, x_user_id, name, photo_url, site from intro_people where lower(email) = lower(${email}) and id <> ${id}`
     if (known) {
       const [busy] = await tx`select 1 from intros where founder_id = ${id} or person_id = ${id} limit 1`
       // A row without X that has an address of its own is somebody already, like an X account with intros.
       if (known.x_user_id || busy || (!w.x_user_id && w.email)) return { error: ALREADY_HERE }
-      const [f] = await tx`select kind, meets, builds, needs, other from intro_people where id = ${id}`
-      await tx`update intro_emails set person_id = ${known.id} where person_id = ${id} and address = ${link.address}`
       await tx`delete from intro_people where id = ${id}`
       id = Number(known.id)
       // What is shown on EarnKit was turned on as it was: a new name, photo or website is theirs to show again.
       const changed = known.name !== w.name || known.photo_url !== w.photo_url || known.site !== w.site
-      await tx`update intro_people set ${tx({ ...f, other: tx.json(f.other), x_user_id: w.x_user_id, name: w.name, photo_url: w.photo_url, handle: w.handle, site: w.site })},
-        shown = shown and ${!changed} where id = ${id}`
+      await tx`update intro_people set ${tx({
+        x_user_id: w.x_user_id, name: w.name, photo_url: w.photo_url, handle: w.handle, kind: w.kind, meets: w.meets, builds: w.builds, needs: w.needs, other: tx.json(w.other), site: w.site,
+      })}, shown = shown and ${!changed} where id = ${id}`
     }
-    await tx`update intro_people set email = ${email}, updated_at = ${now},
-      pending_email = case when lower(pending_email) <> lower(${email}) then pending_email end where id = ${id}`
+    await tx`update intro_people set email = ${email}, pending_email = null, code_nonce = null, updated_at = ${now} where id = ${id}`
     // The other forms for this address would put older answers back.
     await tx`delete from intro_people where lower(pending_email) = lower(${email}) and x_user_id is null and email is null`
-    // After a stop only its owner can have asked for a link (confirmAgain). One that was sent before it undoes nothing.
-    await tx`update intro_addresses a set stopped_at = null where address = ${link.address}
-      and exists (select 1 from intro_emails e where e.kind = 'confirm' and e.address = a.address and e.created_at >= a.stopped_at)`
-    return said(id)
+    // After a stop only its owner gets a code (confirmAgain). One that was sent before it undoes nothing.
+    await tx`update intro_addresses set stopped_at = null where address = ${addressKey(email)} and stopped_at <= ${w.code_at}`
+    return { ok: true as const, signIn: w.x_user_id ? null : signLink({ kind: 'person', personId: id, email }, now) }
   })
 }
 
@@ -336,11 +362,11 @@ export async function stopEmails(who: Asker, now: Date = clockNow()): Promise<{ 
   return { ok: true }
 }
 
-export type MySettings = { needs: Field[]; otherNeeds: string | null; shown: boolean; email: string | null; pendingEmail: string | null; emailsOff: boolean }
-/** Their own settings, for them alone. emailsOff is about their confirmed address only: one they just typed says nothing. */
+export type MySettings = { name: string; needs: Field[]; otherNeeds: string | null; shown: boolean; email: string | null; pendingEmail: string | null; emailsOff: boolean }
+/** Their own settings, for them alone. name: whose they are, as an opened link may be somebody else's. emailsOff is about their confirmed address only: one they just typed says nothing. */
 export async function mySettings(who: Asker): Promise<MySettings | null> {
   const id = await personIdOf(who)
   if (!id) return null
-  const [r] = await sql`select needs, other, shown, email, pending_email from intro_people where id = ${id}`
-  return { needs: r.needs, otherNeeds: r.other.needs ?? null, shown: r.shown, email: r.email, pendingEmail: r.pending_email, emailsOff: r.email ? await hasStopped(r.email) : false }
+  const [r] = await sql`select name, needs, other, shown, email, pending_email from intro_people where id = ${id}`
+  return { name: r.name, needs: r.needs, otherNeeds: r.other.needs ?? null, shown: r.shown, email: r.email, pendingEmail: r.pending_email, emailsOff: r.email ? await hasStopped(r.email) : false }
 }
