@@ -3,9 +3,8 @@ import Link from 'next/link';
 import { headers } from 'next/headers';
 import { VideoCamera } from '@phosphor-icons/react/dist/ssr';
 import { CreatorAvatar } from '../CreatorAvatar';
-import type { SignedIn } from '../NavBar';
-import { Nav } from '../Nav';
-import { Footer } from '../Footer';
+import { NavBar, type SignedIn } from '../NavBar';
+import { FootBar } from '../FootBar';
 import { TOPIC_LABEL } from '../../../lib/calls/choices';
 import { frontPeople, pickFront } from '../../../lib/front/people';
 import hero from '../../../public/hero/hero.json';
@@ -27,7 +26,7 @@ export async function CallsHome({ signedIn, signinFailed }: { signedIn?: SignedI
   return (
     <div className={still ? 'page wpage wcalls wstill' : 'page wpage wcalls'} style={{ '--par': `${hero.phone.w}/${hero.phone.h}` } as CSSProperties}>
       <Flight calls people={towers.map((p) => ({ name: p.name, photo: p.avatarUrl, role: p.roles }))} still={still} />
-      <Nav signedIn={signedIn} />
+      <NavBar calls signedIn={signedIn} />
       <main className="wmain">
         <section className="whero">
           <div className="wsay">
@@ -118,7 +117,7 @@ export async function CallsHome({ signedIn, signinFailed }: { signedIn?: SignedI
           )}
         </section>
       </main>
-      <Footer front />
+      <FootBar calls front />
     </div>
   );
 }
