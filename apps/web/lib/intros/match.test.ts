@@ -270,9 +270,9 @@ test('years of history take no long time, and never hold everyone else up', db, 
       before = performance.now()
     }, 1)
     const start = performance.now()
-    const { made } = await find()
+    // A timer left running keeps the whole run from ending.
+    const { made } = await find().finally(() => clearInterval(beat))
     const took = performance.now() - start
-    clearInterval(beat)
     assert.ok(made.length > 3000, `${made.length} made`)
     assert.ok(took < 2000, `took ${Math.round(took)} ms`)
     assert.ok(longest < 200, `held everyone up for ${Math.round(longest)} ms`)
