@@ -7,7 +7,7 @@ import { DOCS_SECTIONS, FAQ, faqJsonLd } from '../../lib/docs-copy';
 import { pageMeta } from '../../lib/meta';
 
 export const dynamic = 'force-dynamic';
-export const metadata = pageMeta('Docs', 'How EarnKit works: prices, fees, where the money sits, posting on X, refunds and FAQ.');
+export const metadata = pageMeta('Docs', 'How calls on EarnKit work: what they cost, picking a time, calling off, refunds and when you are paid. Paid posts on X too.');
 
 export default async function DocsPage() {
   const signedIn = await getSignedInNav();

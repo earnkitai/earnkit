@@ -11,13 +11,100 @@ export type Faq = { q: string; a: string };
 
 
 export const DOCS_INTRO =
-  'Creators on X set their price, and founders request them for posts at that price.';
+  'Founders book 15 minute video calls with founders, operators, investors and others, at the price each person sets. Creators on X set their price for posts too.';
 
-export const DOCS_SECTIONS: DocSection[] = [
+/** Calls first: they are what EarnKit sells. Every line about money follows lib/booking/call-rules.ts. */
+const CALLS: DocSection[] = [
+  {
+    id: 'calls',
+    title: 'Calls',
+    blocks: [
+      {
+        h: 'For founders',
+        p: [
+          "On [Find people](/people) you can see who takes calls, what they like to talk about and their price. Asking is free. Tell them what you'd like to talk about, in up to 280 characters.",
+          "They have 72 hours to answer. They can say yes, say no, or suggest one other price, which you have 48 hours to take or leave. After a yes you have 48 hours to pay. If any of these runs out, the request closes and nothing is charged.",
+          'Once you have paid, the way to their calendar is on your booking page. You book a time there, then enter it on the booking page so you both have it.',
+        ],
+      },
+      {
+        h: 'For people who take calls',
+        p: [
+          "[Set up your calls](/calls/start) with your X account: who you are, what people can book you for, what you'd rather not get, and your price for 15 minutes, from $50 to $100,000. You can change it or turn calls off any time in Home.",
+          'You answer each request yourself: yes, no, or one other price. The first time you say yes or name another price, we ask for two things: your booking link (Calendly, Cal.com, Google Calendar, SavvyCal or TidyCal) and the wallet you want to be paid in.',
+          'While your calls are on, your name, photo, bio, price and topics can be shown on EarnKit, the home page included.',
+        ],
+      },
+      {
+        h: 'The call itself',
+        p: ["A call is 15 minutes, one to one. You meet on the video link your calendar booking gives you. EarnKit doesn't host calls and doesn't record them."],
+      },
+    ],
+  },
+  {
+    id: 'call-price',
+    title: 'What a call costs',
+    blocks: [
+      {
+        p: [
+          'The person sets the price and gets all of it. The founder pays 25% on top for EarnKit. A $200 call costs the founder $250, and the person gets $200.',
+          'You pay in USDC on Base, and only after a yes. The money is then locked in an audited escrow contract, not held by EarnKit, until the call is over.',
+          'The fee is only taken when the person is paid. So every refund is the full amount, fee included.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'call-time',
+    title: 'Picking and moving the time',
+    blocks: [
+      {
+        p: [
+          'There are 14 days from the payment to pick a time, and the call can be up to 30 days after the payment. With no time after 14 days, the founder gets everything back.',
+          "Usually the founder enters the time. The person can enter it too, at least 24 hours ahead. When the person enters or moves the time, the founder is asked to confirm it with That works. If the founder never confirms and nobody tells us how the call went, EarnKit looks at it before any money moves.",
+          'The founder can move the call until 24 hours before it starts, and the person until it starts. The new time is always at least 24 hours away, and each side can move a call 5 times. If the founder mistyped the first time, they can correct it once in the first 30 minutes, before the call starts.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'call-cancel',
+    title: 'Calling it off',
+    blocks: [
+      {
+        p: [
+          'The person can call it off any time before it starts. The founder gets everything back right away.',
+          'The founder can call it off until 24 hours before it starts, or until it starts when the person picked the time. Everything comes back after 24 hours. Until then the person can tell us that you already had the call.',
+          'If a time entered for the call was less than 48 hours away when the founder called it off, the refund comes 24 hours after that call would have ended.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'after-the-call',
+    title: 'After the call',
+    blocks: [
+      {
+        p: [
+          'The person is paid 24 hours after the call ends, or as soon as the founder says it went fine.',
+          "If someone didn't show up, either side can tell us from the start of the call until 24 hours after it ends. The other side then has 24 hours to answer. If they agree, or we don't hear from them, a founder gets everything back and a person is paid.",
+          "In two cases no answer isn't enough, and EarnKit decides: the person told us, but the founder never confirmed the time; or the founder told us, but had entered the time less than 24 hours before the call.",
+          'If you two remember it differently, or something else went wrong, EarnKit reads what both of you told us and decides within 7 days. If we have not decided by then, the founder gets everything back.',
+          "If you had the call before a time was entered, or before the time that was, the person can say so. The founder has 24 hours to answer. If they say yes, the person is paid. If they say no or we don't hear from them, EarnKit decides.",
+        ],
+      },
+    ],
+  },
+];
+
+const POSTS: DocSection[] = [
   {
     id: 'how-it-works',
-    title: 'How it works',
+    title: 'Paid posts on X',
     blocks: [
+      {
+        p: ['Creators can also sell posts on X. The rest of this page is about posts, apart from where the money sits.'],
+      },
       {
         h: 'For creators',
         p: [
@@ -51,12 +138,12 @@ export const DOCS_SECTIONS: DocSection[] = [
   },
   {
     id: 'fees',
-    title: 'Fees',
+    title: 'Fees for posts',
     blocks: [
       {
         p: [
           'Creators pay nothing. Founders pay 10% on top of the creator\'s price. A $180 post costs the founder $198, and the creator gets $180.',
-          'Your first paid booking has no fee.',
+          'Your first paid post booking has no fee.',
           'The fee is only taken when the money is released to the creator. So every refund is 100%, fee included.',
         ],
       },
@@ -64,13 +151,14 @@ export const DOCS_SECTIONS: DocSection[] = [
   },
   {
     id: 'your-money',
-    title: 'Your money',
+    title: 'Where the money sits',
     blocks: [
       {
         p: [
-          `EarnKit never holds your money. Payments run through the Commerce Payments escrow on Base, an audited contract (AuthCaptureEscrow, [${ESCROW_ADDRESS}](${ESCROW_BASESCAN})), not an EarnKit wallet.`,
-          'Nothing is charged until the creator says yes. When the founder pays, the USDC is locked in that contract with the creator named as the receiver. From there it can only go two ways: to the creator 24h after the post goes live, or back to the founder.',
-          'Refunds follow rules, not requests: a missed date or a post that is gone at 24h returns 100% automatically, fee included. A flagged post is reviewed by EarnKit and either released or refunded. Every booking links to its transactions on Basescan.',
+          `EarnKit never holds your money, for a call or a post. Payments run through the Commerce Payments escrow on Base, an audited contract (AuthCaptureEscrow, [${ESCROW_ADDRESS}](${ESCROW_BASESCAN})), not an EarnKit wallet.`,
+          'Nothing is charged until the other person says yes. When the founder pays, the USDC is locked in that contract with that person named as the receiver. From there it can only go two ways: to them, or back to the founder.',
+          'A creator is paid 24h after the post goes live. When a call is paid is under [After the call](#after-the-call).',
+          'For a post, refunds follow rules, not requests: a missed date or a post that is gone at 24h returns 100% automatically, fee included. A flagged post is reviewed by EarnKit and either released or refunded. Every booking links to its transactions on Basescan.',
         ],
       },
     ],
@@ -103,7 +191,7 @@ export const DOCS_SECTIONS: DocSection[] = [
   },
   {
     id: 'changes-and-refunds',
-    title: 'Changes and refunds',
+    title: 'Changes and refunds for posts',
     blocks: [
       {
         p: [
@@ -130,7 +218,25 @@ export const DOCS_SECTIONS: DocSection[] = [
   },
 ];
 
+export const DOCS_SECTIONS: DocSection[] = [...CALLS, ...POSTS];
+
 export const FAQ: Faq[] = [
+  {
+    q: 'What does a call cost?',
+    a: 'The price on the person\'s page, plus 25% for EarnKit. A $200 call costs $250. Asking is free, and you only pay after a yes.',
+  },
+  {
+    q: "What if they don't show up?",
+    a: "Tell us on the booking page within 24 hours of the end of the call. If they agree, or usually if we don't hear from them within 24 hours, you get everything back, fee included. If you two remember it differently, EarnKit decides within 7 days, or you get everything back.",
+  },
+  {
+    q: 'Does EarnKit record calls?',
+    a: "No. EarnKit doesn't host calls or record them. You meet on the video link your calendar booking gives you.",
+  },
+  {
+    q: 'Can we talk again after the call?',
+    a: "Of course. You don't need EarnKit for that. If you'd like to book through EarnKit again, you can.",
+  },
   {
     q: 'How much should I charge for a sponsored post on X?',
     a: "That is up to you. You set your own price for each format, and EarnKit never sets or suggests one. If you already do paid posts, start with what you charge now. You can change it any time.",

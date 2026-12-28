@@ -3,7 +3,7 @@ import { seed, SEED } from './helpers/seed';
 
 test.describe.configure({ mode: 'serial' });
 
-const PUBLIC = ['/', '/creators', '/docs', '/brand', '/terms', '/privacy'];
+const PUBLIC = ['/', '/people', '/creators', '/docs', '/brand', '/terms', '/privacy'];
 
 test('sitemap lists the static pages and every live creator', async ({ request }) => {
   await seed(true);
@@ -11,7 +11,8 @@ test('sitemap lists the static pages and every live creator', async ({ request }
   expect(res.status()).toBe(200);
   const xml = await res.text();
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
-  for (const p of ['/', '/creators', '/docs', '/brand']) expect(locs).toContain(p);
+  expect(locs).not.toContain('/people/welcome');
+  for (const p of ['/', '/people', '/creators', '/docs', '/brand']) expect(locs).toContain(p);
   for (const c of SEED) {
     if (c.live === false) expect(locs).not.toContain(`/@${c.handle}`);
     else expect(locs).toContain(`/@${c.handle}`);
@@ -45,7 +46,8 @@ test('llms.txt and llms-full.txt are plain text', async ({ request }) => {
   expect(short).toContain('/docs');
   expect(short).toContain('/creators');
   expect(short).toContain('/brand');
-  expect(short).toContain('v7.2');
+  expect(short).toContain('## Calls');
+  expect(short).toContain('/people');
 });
 
 test('every public page has a social card, canonical and a unique title', async ({ page }) => {
@@ -126,7 +128,7 @@ test('docs has valid FAQPage JSON-LD', async ({ page }) => {
   const faq = blocks.map((b) => JSON.parse(b)).find((j) => j['@type'] === 'FAQPage');
   expect(faq).toBeTruthy();
   expect(faq['@context']).toBe('https://schema.org');
-  expect(faq.mainEntity.length).toBe(8);
+  expect(faq.mainEntity.length).toBe(12);
   for (const q of faq.mainEntity) {
     expect(q['@type']).toBe('Question');
     expect(q.name.length).toBeGreaterThan(5);

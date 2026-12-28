@@ -6,7 +6,8 @@ export const dynamic = 'force-dynamic';
 
 const STATIC: { path: string; priority: number; changeFrequency: 'daily' | 'weekly' | 'monthly' }[] = [
   { path: '/', priority: 1, changeFrequency: 'weekly' },
-  { path: '/creators', priority: 0.9, changeFrequency: 'daily' },
+  { path: '/people', priority: 0.9, changeFrequency: 'daily' },
+  { path: '/creators', priority: 0.7, changeFrequency: 'daily' },
   { path: '/docs', priority: 0.7, changeFrequency: 'monthly' },
   { path: '/brand', priority: 0.4, changeFrequency: 'monthly' },
   { path: '/terms', priority: 0.2, changeFrequency: 'monthly' },
