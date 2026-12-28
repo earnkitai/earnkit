@@ -7,6 +7,7 @@ import { creatorEarnings, creatorHome, creatorNeedsYou } from '../../lib/home';
 import { callsNeedingYou, byDeadline } from '../../lib/booking/list';
 import { priceNow, turnLine } from '../../lib/calls/says';
 import { Says } from '../ui/calls/bits';
+import { introsOn } from '../../lib/intros/base';
 import { hasUnseen } from '../../lib/notify';
 import { now as clockNow } from '../../lib/clock';
 import { FORMAT, day, money } from '../ui/booking/format';
@@ -86,7 +87,7 @@ export default async function CreatorHomePage() {
           </ul>
         )}
 
-        {me.call && <CallsPanel call={me.call} />}
+        {me.call ? <CallsPanel call={me.call} /> : !introsOn() && <CallCard />}
 
         <BioPanel url={url} shown={shown} />
         {posts && (
@@ -125,3 +126,15 @@ export default async function CreatorHomePage() {
   );
 }
 
+/** For someone on EarnKit who has no calls yet. Nothing changes until they choose to. */
+function CallCard() {
+  return (
+    <section className="kc kglass kcard" aria-labelledby="h-addcall">
+      <h2 id="h-addcall" className="kct">People can now pay to talk to you</h2>
+      <p className="mut">Set a price for a 15 minute call. Your post prices stay as they are.</p>
+      <Link href="/calls/start" className="btn">
+        Add a call price
+      </Link>
+    </section>
+  );
+}

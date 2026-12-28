@@ -1,11 +1,12 @@
 import type { CSSProperties } from 'react';
 import Link from 'next/link';
 import { headers } from 'next/headers';
-import { NavBar, type SignedIn } from '../NavBar';
-import { FootBar } from '../FootBar';
+import type { SignedIn } from '../NavBar';
+import { Nav } from '../Nav';
+import { Footer } from '../Footer';
+import { shownPeople } from '../../../lib/intros/shown';
 import hero from '../../../public/hero/hero.json';
-import { SAMPLE_TOWERS } from './sample-towers';
-import { Flight, type TowerPerson } from './Flight';
+import { Flight } from './Flight';
 import './front.css';
 
 const GetIntro = () => (
@@ -14,16 +15,16 @@ const GetIntro = () => (
 
 /**
  * The home page (v8.1): one flight over the city behind everything, and glass cards that come forward over it. The cards
- * are drawn from the same glass and show nobody: no one appears here who isn't real.
+ * are drawn from the same glass and show nobody. On the towers stand people who turned that on themselves; with none, the city is
+ * just the city.
  */
 export async function IntrosHome({ signedIn, signinFailed }: { signedIn?: SignedIn; signinFailed: boolean }) {
-  const still = (await headers()).get('save-data')?.toLowerCase() === 'on';
-  // Real people come with sign-up. Until then the towers are bare; the owner's own card shows only on a developer's machine.
-  const towers: TowerPerson[] = process.env.NODE_ENV !== 'production' ? SAMPLE_TOWERS : [];
+  const [head, towers] = await Promise.all([headers(), shownPeople()]);
+  const still = head.get('save-data')?.toLowerCase() === 'on';
   return (
     <div className={still ? 'page wpage wstill' : 'page wpage'} style={{ '--par': `${hero.phone.w}/${hero.phone.h}` } as CSSProperties}>
       <Flight people={towers} still={still} />
-      <NavBar active="intros" signedIn={signedIn} />
+      <Nav active="intros" signedIn={signedIn} />
       <main className="wmain">
         <section className="whero">
           <div className="wsay">
@@ -71,7 +72,7 @@ export async function IntrosHome({ signedIn, signinFailed }: { signedIn?: Signed
           </div>
         </section>
       </main>
-      <FootBar front />
+      <Footer front />
     </div>
   );
 }

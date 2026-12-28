@@ -47,9 +47,10 @@ button{font:inherit;border:0;cursor:pointer}
 .foot{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--ink2);padding:28px 44px;border-top:1px solid var(--hair)}
 .foot .footlinks{display:flex;gap:22px}
 .foot .footsocial{display:flex;gap:16px;font-size:17px;color:var(--ink);align-items:center}
-.foot .footsocial a{display:flex;align-items:center;justify-content:center;width:24px;height:24px}
-.foot .footsocial svg{display:block;width:18px;height:18px}
-.foot .footsocial .xg{width:17px;height:17px;vertical-align:0}
+.foot .footsocial .xg{width:15px;height:15px}
+.fintros .footsocial a{display:flex;align-items:center;justify-content:center;width:24px;height:24px}
+.fintros .footsocial svg{display:block;width:18px;height:18px}
+.fintros .footsocial .xg{width:17px;height:17px;vertical-align:0}
 .page{min-height:100vh;display:flex;flex-direction:column}
 
 /* Home */
@@ -93,7 +94,7 @@ button{font:inherit;border:0;cursor:pointer}
 .hclose h2{font-size:50px;letter-spacing:-.05em;line-height:1.05}
 .hsub2{font-size:18px;margin-top:22px}
 /* For people coming back, so it stays quiet: the page has its own button. */
-.nav .signin{display:inline-flex;align-items:center;min-height:44px;padding:0 20px;font-size:15px;font-weight:500;border-radius:99px;border:1px solid rgba(15,17,21,.12);background:rgba(255,255,255,.7)}
+.nav .signin:where(:not(.btn)){display:inline-flex;align-items:center;min-height:44px;padding:0 20px;font-size:15px;font-weight:500;border-radius:99px;border:1px solid rgba(15,17,21,.12);background:rgba(255,255,255,.7)}
 @media (max-width:1020px){
   .tiles{grid-template-columns:1fr;max-width:520px;margin-left:auto;margin-right:auto}
   .howit{padding:130px 32px 70px}

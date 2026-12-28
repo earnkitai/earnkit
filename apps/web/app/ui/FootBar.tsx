@@ -3,13 +3,18 @@ import { LinkedinLogo } from '@phosphor-icons/react/dist/ssr';
 import { Wordmark } from './Logo';
 import { XGlyph } from './XGlyph';
 
-/** front: over the city, in light, with the short list of links. */
-export function FootBar({ front = false }: { front?: boolean }) {
+/**
+ * intros: they are on. calls: / is the calls home page, so taking calls and the creators have a link here. front: over the city, in light, with
+ * the short list of links.
+ */
+export function FootBar({ intros = false, calls = false, front = false }: { intros?: boolean; calls?: boolean; front?: boolean }) {
   return (
-    <footer className={front ? 'foot wfoot' : 'foot'}>
+    <footer className={['foot', front && 'wfoot', intros && 'fintros'].filter(Boolean).join(' ')}>
       <Wordmark width={86} height={16} />
       <div className="footlinks">
-        <Link href="/creators/join">For creators</Link>
+        {intros && <Link href="/creators/join">For creators</Link>}
+        {calls && <Link href="/calls/start">Take calls</Link>}
+        {calls && <Link href="/creators">Creators</Link>}
         <Link href="/docs">Docs</Link>
         {!front && <Link href="/brand">Brand</Link>}
         <Link href="/terms">Terms</Link>
