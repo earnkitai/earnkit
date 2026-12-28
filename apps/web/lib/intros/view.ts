@@ -60,7 +60,8 @@ export type PersonView = {
   founder: Face
   bookingLink: string | null
 }
-type Side = Face & { id: number; kind: Meet; builds: Field; needs: Field[]; other: Other; email: string }
+/** All of someone, which only the owner sees. */
+export type Side = Face & { id: number; kind: Meet; builds: Field; needs: Field[]; other: Other; email: string }
 export type OwnerView = {
   side: 'owner'
   code: string
@@ -86,7 +87,7 @@ const PERSON_STATE: Record<IntroState, PersonView['state'] | null> = {
 const REVEALED: IntroState[] = ['paid', 'introduced', 'met', 'refund_asked']
 
 const face = (p: Row): Face => ({ name: p.name, photoUrl: p.photo_url ?? null, handle: p.handle ?? null, site: p.site, logo: p.has_logo === true })
-const side = (p: Row): Side => ({ ...face(p), id: p.id, kind: p.kind, builds: p.builds, needs: p.needs, other: p.other, email: p.email })
+export const side = (p: Row): Side => ({ ...face(p), id: p.id, kind: p.kind, builds: p.builds, needs: p.needs, other: p.other, email: p.email })
 
 function moneyBack(i: IntroRow): MoneyBack | null {
   if (i.state === 'refunding') return i.ownerWhy ? 'delayed' : 'on_its_way'
@@ -126,7 +127,7 @@ const ownerView = (i: IntroRow, founder: Row, person: Row): OwnerView => ({
   founder: side(founder), person: side(person),
 })
 
-const someone = (t: 'f' | 'p') =>
+export const someone = (t: 'f' | 'p') =>
   `jsonb_build_object(${['id', 'name', 'photo_url', 'handle', 'site', 'kind', 'builds', 'needs', 'other', 'email', 'approved'].map((c) => `'${c}', ${t}.${c}`).join(', ')}, 'has_logo', ${t}.logo is not null)`
 const PAIR = `select ${COLUMNS}, ${someone('f')} as founder, ${someone('p')} as person, exists (select 1 from intro_returns b where b.intro_id = i.id) as returned
   from intros i join intro_people f on f.id = i.founder_id join intro_people p on p.id = i.person_id`
@@ -147,6 +148,13 @@ export async function viewIntro(code: string, who: Asker, now: Date = clockNow()
   if (isFounder(who, i)) return founderView(i, r, await stoppedOf([i.personEmail]))
   if (isPerson(who, i)) return personView(i, r.founder)
   return isOwner(who.xUserId) ? ownerView(i, r.founder, r.person) : null
+}
+
+/** Every intro in this state, oldest first, for the owner's page (desk.ts). */
+export async function introsForOwner(who: Asker, state: IntroState): Promise<OwnerView[]> {
+  if (!isOwner(who.xUserId)) return []
+  const rows = await sql`${sql.unsafe(PAIR)} where i.state = ${state} order by i.id limit 100`
+  return rows.map((r) => ownerView(toIntro(r), r.founder, r.person))
 }
 
 /** The logo of the other side's company, for whoever sees their face now. */

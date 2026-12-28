@@ -1,4 +1,5 @@
 import { sql } from '../db'
+import { isOwner } from '../booking/admin'
 import { getPublic, type Web } from '../safe-fetch'
 import type { Asker } from './base'
 import { personIdOf } from './people'
@@ -88,4 +89,10 @@ export function logoResponse(logo: Logo | null, cache = 'private, no-store'): Re
   const safe = { 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox" }
   if (!logo) return new Response(null, { status: 404, headers: { ...safe, 'Cache-Control': 'no-store' } })
   return new Response(new Uint8Array(logo.bytes), { headers: { ...safe, 'Content-Type': logo.type, 'Cache-Control': cache } })
+}
+/** Anyone's, for the owner: they look at it before others do. */
+export async function logoForOwner(who: Asker, personId: number): Promise<Logo | null> {
+  if (!isOwner(who.xUserId) || !Number.isSafeInteger(personId)) return null
+  const [r] = await sql`select logo, logo_type from intro_people where id = ${personId}`
+  return toLogo(r)
 }

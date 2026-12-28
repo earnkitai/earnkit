@@ -6,6 +6,7 @@ import { plainEmail } from '../email-address'
 import { SIGN_IN } from '../home'
 import { isField, isMeet, MAX_NAME, MAX_OTHER, MAX_PICKS, MAX_SITE, type Field, type Meet, type Other } from '../intro-terms'
 import { introsPerHour, makeLimiter } from '../rate-limit'
+import { isOwner, NOT_YOU } from '../booking/admin'
 import { DAY_MS, inTx, oneAtATime, queueConfirm, type Asker, type Tx } from './base'
 import { addressKey, signLink, type Link, type LinkKind } from './links'
 import type { Face } from './view'
@@ -413,6 +414,14 @@ export async function stopEmails(who: Asker, now: Date = clockNow()): Promise<{ 
   }
   await sql`insert into intro_addresses (address, stopped_at) values (${address}, ${now}) on conflict (address) do update set stopped_at = excluded.stopped_at`
   return { ok: true }
+}
+
+/** The owner turns our emails on again for someone who stopped them and asked us to. They can do it themselves too, with a code (confirmAgain). */
+export async function startEmails(who: Asker, personId: number): Promise<{ ok: true } | { error: string }> {
+  if (!isOwner(who.xUserId)) return { error: NOT_YOU }
+  const [r] = Number.isSafeInteger(personId) ? await sql`select email from intro_people where id = ${personId} and email is not null` : []
+  const on = r ? await sql`update intro_addresses set stopped_at = null where address = ${addressKey(r.email)} and stopped_at is not null returning 1` : []
+  return on.length ? { ok: true } : { error: 'Their emails are on already.' }
 }
 
 /** Their form as they last sent it, to change it or to send it again. That of the X session; without one, that of a person link. waits: an address of this X account waits for its code. */

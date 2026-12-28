@@ -15,7 +15,7 @@ const NEWS: OwnerNews[] = ['problem', 'match', 'refund', 'waiting']
 /** A founder paid this long ago and never asked for the introduction. */
 export const UNUSED_DAYS = 7
 
-const MAIL: Record<string, string> = {
+export const MAIL: Record<string, string> = {
   confirm: 'the code to confirm an address', ask: 'the question to the person', yes: 'the news of a yes', meet: 'the introduction', remind_1: 'a reminder to the founder', remind_5: 'a reminder to the founder',
   did_you_meet: '“Did you two meet?”', refund: 'the news of a refund', returned: 'the news of a payment that went back',
 }
