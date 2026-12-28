@@ -303,28 +303,31 @@ export type OpenCounts = { /** Payments are off, though something may be waiting
 /** After this many calls in a row without an answer Stripe is down, and the rest of that list waits for the next hour. */
 const NO_ANSWERS = 3
 
-/** The hourly sweep: every open Stripe page, in any state, and every refund that is not finished. Run it before expireDue. */
-export async function settleOpen(now: Date = clockNow()): Promise<OpenCounts> {
+/** One after the other, for at most ms. */
+async function each<C extends { off: boolean; errors: number }>(c: C, ids: string[], ms: number, run: (id: string) => Promise<Exclude<keyof C, 'off'> | null>): Promise<void> {
+  const end = performance.now() + ms
+  let silent = 0
+  for (const id of ids) {
+    if (silent === NO_ANSWERS || performance.now() >= end) break
+    try {
+      const what = await run(id)
+      if (what) (c[what] as number)++
+      silent = 0
+    } catch (e) {
+      c.errors++
+      silent = e instanceof StripeError && e.status === 0 ? silent + 1 : 0
+      logged('sweep', e)
+    }
+  }
+}
+
+/** The hourly sweep: every open Stripe page, in any state, and every refund that is not finished. Run it before expireDue. ms: about how long it may take. */
+export async function settleOpen(now: Date = clockNow(), ms = 60_000): Promise<OpenCounts> {
   const c: OpenCounts = { off: false, paid: 0, closed: 0, refunded: 0, waiting: 0, owner: 0, errors: 0 }
   const stripe = getStripe()
   if (!stripe) return { ...c, off: true }
-  const each = async (ids: string[], run: (id: string) => Promise<Count | 'paid' | 'closed' | null>) => {
-    let silent = 0
-    for (const id of ids) {
-      if (silent === NO_ANSWERS) break
-      try {
-        const what = await run(id)
-        if (what) c[what]++
-        silent = 0
-      } catch (e) {
-        c.errors++
-        silent = e instanceof StripeError && e.status === 0 ? silent + 1 : 0
-        logged('sweep', e)
-      }
-    }
-  }
   const pages = await sql`select code from intros where checkout_id is not null and payment_id is null order by id`
-  await each(pages.map((r) => r.code), async (code) => {
+  await each(c, pages.map((r) => r.code), ms / 3, async (code) => {
     const i = await lookAt(code)
     if ('error' in i) return 'errors'
     if (i.paymentId || !i.checkoutId) return null
@@ -335,8 +338,40 @@ export async function settleOpen(now: Date = clockNow()): Promise<OpenCounts> {
   })
   // Read after the pages, so what they found to be owed goes back now, and is counted here only.
   const refunds = await sql`select code from intros where state = 'refunding' order by id`
-  await each(refunds.map((r) => r.code), (code) => refundIntro(stripe, code, now))
+  await each(c, refunds.map((r) => r.code), ms / 3, (code) => refundIntro(stripe, code, now))
   const returns = await sql`select payment_id from intro_returns where done_at is null order by created_at, payment_id`
-  await each(returns.map((r) => r.payment_id), (id) => finishReturn(stripe, id, now))
+  await each(c, returns.map((r) => r.payment_id), ms / 3, (id) => finishReturn(stripe, id, now))
+  return c
+}
+
+/** Days after a refund arrived in which we still look at it. */
+export const CHECK_DAYS = 30
+export type CheckCounts = { off: boolean; fine: number; /** Failed after all: the owner's now. */ failed: number; errors: number }
+
+/**
+ * Once a day each refund that Stripe called succeeded in the last 30 days: a card refund can still fail weeks later. Then it is
+ * owed again (refunding, or not done), and the owner has to solve it (failed), as with one that failed at once.
+ */
+export async function checkRefunds(now: Date = clockNow(), ms = 30_000): Promise<CheckCounts> {
+  const c: CheckCounts = { off: false, fine: 0, failed: 0, errors: 0 }
+  const stripe = getStripe()
+  if (!stripe) return { ...c, off: true }
+  const [first, dayAgo] = [new Date(now.getTime() - CHECK_DAYS * DAY_MS), new Date(now.getTime() - DAY_MS)]
+  // One that the owner paid back outside Stripe has failed at Stripe, and is solved.
+  const rows = await sql`select payment_id, price_cents as cents, true as intro, coalesce(refund_checked_at, refunded_at) as at from intros
+      where state = 'refunded' and refunded_at > ${first} and coalesce(refund_checked_at, refunded_at) <= ${dayAgo} and coalesce(by_hand_why, '') not in ('refused', 'failed')
+    union all select payment_id, cents, false, coalesce(refund_checked_at, done_at) from intro_returns
+      where done_at > ${first} and coalesce(refund_checked_at, done_at) <= ${dayAgo} and by_hand_at is null
+    order by at, payment_id`
+  const byId = new Map(rows.map((r) => [r.payment_id as string, r]))
+  await each(c, [...byId.keys()], ms, async (id) => {
+    const r = byId.get(id)!
+    const there = (await stripe.refundsOf(id)).filter((x) => x.status === 'succeeded' || x.status === 'pending').reduce((n, x) => n + x.amount, 0)
+    const ok = there >= r.cents
+    const failed = sql`, owner_why = 'failed', owner_since = ${now}`
+    if (r.intro) await sql`update intros set refund_checked_at = ${now} ${ok ? sql`` : sql`, state = 'refunding', refunded_at = null ${failed}`} where payment_id = ${id} and state = 'refunded'`
+    else await sql`update intro_returns set refund_checked_at = ${now} ${ok ? sql`` : sql`, done_at = null ${failed}`} where payment_id = ${id} and done_at is not null`
+    return ok ? 'fine' : 'failed'
+  })
   return c
 }

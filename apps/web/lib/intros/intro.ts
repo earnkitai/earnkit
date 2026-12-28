@@ -35,6 +35,8 @@ export const NO_LONGER_FITS = 'This no longer fits, or one of them stopped our e
 export const NOTHING_STUCK = 'Nothing here can be settled by hand.'
 /** To the person, who said stop and then yes. */
 export const EMAILS_OFF = 'You stopped our emails, so we could not introduce you. Turn them on again first.'
+/** To the founder, who said stop and then "Introduce us": the introduction is an email to them too. */
+export const FOUNDER_EMAILS_OFF = 'The introduction is an email to you both, and you stopped our emails. Turn them on again first.'
 /** To the founder: the person can't be reached any more. After paying, the money is theirs to take back (askRefund). */
 export const UNREACHABLE = "We can't reach this person any more, so we can't introduce you."
 
@@ -164,11 +166,13 @@ export async function mayPay(tx: Tx, i: IntroRow, who: Asker, now: Date = clockN
 
 /**
  * "Introduce us". bookingLink: optional, on one of the calendars we know, as it goes to the other person. Refused when that
- * person stopped our emails after the payment: the founder's page offers the money back instead.
+ * person stopped our emails after the payment: the founder's page offers the money back instead. Also when the founder did: they
+ * paid for that email, and can turn our emails on again.
  */
 export async function introduce(code: string, who: Asker, bookingLink: string | null, now: Date = clockNow()): Promise<Moved> {
   return move(code, now, (i) => isFounder(who, i), ['paid'], async (i, tx) => {
     if (await hasStopped(i.personEmail, tx)) return { error: UNREACHABLE }
+    if (await hasStopped(i.founderEmail, tx)) return { error: FOUNDER_EMAILS_OFF }
     const typed = typeof bookingLink === 'string' ? bookingLink.trim() : ''
     const link = typed ? cleanCallLink(typed) : null
     if (typed && !link) return { error: BAD_CALL_LINK }
@@ -232,15 +236,20 @@ export async function settleByHand(what: { code: string } | { paymentId: string 
 // ---- the mailer ----
 
 /**
- * "Introduce us" was pressed, but the person stopped our emails before that email went out. The money goes straight back, and it
- * does not count as the founder's first refund. Refused when the email did go out. From here on that email may not be sent any more:
- * the mailer sends it only while the intro is introduced.
+ * "Introduce us" was pressed, but one of the two stopped our emails before that email went out. The person: the money goes straight
+ * back, and it does not count as the founder's first refund. The founder: back to paid and the email is no longer due, so they can
+ * turn our emails on and press it again, or take the money back. Refused when the email did go out; and for the founder also when it
+ * may have (maybe), as those two may be talking already. From here on that email may not be sent any more: the mailer sends it only while
+ * the intro is introduced.
  */
-export function notIntroduced(code: string, now: Date = clockNow()): Promise<Moved> {
+export function notIntroduced(code: string, now: Date = clockNow(), maybe = false): Promise<Moved> {
   return move(code, now, () => true, ['introduced'], async (i, tx) => {
-    const [sent] = await tx`select 1 from intro_emails where dedupe_key = ${`meet:${i.code}`} and sent_at is not null`
-    if (sent || !(await hasStopped(i.personEmail, tx))) return { error: MOVED_ON }
-    return { to: 'refunding', set: { refund_why: 'stopped', refunding_at: now } }
+    const key = `meet:${i.code}`
+    if ((await tx`select 1 from intro_emails where dedupe_key = ${key} and sent_at is not null`).length) return { error: MOVED_ON }
+    if (await hasStopped(i.personEmail, tx)) return { to: 'refunding', set: { refund_why: 'stopped', refunding_at: now } }
+    if (maybe || !(await hasStopped(i.founderEmail, tx))) return { error: MOVED_ON }
+    await tx`delete from intro_emails where dedupe_key = ${key}`
+    return { to: 'paid', set: { introduced_at: null } }
   })
 }
 
