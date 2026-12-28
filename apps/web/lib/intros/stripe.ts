@@ -38,7 +38,8 @@ export type Page = {
   /** Some or all of it was refunded, or the cardholder disputes it. */
   undone: boolean
 }
-export type Refund = { id: string; status: string | null; amount: number; /** Waits for money in our Stripe balance. */ short: boolean }
+export type Refund = { id: string; status: string | null; amount: number; /** Waits for money in our Stripe balance. */ short: boolean; /** Failed because the cardholder disputed the payment. */ disputed: boolean }
+export type Dispute = { status: string; amount: number }
 export type NewPage = { code: string; email: string; cents: number }
 
 export type Stripe = {
@@ -47,6 +48,7 @@ export type Stripe = {
   /** Nobody can pay it any more. Refused when it is paid or expired already. */
   expirePage(id: string): Promise<Page>
   refundsOf(paymentId: string): Promise<Refund[]>
+  disputesOf(paymentId: string): Promise<Dispute[]>
   /** Whatever is left of the payment, all of it. */
   refund(paymentId: string, key: string): Promise<Refund>
 }
@@ -88,7 +90,7 @@ function toPage(s: Json): Page {
     card: charge?.payment_method_details?.card?.fingerprint ?? null, undone: !!charge && (charge.amount_refunded > 0 || charge.disputed === true),
   }
 }
-const toRefund = (r: Json): Refund => ({ id: r.id, status: r.status ?? null, amount: r.amount, short: r.status === 'pending' && r.pending_reason === 'insufficient_funds' })
+const toRefund = (r: Json): Refund => ({ id: r.id, status: r.status ?? null, amount: r.amount, short: r.status === 'pending' && r.pending_reason === 'insufficient_funds', disputed: r.failure_reason === 'charge_for_pending_refund_disputed' })
 
 export function stripeOver(apiKey: string, fetchFn: typeof fetch = fetch): Stripe {
   async function call(method: 'GET' | 'POST', path: string, params: Record<string, string>, key?: string): Promise<Json> {
@@ -115,17 +117,19 @@ export function stripeOver(apiKey: string, fetchFn: typeof fetch = fetch): Strip
     if (!body) throw new StripeError(0)
     return body
   }
+  async function all(path: string, paymentId: string): Promise<Json[]> {
+    const { data } = await call('GET', path, { payment_intent: paymentId, limit: '100' })
+    if (!Array.isArray(data)) throw new StripeError(0)
+    return data
+  }
   const expand = { 'expand[0]': 'payment_intent.latest_charge' }
   const page = (id: string) => `/checkout/sessions/${encodeURIComponent(id)}`
   return {
     createPage: async (p, key) => toPage(await call('POST', '/checkout/sessions', { ...pageParams(p), ...expand }, key)),
     readPage: async (id) => toPage(await call('GET', page(id), expand)),
     expirePage: async (id) => toPage(await call('POST', `${page(id)}/expire`, expand)),
-    refundsOf: async (paymentId) => {
-      const { data } = await call('GET', '/refunds', { payment_intent: paymentId, limit: '100' })
-      if (!Array.isArray(data)) throw new StripeError(0)
-      return data.map(toRefund)
-    },
+    refundsOf: async (paymentId) => (await all('/refunds', paymentId)).map(toRefund),
+    disputesOf: async (paymentId) => (await all('/disputes', paymentId)).map((d) => ({ status: d.status, amount: d.amount })),
     refund: async (paymentId, key) => toRefund(await call('POST', '/refunds', { payment_intent: paymentId }, key)),
   }
 }

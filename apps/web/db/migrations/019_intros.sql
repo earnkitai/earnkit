@@ -83,9 +83,9 @@ create table if not exists kit.intros (
   refunded_at timestamptz,
   refund_checked_at timestamptz, -- when we last looked whether a refund that had arrived failed after all (checkRefunds in lib/intros/pay.ts)
   -- What only the owner can solve about this payment, and since when; null once it is solved (OwnerWhy in lib/intros/base.ts).
-  owner_why text check (owner_why in ('page_unknown', 'page_other', 'page_stuck', 'unreadable', 'refused', 'failed', 'balance')),
+  owner_why text check (owner_why in ('page_unknown', 'page_other', 'page_stuck', 'unreadable', 'refused', 'failed', 'disputed', 'balance')),
   owner_since timestamptz,
-  -- What the owner last solved outside Stripe (settleByHand).
+  -- The problem the owner closed as solved outside Stripe (settleByHand).
   by_hand_why text,
   by_hand_at timestamptz,
   check ((owner_why is null) = (owner_since is null)),
@@ -119,7 +119,7 @@ create table if not exists kit.intro_returns (
   created_at timestamptz not null default now(),
   done_at timestamptz,
   refund_checked_at timestamptz,
-  owner_why text check (owner_why in ('unreadable', 'refused', 'failed', 'balance')),
+  owner_why text check (owner_why in ('unreadable', 'refused', 'failed', 'disputed', 'balance')),
   owner_since timestamptz,
   by_hand_why text,
   by_hand_at timestamptz,

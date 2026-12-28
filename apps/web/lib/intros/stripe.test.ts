@@ -80,11 +80,16 @@ test('expiring and refunding', async () => {
   assert.equal((await gone.stripe.expirePage('cs_1')).status, 'expired')
   assert.equal(gone.sent[0].url, 'https://api.stripe.com/v1/checkout/sessions/cs_1/expire')
   const back = over({ id: 're_1', status: 'pending', amount: 40_000, pending_reason: 'insufficient_funds' })
-  assert.deepEqual(await back.stripe.refund('pi_1', 'k'), { id: 're_1', status: 'pending', amount: 40_000, short: true })
+  assert.deepEqual(await back.stripe.refund('pi_1', 'k'), { id: 're_1', status: 'pending', amount: 40_000, short: true, disputed: false })
   assert.deepEqual([Object.fromEntries(back.sent[0].form), (back.sent[0].init.headers as Record<string, string>)['Idempotency-Key']], [{ payment_intent: 'pi_1' }, 'k'], 'no amount: whatever is left')
   const list = over({ data: [{ id: 're_1', status: 'succeeded', amount: 1 }] })
-  assert.deepEqual(await list.stripe.refundsOf('pi_1'), [{ id: 're_1', status: 'succeeded', amount: 1, short: false }])
+  assert.deepEqual(await list.stripe.refundsOf('pi_1'), [{ id: 're_1', status: 'succeeded', amount: 1, short: false, disputed: false }])
   assert.equal(list.sent[0].url, 'https://api.stripe.com/v1/refunds?payment_intent=pi_1&limit=100')
+  const failed = over({ data: [{ id: 're_1', status: 'failed', amount: 1, failure_reason: 'charge_for_pending_refund_disputed' }] })
+  assert.equal((await failed.stripe.refundsOf('pi_1'))[0].disputed, true)
+  const disputes = over({ data: [{ id: 'dp_1', status: 'lost', amount: 40_000, reason: 'general' }] })
+  assert.deepEqual(await disputes.stripe.disputesOf('pi_1'), [{ status: 'lost', amount: 40_000 }])
+  assert.equal(disputes.sent[0].url, 'https://api.stripe.com/v1/disputes?payment_intent=pi_1&limit=100')
 })
 
 test('an error says how it failed and nothing else', async () => {

@@ -7,10 +7,10 @@ import { POST } from '../../app/api/sweep/route'
 import type { Asker } from './base'
 import { fakeMail } from './fake-mail'
 import { fake, noAnswer } from './fake-stripe'
-import { ask, introduce, settleByHand } from './intro'
+import { ask, introduce } from './intro'
 import { sendDue } from './mail'
 import { queueOwnerNews } from './owner-mail'
-import { BALANCE_DAYS, checkRefunds, confirmPayment, startPayment } from './pay'
+import { BALANCE_DAYS, checkRefunds, confirmPayment, startPayment, settleByHand } from './pay'
 import { queueByTime, sweepIntros } from './sweep'
 import { dueEmails, later, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
 
@@ -184,10 +184,10 @@ test('one that failed later is owed again and the owner is told; paid back by ha
   assert.deepEqual([i.state, i.owner_why, i.owner_since, i.refunded_at], ['refunding', 'failed', day, null])
   await queueOwnerNews(day)
   await mail(day)
-  assert.match(toOwner()[0].text, /the refund didn’t arrive\./)
+  assert.match(toOwner()[0].text, /did not reach the founder/)
   await sweepIntros(later(day, 0, 3600_000))
   assert.equal(fake.state.calls.filter((c) => c === 'refund').length, 1, 'no second refund by itself')
-  assert.deepEqual(await settleByHand({ code }, { xUserId: OWNER }, day), { state: 'refunded' })
+  assert.deepEqual(await settleByHand({ code }, { xUserId: OWNER }, day), { ok: true })
   assert.deepEqual({ ...(await checkRefunds(later(day, 2))) }, { off: false, fine: 0, failed: 0, errors: 0 })
 })
 test('the same for a payment we never counted', db, async () => {
@@ -270,7 +270,7 @@ test('a refund waiting for our balance reaches the owner through the sweep', db,
   await sweepIntros(NOW)
   assert.deepEqual(subjects(), ['Your $400 is on its way back'])
   await sweepIntros(later(NOW, BALANCE_DAYS, 60_000))
-  assert.match(toOwner()[0].text, /has waited 3 days for money in our Stripe balance/)
+  assert.match(toOwner()[0].text, /waits for money in our Stripe balance/)
 })
 test('the route: its secret first, the bookings as before, and nothing of intros when they are off', db, async () => {
   process.env.KIT_CRON_SECRET = 'secret'

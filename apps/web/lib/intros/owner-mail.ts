@@ -1,7 +1,7 @@
 import { now as clockNow } from '../clock'
 import { sql } from '../db'
 import { siteUrl } from '../site'
-import { DAY_MS, oneAtATime, type OwnerWhy, type Tx } from './base'
+import { DAY_MS, oneAtATime, OWNER_SAYS, type OwnerWhy, type Tx } from './base'
 
 /**
  * What the owner has to hear about intros (v8.1): plain emails to KIT_OWNER_EMAIL, through the same outbox (mail.ts). Each thing is
@@ -13,15 +13,6 @@ const NEWS: OwnerNews[] = ['problem', 'match', 'refund', 'waiting']
 /** A founder paid this long ago and never asked for the introduction. */
 export const UNUSED_DAYS = 7
 
-const WHY: Record<OwnerWhy, string> = {
-  page_unknown: 'Stripe doesn’t know its payment page.',
-  page_other: 'its payment page names another intro.',
-  page_stuck: 'its payment page can’t be closed, or is complete but not paid.',
-  unreadable: 'Stripe won’t let us look. Most likely it’s our key.',
-  refused: 'Stripe refused the refund.',
-  failed: 'the refund didn’t arrive.',
-  balance: 'the refund has waited 3 days for money in our Stripe balance.',
-}
 const MAIL: Record<string, string> = {
   confirm: 'the code to confirm an address', ask: 'the question to the person', yes: 'the news of a yes', meet: 'the introduction', remind_1: 'a reminder to the founder', remind_5: 'a reminder to the founder',
   did_you_meet: '“Did you two meet?”', refund: 'the news of a refund', returned: 'the news of a payment that went back',
@@ -54,7 +45,7 @@ async function open(kind: OwnerNews, now: Date, db: Tx | typeof sql = sql): Prom
   return rows.map((r) => {
     const at = `Since ${(r.since as Date).toISOString().slice(0, 10)}.`
     if (r.mail !== null) return { what: `email:${r.payment}:${r.since.getTime()}`, line: `${r.code ? `Intro ${r.code}` : 'Someone new'}: we couldn’t send ${MAIL[r.why]} (${r.mail}). ${at}` }
-    return { what: `${r.payment ?? r.code}:${r.why}:${r.since.getTime()}`, line: `Intro ${r.code}${r.payment ? ', a payment we sent back' : ''}: ${WHY[r.why as OwnerWhy]} ${at}` }
+    return { what: `${r.payment ?? r.code}:${r.why}:${r.since.getTime()}`, line: `Intro ${r.code}${r.payment ? ', a payment we sent back' : ''}: ${OWNER_SAYS[r.why as OwnerWhy]} ${at}` }
   })
 }
 
