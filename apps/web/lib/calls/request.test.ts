@@ -419,10 +419,15 @@ test('the actions: signed out, a stranger, the wrong side and the right person',
   const as = (x: string | null) => void (jar.value = x && signSession({ xUserId: x, handle: x }))
   const a = require('../../app/b/[code]/actions') as typeof import('../../app/b/[code]/actions')
   try {
+    process.env.KIT_INTROS = '0'
     as(null)
     assert.deepEqual(await a.askCallAction(ASK), { error: 'Sign in again.' })
     as(BEN)
     const made = good(await a.askCallAction(ASK)) as { code: string }
+    // With intros on nobody asks for a new call, and one that was asked for goes on.
+    delete process.env.KIT_INTROS
+    assert.deepEqual(await a.askCallAction(ASK), { error: 'New calls can’t be booked any more.' })
+    assert.equal((await sql`select 1 from bookings`).length, 1)
     const code = made.code
     const at = iso(plus(clockNow(), 3 * D))
     const each: [string, () => Promise<object>][] = [
@@ -455,6 +460,7 @@ test('the actions: signed out, a stranger, the wrong side and the right person',
     as(BEN)
     assert.deepEqual(await a.withdrawCallAction(code), { ok: true })
   } finally {
+    delete process.env.KIT_INTROS
     next.cookies = real
   }
 })

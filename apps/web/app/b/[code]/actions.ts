@@ -12,6 +12,7 @@ import { pastePost } from '../../../lib/booking/post-check'
 import { actsPerMinute, allowColdLookup, clientIp, makeLimiter, pastesPerHour } from '../../../lib/rate-limit'
 import { acceptRequest, bookPerMinute, counterRequest, createRequest, declineRequest, refuseCounter, takeCounter, withdrawRequest, type RequestInput } from '../../../lib/booking/request'
 import { TOO_MANY as PAYOUT_TOO_MANY, payoutAllowed } from '../../../lib/payout'
+import { introsOn } from '../../../lib/intros/base'
 import * as calls from '../../../lib/calls/request'
 import type { AnswerInput, AskInput, DeclineReason } from '../../../lib/calls/request'
 
@@ -280,6 +281,7 @@ async function call(what: string, run: (xUserId: string) => Promise<object>): Pr
 export async function askCallAction(input: AskInput): Promise<{ code: string } | { error: string }> {
   try {
     const s = await getSession()
+    if (introsOn()) return { error: 'New calls can’t be booked any more.' }
     return s ? await calls.askForCall(s.xUserId, input) : { error: SIGN_IN }
   } catch (e) {
     logged('ask call', e)

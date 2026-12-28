@@ -10,6 +10,7 @@ import { finishingLine, type BookingView } from '../../../lib/booking/view';
 import { TOPIC_LABEL } from '../../../lib/calls/choices';
 import { listCallPeople, type CallPerson } from '../../../lib/calls/list';
 import { hasCallLink } from '../../../lib/calls/profile';
+import { introsOn } from '../../../lib/intros/base';
 import { callView, type CallView } from '../../../lib/calls/view';
 import { chainConfig } from '../../../lib/chain/config';
 import { sql } from '../../../lib/db';
@@ -28,10 +29,11 @@ export async function CallPage({ v, me, now, signedIn, calendar }: { v: BookingV
   const view = callView(v, v.role, now);
   const s = view.screen;
   const founder = v.role === 'founder';
+  const newCalls = !introsOn();
   const [link, emails, others, quote] = await Promise.all([
     !founder && s.is === 'request' ? hasCallLink(me) : true,
     emailState(me),
-    founder && s.is === 'ended' && (s.how === 'paid' || s.how === 'declined') ? alsoTake(view, signedIn?.handle) : [],
+    newCalls && founder && s.is === 'ended' && (s.how === 'paid' || s.how === 'declined') ? alsoTake(view, signedIn?.handle) : [],
     founder && s.is === 'pay' ? payQuote(sql, b, now) : null,
   ]);
   return (
@@ -43,6 +45,7 @@ export async function CallPage({ v, me, now, signedIn, calendar }: { v: BookingV
         emails={emails}
         needs={{ link: !link, payout: !founder && !v.payoutSaved }}
         others={others}
+        newCalls={newCalls}
         paid={!founder && b.state === 'released' ? { via: v.paidVia, to: b.receiver && shortAddress(b.receiver), tx: basescanTx(b.captureTx, chainConfig().chain) } : null}
         finishing={v.finishing ? finishingLine(b.state) : null}
       />

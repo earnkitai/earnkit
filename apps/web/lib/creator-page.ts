@@ -56,6 +56,9 @@ export function pageKind(c: { call: PublicCall | null; callsOff: boolean; format
   return c.callsOff && c.formats.length === 0 ? 'calls_off' : 'posts'
 }
 
+/** What their page offers today: while intros are on (open false) nobody asks for a new call, so to a visitor they are not taking any. */
+export const offered = <C extends { call: PublicCall | null; callsOff: boolean }>(c: C, open: boolean): C => (open || !c.call ? c : { ...c, call: null, callsOff: true })
+
 /** schema.org ProfilePage > Person with an offer for a call and one per format. */
 export function creatorJsonLd(
   c: { handle: string; name: string; avatarUrl: string | null; prices: PriceSet; formats?: Format[]; call?: PublicCall | null },

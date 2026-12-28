@@ -14,7 +14,8 @@ import { CreatorAvatar } from '../../ui/CreatorAvatar';
 import { getSession, getSignedInNav } from '../../../lib/auth/session';
 import { sql } from '../../../lib/db';
 import { liveCreatorByHandle, type CreatorPage } from '../../../lib/creator';
-import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement, pageKind } from '../../../lib/creator-page';
+import { bioLine, bookFormat, creatorJsonLd, FORMATS, formatEngagement, pageKind, offered } from '../../../lib/creator-page';
+import { introsOn } from '../../../lib/intros/base';
 import { canRequest, ruleLine } from '../../../lib/request-rules';
 import { DUE_DAYS, dueDayBounds } from '../../../lib/booking/machine';
 import { SOLD_WORDS, UNCLAIMED_FORMATS, type SaleFormat } from '../../../lib/formats';
@@ -60,7 +61,7 @@ const resolve = cache(async (raw: string): Promise<Resolved | null> => {
     console.error(`creator page: ${e instanceof Error ? e.message : 'db failed'}`);
     return undefined;
   });
-  if (member) return { kind: 'member', creator: member };
+  if (member) return { kind: 'member', creator: offered(member, !introsOn()) };
   const busy: Resolved = { kind: 'message', handle, text: REFUSAL.busy(handle) };
   if (member === undefined) return busy;
 
@@ -76,7 +77,7 @@ const resolve = cache(async (raw: string): Promise<Resolved | null> => {
   if (t.kind === 'live') {
     // Went live a moment ago: read it the member way.
     const c = await liveCreatorByHandle(handle).catch(() => null);
-    return c ? { kind: 'member', creator: c } : busy;
+    return c ? { kind: 'member', creator: offered(c, !introsOn()) } : busy;
   }
   if (t.reason === 'invalid' || t.reason === 'not_found') return null;
   return { kind: 'message', handle, text: t.message };
@@ -266,7 +267,7 @@ function Member({
     return (
       <>
         <JsonLd data={creatorJsonLd(c, site)} />
-        {c.call ? <CallProfile creator={c} call={c.call} site={site} self={self} /> : <CallsOffProfile creator={c} self={self} />}
+        {c.call ? <CallProfile creator={c} call={c.call} site={site} self={self} /> : <CallsOffProfile creator={c} self={self && !introsOn()} />}
         {sheet}
       </>
     );

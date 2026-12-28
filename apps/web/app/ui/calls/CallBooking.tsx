@@ -42,6 +42,8 @@ export type CallBookingProps = {
   needs: { link: boolean; payout: boolean };
   /** Other people who take calls, for the founder when this one ended. */
   others: CallPerson[];
+  /** Whether calls can still be asked for. */
+  newCalls: boolean;
     /** The person, once paid: the wallet this booking paid (short). */
   paid: { via: 'base' | 'wallet'; to: string | null; tx: string | null } | null;
   /** The money is safe and EarnKit is finishing something. */
@@ -303,15 +305,19 @@ function People({ list }: { list: CallPerson[] }) {
   );
 }
 
-const SomeoneElse = ({ ghost }: { ghost?: boolean }) => (
-  <Link href="/people" className={`btn kwide ${ghost ? 'ghost' : ''}`}>
-    Find someone else
-  </Link>
-);
+const NewCalls = createContext(true);
+const SomeoneElse = ({ ghost }: { ghost?: boolean }) => {
+  const open = useContext(NewCalls);
+  return (
+    <Link href={open ? '/people' : '/bookings'} className={`btn kwide ${ghost ? 'ghost' : ''}`}>
+      {open ? 'Find someone else' : 'See your bookings'}
+    </Link>
+  );
+};
 
 // ---- before paying ----
 
-function Asked({ v, emails }: CallBookingProps) {
+function Asked({ v, emails, newCalls }: CallBookingProps) {
   const s = on(v, 'asked');
   const [back, setBack] = useState(false);
   const { first } = v.them;
@@ -327,9 +333,11 @@ function Asked({ v, emails }: CallBookingProps) {
       ) : (
         <EmailAsk state={emails} what={`when ${first} answers`} />
       )}
-      <Link href="/people" className="btn ghost kwide">
-        Ask someone else too
-      </Link>
+      {newCalls && (
+        <Link href="/people" className="btn ghost kwide">
+          Ask someone else too
+        </Link>
+      )}
       <p className="mut kfoot">{s.until && <>Your request is open until <When iso={s.until} />.</>}</p>
       <button type="button" className="klink kcenter" onClick={() => setBack(true)}>
         Take it back
@@ -1182,11 +1190,11 @@ function Moving({ v }: CallBookingProps) {
   );
 }
 
-function Ended({ v, others, paid }: CallBookingProps) {
+function Ended({ v, others, paid, newCalls }: CallBookingProps) {
   const s = on(v, 'ended');
   const { first, handle } = v.them;
   const founder = v.side === 'founder';
-  const again = (
+  const again = newCalls && (
     <Link href={askPath(handle)} className="btn ghost kwide">
       Ask {first} again
     </Link>
@@ -1272,7 +1280,7 @@ function Ended({ v, others, paid }: CallBookingProps) {
       case 'price_unanswered':
         return (
           <>
-            {nothing(s.how === 'unpaid' ? 'The time to pay ran out' : `The time to answer ${first} ran out`, sent, "You haven't paid anything. You're welcome to ask again.")}
+            {nothing(s.how === 'unpaid' ? 'The time to pay ran out' : `The time to answer ${first} ran out`, sent, `You haven't paid anything.${newCalls ? " You're welcome to ask again." : ''}`)}
             {again}
           </>
         );

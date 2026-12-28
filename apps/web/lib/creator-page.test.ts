@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { bioLine, bookFormat, creatorJsonLd, creatorRoute, formatEngagement, FORMATS, pageKind } from './creator-page'
+import { bioLine, bookFormat, creatorJsonLd, creatorRoute, formatEngagement, FORMATS, offered, pageKind } from './creator-page'
 import { FORMATS_ON_SALE, SOLD_WORDS, UNCLAIMED_FORMATS, type Format } from './formats'
 import type { PriceSet } from './prices'
 
@@ -95,4 +95,14 @@ test('creatorJsonLd offers the call first, and only the call when there are no p
   }
   assert.deepEqual(offers([], {}), [['Call', 200, 'https://earnkit.com/@maya']])
   assert.deepEqual(offers(['post'], { post: 60 }), [['Call', 200, 'https://earnkit.com/@maya'], ['Post', 60, 'https://earnkit.com/@maya?book=post']])
+})
+
+test('while intros are on nobody is offered as taking calls, whatever they set; off, nothing changes', () => {
+  const taking = { call: { price: 100 } as never, callsOff: false, formats: [] as Parameters<typeof pageKind>[0]['formats'] }
+  assert.equal(offered(taking, true), taking)
+  assert.deepEqual(offered(taking, false), { call: null, callsOff: true, formats: [] })
+  assert.equal(pageKind(offered(taking, false)), 'calls_off')
+  assert.equal(pageKind(offered({ ...taking, formats: ['post'] }, false)), 'posts')
+  const never = { ...taking, call: null }
+  assert.equal(offered(never, false), never)
 })
