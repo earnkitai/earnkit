@@ -20,9 +20,20 @@ export type RefundWhy = 'not_right' | 'not_met' | 'stopped' | 'late'
 /**
  * What about a payment only the owner can solve. page_unknown: Stripe doesn't know the page. page_other: the page names another
  * intro. page_stuck: it can't be closed, or is complete but not paid. unreadable: Stripe won't let us look (our key, most likely).
- * refused: Stripe refused the refund. failed: the refund did not arrive. balance: it has waited days for money in our Stripe balance.
+ * refused: Stripe refused the refund. failed: the refund did not arrive. disputed: the founder asked their bank for the money. balance: it has waited days for money in our Stripe balance.
  */
-export type OwnerWhy = 'page_unknown' | 'page_other' | 'page_stuck' | 'unreadable' | 'refused' | 'failed' | 'balance'
+export type OwnerWhy = 'page_unknown' | 'page_other' | 'page_stuck' | 'unreadable' | 'refused' | 'failed' | 'disputed' | 'balance'
+/** What the owner should do about it, for their email and /admin. */
+export const OWNER_SAYS: Record<OwnerWhy, string> = {
+  page_unknown: "Stripe doesn't know this payment page. Check that KIT_STRIPE_KEY belongs to the account that made it. With the right key this solves itself.",
+  page_other: 'This payment page names another intro. Look the payment up in Stripe. It stays here until that is sorted out.',
+  page_stuck: "Stripe has not finished or closed this payment page. Look at the payment in Stripe. This solves itself once it is paid or expired.",
+  unreadable: "Stripe won't let us look, or refund. Check what KIT_STRIPE_KEY is allowed to do. After that this solves itself.",
+  refused: "Stripe refused this refund. Try it in Stripe's dashboard. If that fails too, send the money another way, then close it here.",
+  failed: 'This refund did not reach the founder. Check in Stripe that they have not disputed the payment, send the money another way, then close it here.',
+  disputed: 'The founder disputes this payment with their bank. Answer the dispute in Stripe, and do not send money another way. If it is lost, their bank paid them back: close it here. If it is won, refund it in Stripe.',
+  balance: 'This refund waits for money in our Stripe balance. Add funds in Stripe, and do not send money another way.',
+}
 
 /** One transaction that waits at most 5s for a lock, then answers BUSY. */
 export async function inTx<T>(run: (tx: Tx) => Promise<T>): Promise<T | { error: string }> {

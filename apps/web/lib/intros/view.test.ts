@@ -60,7 +60,7 @@ test('a payment that came too late shows nobody', db, async () => {
 
 test('what the founder sees, before and after', db, async () => {
   const code = await seedIntro(f, p, 'yes', NOW)
-  const before: FounderView = { side: 'founder', code, state: 'yes', kind: 'developers', need: 'security', team: 'small', timing: 'month', priceCents: 40_000, refundWhy: null, bookingLink: null, unreachable: false, paymentReturned: false, person: null }
+  const before: FounderView = { side: 'founder', code, state: 'yes', kind: 'developers', need: 'security', team: 'small', timing: 'month', priceCents: 40_000, refundWhy: null, moneyBack: null, bookingLink: null, unreachable: false, paymentReturned: false, person: null }
   assert.deepEqual(await viewIntro(code, FOUNDER, NOW), before)
   await sql`update intros set state = 'paid', payment_id = 'pi_1', founder_address = '0123456789012345678901', paid_at = ${NOW}`
   assert.deepEqual(await viewIntro(code, FOUNDER, NOW), { ...before, state: 'paid', person: { name: 'Marker Name', photoUrl: 'https://img.example/marker-photo.jpg', handle: 'marker_handle', site: 'https://marker-site.example' } })

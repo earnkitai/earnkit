@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { now as clockNow } from '../clock'
-import { returnUrls, StripeError, type NewPage, type Page, type Refund, type Stripe } from './stripe'
+import { returnUrls, StripeError, type Dispute, type NewPage, type Page, type Refund, type Stripe } from './stripe'
 
 /**
  * A Stripe that lives in this process, for tests and local use (KIT_FAKE_STRIPE=1, never in production). It keeps to Stripe's
@@ -17,7 +17,7 @@ type State = {
   refunds: Map<string, Refund[]>
   /** What each idempotency key was first used for, and its answer. None while Stripe is still busy with it. */
   keys: Map<string, { asked: string; answer?: unknown }>
-  disputed: Set<string>
+  disputes: Map<string, Dispute>
   calls: string[]
   /** Runs before and after Stripe does its work. Throwing noAnswer() is a timeout: before, nothing happened; after, it did. */
   on: (op: Op, when: 'before' | 'after') => unknown
@@ -26,7 +26,7 @@ type State = {
   short: boolean
   now: () => Date
 }
-const fresh = (): State => ({ pages: new Map(), refunds: new Map(), keys: new Map(), disputed: new Set(), calls: [], on: () => {}, refundStatus: 'succeeded', short: false, now: clockNow })
+const fresh = (): State => ({ pages: new Map(), refunds: new Map(), keys: new Map(), disputes: new Map(), calls: [], on: () => {}, refundStatus: 'succeeded', short: false, now: clockNow })
 // On globalThis: Next loads a module more than once, and every copy must see the same pages.
 const held = globalThis as { kitFakeStripe?: State }
 const state = () => (held.kitFakeStripe ??= fresh())
@@ -43,7 +43,7 @@ function find(pageId: string): Page {
 }
 const back = (paymentId: string) => (state().refunds.get(paymentId) ?? []).filter((r) => r.status !== 'failed' && r.status !== 'canceled').reduce((n, r) => n + r.amount, 0)
 const ofPayment = (paymentId: string) => [...state().pages.values()].find((p) => p.paymentId === paymentId)
-const seen = (p: Page): Page => ({ ...p, undone: !!p.paymentId && (back(p.paymentId) > 0 || state().disputed.has(p.paymentId)) })
+const seen = (p: Page): Page => ({ ...p, undone: !!p.paymentId && (back(p.paymentId) > 0 || state().disputes.has(p.paymentId)) })
 
 async function act<T>(op: Op, work: () => T): Promise<T> {
   state().calls.push(op)
@@ -68,7 +68,7 @@ async function once<T>(op: Op, key: string, asked: string, work: () => T): Promi
   }
 }
 function newRefund(paymentId: string, amount: number, status: string): Refund {
-  const r: Refund = { id: id('re'), status, amount, short: status === 'pending' && state().short }
+  const r: Refund = { id: id('re'), status, amount, short: status === 'pending' && state().short, disputed: false }
   state().refunds.set(paymentId, [r, ...(state().refunds.get(paymentId) ?? [])])
   return r
 }
@@ -92,10 +92,11 @@ export const fakeStripe: Stripe = {
       return Object.assign(p, { status: 'expired', url: null })
     }),
   refundsOf: (paymentId) => act('refundsOf', () => state().refunds.get(paymentId) ?? []),
+  disputesOf: (paymentId) => act('disputesOf', () => [state().disputes.get(paymentId)].filter((d) => d !== undefined)),
   refund: (paymentId, key) =>
     once('refund', key, paymentId, () => {
       const left = (ofPayment(paymentId)?.amount ?? 0) - back(paymentId)
-      if (state().disputed.has(paymentId)) throw new StripeError(400, 'charge_disputed')
+      if (state().disputes.has(paymentId) && state().disputes.get(paymentId)!.status !== 'won') throw new StripeError(400, 'charge_disputed')
       if (left <= 0) throw new StripeError(400, 'charge_already_refunded')
       return newRefund(paymentId, left, state().refundStatus)
     }),
@@ -115,7 +116,7 @@ export const fake = {
   expire: (pageId: string) => void Object.assign(find(pageId), { status: 'expired', url: null }),
   /** Someone refunds it in Stripe's own dashboard. */
   refundByHand: (paymentId: string, amount: number, status = 'succeeded') => newRefund(paymentId, amount, status),
-  dispute: (paymentId: string) => void state().disputed.add(paymentId),
+  dispute: (paymentId: string, status = 'needs_response', amount = 40_000) => void state().disputes.set(paymentId, { status, amount }),
   /** A refund that was on its way arrives, or doesn't. */
-  settleRefund: (paymentId: string, status: string) => state().refunds.get(paymentId)!.forEach((r) => Object.assign(r, { status, short: false })),
+  settleRefund: (paymentId: string, status: string, disputed = false) => state().refunds.get(paymentId)!.forEach((r) => Object.assign(r, { status, short: false, disputed })),
 }

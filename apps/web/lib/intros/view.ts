@@ -18,6 +18,17 @@ import { personIdOf, stoppedOf } from './people'
 /** Someone as the other side sees them once they may. */
 export type Face = { name: string; photoUrl: string | null; handle: string | null; site: string }
 
+/** Where the founder's money is once it goes back. delayed: something went wrong and we are on it, also after we mailed that it is on its way. */
+export type MoneyBack = 'on_its_way' | 'delayed' | 'card' | 'another_way' | 'bank'
+/** What their page says about it. */
+export const MONEY_BACK_SAYS: Record<MoneyBack, string> = {
+  on_its_way: 'Your money is on its way back. Banks usually take 5 to 10 business days.',
+  delayed: "Your refund is taking longer than usual. We're on it.",
+  card: 'Your money went back to the card you paid with. Banks usually take 5 to 10 business days to show it.',
+  another_way: 'We sent your money back another way, not to the card you paid with.',
+  bank: 'Your bank gave you your money back.',
+}
+
 export type FounderView =
   | { side: 'founder'; code: string; state: 'waiting'; kind: Meet }
   /** no, too late, or passed: only that. */
@@ -33,6 +44,7 @@ export type FounderView =
       timing: Timing
       priceCents: number
       refundWhy: RefundWhy | null
+      moneyBack: MoneyBack | null
       bookingLink: string | null
       /** Paid, but the person stopped our emails since: offer the money back, not the introduction. */
       unreachable: boolean
@@ -42,7 +54,7 @@ export type FounderView =
       person: Face | null
     }
   /** Money that came after the intro had ended. */
-  | { side: 'founder'; code: string; state: 'refunding' | 'refunded'; refundWhy: 'late'; priceCents: number }
+  | { side: 'founder'; code: string; state: 'refunding' | 'refunded'; refundWhy: 'late'; moneyBack: MoneyBack | null; priceCents: number }
 export type PersonView = {
   side: 'person'
   code: string
@@ -84,6 +96,12 @@ const REVEALED: IntroState[] = ['paid', 'introduced', 'met', 'refund_asked']
 const face = (p: Row): Face => ({ name: p.name, photoUrl: p.photo_url ?? null, handle: p.handle ?? null, site: p.site })
 const side = (p: Row): Side => ({ ...face(p), id: p.id, kind: p.kind, builds: p.builds, needs: p.needs, other: p.other, email: p.email })
 
+function moneyBack(i: IntroRow): MoneyBack | null {
+  if (i.state === 'refunding') return i.ownerWhy ? 'delayed' : 'on_its_way'
+  if (i.state !== 'refunded') return null
+  // Closed by hand: a refund we mailed about may have failed since, so never say the card.
+  return !i.byHandWhy ? 'card' : i.byHandWhy === 'disputed' ? 'bank' : 'another_way'
+}
 function founderView(i: IntroRow, { person, returned }: Row, stopped: Set<string>): FounderView | null {
   const it = { side: 'founder', code: i.code } as const
   switch (i.state) {
@@ -93,9 +111,9 @@ function founderView(i: IntroRow, { person, returned }: Row, stopped: Set<string
     case 'asked': return { ...it, state: 'waiting', kind: person.kind }
     case 'no': case 'expired': case 'passed': return { ...it, state: 'over' }
   }
-  if ((i.state === 'refunding' || i.state === 'refunded') && i.refundWhy === 'late') return { ...it, state: i.state, refundWhy: 'late', priceCents: i.priceCents }
+  if ((i.state === 'refunding' || i.state === 'refunded') && i.refundWhy === 'late') return { ...it, state: i.state, refundWhy: 'late', moneyBack: moneyBack(i), priceCents: i.priceCents }
   return {
-    ...it, state: i.state, kind: i.kind!, need: i.need, team: i.team!, timing: i.timing!, priceCents: i.priceCents, refundWhy: i.refundWhy, bookingLink: i.bookingLink,
+    ...it, state: i.state, kind: i.kind!, need: i.need, team: i.team!, timing: i.timing!, priceCents: i.priceCents, refundWhy: i.refundWhy, moneyBack: moneyBack(i), bookingLink: i.bookingLink,
     unreachable: i.state === 'paid' && stopped.has(i.personEmail.toLowerCase()), paymentReturned: i.state === 'yes' && returned, person: REVEALED.includes(i.state) ? face(person) : null,
   }
 }
