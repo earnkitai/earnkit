@@ -45,7 +45,7 @@ export default async function CreatorHomePage() {
 
   return (
     <div className="sky page">
-      <Nav active="home" signedIn={{ handle: me.handle, avatarUrl: me.avatarUrl, unseen, bookings: nav?.bookings === true }} />
+      <Nav active="home" signedIn={{ handle: me.handle, avatarUrl: me.avatarUrl, unseen, bookings: nav?.bookings === true, live: true }} />
       <main className="hm">
         <div className="hlab mut">Earned</div>
         <div className="htop">

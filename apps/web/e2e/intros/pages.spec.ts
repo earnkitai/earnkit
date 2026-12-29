@@ -307,6 +307,19 @@ test('the rest of the site knows: nav, sitemap, robots, the creators’ page, an
   expect(new URL(page.url()).pathname).toBe('/home');
   await expect(page.getByRole('link', { name: 'Your intros' })).toBeVisible();
   await expect(page.getByText('People can now pay to talk to you')).toHaveCount(0);
+  // Home and Intros side by side read as the same thing twice: their picture opens their page, and the menu does on a phone.
+  await page.goto('/');
+  await expect(page.locator('nav .links a')).toHaveText(['Intros', 'Creators', 'Docs']);
+  await expect(page.locator('nav .avlink')).toHaveAttribute('href', '/home');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(page.locator('.menusheet a')).toHaveText(['Intros', 'Your intros', 'Creators', 'Your creator page', 'Docs']);
+  // Someone without a creator page is never sent to set prices.
+  await db((sql) => sql`update kit.creators set live = false where handle_lc = 'maya_builds'`);
+  await page.goto('/');
+  await expect(page.locator('nav .avlink')).toHaveAttribute('href', '/intros');
+  await page.getByRole('button', { name: 'Menu' }).click();
+  await expect(page.locator('.menusheet a')).toHaveText(['Intros', 'Your intros', 'Creators', 'Docs']);
 });
 
 test('nobody can ask for a new call: not on a profile, not at its address, not by the request itself', async ({ page }) => {

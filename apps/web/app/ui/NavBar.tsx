@@ -7,7 +7,7 @@ import { Bell } from './Bell';
 
 export type NavActive = 'intros' | 'people' | 'creators' | 'docs' | 'home' | 'bookings';
 
-export type SignedIn = { handle: string; avatarUrl: string | null; bookings?: boolean; unseen?: boolean };
+export type SignedIn = { handle: string; avatarUrl: string | null; bookings?: boolean; unseen?: boolean; /** They have a creator page people can see. */ live?: boolean };
 /** intros: they are on, and / is about them. calls: they are off, and / is the calls home page. Neither: / is for creators. */
 export type Site = { intros?: boolean; calls?: boolean; /** Your intros opens something for this browser. */ known?: boolean };
 export type NavProps = {
@@ -32,7 +32,8 @@ export function NavBar({ active, signedIn: account, bare, quiet, intros = false,
         </Link>
         {!bare && (
           <div className="links">
-            {signedIn && <Link href="/home" className={active === 'home' ? 'on' : undefined}>Home</Link>}
+            {/* With intros on, their picture opens the same page, and Home next to Intros reads as the same thing twice. */}
+            {signedIn && !intros && <Link href="/home" className={active === 'home' ? 'on' : undefined}>Home</Link>}
             {main.map(([key, href, label]) => <Link key={key} href={href} className={active === key ? 'on' : undefined}>{label}</Link>)}
             {signedIn?.bookings && <Link href="/bookings" className={active === 'bookings' ? 'on' : undefined}>Bookings</Link>}
             <Link href="/docs" className={active === 'docs' ? 'on' : undefined}>Docs</Link>
@@ -43,7 +44,7 @@ export function NavBar({ active, signedIn: account, bare, quiet, intros = false,
         {signedIn && !bare && <Bell unseen={signedIn.unseen === true} />}
         {intros && (!bare || !account) && <Link href="/intros" className="signin">{known ? 'Your intros' : 'Sign in'}</Link>}
         {signedIn ? (
-          <Link href="/home" className="avlink" aria-label={`@${signedIn.handle}`}>
+          <Link href={intros && !signedIn.live ? '/intros' : '/home'} className="avlink" aria-label={`@${signedIn.handle}`}>
             <Avatar url={signedIn.avatarUrl} label={signedIn.handle} size={44} />
           </Link>
         ) : (
@@ -53,7 +54,7 @@ export function NavBar({ active, signedIn: account, bare, quiet, intros = false,
             </a>
           )
         )}
-        {!bare && <NavMenu intros={intros} calls={calls} signedIn={!!signedIn} bookings={signedIn?.bookings === true} known={known} />}
+        {!bare && <NavMenu intros={intros} calls={calls} signedIn={!!signedIn} creator={signedIn?.live === true} bookings={signedIn?.bookings === true} known={known} />}
       </div>
     </nav>
   );
