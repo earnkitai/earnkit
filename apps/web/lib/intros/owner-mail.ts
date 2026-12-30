@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
+import { ownerXIds } from '../booking/store'
 import { now as clockNow } from '../clock'
 import { sql } from '../db'
+import { plainEmail } from '../email-address'
 import { hostOf } from '../intro-terms'
 import { siteUrl } from '../site'
 import { DAY_MS, introsOn, MONEY_MAIL, oneAtATime, OWNER_SAYS, type OwnerWhy, type Tx } from './base'
@@ -10,7 +12,7 @@ import { askToBeShown } from './shown'
 import { openSuggestions } from './suggest'
 
 /**
- * What the owner has to hear about intros (v8.1): plain emails to KIT_OWNER_EMAIL, through the same outbox (mail.ts). Each thing is
+ * What the owner has to hear about intros (v8.1): plain emails to the owner's address (to), through the same outbox (mail.ts). Each thing is
  * told once (kit.intro_told), and at most one email of each kind goes out in a day: what comes up meanwhile is in the next one. Only a
  * payment they heard of that turns out to be disputed does not wait: what we told them to do about it is wrong now.
  */
@@ -62,11 +64,21 @@ async function open(kind: OwnerNews, now: Date, db: Tx | typeof sql = sql): Prom
   })
 }
 
-const to = () => process.env.KIT_OWNER_EMAIL?.trim() || null
+/** KIT_OWNER_EMAIL. Without it the confirmed address of the owner's own row, else the one on their creator profile (KIT_OWNER_X_IDS). Never logged. */
+async function to(): Promise<string | null> {
+  const set = process.env.KIT_OWNER_EMAIL?.trim()
+  if (set) return set
+  const ids = ownerXIds()
+  if (!ids.length) return null
+  const [r] = await sql`select email from (
+      select email, 1 as at, x_user_id from intro_people where x_user_id in ${sql(ids)} union all select email, 2, x_user_id from creators where x_user_id in ${sql(ids)}
+    ) o where coalesce(trim(email), '') <> '' order by at, array_position(${ids}::text[], x_user_id) limit 1`
+  return r ? plainEmail(r.email) : null
+}
 
 /** Makes an email due for each kind with something the owner hasn't heard, unless one of that kind was made in the last day and not closed unsent. Returns how many. */
 export async function queueOwnerNews(now: Date = clockNow()): Promise<number> {
-  if (!to()) return 0
+  if (!(await to())) return 0
   let n = 0
   for (const kind of NEWS) {
     n += await sql.begin(async (t) => {
@@ -105,7 +117,7 @@ export async function ownerEmail(key: string, now: Date): Promise<{ to: string; 
   const still = (await open(kind, now)).filter((i) => mine.has(i.what))
   await sql`delete from intro_told where email = ${key} and what <> all (${still.map((i) => i.what)}::text[])`
   const lines = still.map((i) => i.line.replace(/[\p{Cc}\s]+/gu, ' '))
-  const address = to()
+  const address = await to()
   if (!lines.length || !address) return null
   const all = (what: string) => still.every((i) => i.what.startsWith(what))
   const n = lines.length

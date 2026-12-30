@@ -526,3 +526,22 @@ test('the owner reads what the person said about a refund', db, async () => {
   await mail(NOW)
   assert.match(toOwner()[0].text, /Founder Name asked for their money back: they didn’t meet\. Person Name says they met\. Intro/)
 })
+test('without KIT_OWNER_EMAIL the owner’s news goes to their own confirmed address, else to that of their profile, else nowhere', db, async (t) => {
+  delete process.env.KIT_OWNER_EMAIL
+  const log = t.mock.method(console, 'error', () => {})
+  await fresh('found')
+  delete process.env.KIT_OWNER_EMAIL
+  assert.equal(await queueOwnerNews(NOW), 0)
+  await sql`insert into creators (x_user_id, handle, handle_lc, name, x_followers, x_verified, email) values (${OWNER}, 'own', 'own', 'Own', 1, false, 'profile@example.com')`
+  const own = await seedPerson({ x: OWNER, email: 'waits@example.com', confirmed: false })
+  assert.equal(await queueOwnerNews(NOW), 1)
+  await mail(NOW)
+  const to = () => fakeMail.state.sent.map((m) => m.to)
+  assert.deepEqual(to(), ['profile@example.com'], 'one they have not confirmed is not used')
+  await sql`update intro_people set email = 'row@example.com', pending_email = null where id = ${own}`
+  await seedIntro(await seedPerson(), await seedPerson(), 'found', NOW)
+  assert.equal(await queueOwnerNews(later(NOW, 1)), 1)
+  await mail(later(NOW, 1))
+  assert.deepEqual(to(), ['profile@example.com', 'row@example.com'])
+  assert.doesNotMatch(JSON.stringify(log.mock.calls.map((c) => c.arguments)), /@example/)
+})

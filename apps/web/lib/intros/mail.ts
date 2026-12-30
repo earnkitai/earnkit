@@ -28,7 +28,17 @@ import { CODE_MINUTES, approvedLook, confirmToSend, isApproved, stoppedOf } from
  *   Resend refused did not go out, so that one may be tried for longer.
  */
 
-export const INTRO_FROM = 'EarnKit <intros@earnkit.com>'
+const FROM = 'intros@earnkit.com'
+/** KIT_MAIL_NAME, "Jenil at EarnKit": only what a header reads as a name. Anything else, or none, is EarnKit. */
+export function introFrom(env: Record<string, string | undefined> = process.env): string {
+  const name = env.KIT_MAIL_NAME?.trim() ?? ''
+  return `${/^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'-]{0,59}$/u.test(name) ? name : 'EarnKit'} <${FROM}>`
+}
+/** KIT_REPLY_TO: where a plain answer to us goes. The introduction has its own, both people. */
+export const replyTo = (env: Record<string, string | undefined> = process.env): { replyTo?: string[] } => {
+  const to = plainEmail(env.KIT_REPLY_TO ?? '')
+  return to ? { replyTo: [to] } : {}
+}
 const MINUTE = 60_000
 /** Longer than any one send can take: it has 10 seconds, and a refund on the way (unmeet) three of those. */
 const LEASE_MS = 5 * MINUTE
@@ -220,7 +230,7 @@ async function sendOne(send: EmailSender, e: Row, now: Date): Promise<{ is: 'sen
   const ours = await sql`update intro_emails set maybe_at = coalesce(maybe_at, ${now}) where dedupe_key = ${e.dedupe_key} and tries = ${e.tries} and ${open()} returning 1`
   if (!ours.length) return { is: 'closed' }
   try {
-    await send({ from: INTRO_FROM, ...next.mail, idempotencyKey: `intro-${e.dedupe_key}` })
+    await send({ from: introFrom(), ...replyTo(), ...next.mail, idempotencyKey: `intro-${e.dedupe_key}` })
   } catch (x) {
     const { status, code } = x instanceof MailError ? x : new MailError(0)
     if (code !== 'invalid_idempotent_request') {

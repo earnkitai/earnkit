@@ -85,6 +85,7 @@ const INTROS: DocSection[] = [
     blocks: [
       {
         p: [
+          "We read your website to draft one line about what you make. An AI from Anthropic writes it, and only you see it until you confirm it. The same AI gets your answers, without your name or address, to suggest introductions. Nobody is asked before we've had a look ourselves.",
           'You can change what you need, and turn "Show me on EarnKit" or our emails off, in [Your intros](/intros).',
           "Every email we send to you alone has a link to stop them. After that we won't introduce you to anyone. If you've paid us, we still write about your money.",
         ],

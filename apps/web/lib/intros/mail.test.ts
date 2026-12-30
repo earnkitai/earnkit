@@ -9,7 +9,7 @@ import { fakeMail, fakeMailOn } from './fake-mail'
 import { fake } from './fake-stripe'
 import { FOUNDER_EMAILS_OFF, introduce, markRefunded, markRefundSent, sayYes } from './intro'
 import { readLink, signLink } from './links'
-import { sendAgain, sendDue, sendNow } from './mail'
+import { introFrom, replyTo, sendAgain, sendDue, sendNow } from './mail'
 import { queueOwnerNews } from './owner-mail'
 import { confirmPerson, savePerson, forgetIntroLimitsForTests } from './people'
 import { lookAndAsk, approveNow, whileHeld, later, linkTo, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
@@ -76,6 +76,24 @@ test('any number of runs at once send an email once', db, async () => {
   assert.equal(runs.reduce((n, r) => n + r.sent, 0), 1)
   await run(later(NOW, 1))
   assert.equal(sent().length, 1)
+})
+test('from a person when KIT_MAIL_NAME says so, never with a name that could break a header', () => {
+  const of = (KIT_MAIL_NAME?: string) => introFrom({ KIT_MAIL_NAME })
+  assert.equal(of('Ana at EarnKit'), 'Ana at EarnKit <intros@earnkit.com>')
+  for (const bad of [undefined, '', '  ', 'A <x@evil.example>', 'A\r\nBcc: x', 'a, b', '"A"', 'x'.repeat(61)]) assert.equal(of(bad), 'EarnKit <intros@earnkit.com>', bad)
+  assert.deepEqual([replyTo({ KIT_REPLY_TO: ' ana@example.com ' }), replyTo({}), replyTo({ KIT_REPLY_TO: 'a@b.co, c@d.co' })], [{ replyTo: ['ana@example.com'] }, {}, {}])
+})
+test('a plain answer reaches KIT_REPLY_TO; one to the introduction still reaches both people', db, async () => {
+  Object.assign(process.env, { KIT_REPLY_TO: 'ana@example.com', KIT_MAIL_NAME: 'Ana at EarnKit' })
+  try {
+    for (const [kind, state] of [['ask', 'asked'], ['meet', 'introduced']] as const) {
+      await fresh(state)
+      await due(kind)
+      await run()
+      assert.equal(only().from, 'Ana at EarnKit <intros@earnkit.com>')
+      assert.deepEqual(only().replyTo, kind === 'ask' ? ['ana@example.com'] : ['f@example.com', 'p@example.com'])
+    }
+  } finally { delete process.env.KIT_REPLY_TO; delete process.env.KIT_MAIL_NAME }
 })
 test('a row another run holds is left to it', db, async () => {
   await due('ask')

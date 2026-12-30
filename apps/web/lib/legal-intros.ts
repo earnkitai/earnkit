@@ -86,6 +86,7 @@ export const PRIVACY: Section[] = [
     title: 'What we keep for an intro',
     p: [
       "What you tell us: who you'd love to meet, which one you are, what you build, what you need, your website and your email address. If you continue with X, also your name, X handle and photo from there. If not, the name you type.",
+      "What you make, in one line: our server reads your website once you've confirmed your email, and an AI drafts that line. Only you see the draft, and nobody else reads the line until you confirm it, or type your own.",
       "Your company's logo: our server opens your website when you add or change it, and keeps a copy of its icon, if it finds one.",
       "The last version we looked at of your name, photo, X handle, website, which one you are and what you build. If we ask someone whether they'd like to meet you, that version is what they see.",
       "Your intros: who was asked, what they answered, the size of their team, when they're choosing if we asked that, the booking link a founder adds, and when each step happened. If the founder says you two didn't meet, also what you tell us about that. The founder may learn from our decision what you said.",
@@ -95,7 +96,7 @@ export const PRIVACY: Section[] = [
   {
     title: 'Who sees it, and when',
     p: [
-      'We look at what people tell us to decide who to introduce.',
+      'We look at what people tell us to decide who to introduce, with the help of an AI. The company that runs it is named below.',
       "The person we ask sees the founder's name, photo, website, company logo and X handle, which one they are and what they build.",
       "Before paying, the founder sees only what the other person does and the size of their team, and, if they told us they need what the founder builds, that and when they're choosing. Name, photo, website, company logo and X handle show after the payment, and stop showing when the money goes back.",
       'The introduction is one email to both, so each then has the other\'s email address. Before that, neither of you sees it.',
@@ -108,6 +109,7 @@ export const PRIVACY: Section[] = [
     title: 'Companies that help us',
     p: [
       'Stripe takes the payment for an intro. You type your card on their page, and we never see the number. We send them your email address, the price and a code for the intro, and nothing about the person you will meet. They tell us whether it was paid, and give us a code for the card that lets us recognise an earlier refund. We keep that with the payment.',
+      "Anthropic runs the AI we use. It gets what your website says, to draft the line about what you make. It also gets your answers and that line, to suggest who could be introduced to whom, without your name, email address, X handle or website address. We decide who is asked, not the AI.",
       'Resend sends our emails about intros and bookings. They get your address and what the email says.',
       'X signs you in, if you choose that. Railway runs our website and its database.',
     ],
