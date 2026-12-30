@@ -93,7 +93,8 @@ test('a part of their name, their handle or their website’s name keeps their w
 
 test('short names, names without spaces and hyphens are found too, and other words stay', db, async () => {
   const who = [
-    ['Bo', 'bo_x', 'https://site.example', 'tools by Bo', false], ['Bo Li', null, 'https://site.example', 'robots for bold lifting', true], ['王伟', null, 'https://site.example', '王伟的工具', false],
+    ['Bo', 'bo_x', 'https://site.example', 'tools by Bo', false], ['Bo Li', null, 'https://site.example', 'robots for bold lifting', true], ['Bo Li', null, 'https://site.example', 'robots by Bo Li', false], ['Ana Silva', 'al_w', 'https://site.example', 'maps by al w', false], ['Ana Silva', 'al_w', 'https://site.example', 'songs by al_w', false],
+    ['王伟', null, 'https://site.example', '王伟的工具', false],
     ['Ana Silva', null, 'https://silva-bakes.co.uk', 'the Silva-Bakes oven', false], ['Ana Silva', null, 'https://acme-labs.example', 'acmelabs ovens', false], ['Ana Silva', 'the_oven_co', 'https://site.example', 'The Oven Co bread', false],
     ['Ana Silva', null, 'https://app.site.example', 'an app for bakers', true],
   ] as const

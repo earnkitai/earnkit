@@ -57,9 +57,9 @@ function words(s: string | undefined, r: Record<string, any>): string {
   if (!s || /@|:\/\/|www\.|[\p{L}\p{N}-]\.\p{L}{2,}/iu.test(s)) return 'something else'
   const said = parts(s)
   const all = said.join('')
-  const whole = [r.name, r.handle ?? '', ...hostOf(r.site).split('.').slice(0, -1)].map((v) => parts(v).join('')).filter((v) => v && !COMMON.has(v))
-  // A short one is only found as a word of its own ("Bo", not "robots"), but where words are not spaced ("王伟") anywhere.
-  const holds = (v: string) => said.includes(v) || ((v.length > 4 || !/^[\p{Script=Latin}\p{N}]+$/u.test(v)) && all.includes(v))
+  const whole = [r.name, r.handle ?? '', ...hostOf(r.site).split('.').slice(0, -1)].map(parts).filter((v) => v.length && !COMMON.has(v.join('')))
+  // Word by word ("Bo Li", not "bold lifting"). Longer ones also written as one, and where words are not spaced ("王伟") anywhere.
+  const holds = (v: string[]) => ` ${said.join(' ')} `.includes(` ${v.join(' ')} `) || said.includes(v.join('')) || ((v.join('').length > 4 || !/^[\p{Script=Latin}\p{N}]+$/u.test(v.join(''))) && all.includes(v.join('')))
   return whole.some(holds) || parts(r.name).some((v) => v.length > 2 && said.includes(v)) ? 'something else' : s
 }
 
