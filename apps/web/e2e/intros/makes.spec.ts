@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { db } from '../helpers/booking';
 import { look } from '../helpers/look';
-import { answer, be, button, clean, codeFor, FOUNDER, link, mailLink, match, pair, PERSON, raw, reach, title } from './helpers';
+import { answer, be, button, clean, codeFor, FOUNDER, link, mailLink, match, pair, PERSON, raw, reach, signLink, title, typed, xIs } from './helpers';
 
 // The line about what someone makes: drafted from their website by the fake model that lives in the server (lib/intros/fake-ai.ts).
 
@@ -107,10 +107,44 @@ test('a website that takes too long: they wait ten seconds at most, and can leav
 test('taking the line away again', async ({ page }) => {
   const id = await pair();
   await db((sql) => sql`update kit.intro_people set makes = 'bread' where id = ${id.founder}`);
-  await be(page, id.founder, FOUNDER.email);
+  await typed(page, id.founder, FOUNDER.email);
   await page.goto('/intros/makes');
   await box(page).fill('');
   await button(page, 'Leave it out').click();
   await expect(page.locator('.iset')).toContainText('Add a line');
   expect(await makes()).toBeNull();
+});
+
+test('over a link from an email the line can be read, and changed only after typing a code', async ({ page }) => {
+  const id = await pair();
+  await db((sql) => sql`update kit.intro_people set makes = 'bread' where id = ${id.founder}`);
+  await be(page, id.founder, FOUNDER.email);
+  await page.goto('/intros/makes');
+  await title(page, 'First name makes bread.');
+  await expect(box(page)).toHaveCount(0);
+  await look(page, 'makes-prove');
+  await button(page, 'Send me a code').click();
+  await title(page, 'Check your email');
+  await page.getByLabel('Your six digits').fill(await codeFor(page, FOUNDER.email));
+  await title(page, 'You’re in.');
+  // Opening an email of ours afterwards takes nothing away.
+  await page.goto(`/intro/open?l=${signLink({ kind: 'person', personId: id.founder, email: FOUNDER.email })}`);
+  await page.goto('/intros/makes');
+  await box(page).fill('cakes');
+  await button(page, 'Save').click();
+  await expect(page.locator('.iset')).toContainText('cakes');
+  // The proof itself opens nothing as an address.
+  await page.context().clearCookies();
+  await page.goto(`/intro/open?l=${signLink({ kind: 'typed', personId: id.founder, email: FOUNDER.email })}`);
+  await page.goto('/intros/makes');
+  await expect(box(page)).toHaveCount(0);
+});
+test('with an X account the way to show it is them is X', async ({ page, context }) => {
+  const id = await pair({ x: true });
+  await be(page, id.founder, FOUNDER.email);
+  await page.goto('/intros/makes');
+  await expect(box(page)).toHaveCount(0);
+  await xIs(context, 'maya_builds');
+  await link(page, 'Continue with X').click();
+  await expect(box(page)).toBeVisible();
 });

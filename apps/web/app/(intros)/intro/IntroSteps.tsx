@@ -240,7 +240,7 @@ export function IntroSteps({ link, signedIn, signinFailed, mine, waiting, codeEl
 
 /** They're in. One thing to look at first, which they can leave: the line about what they make. */
 function In({ me }: { me: Me }) {
-  const [asks, setAsks] = useState(!me.makes);
+  const [asks, setAsks] = useState(!me.makes && me.own);
   const draft = useDraft(asks);
   return (
     <Screen id="in">

@@ -37,7 +37,7 @@ export async function be(form: FormData) {
   const [p] = await sql`select id, email from intro_people where id = ${Number(form.get('id'))} and email is not null`
   if (!p) notFound()
   await nobody()
-  await arrived(signLink({ kind: 'person', personId: Number(p.id), email: p.email }))
+  await arrived(signLink({ kind: 'typed', personId: Number(p.id), email: p.email }))
   redirect('/intros')
 }
 /** What the hourly sweep and the owner do: look for matches, and say yes to each. */

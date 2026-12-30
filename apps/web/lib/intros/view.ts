@@ -185,7 +185,7 @@ export async function logoOfOther(code: string, who: Asker, now: Date = clockNow
  * nothing left to do with (over) is not in it: an answer that never came, or was no, simply disappears.
  */
 export async function myIntros(who: Asker, now: Date = clockNow()): Promise<(FounderView | PersonView)[]> {
-  const id = await personIdOf(who, ['person'])
+  const id = await personIdOf(who, ['person', 'typed'])
   if (!id) return []
   const rows = await sql`${sql.unsafe(PAIR)} where i.founder_id = ${id} or i.person_id = ${id} order by i.id desc limit 100`
   const stopped = await stoppedOf(rows.map((r) => r.person_email))

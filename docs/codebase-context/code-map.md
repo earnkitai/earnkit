@@ -735,6 +735,7 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `app/intro/`: `open/route.ts` (every email's link), `off/route.ts`, `logo/[id]/route.ts`, `opengraph-image.tsx`, `intro.css`
 - `app/test/`: the local test pages (`on.ts` is their switch)
 - `lib/intros/who.ts` (cookies), `logo.ts`, `shown.ts` (towers, and the owner's yes to them), `money-back.ts` (its words, safe in the browser); `lib/safe-fetch.ts`
+- `lib/intros/ai.ts` (one question to the model, tries of a day), `fake-ai.ts`, `makes.ts` (the line about what they make), `suggest.ts` (pairs for the owner); `app/(intros)/Makes.tsx`, `intros/makes/`, `app/intro/line/route.ts`
 - `app/ui/CreatorsHome.tsx`: `/` for creators with intros off, `/creators/join` with them on; `app/ui/front/CallsHome.tsx`: the v8.0 calls home, off only
 - `lib/front/meta.ts` + `lib/og/city-card.tsx`: titles and cards of both home pages
 - `app/admin/`: `IntroDesk.tsx`, `intro-actions.ts`, `desk.css`, `logo/[id]/`; `lib/intros/desk.ts`; `app/(intros)/i/[code]/OwnerIntro.tsx` (read-only)

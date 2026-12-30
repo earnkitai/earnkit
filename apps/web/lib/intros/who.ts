@@ -2,7 +2,7 @@ import { cookies } from 'next/headers'
 import type { NextResponse } from 'next/server'
 import { cookieOptions, getSession } from '../auth/session'
 import type { Asker } from './base'
-import { readLink, type Link } from './links'
+import { isWhole, readLink, type Link } from './links'
 import { personOfLink, personOfX } from './people'
 
 /**
@@ -26,12 +26,12 @@ const linksIn = (jar: Jar) => jar.getAll().filter((c) => isOurs(c.name)).flatMap
   const link = readLink(value)
   return link && opensPages(link) ? [{ name, link }] : []
 })
-const opensPages = (l: Link) => l.kind === 'intro' || l.kind === 'person'
+const opensPages = (l: Link) => l.kind === 'intro' || isWhole(l)
 const sameReader = (a: Link, b: Link) => a.personId === b.personId && a.address === b.address
 
 /** Whose links these are, and the links. The one that opens everything comes first. */
 async function opened(): Promise<{ person: { id: number; name: string; xUserId: string | null }; links: Link[] } | null> {
-  const links = linksIn(await cookies()).map((c) => c.link).sort((a, b) => +(b.kind === 'person') - +(a.kind === 'person'))
+  const links = linksIn(await cookies()).map((c) => c.link).sort((a, b) => +isWhole(b) - +isWhole(a))
   for (const link of links) {
     const person = await personOfLink(link)
     if (person) return { person, links: links.filter((l) => sameReader(l, link)) }
@@ -47,7 +47,7 @@ const xHere = async () => (await getSession())?.xUserId ?? null
 export async function asker(code?: string): Promise<Asker> {
   const [xUserId, it] = await Promise.all([xHere(), opened()])
   if (!it) return { xUserId, link: null }
-  return { xUserId: it.person.xUserId === xUserId ? xUserId : null, link: it.links.find((l) => l.kind === 'person' || l.code === code) ?? it.links[0] }
+  return { xUserId: it.person.xUserId === xUserId ? xUserId : null, link: it.links.find((l) => isWhole(l) || l.code === code) ?? it.links[0] }
 }
 /** The intros whose own links were opened here, newest first. */
 export async function introsOpened(): Promise<string[]> {
@@ -77,7 +77,8 @@ export async function hereByLink(): Promise<string | null> {
 /** What a link would do here. from: who this browser acts as now, when that is somebody else. Null for a link that opens nothing. */
 export async function lookAtLink(token: string): Promise<{ link: Link; name: string; from: string | null } | null> {
   const link = readLink(token)
-  const p = link && opensPages(link) ? await personOfLink(link) : null
+  // A typed one is for the cookie alone: as an address it would hand on what only the code proves.
+  const p = link && opensPages(link) && link.kind !== 'typed' ? await personOfLink(link) : null
   if (!p) return null
   const [x, now] = await Promise.all([xHere(), opened()])
   const me = now?.person ?? (x ? await personOfX(x) : null)
@@ -90,6 +91,8 @@ export const linkPath = (link: Link, say: unknown): string => (link.kind === 'in
 export async function keepLink(token: string, link: Link): Promise<void> {
   const jar = await cookies()
   const name = cookieOf(link)
+  // A link from an email never takes the place of the code they typed here, which says more.
+  if (link.kind === 'person' && linksIn(jar).some((c) => c.link.kind === 'typed' && sameReader(c.link, link))) return
   const others = linksIn(jar).filter((c) => c.name !== name)
   const mine = others.filter((c) => sameReader(c.link, link))
   for (const c of others) if (!mine.slice(1 - KEPT).includes(c)) jar.delete(c.name)
@@ -106,7 +109,7 @@ export async function keepWaiting(token: string | null): Promise<void> {
   if (token) jar.set(WAITING, token, options(3600))
   else jar.delete(WAITING)
 }
-/** The code was right. signIn: a person link; null for an X account, which is itself again whatever link was opened here. */
+/** The code was right. signIn: a typed link; null for an X account, which is itself again whatever link was opened here. */
 export async function arrived(signIn: string | null): Promise<void> {
   const link = readLink(signIn)
   if (link) await keepLink(signIn!, link)

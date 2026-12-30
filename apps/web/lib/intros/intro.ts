@@ -4,7 +4,7 @@ import { now as clockNow } from '../clock'
 import { sql } from '../db'
 import { isTeam, isTiming, type Field, type Meet, type Team, type Timing } from '../intro-terms'
 import { DAY_MS, inTx, oneAtATime, queue, type Asker, type IntroEmailKind, type OwnerWhy, type RefundWhy, type Tx } from './base'
-import { addressKey } from './links'
+import { addressKey, isWhole } from './links'
 import { approve, ASKED_LATELY, LOOKS_DIFFERENT, mayAsk, statedNeed, stillGood, toFitting } from './match'
 import { hasStopped, opens, stoppedOf } from './people'
 
@@ -55,7 +55,7 @@ export const isCode = (v: unknown): v is string => typeof v === 'string' && /^[a
 function is(who: Asker, i: IntroRow, id: number, xUserId: string | null, email: string): boolean {
   if (who.xUserId && who.xUserId === xUserId) return true
   const l = who.link
-  return !!l && opens(l, { id, email }) && (l.kind === 'person' || (l.kind === 'intro' && l.code === i.code))
+  return !!l && opens(l, { id, email }) && (isWhole(l) || (l.kind === 'intro' && l.code === i.code))
 }
 export const isFounder = (who: Asker, i: IntroRow) => is(who, i, i.founderId, i.founderX, i.founderEmail)
 export const isPerson = (who: Asker, i: IntroRow) => is(who, i, i.personId, i.personX, i.personEmail)

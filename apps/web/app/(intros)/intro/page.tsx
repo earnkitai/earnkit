@@ -30,7 +30,7 @@ export default async function IntroPage({ searchParams }: Props) {
       mine={answers ? { ...mine, site: answers.site.replace(/^https:\/\//, '') } : mine}
       waiting={waits || !!waiting.link}
       codeElsewhere={!!x.xUserId && !!waiting.link}
-      me={me && { name: me.name, makes: me.makes, shown: me.shown, photo: me.photo }}
+      me={me && { name: me.name, makes: me.makes, own: me.own, shown: me.shown, photo: me.photo }}
     />
   );
 }

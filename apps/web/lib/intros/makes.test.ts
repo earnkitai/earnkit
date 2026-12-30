@@ -6,8 +6,9 @@ import type { Answer, Web } from '../safe-fetch'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { askModel, takeTry, type Model } from './ai'
 import { fakeAi, fakeAiOn } from './fake-ai'
-import { cleanMakes, draftMakes, DRAFTS_A_DAY, pageText, setMakes } from './makes'
-import { confirmPerson, mySettings, savePerson } from './people'
+import { cleanMakes, draftMakes, DRAFTS_A_DAY, OWN_DRAFTS_A_DAY, pageText, setMakes } from './makes'
+import { confirmAgain, confirmPerson, mySettings, savePerson, SHOW_ITS_YOU } from './people'
+import { readLink } from './links'
 import { approveNow, codeIn, later, linkTo, lookNow, OWNER, seedIntro, seedNeeder, seedPerson } from './test-people'
 import { viewIntro, type FounderView, type PersonView } from './view'
 
@@ -167,6 +168,47 @@ test('what they confirm is shown once the owner said yes to it, and a change wai
   assert.equal((await row(f)).makes, null)
   assert.equal(await seen(), LINE, 'as approved, whatever changed since')
 })
+test('a link from an email reads the line and never changes it, nor starts a look; their X account and a typed code do', db, async () => {
+  const [f, p] = [await seedPerson({ x: 'x-f' }), await seedNeeder({ x: null, email: 'p@example.com' })]
+  const code = await seedIntro(f, p, 'asked', NOW)
+  await sql`update intro_people set makes = 'bread', makes_draft = 'marker draft'`
+  const [w, m] = [web(), model()]
+  for (const [id, x] of [[f, 'x-f'], [p, null]] as const) {
+    for (const link of [await linkTo('intro', id, code), await linkTo('person', id)]) {
+      // Also beside the X session of somebody else.
+      for (const who of [{ link }, { link, xUserId: 'x-else' }]) {
+        assert.deepEqual(await setMakes(who, 'something else'), { error: SHOW_ITS_YOU })
+        const s = (await mySettings(who))!
+        assert.deepEqual([s.makes, s.makesDraft, s.own, s.viaX], ['bread', null, false, !!x])
+        await sql`update intro_people set makes = null where id = ${id}`
+        assert.equal(await draftMakes(who, { via: w, model: m, now: NOW }), null)
+        await sql`update intro_people set makes = 'bread' where id = ${id}`
+      }
+    }
+  }
+  assert.deepEqual([w.went.length, m.asked.length], [0, 0])
+  await seedPerson({ x: 'x-else' })
+  assert.deepEqual(await setMakes({ xUserId: 'x-else' }, 'mine'), { ok: true })
+  assert.deepEqual([(await row(f)).makes, (await row(p)).makes], ['bread', 'bread'])
+  // Their own X account, also while their own link is open, and the code.
+  assert.deepEqual(await setMakes({ xUserId: 'x-f', link: await linkTo('person', f) }, 'one'), { ok: true })
+  assert.deepEqual(await setMakes({ link: await linkTo('typed', p) }, 'two'), { ok: true })
+  assert.deepEqual([(await row(f)).makes, (await row(p)).makes], ['one', 'two'])
+  // A code typed for an address they left since says nothing any more.
+  const old = await linkTo('typed', p)
+  await sql`update intro_people set email = 'new@example.com' where id = ${p}`
+  assert.ok('error' in (await setMakes({ link: old }, 'three')))
+})
+test('whoever came by a link asks for a code to their own address, and typing it is the proof', db, async () => {
+  const p = await seedPerson({ x: null, email: 'p@example.com' })
+  const link = await linkTo('person', p)
+  const r = await confirmAgain({ link, ip: 'prove-1', prove: true }, NOW)
+  assert.ok('ok' in r && r.confirm && r.waiting)
+  const done = await confirmPerson({ link: readLink(r.waiting!, NOW) }, await codeIn(p, NOW), NOW)
+  assert.ok('ok' in done && done.signIn)
+  assert.deepEqual(await setMakes({ link: readLink(done.signIn!, NOW) }, LINE), { ok: true })
+  assert.equal((await row(p)).makes, LINE)
+})
 test('the line of the person never reaches the founder before they pay, nor a draft after', db, async () => {
   const [f, p] = [await seedPerson({ x: 'x-f' }), await seedNeeder({ x: 'x-p' })]
   await sql`update intro_people set makes = 'marker line', makes_draft = 'marker draft' where id = ${p}`
@@ -186,6 +228,25 @@ test('another website clears the line, the draft and the try; the same one keeps
   assert.equal((await row(id)).makes, LINE)
   assert.ok('ok' in (await savePerson({ ...FORM, site: 'other.example' }, who, NOW)))
   assert.deepEqual({ ...(await row(id)) }, { makes: null, makes_draft: null, makes_at: null })
+})
+test('one person has three looks a day, whatever website they have by now', db, async () => {
+  const id = await seedPerson({ x: 'x-a' })
+  await sql`insert into creators (x_user_id, handle, handle_lc, name, x_followers, x_verified) values ('x-a', 'a', 'a', 'First name', 1, false)`
+  await sql`update intro_people set email = ${FORM.email} where id = ${id}`
+  const [w, m] = [web(), model(new Error('down'))]
+  const go = async (n: number, now: Date) => {
+    assert.ok('ok' in (await savePerson({ ...FORM, site: `site-${n}.example` }, { xUserId: 'x-a', ip: `looks-${n}` }, now)))
+    await draftMakes({ xUserId: 'x-a' }, { via: w, model: m, now })
+  }
+  for (let n = 0; n < 8; n++) await go(n, NOW)
+  assert.deepEqual([w.went.length, m.asked.length, (await sql`select 1 from intro_ai`).length], [OWN_DRAFTS_A_DAY, OWN_DRAFTS_A_DAY, OWN_DRAFTS_A_DAY])
+  // Nobody else is held up by them.
+  await seedPerson({ x: 'x-b' })
+  assert.equal(await draftMakes({ xUserId: 'x-b' }, { via: web(), model: model(), now: NOW }), LINE)
+  await go(9, later(NOW, 1))
+  assert.equal(w.went.length, OWN_DRAFTS_A_DAY + 1)
+  await sql`truncate intro_ai`
+  assert.equal((await Promise.all(Array.from({ length: 6 }, () => takeTry('makes', DRAFTS_A_DAY, NOW, { personId: id, aDay: OWN_DRAFTS_A_DAY })))).filter(Boolean).length, OWN_DRAFTS_A_DAY)
 })
 test('a form taken into another row does the same', db, async () => {
   for (const site of ['acme.example', 'other.example']) {

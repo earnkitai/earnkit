@@ -56,14 +56,16 @@ create table if not exists kit.intro_addresses (
   confirms timestamptz[] not null default '{}' check (cardinality(confirms) <= 3)
 );
 
--- Every time we asked the model, for the limits of a day (lib/intros/ai.ts). Not whom or what about.
+-- Every time we asked the model, for the limits of a day (lib/intros/ai.ts). Not what about.
 create table if not exists kit.intro_ai (
   id bigserial primary key,
   what text not null check (what in ('makes', 'suggest')),
   at timestamptz not null,
+  person_id bigint references kit.intro_people (id) on delete set null, -- makes: whose, whatever website they have by now
   done boolean not null default false -- suggest: it answered, so who joined or changed until then has been looked at
 );
 create index if not exists intro_ai_idx on kit.intro_ai (what, at);
+create index if not exists intro_ai_person_idx on kit.intro_ai (person_id);
 
 -- One pair, once, whichever of the two is the founder. The states and who moves them are in lib/intros/intro.ts.
 create table if not exists kit.intros (

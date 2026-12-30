@@ -32,14 +32,19 @@ test('a changed link opens nothing', () => {
 })
 
 test('each kind lasts as long as it says', () => {
-  const at = (kind: 'intro' | 'person' | 'waiting' | 'off', days: number) => readLink(signLink({ kind, personId: 7, code: CODE, email: MAIL }, NOW), new Date(NOW.getTime() + days * DAY))
+  const at = (kind: 'intro' | 'person' | 'typed' | 'waiting' | 'off', days: number) => readLink(signLink({ kind, personId: 7, code: CODE, email: MAIL }, NOW), new Date(NOW.getTime() + days * DAY))
   assert.ok(at('intro', 30) && !at('intro', 30.01))
   assert.ok(at('person', 30) && !at('person', 30.01))
+  assert.ok(at('typed', 30) && !at('typed', 30.01))
   assert.ok(at('waiting', 1 / 24) && !at('waiting', 1.01 / 24))
   assert.ok(at('off', 5000))
   assert.equal(at('off', -1), null, 'not signed in the future')
 })
 
+test('an emailed person link can not be made into one for a typed code', () => {
+  const l = signLink({ kind: 'person', personId: 7, email: MAIL }, NOW)
+  assert.equal(readLink(l.replace(/^person/, 'typed'), NOW), null)
+})
 test('without a time given, the clock is lib/clock.ts', () => {
   const t = signLink({ kind: 'person', personId: 7, email: MAIL })
   try {

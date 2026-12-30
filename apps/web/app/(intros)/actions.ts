@@ -82,10 +82,10 @@ export async function notMe(): Promise<void> {
 
 /** Who they are here now, for "You're in." */
 /** makes: what they confirmed. The draft comes later, from /intro/line, as it can take a while. */
-export type Me = { name: string; makes: string | null; shown: boolean; photo: boolean }
+export type Me = { name: string; makes: string | null; /** They may change that. */ own: boolean; shown: boolean; photo: boolean }
 const meOf = async (who: Asker): Promise<Me> => {
   const s = await mySettings(who)
-  return { name: s?.name ?? '', makes: s?.makes ?? null, shown: s?.shown === true, photo: s?.photo === true }
+  return { name: s?.name ?? '', makes: s?.makes ?? null, own: s?.own === true, shown: s?.shown === true, photo: s?.photo === true }
 }
 
 /** withX: the page took them for signed in. If that ran out meanwhile, they sign in again and nothing is saved as someone else. */
@@ -121,9 +121,9 @@ export async function typeCode(code: string): Promise<{ ok: true; me: Me } | Fai
 }
 
 /** Where a new code goes: the address that waits, or their own one after "Stop these emails". */
-const again = (by: () => Promise<Asker>) =>
+const again = (by: () => Promise<Asker>, prove = false) =>
   safe('new code', async () => {
-    const r = await confirmAgain({ ...(await by()), ip: clientIp(await headers()) })
+    const r = await confirmAgain({ ...(await by()), ip: clientIp(await headers()), prove })
     if ('error' in r) return failed(r.error)
     if (r.confirm) await keepWaiting(r.waiting)
     after(() => sendNow())
@@ -134,6 +134,10 @@ export async function newCode(): Promise<Answer> {
 }
 export async function emailsOn(): Promise<Answer> {
   return again(asker)
+}
+/** To the address of whoever's link was opened here, so that its reader can show it is them. */
+export async function proveMe(): Promise<Answer> {
+  return again(asker, true)
 }
 
 // ---- settings ----

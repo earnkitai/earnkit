@@ -101,6 +101,12 @@ export async function match(page: Page) {
 }
 export const code = () => db(async (sql) => (await sql`select code from kit.intros order by id desc limit 1`)[0].code as string);
 export const stateOf = () => db(async (sql) => (await sql`select state from kit.intros order by id desc limit 1`)[0].state as string);
+/** As someone who typed their code here: unlike a link, that is never in an address. */
+export async function typed(page: Page, id: number, email: string) {
+  await page.context().clearCookies();
+  await page.goto('/docs');
+  await page.context().addCookies([{ name: 'kit_intro', value: signLink({ kind: 'typed', personId: id, email }), url: new URL(page.url()).origin, httpOnly: true }]);
+}
 /** Opens their pages as a link of ours does. */
 export async function be(page: Page, id: number, email: string) {
   await page.context().clearCookies();

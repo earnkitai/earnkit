@@ -7,7 +7,7 @@ import { getPublic, type Web } from '../safe-fetch'
 import { aiOn, askModel, takeTry, type Model } from './ai'
 import { DAY_MS, type Asker } from './base'
 import { fakeAiOn, fakePage } from './fake-ai'
-import { cleanName, hasBrand, hasMoney, hasTightDot, hasWord, mixed, personIdOf } from './people'
+import { cleanName, hasBrand, hasMoney, hasTightDot, hasWord, mixed, ownRowOf, personIdOf, SHOW_ITS_YOU } from './people'
 
 /**
  * One line about what someone makes, which completes "[Name] makes ...". We write a draft from their own website, and they alone see
@@ -21,6 +21,8 @@ const PAGE_MS = 8_000
 const MODEL_MS = 15_000
 /** Drafts a day, over everyone. */
 export const DRAFTS_A_DAY = 200
+/** And for one person, however often they change their website: enough to correct a mistyped one. */
+export const OWN_DRAFTS_A_DAY = 3
 
 const ADDRESS = /@|:\/\/|www\.|[\p{L}\p{N}-]\u3002\p{L}{2,}/iu
 /** The line tidied, or what is wrong with it. The same for one they typed and one we drafted. */
@@ -104,21 +106,22 @@ async function readSite(site: string, via?: Web): Promise<string | null> {
   }
 }
 
-/** The draft for whoever is asking, from the website of their confirmed row: the one we have, or a new one, tried once a day at most. Null when there is none, or they have a line already. Never throws. */
+/** The draft for whoever may speak for a row (ownRowOf), from its website, once its address is confirmed: the one we have, or a new one, tried once a day at most for one website. Null when there is none, or they have a line already. Never throws. */
 export async function draftMakes(who: Asker, o: { via?: Web; model?: Model; now?: Date } = {}): Promise<string | null> {
   const now = o.now ?? clockNow()
   try {
-    const id = await personIdOf(who)
+    const id = await ownRowOf(who)
     const [had] = id ? await sql`select makes, makes_draft from intro_people where id = ${id}` : []
     if (!had || had.makes) return null
     if (had.makes_draft) return had.makes_draft
     if (!o.model && !aiOn()) return null
     // One of two at once gets to try.
     const [r] = await sql`update intro_people set makes_at = ${now} where id = ${id} and email is not null and (makes_at is null or makes_at <= ${new Date(now.getTime() - DAY_MS)}) returning site`
-    if (!r) return null
+    // Before their website is opened, so that this has the same limit.
+    if (!r || !(await takeTry('makes', DRAFTS_A_DAY, now, { personId: id!, aDay: OWN_DRAFTS_A_DAY }))) return null
     const html = await readSite(r.site, o.via)
     const page = html && pageText(html)
-    if (!page || !hasWord(page.title + page.description + page.text) || !(await takeTry('makes', DRAFTS_A_DAY, now))) return null
+    if (!page || !hasWord(page.title + page.description + page.text)) return null
     const said = Reply.safeParse(await askModel({ system: SYSTEM, data: page, tag: 'website', schema: SCHEMA, maxTokens: 2_000, ms: MODEL_MS, retries: 1 }, o.model))
     const draft = said.success && said.data.clear ? cleanMakes(said.data.line) : null
     if (!draft || 'error' in draft) return null
@@ -131,12 +134,12 @@ export async function draftMakes(who: Asker, o: { via?: Web; model?: Model; now?
   }
 }
 
-/** What they confirmed, or typed themselves. Nothing: the line goes, and the words they picked stand again. */
+/** What they confirmed, or typed themselves. Nothing: the line goes, and the words they picked stand again. Not over an emailed link (ownRowOf): strangers read it. */
 export async function setMakes(who: Asker, typed: string, now: Date = clockNow()): Promise<{ ok: true } | { error: string }> {
   const m = typeof typed === 'string' && typed.trim() === '' ? { line: null } : cleanMakes(typed)
   if ('error' in m) return m
-  const id = await personIdOf(who)
-  if (!id) return { error: SIGN_IN }
+  const id = await ownRowOf(who)
+  if (!id) return { error: (await personIdOf(who)) ? SHOW_ITS_YOU : SIGN_IN }
   await sql`update intro_people set makes = ${m.line}, updated_at = ${now} where id = ${id}`
   return { ok: true }
 }
