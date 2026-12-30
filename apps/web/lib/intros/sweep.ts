@@ -1,7 +1,7 @@
 import { now as clockNow } from '../clock'
 import { sql } from '../db'
 import { DAY_MS, introsOn, queue, type IntroEmailKind, type Tx } from './base'
-import { expireDue } from './intro'
+import { endMetQuestions, expireDue } from './intro'
 import { sendDue } from './mail'
 import { findMatches } from './match'
 import { queueOwnerNews } from './owner-mail'
@@ -35,7 +35,7 @@ async function moneyOpen(now: Date): Promise<boolean> {
   return r.open
 }
 /** The steps that also run while intros are off: they ask nobody and introduce nobody. */
-const MONEY_STEPS = ['payments', 'emails', 'refunds', 'owner']
+const MONEY_STEPS = ['answers', 'payments', 'emails', 'refunds', 'owner']
 
 /** The route's caller waits 5 minutes for everything, the bookings' sweep included. */
 const BUDGET_MS = 150_000
@@ -43,7 +43,8 @@ const BUDGET_MS = 150_000
 const OWNER_MS = 10_000
 
 /**
- * The intros' part of the hourly sweep (app/api/sweep). The order matters: payments first, as a yes whose payment
+ * The intros' part of the hourly sweep (app/api/sweep). The order matters: refunds nobody answered about before the payments, which send
+ * them back; those before the end of time, as a yes whose payment
  * page has just ended unpaid may then expire; what the time makes due and new matches before the emails; the owner last, with what this run found. A step that fails
  * is logged and the others go on; what is left waits for the next hour. Safe to run twice at once. ok: every step ran without
  * failing, and there is a way to send email. While intros are off only money is looked after (MONEY_STEPS, and MONEY_MAIL in mail.ts), for whoever
@@ -58,6 +59,7 @@ export async function sweepIntros(now: Date = clockNow(), budgetMs = BUDGET_MS):
   const clock = () => new Date(clockNow().getTime() + offset)
   const out: { ok: boolean; [step: string]: unknown } = { ok: true }
   const steps: [string, number, (ms: number) => Promise<unknown>][] = [
+    ['answers', 0, () => endMetQuestions(now)],
     ['payments', 60_000, (ms) => settleOpen(now, ms)],
     ['expired', 0, () => expireDue(now)],
     ['forms', 0, () => dropForms(now)],

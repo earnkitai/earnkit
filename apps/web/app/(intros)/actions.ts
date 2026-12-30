@@ -8,7 +8,7 @@ import { BAD_CALL_LINK } from '../../lib/calls/profile'
 import { SIGN_IN } from '../../lib/home'
 import type { Field, Team, Timing } from '../../lib/intro-terms'
 import { introsOn, type Asker } from '../../lib/intros/base'
-import { askRefund, EMAILS_OFF, FOUNDER_EMAILS_OFF, introduce, NOT_FOUND, sayMet, sayNo, sayYes, type Moved } from '../../lib/intros/intro'
+import { askRefund, EMAILS_OFF, FOUNDER_EMAILS_OFF, introduce, NOT_FOUND, saidTheyMet, sayMet, sayNo, sayYes, type Moved } from '../../lib/intros/intro'
 import { readLink } from '../../lib/intros/links'
 import { keepLogo } from '../../lib/intros/logo'
 import { sendNow } from '../../lib/intros/mail'
@@ -218,6 +218,10 @@ export async function introduceUs(code: string, bookingLink: string): Promise<An
 /** The answer is that the money is owed, which is stored. Asking Stripe for it takes a while, so that comes after. */
 export async function moneyBack(code: string, why: 'not_right' | 'not_met'): Promise<Answer> {
   return move('refund', code, (who) => askRefund(code, who, why), async (r) => 'state' in r && r.state === 'refunding' && doRefund(code))
+}
+/** The person's answer, once the founder said it didn't happen. */
+export async function theyMet(code: string, says: 'met' | 'not_met'): Promise<Answer> {
+  return move('answer', code, (who) => saidTheyMet(code, who, says), async (r) => 'state' in r && r.state === 'refunding' && doRefund(code))
 }
 export async function weMet(code: string): Promise<Answer> {
   return move('met', code, (who) => sayMet(code, who))

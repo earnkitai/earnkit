@@ -15,7 +15,8 @@ import { hasStopped, opens, stoppedOf } from './people'
  *   found -> asked -> yes -> paid -> introduced -> met
  *   ends: dropped (owner, or one of the two stopped our emails), no (person), passed (founder), expired (7 days without an
  *         answer, or without a payment)
- *   money back: paid or introduced -> refunding -> refunded, by way of refund_asked when the owner has to look first
+ *   money back: paid or introduced -> refunding -> refunded, by way of refund_asked while the person is asked whether they met, or
+ *         when the owner has to look first (refund_by)
  *
  * Anyone who is not part of it gets NOT_FOUND, the same as for a code that doesn't exist.
  */
@@ -25,10 +26,14 @@ export type IntroState = 'found' | 'asked' | 'yes' | 'paid' | 'introduced' | 'me
 /** Days to say yes or no, and then days to pay. */
 export const ANSWER_DAYS = 7
 export const PAY_DAYS = 7
+/** Days the person has to say whether the two met, once the founder said they didn't. The founder reads this number too. */
+export const MEET_ANSWER_DAYS = 3
 
 export const NOT_FOUND = "We couldn't find that intro."
 export const MOVED_ON = 'This has already moved on. Refresh to see where it is.'
 export const TOO_LATE = 'This one has run out of time.'
+/** To the person, once their answer changes nothing any more. */
+export const SETTLED = 'Thanks. This one is settled already.'
 export const ALREADY_PAID = 'This intro is paid already.'
 export const NO_LONGER_FITS = 'This no longer fits, or one of them stopped our emails. We dropped it.'
 /** To the person, who said stop and then yes. */
@@ -38,15 +43,17 @@ export const FOUNDER_EMAILS_OFF = 'The introduction is an email to you both, and
 /** To the founder: the person can't be reached any more. After paying, the money is theirs to take back (askRefund). */
 export const UNREACHABLE = "We can't reach this person any more, so we can't introduce you."
 
+/** What either side says about it. */
+export type Met = 'met' | 'not_met'
 export type IntroRow = {
   id: number; code: string; founderId: number; personId: number; founderX: string | null; personX: string | null; founderEmail: string; personEmail: string
   byHand: boolean; state: IntroState; need: Field | null; kind: Meet | null; team: Team | null; timing: Timing | null; priceCents: number; bookingLink: string | null; checkoutId: string | null; checkoutKey: string | null; paymentId: string | null
-  refundId: string | null; refundWhy: RefundWhy | null; askedAt: Date | null; answeredAt: Date | null; introducedAt: Date | null; refundingAt: Date | null; ownerWhy: OwnerWhy | null; byHandWhy: OwnerWhy | null
+  refundId: string | null; refundWhy: RefundWhy | null; refundBy: 'person' | 'owner' | null; personAskedAt: Date | null; personSays: Met | null; askedAt: Date | null; answeredAt: Date | null; introducedAt: Date | null; refundingAt: Date | null; ownerWhy: OwnerWhy | null; byHandWhy: OwnerWhy | null
 }
 export const toIntro = (r: Record<string, any>): IntroRow => ({
   id: Number(r.id), code: r.code, founderId: Number(r.founder_id), personId: Number(r.person_id), founderX: r.founder_x, personX: r.person_x, founderEmail: r.founder_email, personEmail: r.person_email,
   byHand: r.by_hand, state: r.state, need: r.need, kind: r.kind, team: r.team, timing: r.timing, priceCents: r.price_cents, bookingLink: r.booking_link, checkoutId: r.checkout_id, checkoutKey: r.checkout_key, paymentId: r.payment_id,
-  refundId: r.refund_id, refundWhy: r.refund_why, askedAt: r.asked_at, answeredAt: r.answered_at, introducedAt: r.introduced_at, refundingAt: r.refunding_at, ownerWhy: r.owner_why, byHandWhy: r.by_hand_why,
+  refundId: r.refund_id, refundWhy: r.refund_why, refundBy: r.refund_by, personAskedAt: r.person_asked_at, personSays: r.person_says, askedAt: r.asked_at, answeredAt: r.answered_at, introducedAt: r.introduced_at, refundingAt: r.refunding_at, ownerWhy: r.owner_why, byHandWhy: r.by_hand_why,
 })
 
 export const isCode = (v: unknown): v is string => typeof v === 'string' && /^[a-z2-7]{10}$/.test(v)
@@ -70,7 +77,7 @@ export const overdue = (i: IntroRow, now: Date): boolean =>
 
 /** An intro with who its two people are, for toIntro. */
 export const COLUMNS = `i.id, i.code, i.founder_id, i.person_id, i.by_hand, i.state, i.need, i.kind, i.team, i.timing, i.price_cents, i.booking_link, i.checkout_id, i.checkout_key, i.payment_id,
-  i.refund_id, i.refund_why, i.asked_at, i.answered_at, i.introduced_at, i.refunding_at, i.owner_why, i.by_hand_why, f.x_user_id as founder_x, p.x_user_id as person_x, f.email as founder_email, p.email as person_email`
+  i.refund_id, i.refund_why, i.refund_by, i.person_asked_at, i.person_says, i.asked_at, i.answered_at, i.introduced_at, i.refunding_at, i.owner_why, i.by_hand_why, f.x_user_id as founder_x, p.x_user_id as person_x, f.email as founder_email, p.email as person_email`
 
 /** The intro with its row locked until the transaction ends. Also for the payment steps, which keep their checkout on it. */
 export async function lockIntro(tx: Tx, code: string): Promise<IntroRow | null> {
@@ -198,29 +205,74 @@ export const sayMet = (code: string, who: Asker, now: Date = clockNow()): Promis
   move(code, now, (i) => isFounder(who, i), ['introduced'], () => ({ to: 'met', set: { met_at: now } }))
 
 /**
- * The founder wants the money back: not_right before the introduction, not_met after it. Their first goes straight to
- * refunding; any later one is still promised, but waits for the owner (refund_asked), so nobody can pay, read the name, take
- * the money back and do it again. Earlier ones are found by the founder's row, the address they had when they paid, and the
- * card. When the introduction can't happen because the person stopped our emails, it always goes straight back and counts for
- * nothing; so does money that came too late (markPaid).
+ * The founder wants the money back: not_right before the introduction, not_met after it.
+ *
+ * - not_right: their first goes straight to refunding (firstOrOwner).
+ * - not_met: the person is asked too (saidTheyMet), and their first goes back once they agree or don't answer in 3 days. If they stopped our
+ *   emails nobody can ask them, so the owner decides. If the introduction never went out there is nothing to ask.
+ * - When the introduction can't happen because the person stopped our emails, it always goes straight back and counts for nothing; so
+ *   does money that came too late (markPaid).
  */
 export async function askRefund(code: string, who: Asker, why: 'not_right' | 'not_met', now: Date = clockNow()): Promise<Moved> {
   if (why !== 'not_right' && why !== 'not_met') return { error: MOVED_ON }
   return move(code, now, (i) => isFounder(who, i), [why === 'not_right' ? 'paid' : 'introduced'], async (i, tx) => {
-    if (i.state === 'paid' && (await hasStopped(i.personEmail, tx))) return { to: 'refunding', set: { refund_why: 'stopped', refunding_at: now } }
-    // Two intros refunded at the same moment must not both be the first.
-    await oneAtATime(tx, 'refund')
-    const [before] = await tx`select 1 from intros o join intros me on me.id = ${i.id}
-      where o.id <> me.id and o.refund_why in ('not_right', 'not_met')
-        and (o.founder_id = me.founder_id or o.founder_address = me.founder_address or o.card_fingerprint = me.card_fingerprint) limit 1`
-    return before ? { to: 'refund_asked', set: { refund_why: why, refund_asked_at: now } } : { to: 'refunding', set: { refund_why: why, refunding_at: now } }
+    const stopped = await hasStopped(i.personEmail, tx)
+    if (i.state === 'paid' && stopped) return { to: 'refunding', set: { refund_why: 'stopped', refunding_at: now } }
+    const asked = { refund_why: why, refund_asked_at: now }
+    const [went] = why === 'not_met' ? await tx`select 1 from intro_emails where dedupe_key = ${`meet:${i.code}`} and (sent_at is not null or maybe_at is not null)` : []
+    if (!went) return firstOrOwner(tx, i, asked, now)
+    if (stopped) return { to: 'refund_asked', set: { ...asked, refund_by: 'owner' } }
+    return { to: 'refund_asked', set: { ...asked, refund_by: 'person', person_asked_at: now }, email: 'did_you_too' }
   })
 }
+/**
+ * The money may go now: a founder's first refund does, any later one is still promised but waits for the owner, so nobody can pay, read the
+ * name, take the money back and do it again. Judged here, when it would go, and not when they asked: of two that waited at the same time only
+ * one is the first, and one that is not going back takes nobody's first. Earlier ones are found by the founder's row, the address they had when they
+ * paid, and the card.
+ */
+async function firstOrOwner(tx: Tx, i: IntroRow, set: Record<string, unknown>, now: Date): Promise<Change> {
+  await oneAtATime(tx, 'refund')
+  const [before] = await tx`select 1 from intros o join intros me on me.id = ${i.id}
+    where o.id <> me.id and o.state in ('refunding', 'refunded') and o.refund_why in ('not_right', 'not_met')
+      and (o.founder_id = me.founder_id or o.founder_address = me.founder_address or o.card_fingerprint = me.card_fingerprint) limit 1`
+  return before ? { to: 'refund_asked', set: { ...set, refund_by: 'owner' } } : { to: 'refunding', set: { ...set, refund_by: null, refunding_at: now } }
+}
+/** Whether the person can still say whether they met. */
+export const maySayMet = (i: IntroRow, now: Date): boolean => i.state === 'refund_asked' && i.refundBy === 'person' && now.getTime() < i.personAskedAt!.getTime() + MEET_ANSWER_DAYS * DAY_MS
 
-/** The owner's tap on a refund that waited. */
+/** The person says whether the two met. It didn't happen: the founder's first refund goes out. They met: the owner decides. Too late, or decided already: nothing changes. */
+export async function saidTheyMet(code: string, who: Asker, says: Met, now: Date = clockNow()): Promise<Moved> {
+  if (says !== 'met' && says !== 'not_met') return { error: MOVED_ON }
+  return inTx(async (tx): Promise<Moved> => {
+    const i = await lockIntro(tx, code)
+    if (!i || !isPerson(who, i)) return { error: NOT_FOUND }
+    // Only who was asked may know that there was a question.
+    if (!maySayMet(i, now)) return { error: i.personAskedAt ? SETTLED : MOVED_ON }
+    const said = { person_says: says }
+    return save(tx, i, says === 'met' ? { to: 'refund_asked', set: { ...said, refund_by: 'owner' } } : await firstOrOwner(tx, i, said, now), now)
+  })
+}
+/** The sweep: whoever didn't answer in 3 days doesn't hold up the money. Returns how many. */
+export async function endMetQuestions(now: Date = clockNow()): Promise<number> {
+  let n = 0
+  for (const { code } of await sql`select code from intros where refund_by = 'person' and person_asked_at <= ${new Date(now.getTime() - MEET_ANSWER_DAYS * DAY_MS)} order by person_asked_at, id`) {
+    const r = await inTx(async (tx): Promise<Moved | null> => {
+      const i = await lockIntro(tx, code)
+      return i?.refundBy === 'person' && !maySayMet(i, now) ? save(tx, i, await firstOrOwner(tx, i, {}, now), now) : null
+    })
+    if (r && 'state' in r) n++
+  }
+  return n
+}
+/** The mailer: the person stopped our emails before that question went out, so nobody can ask them, and the owner decides. */
+export const cantAsk = (code: string) =>
+  sql`update intros set refund_by = 'owner', person_asked_at = null where code = ${code} and refund_by = 'person'`
+
+/** The owner's tap: on a refund that waits for them, or for the person's answer. */
 export async function approveRefund(code: string, who: Asker, now: Date = clockNow()): Promise<Moved> {
   if (!isOwner(who.xUserId)) return { error: NOT_YOU }
-  return move(code, now, () => true, ['refund_asked'], () => ({ to: 'refunding', set: { refunding_at: now } }))
+  return move(code, now, () => true, ['refund_asked'], () => ({ to: 'refunding', set: { refund_by: null, refunding_at: now } }))
 }
 
 // ---- the mailer ----

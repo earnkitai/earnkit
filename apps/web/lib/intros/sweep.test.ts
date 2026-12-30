@@ -337,7 +337,7 @@ test('when the time is used up the rest waits for the next hour', db, async () =
   await introduced()
   const r = (await sweepIntros(NOW, 0))!
   const { ok, owner, ...rest } = r
-  assert.ok(ok && Object.values(rest).length === 8 && Object.values(rest).every((x) => x === 'no time'))
+  assert.ok(ok && Object.values(rest).length === 9 && Object.values(rest).every((x) => x === 'no time'))
   // The owner's turn comes all the same, and takes one waiting email along.
   assert.equal((owner as { sent: number }).sent, 1)
 })
@@ -425,7 +425,7 @@ const switchedOff = async <T>(run: () => Promise<T>): Promise<T> => {
 }
 /** Every step that ran, sorted. */
 const ran = (r: object | null) => r && Object.keys(r).filter((k) => k !== 'ok').sort()
-const MONEY = ['emails', 'owner', 'payments', 'refunds']
+const MONEY = ['answers', 'emails', 'owner', 'payments', 'refunds']
 
 test('switched off with no money open, the sweep does nothing', db, async () => {
   for (const state of ['found', 'asked', 'yes', 'no', 'introduced', 'met']) {
@@ -501,4 +501,28 @@ test('the intros get what the bookings leave of the time', db, async (t) => {
   const { intros } = await (await POST(request)).json()
   assert.equal(intros.payments, 'no time')
   assert.equal(typeof intros.owner, 'object')
+})
+
+test('a refund nobody answered about goes out after three days, also while intros are off, and the owner hears only of what waits for them', db, async () => {
+  for (const off of [false, true]) {
+    await resetKitForTests()
+    await fresh('introduced')
+    await sql`insert into intro_emails (dedupe_key, kind, intro_id, sent_at) select 'meet:' || code, 'meet', id, ${NOW} from intros`
+    await sql`update intros set state = 'refund_asked', refund_why = 'not_met', refund_by = 'person', person_asked_at = ${NOW}, refund_asked_at = ${NOW}`
+    const go = (at: Date) => (off ? switchedOff(() => sweepIntros(at)) : sweepIntros(at))
+    await go(later(NOW, 2))
+    assert.equal((await intro()).state, 'refund_asked')
+    assert.deepEqual(subjects(), [], 'nothing for the owner to do')
+    assert.equal((await go(later(NOW, 3)))!.answers, 1)
+    assert.ok(['refunding', 'refunded'].includes((await intro()).state))
+  }
+})
+test('the owner reads what the person said about a refund', db, async () => {
+  await fresh('found')
+  await sql`delete from intros`
+  const c = await seedIntro(f, p, 'refund_asked', NOW, { why: 'not_met', by: 'person' })
+  await sql`update intros set refund_by = 'owner', person_says = 'met' where code = ${c}`
+  await queueOwnerNews(NOW)
+  await mail(NOW)
+  assert.match(toOwner()[0].text, /Founder Name asked for their money back: they didn’t meet\. Person Name says they met\. Intro/)
 })

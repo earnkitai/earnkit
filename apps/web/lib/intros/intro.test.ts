@@ -6,7 +6,7 @@ import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
 import { inTx, type Asker } from './base'
 import {
-  ALREADY_PAID, approveRefund, askRefund, drop, EMAILS_OFF, expireDue, introduce, lockIntro, markPaid, markRefunded, mayPay, MOVED_ON, NO_LONGER_FITS, NOT_FOUND, pass, sayMet, sayNo, sayYes, TOO_LATE, UNREACHABLE,
+  ALREADY_PAID, approveRefund, askRefund, drop, EMAILS_OFF, endMetQuestions, expireDue, introduce, lockIntro, markPaid, markRefunded, mayPay, MOVED_ON, NO_LONGER_FITS, NOT_FOUND, pass, saidTheyMet, sayMet, sayNo, sayYes, SETTLED, TOO_LATE, UNREACHABLE,
   type IntroState, type Moved,
 } from './intro'
 import { addressKey, type Link } from './links'
@@ -337,6 +337,102 @@ test('two refunds of one founder at once: one goes by itself', db, async () => {
     const out = await Promise.all(codes.map((c) => askRefund(c, FOUNDER, 'not_right', NOW)))
     assert.deepEqual(out.map(error).sort(), ['moved to refund_asked', 'moved to refund_asked', 'moved to refunding'])
   }
+})
+
+/** Introduced, and the email that did it went out. */
+async function met(person = p, o: Parameters<typeof seedIntro>[4] = {}) {
+  const code = await seedIntro(f, person, 'introduced', NOW, o)
+  await sql`insert into intro_emails (dedupe_key, kind, intro_id, sent_at) select 'meet:' || code, 'meet', id, ${NOW} from intros where code = ${code}`
+  return code
+}
+const waits = async (code: string) => { const r = await row(code); return [r.state, r.refund_by, r.person_says] }
+const asked = async () => (await dueEmails()).filter((k) => k.startsWith('did_you_too'))
+
+test('"It didn’t happen": the person is asked, once, and no money moves before', db, async () => {
+  const code = await met()
+  const twice = await Promise.all([1, 2].map(() => askRefund(code, FOUNDER, 'not_met', NOW)))
+  assert.deepEqual(twice.map(error).sort(), [MOVED_ON, 'moved to refund_asked'].sort())
+  assert.deepEqual(await waits(code), ['refund_asked', 'person', null])
+  assert.deepEqual([(await row(code)).person_asked_at, await asked()], [NOW, [`did_you_too:${code}`]])
+})
+test('the person says the same: the first refund goes out, a later one waits for the owner', db, async () => {
+  const [one, two] = [await met(), await met(await seedNeeder({ x: 'x-p2' }))]
+  for (const c of [one, two]) await askRefund(c, FOUNDER, 'not_met', NOW)
+  assert.equal(error(await saidTheyMet(one, PERSON, 'not_met', NOW)), 'moved to refunding')
+  assert.deepEqual([(await row(one)).refunding_at, (await row(one)).refund_why], [NOW, 'not_met'])
+  assert.equal(error(await saidTheyMet(two, { xUserId: 'x-p2' }, 'not_met', NOW)), 'moved to refund_asked')
+  assert.deepEqual(await waits(two), ['refund_asked', 'owner', 'not_met'])
+})
+test('the person says they met: the owner decides, and that takes nobody’s first refund', db, async () => {
+  const code = await met()
+  await askRefund(code, FOUNDER, 'not_met', NOW)
+  assert.equal(error(await saidTheyMet(code, PERSON, 'met', NOW)), 'moved to refund_asked')
+  assert.deepEqual(await waits(code), ['refund_asked', 'owner', 'met'])
+  assert.equal(await endMetQuestions(later(NOW, 30)), 0)
+  assert.equal(error(await askRefund(await seedIntro(f, await seedPerson(), 'paid', NOW), FOUNDER, 'not_right', NOW)), 'moved to refunding')
+  assert.equal(error(await approveRefund(code, BOSS, NOW)), 'moved to refunding')
+})
+test('no answer in three days: the first goes by itself, not a moment before', db, async () => {
+  const [one, two] = [await met(), await met(await seedPerson())]
+  for (const c of [one, two]) await askRefund(c, FOUNDER, 'not_met', NOW)
+  assert.equal(await endMetQuestions(later(NOW, 3, -1)), 0)
+  // Two sweeps at once, and two that waited side by side: one is the first.
+  await Promise.all([1, 2, 3].map(() => endMetQuestions(later(NOW, 3))))
+  assert.deepEqual([await waits(one), await waits(two)].map((w) => w.slice(0, 2)).sort(), [['refund_asked', 'owner'], ['refunding', null]])
+})
+test('two who agree at once: one refund goes by itself', db, async () => {
+  for (let i = 0; i < 3; i++) {
+    await fresh()
+    const [one, two] = [await met(), await met(await seedNeeder({ x: 'x-p2' }))]
+    for (const c of [one, two]) await askRefund(c, FOUNDER, 'not_met', NOW)
+    const out = await Promise.all([saidTheyMet(one, PERSON, 'not_met', NOW), saidTheyMet(two, { xUserId: 'x-p2' }, 'not_met', NOW)])
+    assert.deepEqual(out.map(error).sort(), ['moved to refund_asked', 'moved to refunding'])
+  }
+})
+test('an answer that is late, second, or after the owner acted changes nothing', db, async () => {
+  const cases: Record<string, (c: string) => Promise<unknown>> = {
+    'three days over, before the sweep': async (c) => { await sql`update intros set person_asked_at = ${later(NOW, -3)} where code = ${c}` },
+    'three days over, swept': async (c) => { await sql`update intros set person_asked_at = ${later(NOW, -3)} where code = ${c}`; await endMetQuestions(NOW) },
+    'the owner sent it back': (c) => approveRefund(c, BOSS, NOW),
+    'answered already': (c) => saidTheyMet(c, PERSON, 'met', NOW),
+  }
+  for (const [what, before] of Object.entries(cases)) {
+    await fresh()
+    const code = await met()
+    await askRefund(code, FOUNDER, 'not_met', NOW)
+    await before(code)
+    const was = await row(code)
+    for (const says of ['met', 'not_met'] as const) assert.equal(error(await saidTheyMet(code, PERSON, says, NOW)), SETTLED, what)
+    assert.deepEqual(await row(code), was, what)
+  }
+})
+test('only the person answers, only when asked, and only with an answer', db, async () => {
+  const code = await met()
+  assert.equal(error(await saidTheyMet(code, PERSON, 'met', NOW)), MOVED_ON)
+  await askRefund(code, FOUNDER, 'not_met', NOW)
+  for (const who of [FOUNDER, BOSS, {}, { xUserId: 'x-else' }, { link: await linkTo('person', f) }]) assert.equal(error(await saidTheyMet(code, who, 'not_met', NOW)), NOT_FOUND)
+  assert.equal(error(await saidTheyMet(code, PERSON, 'yes' as never, NOW)), MOVED_ON)
+  assert.deepEqual(await waits(code), ['refund_asked', 'person', null])
+  assert.equal(error(await saidTheyMet(code, { link: await linkTo('intro', p, code) }, 'not_met', NOW)), 'moved to refunding')
+})
+test('nobody can ask someone who stopped our emails: the owner decides, also about a first one', db, async () => {
+  const code = await met()
+  await stop('p@example.com')
+  assert.equal(error(await askRefund(code, FOUNDER, 'not_met', NOW)), 'moved to refund_asked')
+  assert.deepEqual([await waits(code), await asked()], [['refund_asked', 'owner', null], []])
+  assert.equal(await endMetQuestions(later(NOW, 30)), 0)
+})
+test('the owner sends it back while the person is still being asked', db, async () => {
+  const code = await met()
+  await askRefund(code, FOUNDER, 'not_met', NOW)
+  assert.equal(error(await approveRefund(code, FOUNDER, NOW)), NOT_YOU)
+  assert.equal(error(await approveRefund(code, BOSS, NOW)), 'moved to refunding')
+  assert.equal(await endMetQuestions(later(NOW, 3)), 0)
+})
+test('an introduction that never went out leaves nothing to ask', db, async () => {
+  const code = await seedIntro(f, p, 'introduced', NOW)
+  assert.equal(error(await askRefund(code, FOUNDER, 'not_met', NOW)), 'moved to refunding')
+  assert.deepEqual(await asked(), [])
 })
 
 test('money that came too late does not use up the one refund', db, async () => {

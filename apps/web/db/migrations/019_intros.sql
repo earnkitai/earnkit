@@ -100,6 +100,10 @@ create table if not exists kit.intros (
   met_at timestamptz,
   ended_at timestamptz, -- dropped, expired or passed
   refund_asked_at timestamptz,
+  -- Whose word a refund that was asked for waits for: the person's (whether they met) or the owner's.
+  refund_by text check (refund_by in ('person', 'owner')),
+  person_asked_at timestamptz, -- when the person was asked whether they met
+  person_says text check (person_says in ('met', 'not_met')),
   refunding_at timestamptz,
   refunded_at timestamptz,
   refund_checked_at timestamptz, -- when we last looked whether a refund that had arrived failed after all (checkRefunds in lib/intros/pay.ts)
@@ -118,6 +122,8 @@ create table if not exists kit.intros (
   check (state not in ('introduced', 'met') or introduced_at is not null),
   check ((state in ('paid', 'introduced', 'met', 'refund_asked', 'refunding', 'refunded')) = (payment_id is not null and paid_at is not null and founder_address is not null)),
   check ((state in ('refund_asked', 'refunding', 'refunded')) = (refund_why is not null)),
+  check ((state = 'refund_asked') = (refund_by is not null)),
+  check (person_asked_at is not null or (person_says is null and refund_by is distinct from 'person')),
   check (state <> 'refunded' or refund_id is not null or by_hand_at is not null),
   check (refund_id is null or state in ('refunding', 'refunded'))
 );
@@ -172,7 +178,7 @@ create table if not exists kit.intro_returns (
 -- without us knowing. error: what went wrong, or why it was closed.
 create table if not exists kit.intro_emails (
   dedupe_key text primary key check (char_length(dedupe_key) <= 100),
-  kind text not null check (kind in ('confirm', 'ask', 'yes', 'meet', 'remind_1', 'remind_5', 'did_you_meet', 'refund', 'returned', 'owner')),
+  kind text not null check (kind in ('confirm', 'ask', 'yes', 'meet', 'remind_1', 'remind_5', 'did_you_meet', 'did_you_too', 'refund', 'returned', 'owner')),
   intro_id bigint references kit.intros (id),
   person_id bigint references kit.intro_people (id) on delete cascade,
   address text check (char_length(address) = 22),

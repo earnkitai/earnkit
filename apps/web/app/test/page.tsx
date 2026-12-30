@@ -24,7 +24,7 @@ export default async function TestPage() {
       <nav aria-label="Time">
         <form action={match}><button className="tbtn dark">Find matches and ask them</button></form>
         <form action={suggest}><button className="tbtn">Look for suggestions</button></form>
-        <form action={daysLater}><button className="tbtn">Five days after the introduction</button></form>
+        <form action={daysLater}><button className="tbtn">Five days later</button></form>
       </nav>
       <h2>People</h2>
       {!people.length && <p>Nobody yet.</p>}

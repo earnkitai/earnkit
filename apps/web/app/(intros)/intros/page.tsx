@@ -90,7 +90,7 @@ function Intro({ v }: { v: FounderView | PersonView }) {
     const line = v.founderKind === 'other' ? hostOf(v.founder.site) : roleOf(v.founderKind, v.founder.site);
     return (
       <Row name={v.founder.name} line={line} face={v.founder}>
-        {v.state === 'asked' ? <See code={code}>Would you like to meet?</See> : v.state === 'introduced' ? <See code={code} /> : <Says>{v.state === 'yes' ? 'You said yes' : v.state === 'no' ? 'Not this time' : 'Over'}</Says>}
+        {v.state === 'asked' ? <See code={code}>Would you like to meet?</See> : v.state === 'introduced' ? <See code={code} /> : v.state === 'did_you_meet' ? <See code={code}>Did you meet?</See> : <Says>{v.state === 'told' ? 'Thanks for telling us' : v.state === 'yes' ? 'You said yes' : v.state === 'no' ? 'Not this time' : 'Over'}</Says>}
       </Row>
     );
   }
@@ -103,7 +103,7 @@ function Intro({ v }: { v: FounderView | PersonView }) {
       {v.state === 'paid' && <See code={code}>Introduce us</See>}
       {v.state === 'introduced' && <><Link href={`/i/${code}?say=met`} className="btn sm">We met</Link><Link href={`/i/${code}?say=not_met`} className="btn ghost sm">It didn’t happen</Link></>}
       {v.state === 'met' && <Says>You two met</Says>}
-      {v.state === 'refund_asked' && <Says>We’re checking this one</Says>}
+      {v.state === 'refund_asked' && <Says>{v.checking ? 'We’re checking with them' : 'We’re checking this one'}</Says>}
     </Row>
   );
 }

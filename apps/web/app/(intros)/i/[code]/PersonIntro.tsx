@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import type { PersonView } from '../../../../lib/intros/view';
 import { TEAM_LABEL, TIMING_LABEL, type Team, type Timing } from '../../../../lib/intro-terms';
-import { no, yes } from '../../actions';
+import { no, theyMet, yes } from '../../actions';
 import { BackButton, Go, Links, PersonCard, Quiet, Screen, Title, Trouble, useAct } from '../../parts';
 import { kindOf, makesLine } from '../../says';
 
@@ -17,8 +17,8 @@ function Pick<T extends string>({ ask, all, on, set }: { ask: string; all: Recor
   );
 }
 
-/** For the one we asked: yes or no, two quick things after a yes, and then what comes next. */
-export function PersonIntro({ v }: { v: PersonView }) {
+/** For the one we asked: yes or no, two quick things after a yes, and then what comes next. say: which button of "Did you meet?" to put first. */
+export function PersonIntro({ v, say }: { v: PersonView; say: 'met' | 'not_met' | null }) {
   const [more, setMore] = useState(false);
   const [team, setTeam] = useState<Team | null>(null);
   const [timing, setTiming] = useState<Timing | null>(null);
@@ -75,6 +75,27 @@ export function PersonIntro({ v }: { v: PersonView }) {
           {card}
           {v.bookingLink ? <a href={v.bookingLink} target="_blank" rel="noopener noreferrer" className="btn wgo inext">Pick a time</a> : <Link href="/intros" className="btn wgo inext">See your intros</Link>}
           {v.bookingLink && <Link href="/intros" className="ilink">See your intros</Link>}
+        </Screen>
+      );
+    case 'did_you_meet': {
+      const met = () => run(() => theyMet(v.code, 'met'));
+      const not = () => run(() => theyMet(v.code, 'not_met'));
+      return (
+        <Screen id="how">
+          <Title>Did you and {name} meet?</Title>
+          {card}
+          <Trouble bad={bad} />
+          {say === 'not_met' ? <Go busy={pending} onClick={not}>It didn’t happen</Go> : <Go busy={pending} onClick={met}>We met</Go>}
+          {say === 'not_met' ? <Quiet busy={pending} onClick={met}>We met</Quiet> : <Quiet busy={pending} onClick={not}>It didn’t happen</Quiet>}
+          <p className="iterms">Your answer is final, so take your time.</p>
+        </Screen>
+      );
+    }
+    case 'told':
+      return (
+        <Screen id="told">
+          <Title hint="We’ll write when someone good comes along.">Thanks for telling us.</Title>
+          <Link href="/intro" className="btn wgo inext">Who would you love to meet?</Link>
         </Screen>
       );
     case 'over':

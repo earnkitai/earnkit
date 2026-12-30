@@ -36,7 +36,7 @@ export function FounderIntro({ v, back, say }: { v: FounderView; back: boolean; 
   if (v.state === 'refund_asked')
     return (
       <Screen id="refund_asked">
-        <Title hint="We’ll check this one ourselves, then send your money back. You’ll get an email.">{v.refundWhy === 'not_met' ? 'Sorry it didn’t happen.' : 'No problem.'}</Title>
+        <Title hint={v.checking ? `We’re checking with ${v.person!.name}, which takes at most 3 days. We’ll email you when your money goes back.` : v.refundWhy === 'not_met' ? 'We’re having a look ourselves. We’ll email you when your money goes back.' : 'We’ll check this one ourselves, then send your money back. You’ll get an email.'}>{v.refundWhy === 'not_met' ? 'Sorry it didn’t happen.' : 'No problem.'}</Title>
         <Again />
       </Screen>
     );
@@ -191,7 +191,7 @@ function Introduced({ v, say }: { v: Known; say: Say }) {
       <Trouble bad={bad} />
       {say === 'met' ? <Go busy={pending} onClick={met}>We met</Go> : <Go busy={pending} onClick={not}>It didn’t happen</Go>}
       {say === 'met' ? <Quiet busy={pending} onClick={not}>It didn’t happen</Quiet> : <Quiet busy={pending} onClick={met}>We met</Quiet>}
-      <p className="iterms">If it didn’t happen, you get your {dollars(v.priceCents)} back. Your answer is final, so take your time.</p>
+      <p className="iterms">If it didn’t happen, you can have your {dollars(v.priceCents)} back. We check with {name} first, which takes at most 3 days. Your answer is final, so take your time.</p>
     </Screen>
   );
 }

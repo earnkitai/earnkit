@@ -61,6 +61,7 @@ export async function suggest() {
 export async function daysLater() {
   guard()
   await sql`update intro_emails set sent_at = sent_at - make_interval(days => ${MET_DAYS}) where kind = 'meet' and sent_at is not null`
+  await sql`update intros set person_asked_at = person_asked_at - make_interval(days => ${MET_DAYS}) where refund_by = 'person'`
   await sweepIntros()
   refresh()
 }

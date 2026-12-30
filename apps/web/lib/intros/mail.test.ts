@@ -33,7 +33,7 @@ beforeEach(async () => {
   await migrate()
   await fresh()
 })
-async function fresh(state = 'asked', o: { need?: Field | null; byHand?: boolean; why?: string } = {}) {
+async function fresh(state = 'asked', o: { need?: Field | null; byHand?: boolean; why?: string; by?: 'person' | 'owner' } = {}) {
   await resetKitForTests()
   fake.reset()
   fakeMail.reset()
@@ -242,7 +242,7 @@ test('a code is not sent again: by then it no longer works', db, async () => {
 test('intros off: only the news about money that goes back', db, async () => {
   process.env.KIT_INTROS = '0'
   try {
-    for (const kind of ['ask', 'yes', 'meet', 'remind_1', 'remind_5', 'did_you_meet'] as const) {
+    for (const kind of ['ask', 'yes', 'meet', 'remind_1', 'remind_5', 'did_you_meet', 'did_you_too'] as const) {
       await due(kind)
       assert.deepEqual(await run(), { off: false, sent: 0, closed: 0, failed: 0, gaveUp: 0 }, kind)
     }
@@ -305,6 +305,33 @@ for (const [kind, on, over] of MOMENTS) {
     }
   })
 }
+test('did_you_too: asks the person for three days, without a word about money, and only while their answer counts', db, async () => {
+  await fresh('refund_asked', ASKED)
+  await due('did_you_too')
+  await run()
+  const m = only()
+  assert.deepEqual([m.to, m.subject], ['p@example.com', 'Did you and Founder Name meet?'])
+  assert.doesNotMatch(m.text.replace(/http\S+/g, ''), /\$|money|refund|card|back/i)
+  assert.match(m.html, /say=met/)
+  assert.match(m.html, /say=not_met/)
+  const over: [string, object, number][] = [['introduced', {}, 0], ['refund_asked', { why: 'not_met', by: 'owner' }, 0], ['refunding', {}, 0], ['refunded', {}, 0], ['refund_asked', ASKED, 3]]
+  for (const [state, o, days] of over) {
+    await fresh(state, o)
+    await due('did_you_too')
+    assert.deepEqual([(await run(later(NOW, days))).closed, sent().length], [1, 0], state)
+  }
+})
+test('did_you_too: when the person stopped first, nobody can ask, so the owner decides; not when it may have reached them', db, async () => {
+  for (const reached of [false, true]) {
+    await fresh('refund_asked', ASKED)
+    await due('did_you_too')
+    if (reached) await sql`update intro_emails set maybe_at = ${NOW}`
+    await stop('p@example.com')
+    assert.equal((await run()).closed, 1)
+    const [i] = await sql`select refund_by, person_asked_at from intros`
+    assert.deepEqual([i.refund_by, i.person_asked_at], reached ? ['person', NOW] : ['owner', null])
+  }
+})
 test('a question or a yes whose time is over, though the sweep has not ended it: closed', db, async () => {
   for (const [state, kind] of [['asked', 'ask'], ['yes', 'yes']] as const) {
     await fresh(state)
@@ -572,11 +599,12 @@ test('only news of a refund is ever due again', db, async () => {
   assert.equal((await run()).closed, 0)
 })
 
+const ASKED = { why: 'not_met', by: 'person' } as const
 const EVERY: [IntroEmailKind | 'returned', string, 'f' | 'p'][] = [
-  ['ask', 'asked', 'p'], ['yes', 'yes', 'f'], ['remind_1', 'paid', 'f'], ['remind_5', 'paid', 'f'], ['did_you_meet', 'introduced', 'f'], ['refund', 'refunded', 'f'], ['returned', 'yes', 'f'],
+  ['ask', 'asked', 'p'], ['yes', 'yes', 'f'], ['remind_1', 'paid', 'f'], ['remind_5', 'paid', 'f'], ['did_you_meet', 'introduced', 'f'], ['did_you_too', 'refund_asked', 'p'], ['refund', 'refunded', 'f'], ['returned', 'yes', 'f'],
 ]
 const make = async (kind: IntroEmailKind | 'returned', state: string, o: Parameters<typeof fresh>[1] = {}) => {
-  await fresh(state, o)
+  await fresh(state, kind === 'did_you_too' ? { ...o, ...ASKED } : o)
   await (kind === 'returned' ? returned() : due(kind))
 }
 test('someone who stopped our emails hears only about their own money', db, async () => {

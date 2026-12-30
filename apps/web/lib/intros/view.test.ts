@@ -2,7 +2,7 @@ import { test, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
-import type { IntroState } from './intro'
+import { saidTheyMet, type IntroState } from './intro'
 import { lookOf } from './people'
 import { approveNow, later, linkTo, lookNow, OWNER, seedIntro, seedNeeder, seedPerson, stop } from './test-people'
 import { logoOfOther, myIntros, viewIntro, viewOrLook, type FounderView, type OwnerView, type PersonView } from './view'
@@ -61,7 +61,7 @@ test('a payment that came too late shows nobody', db, async () => {
 
 test('what the founder sees, before and after', db, async () => {
   const code = await seedIntro(f, p, 'yes', NOW)
-  const before: FounderView = { side: 'founder', code, state: 'yes', kind: 'developers', need: 'security', team: 'small', timing: 'month', priceCents: 40_000, refundWhy: null, moneyBack: null, bookingLink: null, unreachable: false, paymentReturned: false, person: null }
+  const before: FounderView = { side: 'founder', code, state: 'yes', kind: 'developers', need: 'security', team: 'small', timing: 'month', priceCents: 40_000, refundWhy: null, checking: false, moneyBack: null, bookingLink: null, unreachable: false, paymentReturned: false, person: null }
   assert.deepEqual(await viewIntro(code, FOUNDER, NOW), before)
   await sql`update intros set state = 'paid', payment_id = 'pi_1', founder_address = '0123456789012345678901', paid_at = ${NOW}`
   assert.deepEqual(await viewIntro(code, FOUNDER, NOW), { ...before, state: 'paid', person: { name: 'Marker Name', photoUrl: 'https://img.example/marker-photo.jpg', handle: 'marker_handle', site: 'https://marker-site.example', logo: true } })
@@ -118,6 +118,20 @@ test('the person sees the founder as the owner approved them, whatever changed s
       assert.deepEqual([v.builds, v.buildsWords, v.founder], ['ai', 'Changed', { name: 'Changed', photoUrl: 'https://img.example/changed.jpg', handle: 'changed', site: 'https://changed.example', logo: false }], state)
     }
   }
+})
+test('while they are asked whether they met, the person sees the question for three days, and never a word about money', db, async () => {
+  const code = await seedIntro(f, p, 'refund_asked', NOW, { why: 'not_met', by: 'person' })
+  const person = async (at = NOW) => (await viewIntro(code, PERSON, at)) as PersonView
+  assert.deepEqual([(await person()).state, (await person(later(NOW, 3, -1))).state, (await person(later(NOW, 3))).state], ['did_you_meet', 'did_you_meet', 'over'])
+  assert.doesNotMatch(JSON.stringify([await person(), await myIntros(PERSON, NOW)]), /money|refund|price|40000|not_met|checking/i)
+  const founder = async () => (await viewIntro(code, FOUNDER, NOW)) as Extract<FounderView, { checking: boolean }>
+  assert.deepEqual([(await founder()).checking, (await founder()).person?.name], [true, 'Marker Name'])
+  await saidTheyMet(code, PERSON, 'met', NOW)
+  assert.equal((await person()).state, 'told')
+  assert.equal((await founder()).checking, false)
+  assert.doesNotMatch(JSON.stringify(await founder()), /says|"met"/, 'what the other said is the owner’s to know')
+  const o = (await viewIntro(code, { xUserId: OWNER }, NOW)) as OwnerView
+  assert.deepEqual([o.refundBy, o.personAsked, o.personSays], ['owner', true, 'met'])
 })
 test('a new logo waits for the owner with the new website', db, async () => {
   const code = await seedIntro(f, p, 'asked', NOW)

@@ -3907,6 +3907,7 @@ EarnKit introduces founders to people who already need what they build, for $400
 - **The owner** (`/admin`): `lib/intros/desk.ts` reads what waits, `app/admin/intro-actions.ts` acts. Each action asks the session for the owner, compares Origin
   with our host (Next lets a call without one pass), and `lib/intros` checks both the owner and the state again. `/admin/logo/<id>` is the owner's too. On `/i/<code>` `viewOrLook`
   adds the owner's read-only view where an opened link has no part; any other view through the X session is thrown away.
+- **"It didn't happen"** asks the person too (`saidTheyMet`, `endMetQuestions` in `intro.ts`): `refund_by` says whether a `refund_asked` row waits for them or for the owner. Whether it is a founder's first refund is judged when the money would go out.
 - **The model** (`lib/intros/ai.ts`, Claude Haiku 5.5, `KIT_ANTHROPIC_KEY`): `makes.ts` drafts the line about what someone makes, `suggest.ts` suggests pairs to the owner once a day. Both send data and get data, checked by code; without a key nothing happens. Nobody is asked before the owner said yes to that pair. `KIT_FAKE_AI=1` locally.
 - **Words follow the switch.** `docsNow()` picks `INTROS_DOCS` or `CALLS_DOCS`; terms, privacy, `llms.txt`, the layout's metadata and the MCP server ask `introsOn()` at
   request time. `get_intro` and the links it makes are `lib/mcp/tools.ts` and `lib/intro-link.ts`.

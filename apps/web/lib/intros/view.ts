@@ -3,7 +3,7 @@ import { now as clockNow } from '../clock'
 import { sql } from '../db'
 import type { Field, Meet, Other, Team, Timing } from '../intro-terms'
 import type { Asker, RefundWhy } from './base'
-import { COLUMNS, isCode, isFounder, isPerson, overdue, toIntro, type IntroRow, type IntroState } from './intro'
+import { COLUMNS, isCode, isFounder, isPerson, maySayMet, overdue, toIntro, type IntroRow, type IntroState, type Met } from './intro'
 import { toLogo, type Logo } from './logo'
 import type { MoneyBack } from './money-back'
 import { approvedLook, personIdOf, stoppedOf } from './people'
@@ -36,6 +36,8 @@ export type FounderView =
       timing: Timing | null
       priceCents: number
       refundWhy: RefundWhy | null
+      /** We are asking the person whether they met. */
+      checking: boolean
       moneyBack: MoneyBack | null
       bookingLink: string | null
       /** Paid, but the person stopped our emails since: offer the money back, not the introduction. */
@@ -50,8 +52,8 @@ export type FounderView =
 export type PersonView = {
   side: 'person'
   code: string
-  /** yes: also while the founder pays; they are not told about money. over: too late, or the founder let it go. */
-  state: 'asked' | 'yes' | 'no' | 'introduced' | 'over'
+  /** yes: also while the founder pays; they are not told about money. over: too late, or the founder let it go. did_you_meet: we ask them, for 3 days. told: they said. */
+  state: 'asked' | 'yes' | 'no' | 'introduced' | 'over' | 'did_you_meet' | 'told'
   /** What they told us they need and the founder builds. Null when they never said it. */
   need: Field | null
   /** What the founder builds, and in their own words where they gave them. */
@@ -75,6 +77,9 @@ export type OwnerView = {
   timing: Timing | null
   priceCents: number
   refundWhy: RefundWhy | null
+  refundBy: 'person' | 'owner' | null
+  personAsked: boolean
+  personSays: Met | null
   founder: Side
   person: Side
 }
@@ -109,12 +114,12 @@ function founderView(i: IntroRow, { person, returned }: Row, stopped: Set<string
   }
   if ((i.state === 'refunding' || i.state === 'refunded') && i.refundWhy === 'late') return { ...it, state: i.state, refundWhy: 'late', moneyBack: moneyBack(i), priceCents: i.priceCents }
   return {
-    ...it, state: i.state, kind: i.kind!, need: i.need, team: i.team!, timing: i.need ? i.timing : null, priceCents: i.priceCents, refundWhy: i.refundWhy, moneyBack: moneyBack(i), bookingLink: i.bookingLink,
+    ...it, state: i.state, kind: i.kind!, need: i.need, team: i.team!, timing: i.need ? i.timing : null, priceCents: i.priceCents, refundWhy: i.refundWhy, checking: i.refundBy === 'person', moneyBack: moneyBack(i), bookingLink: i.bookingLink,
     unreachable: i.state === 'paid' && stopped.has(i.personEmail.toLowerCase()), paymentReturned: i.state === 'yes' && returned, person: REVEALED.includes(i.state) ? face(person) : null,
   }
 }
-function personView(i: IntroRow, founder: Row): PersonView | null {
-  const state = i.askedAt ? PERSON_STATE[i.state] : null
+function personView(i: IntroRow, founder: Row, now: Date): PersonView | null {
+  const state = !i.askedAt ? null : i.personSays ? 'told' : maySayMet(i, now) ? 'did_you_meet' : PERSON_STATE[i.state]
   // As the owner approved them, whatever they changed since.
   const look = approvedLook(founder)
   if (!state || !look) return null
@@ -126,7 +131,7 @@ function personView(i: IntroRow, founder: Row): PersonView | null {
   }
 }
 const ownerView = (i: IntroRow, founder: Row, person: Row): OwnerView => ({
-  side: 'owner', code: i.code, state: i.state, byHand: i.byHand, need: i.need, team: i.team, timing: i.timing, priceCents: i.priceCents, refundWhy: i.refundWhy,
+  side: 'owner', code: i.code, state: i.state, byHand: i.byHand, need: i.need, team: i.team, timing: i.timing, priceCents: i.priceCents, refundWhy: i.refundWhy, refundBy: i.refundBy, personAsked: i.personAskedAt !== null, personSays: i.personSays,
   founder: side(founder), person: side(person),
 })
 
@@ -149,7 +154,7 @@ export async function viewIntro(code: string, who: Asker, now: Date = clockNow()
   const i = read(r, now)
   // The founder first: whatever else someone is, before paying they see the founder's side.
   if (isFounder(who, i)) return founderView(i, r, await stoppedOf([i.personEmail]))
-  if (isPerson(who, i)) return personView(i, r.founder)
+  if (isPerson(who, i)) return personView(i, r.founder, now)
   return isOwner(who.xUserId) ? ownerView(i, r.founder, r.person) : null
 }
 
@@ -192,7 +197,7 @@ export async function myIntros(who: Asker, now: Date = clockNow()): Promise<(Fou
   return rows
     .map((r) => {
       const i = read(r, now)
-      return i.founderId === id ? founderView(i, r, stopped) : personView(i, r.founder)
+      return i.founderId === id ? founderView(i, r, stopped) : personView(i, r.founder, now)
     })
     .filter((v) => v !== null)
     .filter((v) => v.side === 'person' || v.state !== 'over')

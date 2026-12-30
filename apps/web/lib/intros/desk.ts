@@ -19,7 +19,7 @@ export type StuckMoney = { what: { code: string } | { paymentId: string }; code:
 export type UnsentEmail = { key: string; code: string | null; what: string; to: string; why: string; since: Date; /** A code is of no use any more: they ask for a new one. */ again: boolean; /** An earlier try may have arrived. */ maybe: boolean }
 /** open: their intros that have not ended. */
 export type DeskPerson = Side & { stopped: boolean; away: boolean; open: string[] }
-export type IntroDesk = { /** Pairs the model thinks of. */ ideas: Suggestion[]; matches: OwnerView[]; /** Who asked to be on the home page. */ faces: Asks[]; /** Ids of who is there now. */ front: number[]; refunds: OwnerView[]; stuck: StuckMoney[]; unsent: UnsentEmail[]; unused: OwnerView[]; people: DeskPerson[]; /** Newer people who are not in the list. */ more: number }
+export type IntroDesk = { /** Pairs the model thinks of. */ ideas: Suggestion[]; matches: OwnerView[]; /** Who asked to be on the home page. */ faces: Asks[]; /** Ids of who is there now. */ front: number[]; refunds: OwnerView[]; /** Refunds that wait for the person's answer: nothing the owner has to do. */ checking: OwnerView[]; stuck: StuckMoney[]; unsent: UnsentEmail[]; unused: OwnerView[]; people: DeskPerson[]; /** Newer people who are not in the list. */ more: number }
 
 /** More than this many people at once make the page slow on a phone. */
 const PEOPLE = 500
@@ -51,7 +51,7 @@ export async function introDesk(who: Asker, now: Date = clockNow()): Promise<Int
   const stopped = await stoppedOf(rows.map((r) => r.p.email))
   const waiting = new Set(paid.map((r) => r.code))
   return {
-    ideas, faces, front, matches, refunds,
+    ideas, faces, front, matches, refunds: refunds.filter((r) => r.refundBy === 'owner'), checking: refunds.filter((r) => r.refundBy === 'person'),
     unused: waiting.size ? (await introsForOwner(who, 'paid')).filter((i) => waiting.has(i.code)) : [],
     stuck: money.map((r) => ({
       what: r.back ? { paymentId: r.back } : { code: r.code }, code: r.code, founder: r.founder, cents: r.cents, payment: r.payment, says: OWNER_SAYS[r.why as OwnerWhy], since: r.since,
@@ -59,7 +59,7 @@ export async function introDesk(who: Asker, now: Date = clockNow()): Promise<Int
     })),
     unsent: mail.map((r) => ({
       key: r.key, code: r.code, what: MAIL[r.kind], why: r.error ?? 'no answer', since: r.gave_up_at, maybe: r.maybe_at !== null, again: r.kind !== 'confirm',
-      to: r.newcomer ?? (r.kind === 'ask' ? r.person : r.kind === 'meet' ? `${r.founder} and ${r.person}` : r.founder),
+      to: r.newcomer ?? (r.kind === 'ask' || r.kind === 'did_you_too' ? r.person : r.kind === 'meet' ? `${r.founder} and ${r.person}` : r.founder),
     })),
     people: rows.map((r) => ({ ...side(r.p), stopped: stopped.has(r.p.email.toLowerCase()), away: r.away, open: r.open })),
     more: Math.max(0, n - rows.length),

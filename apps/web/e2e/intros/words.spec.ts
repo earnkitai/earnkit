@@ -40,7 +40,7 @@ test('docs, terms, privacy and the files for assistants sell intros, and no call
   await expect(page.locator('main')).toContainText('Calls booked before');
   await look(page, 'docs');
   for (const [path, words] of [
-    ['/terms', ['$400', 'Nobody is promised a customer', '5 to 10 business days', 'first refund is approved without asking']],
+    ['/terms', ['$400', 'Nobody is promised a customer', '5 to 10 business days', 'first refund goes out without us having a look', 'they have 3 days to answer']],
     ['/privacy', ['Stripe', 'Resend', 'Show me on EarnKit', 'Stop these emails', 'they are in its address']],
     ['/llms.txt', ['$400', 'get_intro']],
     ['/llms-full.txt', ['## Intros', 'get_intro']],

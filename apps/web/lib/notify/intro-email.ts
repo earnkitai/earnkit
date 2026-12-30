@@ -107,11 +107,20 @@ export const unreachableEmail = (o: { person: string; href: string; price?: stri
 /** To the founder, a while after the intro. */
 export const didYouMeetEmail = (o: { person: string; met: string; not: string; price?: string }): IntroEmail => ({
   subject: `Did you and ${o.person} meet?`,
-  preview: `If it didn’t happen, you get your ${o.price ?? PRICE} back.`,
+  preview: `If it didn’t happen, you can have your ${o.price ?? PRICE} back.`,
   title: `Did you and ${o.person} meet?`,
-  body: `If it didn’t happen, you get your ${o.price ?? PRICE} back.`,
+  body: `If it didn’t happen, you can have your ${o.price ?? PRICE} back. We check with ${o.person} first, which takes at most 3 days.`,
   buttons: [{ label: 'We met', href: o.met }, { label: 'It didn’t happen', href: o.not }],
   why: WHY_ASKED,
+})
+/** To the person, once the founder said it didn't happen. Not a word about money, or about what the founder said. */
+export const didYouTooEmail = (o: { founder: string; met: string; not: string }): IntroEmail => ({
+  subject: `Did you and ${o.founder} meet?`,
+  preview: 'We introduced you two. Did it happen?',
+  title: `Did you and ${o.founder} meet?`,
+  body: 'We introduced you two. Did it happen? Please tell us in the next two days.',
+  buttons: [{ label: 'We met', href: o.met }, { label: 'It didn’t happen', href: o.not }],
+  why: 'You got this because you said yes to this intro on EarnKit.',
 })
 /** Once Stripe took the refund. person: null when the money came too late, as that founder never learned who it was. */
 export const refundEmail = (o: { person: string | null; href: string; price?: string }): IntroEmail => {

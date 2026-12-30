@@ -7,7 +7,7 @@ import { ESCROW_ADDRESS, ESCROW_BASESCAN } from './site';
  */
 type Section = { title: string; p: string[] };
 const PRICE = `$${INTRO_PRICE}`;
-export const INTROS_UPDATED = 'Last updated 29 December 2026';
+export const INTROS_UPDATED = 'Last updated 30 December 2026';
 const ASK_US = 'DM [@EarnKitAI](https://x.com/EarnKitAI) on X';
 
 export const TERMS: Section[] = [
@@ -32,8 +32,8 @@ export const TERMS: Section[] = [
     title: 'What an intro costs, and getting it back',
     p: [
       `A meeting is ${PRICE}. The founder who asked pays it by card, in US dollars, on a page run by Stripe, and only after the other person said yes. It's free for the person they meet.`,
-      `You get all of it back if they're not the right person and you tell us before we introduce you. You also get all of it back if we introduced you and the two of you didn't meet.`,
-      'Your first refund is approved without asking. We have a look at any later one before we approve it.',
+      `You get all of it back if they're not the right person and you tell us before we introduce you. You also get all of it back if we introduced you and the two of you didn't meet. We ask the other person about that first, and they have 3 days to answer.`,
+      "Your first refund goes out without us having a look: right away if they're not the right person, and if you didn't meet, once the other person says so too or hasn't answered in 3 days. If they say you did meet, or we can't ask them, we have a look and decide. We also have a look at any later refund before we approve it.",
       "If the other person stops our emails before we could introduce you, you can have all of it back, and that doesn't count as your first refund. If a payment comes after the intro closed, or twice, we send that payment back.",
       'Refunds go to the card you paid with. Banks usually take 5 to 10 business days.',
       'Once you tell us that you two met, the payment is final.',
@@ -88,7 +88,7 @@ export const PRIVACY: Section[] = [
       "What you tell us: who you'd love to meet, which one you are, what you build, what you need, your website and your email address. If you continue with X, also your name, X handle and photo from there. If not, the name you type.",
       "Your company's logo: our server opens your website when you add or change it, and keeps a copy of its icon, if it finds one.",
       "The last version we looked at of your name, photo, X handle, website, which one you are and what you build. If we ask someone whether they'd like to meet you, that version is what they see.",
-      "Your intros: who was asked, what they answered, the size of their team, when they're choosing if we asked that, the booking link a founder adds, and when each step happened.",
+      "Your intros: who was asked, what they answered, the size of their team, when they're choosing if we asked that, the booking link a founder adds, and when each step happened. If the founder says you two didn't meet, also what you tell us about that. The founder may learn from our decision what you said.",
       'If you never type the code we email you, and you came without an X account, your form is deleted after about a day.',
     ],
   },
@@ -115,7 +115,7 @@ export const PRIVACY: Section[] = [
   {
     title: 'Emails, and how to stop them',
     p: [
-      'We write to you about your intros: the code to confirm your address, someone who would like to meet you, the introduction itself, a question or a reminder about it, and your money.',
+      'We write to you about your intros: the code to confirm your address, someone who would like to meet you, the introduction itself, a question or a reminder about it, whether you two met, and your money.',
       "Every email about intros that goes to you alone has a \"Stop these emails\" link, and there is a switch in [Your intros](/intros). After that we won't introduce you to anyone. If you've paid us, we still write about your money.",
       "We keep a scrambled form of your address, so we remember that you stopped our emails, how many codes we sent you, and which refunds you had. It only tells us whether an address somebody types is yours. We keep it when the rest is deleted, so we don't write to you again by mistake.",
       'Emails about a booked post or call have their own link at the bottom to turn them off, and you can do it in Home too.',

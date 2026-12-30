@@ -4,6 +4,7 @@ import { sql } from '../db'
 import { hostOf } from '../intro-terms'
 import { siteUrl } from '../site'
 import { DAY_MS, introsOn, MONEY_MAIL, oneAtATime, OWNER_SAYS, type OwnerWhy, type Tx } from './base'
+import { refundWaits } from './money-back'
 import { isApproved } from './people'
 import { askToBeShown } from './shown'
 import { openSuggestions } from './suggest'
@@ -21,7 +22,7 @@ export const UNUSED_DAYS = 7
 
 export const MAIL: Record<string, string> = {
   confirm: 'the code to confirm an address', ask: 'the question to the person', yes: 'the news of a yes', meet: 'the introduction', remind_1: 'a reminder to the founder', remind_5: 'a reminder to the founder',
-  did_you_meet: '“Did you two meet?”', refund: 'the news of a refund', returned: 'the news of a payment that went back',
+  did_you_meet: '“Did you two meet?”', did_you_too: '“Did you two meet?” to the person', refund: 'the news of a refund', returned: 'the news of a payment that went back',
 }
 
 /** what: its name for good. The same trouble starting again later is a new one, as it carries the time it began. */
@@ -40,8 +41,8 @@ async function open(kind: OwnerNews, now: Date, db: Tx | typeof sql = sql): Prom
     return [...rows.filter((r) => !r.by_hand || !isApproved(r.f)).map((r) => ({ what: `match:${r.code}`, line: `${r.f.name} (${r.f.site.replace(/^https?:\/\//, '')}) would meet ${r.p}. Intro ${r.code}.` })), ...ideas, ...faces]
   }
   if (kind === 'refund') {
-    return (await db`select i.code, i.refund_why, f.name as f ${pair} where i.state = 'refund_asked' order by i.refund_asked_at, i.id`).map((r) => ({
-      what: `refund:${r.code}`, line: `${r.f} asked for their money back: ${r.refund_why === 'not_met' ? 'they didn’t meet' : 'not the right person'}. Not their first refund. Intro ${r.code}.`,
+    return (await db`select i.code, i.refund_why, i.person_says, i.person_asked_at, f.name as f, p.name as p ${pair} where i.refund_by = 'owner' order by i.refund_asked_at, i.id`).map((r) => ({
+      what: `refund:${r.code}`, line: `${r.f} asked for their money back: ${r.refund_why === 'not_met' ? 'they didn’t meet' : 'not the right person'}. ${refundWaits({ refundWhy: r.refund_why, personSays: r.person_says, asked: r.person_asked_at !== null }, r.p)} Intro ${r.code}.`,
     }))
   }
   if (kind === 'waiting') {

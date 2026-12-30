@@ -22,5 +22,6 @@ export default async function IntroPage({ params, searchParams }: Props) {
   if (!v && sp.paid === '1') return <Returned code={code} />;
   if (!v) notFound();
   if (v.side === 'owner') return <OwnerIntro v={v} />;
-  return v.side === 'person' ? <PersonIntro v={v} /> : <FounderIntro v={v} back={sp.paid === '1'} say={sp.say === 'met' || sp.say === 'not_met' ? sp.say : null} />;
+  const say = sp.say === 'met' || sp.say === 'not_met' ? sp.say : null;
+  return v.side === 'person' ? <PersonIntro v={v} say={say} /> : <FounderIntro v={v} back={sp.paid === '1'} say={say} />;
 }

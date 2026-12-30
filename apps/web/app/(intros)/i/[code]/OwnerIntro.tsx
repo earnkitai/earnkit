@@ -19,11 +19,11 @@ export function OwnerIntro({ v }: { v: OwnerView }) {
   );
   return (
     <Screen id="owner">
-      <Title hint={`${v.founder.name} wants to meet ${v.person.name}, for ${dollars(v.priceCents)}.${v.byHand ? ' You paired them.' : ''}`}>{NOW[v.state]}</Title>
+      <Title hint={`${v.founder.name} wants to meet ${v.person.name}, for ${dollars(v.priceCents)}.${v.byHand ? ' You paired them.' : ''}`}>{v.refundBy === 'person' ? 'We asked whether they met' : NOW[v.state]}</Title>
       {card(v.founder, false)}
       {card(v.person, true)}
       {v.team && <p className="inote">What {v.person.name} told us: {teamOf(v.person.kind, v.team)}. {needLine(v.need, v.timing)}</p>}
-      {v.refundWhy && <p className="inote">{{ not_right: 'The founder said it isn’t the right person.', not_met: 'The founder said they didn’t meet.', stopped: 'The person stopped our emails before we could introduce them.', late: 'The payment came after the intro had ended.' }[v.refundWhy]}</p>}
+      {v.refundWhy && <p className="inote">{{ not_right: 'The founder said it isn’t the right person.', not_met: 'The founder said they didn’t meet.', stopped: 'The person stopped our emails before we could introduce them.', late: 'The payment came after the intro had ended.' }[v.refundWhy]}{v.personAsked && ` ${v.personSays === 'met' ? `${v.person.name} says they met.` : v.personSays === 'not_met' ? `${v.person.name} says so too.` : v.refundBy === 'person' ? `We asked ${v.person.name}, no answer yet.` : `${v.person.name} didn’t answer.`}`}</p>}
       <Link href="/admin" className="btn wgo inext iowner">Back to your page</Link>
     </Screen>
   );

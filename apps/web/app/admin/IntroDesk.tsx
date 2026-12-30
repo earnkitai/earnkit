@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { createContext, useContext, useState, useTransition, type ReactNode } from 'react';
 import { hostOf, MEET_LABEL } from '../../lib/intro-terms';
 import type { DeskPerson, IntroDesk } from '../../lib/intros/desk';
+import { refundWaits } from '../../lib/intros/money-back';
 import type { Side } from '../../lib/intros/view';
 import { buildsLine, dollars, needsList, oneOf } from '../(intros)/says';
 import { Avatar } from '../ui/Avatar';
@@ -79,6 +80,7 @@ export function IntroDeskView({ desk: d, looks }: { desk: IntroDesk; looks: Reco
   const here = d.people.filter((p) => !p.away && !p.stopped);
   const free = here.filter((p) => !p.open.length);
   const matched = here.filter((p) => p.open.length);
+  // Not d.checking: that solves itself.
   const waits = d.ideas.length + d.matches.length + d.faces.length + d.refunds.length + d.stuck.length + d.unsent.length + d.unused.length;
   return (
     <Tell value={tell}>
@@ -139,12 +141,22 @@ export function IntroDeskView({ desk: d, looks }: { desk: IntroDesk; looks: Reco
           ))}
         </Part>
 
-        <Part title={d.refunds.length === 1 ? 'A refund to approve' : 'Refunds to approve'} note="Not their first one, so it waits for you." all={d.refunds}>
+        <Part title={d.refunds.length === 1 ? 'A refund to approve' : 'Refunds to approve'} note="Nothing goes back until you say so." all={d.refunds}>
           {d.refunds.map((r) => (
             <li key={r.code} className="drow">
-              <p><b>{r.founder.name}</b> asked for {dollars(r.priceCents)} back. {r.refundWhy === 'not_met' ? `They say they didn’t meet ${r.person.name}.` : `They say ${r.person.name} isn’t the right person.`}</p>
+              <p><b>{r.founder.name}</b> asked for {dollars(r.priceCents)} back. {r.refundWhy === 'not_met' ? `They say they didn’t meet ${r.person.name}.` : `They say ${r.person.name} isn’t the right person.`} {refundWaits({ refundWhy: r.refundWhy, personSays: r.personSays, asked: r.personAsked }, r.person.name)}</p>
               <p className="mut">Intro <At code={r.code} /> · <a href={`mailto:${r.founder.email}`}>{r.founder.email}</a></p>
               <Tap label={`Send ${dollars(r.priceCents)} back`} sure={`${dollars(r.priceCents)} goes back to ${r.founder.name}’s card. This can’t be undone.`} yes="Send it back" run={() => giveBack(r.code)} />
+            </li>
+          ))}
+        </Part>
+
+        <Part title={d.checking.length === 1 ? 'A refund we’re checking' : 'Refunds we’re checking'} note="We asked the other person whether they met. After 3 days a first refund goes back by itself. You don’t have to do anything." all={d.checking}>
+          {d.checking.map((r) => (
+            <li key={r.code} className="drow">
+              <p><b>{r.founder.name}</b> says they didn’t meet {r.person.name}. No answer from {r.person.name} yet.</p>
+              <p className="mut">Intro <At code={r.code} /></p>
+              <Tap quiet label={`Send ${dollars(r.priceCents)} back now`} sure={`${dollars(r.priceCents)} goes back to ${r.founder.name}’s card. This can’t be undone.`} yes="Send it back" run={() => giveBack(r.code)} />
             </li>
           ))}
         </Part>

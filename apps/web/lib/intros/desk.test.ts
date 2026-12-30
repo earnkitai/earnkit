@@ -57,6 +57,12 @@ test('refunds, payments nobody used for a week, and nothing that is fine', db, a
   assert.deepEqual([d.refunds.map((i) => i.code), d.unused.map((i) => i.code), d.matches, d.stuck, d.unsent], [[asked], [old], [], [], []])
 })
 
+test('a refund that waits for the person is shown apart, and is nothing the owner has to do', db, async () => {
+  const code = await seedIntro(f, p, 'refund_asked', NOW, { why: 'not_met', by: 'person' })
+  const d = (await introDesk(owner, NOW))!
+  assert.deepEqual([d.refunds, d.checking.map((i) => i.code)], [[], [code]])
+})
+
 test('stuck money: only what stopped for good can be closed by hand', db, async () => {
   const mark = async (state: string, why: string) => {
     const code = await seedIntro(f, await seedNeeder(), state, NOW, { checkout: 'cs_x' + why })

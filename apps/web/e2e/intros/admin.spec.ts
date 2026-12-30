@@ -121,7 +121,7 @@ test('not a fit is dropped, and one that moved on says so', async ({ page }) => 
 test('a second refund waits, and goes back when the owner says so', async ({ page }) => {
   const id = await waits();
   await paid(page, id);
-  await db((sql) => sql`update kit.intros set state = 'refund_asked', refund_why = 'not_right', refund_asked_at = now()`);
+  await db((sql) => sql`update kit.intros set state = 'refund_asked', refund_why = 'not_right', refund_by = 'owner', refund_asked_at = now()`);
   await admin(page);
   const refunds = part(page, 'A refund to approve');
   await expect(refunds).toContainText('First name asked for $400 back. They say Second name isn’t the right person.');

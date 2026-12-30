@@ -1,6 +1,7 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import { signIn } from '../helpers/booking';
 import { look } from '../helpers/look';
-import { answer, be, button, byEmail, clean, code, codeFor, FOUNDER, link, mailLink, match, pair, PERSON, raw, reach, stateOf, title, xIs } from './helpers';
+import { answer, be, button, byEmail, clean, code, codeFor, FOUNDER, link, mailLink, mails, match, pair, PERSON, raw, reach, stateOf, title, xIs } from './helpers';
 
 // The whole way for both people. Payment and mail are the fakes that live in the server.
 
@@ -63,7 +64,7 @@ test('two email people: form, code, yes, pay, name, introduction, five days, met
   await expect(link(page, 'Pick a time')).toHaveAttribute('href', 'https://calendly.com/first/intro');
 
   await page.goto('/test');
-  await button(page, 'Five days after the introduction').click();
+  await button(page, 'Five days later').click();
   const how = await mailLink(page, FOUNDER.email, /meet/i, 'say=not_met');
   await page.goto(how);
   await title(page, 'Did you and Second name meet?');
@@ -172,7 +173,8 @@ test('the founder lets it go, and the person hears no more than that it is over'
   await title(page, 'This one is over.');
 });
 
-test('introduced, but it did not happen: the money goes back', async ({ page }) => {
+/** Paid, introduced, and the founder says it didn't happen. */
+async function notMet(page: Page) {
   const id = await pair();
   await match(page);
   await yes();
@@ -183,10 +185,65 @@ test('introduced, but it did not happen: the money goes back', async ({ page }) 
   await button(page, 'Pay').click();
   await button(page, 'Introduce us').click();
   await title(page, 'You’re introduced.');
+  await expect.poll(async () => (await mails(page, PERSON.email)).some((m) => /, meet /.test(m.subject))).toBe(true);
   await page.goto('/intros');
   await link(page, 'It didn’t happen').click();
+  await expect(page.locator('.iterms')).toContainText('We check with Second name first, which takes at most 3 days.');
+  await look(page, 'founder-how');
   await button(page, 'It didn’t happen').click();
   await title(page, 'Sorry it didn’t happen.');
+  await expect(page.locator('main')).toContainText('We’re checking with Second name, which takes at most 3 days.');
+  await look(page, 'founder-checking');
+  expect(await stateOf()).toBe('refund_asked');
+  await page.context().clearCookies();
+  return { ...id, at };
+}
+test('introduced, but it did not happen: the person says the same, and the money goes back', async ({ page }) => {
+  const { at, founder } = await notMet(page);
+  await page.goto(await mailLink(page, PERSON.email, /^Did you and First name meet\?$/, 'say=not_met'));
+  await title(page, 'Did you and First name meet?');
+  await expect(page.locator('.inext')).toHaveText('It didn’t happen');
+  await expect(page.locator('main')).not.toContainText(/\$|money|refund/i);
+  await look(page, 'person-how');
+  // Opening it decided nothing.
+  expect(await stateOf()).toBe('refund_asked');
+  await button(page, 'It didn’t happen').click();
+  await title(page, 'Thanks for telling us.');
+  await look(page, 'person-told');
+  await expect.poll(stateOf).toBe('refunded');
+  expect(await raw(page, at)).not.toMatch(/\$400|refund|40000/i);
+  await be(page, founder, FOUNDER.email);
+  await page.goto(at);
+  await expect(page.locator('main')).toContainText('Your money went back to the card you paid with.');
+});
+test('the person says they met: the owner reads both, and decides', async ({ page }) => {
+  const { person, founder, at } = await notMet(page);
+  await signIn(page, 'samokoro', '/admin');
+  await expect(page.locator('.dpart', { hasText: 'A refund we’re checking' })).toContainText('No answer from Second name yet.');
+  await look(page, 'admin-checking');
+  await be(page, person, PERSON.email);
+  await page.goto('/intros');
+  await link(page, 'Did you meet?').click();
+  await button(page, 'We met').click();
+  await title(page, 'Thanks for telling us.');
+  expect(await stateOf()).toBe('refund_asked');
+  await be(page, founder, FOUNDER.email);
+  await page.goto(at);
+  await expect(page.locator('main')).toContainText('We’re having a look ourselves.');
+  expect(await raw(page, at)).not.toMatch(/personSays|says they met/);
+  await page.context().clearCookies();
+  await signIn(page, 'samokoro', '/admin');
+  const part = page.locator('.dpart', { hasText: 'A refund to approve' });
+  await expect(part).toContainText('They say they didn’t meet Second name. Second name says they met.');
+  await look(page, 'admin-both');
+  await part.getByRole('button', { name: 'Send $400 back' }).click();
+  await part.getByRole('button', { name: 'Send it back' }).click();
+  await expect.poll(stateOf).toBe('refunded');
+});
+test('no answer in three days: the first refund goes out by itself', async ({ page }) => {
+  await notMet(page);
+  await page.goto('/test');
+  await button(page, 'Five days later').click();
   await expect.poll(stateOf).toBe('refunded');
 });
 

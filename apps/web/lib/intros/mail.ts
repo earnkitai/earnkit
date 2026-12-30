@@ -3,14 +3,14 @@ import { sql } from '../db'
 import { plainEmail } from '../email-address'
 import { hostOf, MEET_LABEL, NEED_WORDS, ONE_OF, type Meet } from '../intro-terms'
 import {
-  askEmail, confirmEmail, didYouMeetEmail, meetEmail, refundEmail, remindEmail, renderIntroEmail, returnedEmail, unreachableEmail, yesEmail, type EmailPerson, type IntroEmail,
+  askEmail, confirmEmail, didYouMeetEmail, didYouTooEmail, meetEmail, refundEmail, remindEmail, renderIntroEmail, returnedEmail, unreachableEmail, yesEmail, type EmailPerson, type IntroEmail,
 } from '../notify/intro-email'
 import { MailError, resendKey, resendSender, type EmailSender, type OutgoingEmail } from '../notify/send'
 import { isOwner, NOT_YOU } from '../booking/admin'
 import { siteUrl } from '../site'
 import { introsOn, isStuck, MONEY_MAIL, type Asker } from './base'
 import { fakeMailOn, fakeSend } from './fake-mail'
-import { askLater, COLUMNS, MOVED_ON, notIntroduced, overdue, toIntro, type IntroRow } from './intro'
+import { askLater, cantAsk, COLUMNS, maySayMet, MOVED_ON, notIntroduced, overdue, toIntro, type IntroRow } from './intro'
 import { offUrl, openUrl, signLink } from './links'
 import { ownerEmail } from './owner-mail'
 import { doRefund } from './pay'
@@ -142,6 +142,14 @@ async function prepare(e: Row, now: Date): Promise<Next> {
       if (i.state !== 'introduced') return { close: 'over' }
       if (off(i.founderEmail)) return { close: 'stopped' }
       return toFounder(didYouMeetEmail({ person: person.name, price, met: openUrl(theirs(), 'met'), not: openUrl(theirs(), 'not_met') }))
+    case 'did_you_too':
+      if (!maySayMet(i, now)) return { close: 'over' }
+      if (off(i.personEmail)) {
+        // An earlier try may have reached them: then they were asked, and have their 3 days.
+        if (!e.maybe_at) await cantAsk(i.code)
+        return { close: 'stopped' }
+      }
+      return toOne(i.personEmail, i.personId, at, didYouTooEmail({ founder: approvedLook(founder)!.name, met: openUrl(link(i.personId, i.personEmail), 'met'), not: openUrl(link(i.personId, i.personEmail), 'not_met') }))
     case 'refund':
       // On its way or there; not when it is stuck, or was. If it arrives after all, this is due again (dueAgain in base.ts).
       if (!i.refundId || (i.state !== 'refunding' && i.state !== 'refunded') || isStuck(i.ownerWhy) || i.byHandWhy) return { close: 'over' }

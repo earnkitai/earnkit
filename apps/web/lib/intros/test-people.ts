@@ -45,7 +45,7 @@ export async function lookAndAsk(code: string, who: Asker, now: Date) {
 }
 export const lookAndPair = async (who: Asker, f: number, p: number, now: Date) => pairByHand(who, f, p, await lookNow(f), now)
 /** One intro in any state, with everything that state needs, also the owner's approval of the founder once someone was asked. at: when it got there (and every step before it). */
-export async function seedIntro(founderId: number, personId: number, state: string, at: Date, o: { byHand?: boolean; need?: Field | null; why?: string; address?: string; card?: string; checkout?: string } = {}): Promise<string> {
+export async function seedIntro(founderId: number, personId: number, state: string, at: Date, o: { byHand?: boolean; need?: Field | null; why?: string; address?: string; card?: string; checkout?: string; by?: 'person' | 'owner' } = {}): Promise<string> {
   const code = newCode()
   const paid = ['paid', 'introduced', 'met', 'refund_asked', 'refunding', 'refunded'].includes(state)
   const back = ['refund_asked', 'refunding', 'refunded'].includes(state)
@@ -57,7 +57,7 @@ export async function seedIntro(founderId: number, personId: number, state: stri
     asked_at: asked ? at : null, answered_at: said || state === 'no' ? at : null, team: said ? 'small' : null, timing: said ? 'month' : null,
     paid_at: paid ? at : null, payment_id: paid ? `pay_${code}` : null, checkout_id: o.checkout ?? (paid ? `cs_${code}` : null),
     introduced_at: ['introduced', 'met'].includes(state) ? at : null, met_at: state === 'met' ? at : null,
-    refund_why: back ? (o.why ?? 'not_right') : null, refund_id: state === 'refunded' ? `re_${code}` : null, refunding_at: ['refunding', 'refunded'].includes(state) ? at : null,
+    refund_why: back ? (o.why ?? 'not_right') : null, refund_by: state === 'refund_asked' ? (o.by ?? 'owner') : null, person_asked_at: o.by === 'person' ? at : null, refund_asked_at: state === 'refund_asked' ? at : null, refund_id: state === 'refunded' ? `re_${code}` : null, refunding_at: ['refunding', 'refunded'].includes(state) ? at : null,
   })}`
   if (asked) await approveNow(founderId)
   return code

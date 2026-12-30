@@ -64,7 +64,7 @@ export const oneAtATime = (tx: Tx, what: 'people' | 'refund' | 'owner' | 'ai') =
 
 /** The emails about money that goes back. */
 export const MONEY_MAIL = ['refund', 'returned']
-export type IntroEmailKind = 'ask' | 'yes' | 'meet' | 'remind_1' | 'remind_5' | 'did_you_meet' | 'refund'
+export type IntroEmailKind = 'ask' | 'yes' | 'meet' | 'remind_1' | 'remind_5' | 'did_you_meet' | 'did_you_too' | 'refund'
 /** Due again: the news of a refund that was closed unsent, as the refund had failed, and that arrives after all. */
 const dueAgain = (tx: Tx, now: Date) => tx`on conflict (dedupe_key) do update set closed_at = null, error = null, tries = 0, next_at = ${now}, created_at = case when intro_emails.maybe_at is null then ${now} else intro_emails.created_at end
   where intro_emails.closed_at is not null and intro_emails.kind in ('refund', 'returned')`

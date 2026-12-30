@@ -35,7 +35,8 @@ test('the price, both refund promises, and how they are approved, wherever money
     assert.match(t, /\$400/)
     assert.match(t, /not the right person/)
     assert.match(t, /didn't meet|don't meet/)
-    assert.match(t, /first refund is approved without asking/)
+    assert.match(t, /first refund (then )?goes out (by itself|without us having a look)/)
+    assert.match(t, /3 days/)
     assert.match(t, /5 to 10 business days/)
     assert.match(t, /[Nn]obody is promised a customer|can't promise that/)
   }

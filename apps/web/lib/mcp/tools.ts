@@ -41,7 +41,7 @@ export async function findCreatorsTool(args: Parameters<typeof findCreators>[0])
 }
 
 const choices = (all: readonly string[], label: Record<string, string>) => all.filter((k) => k !== 'other').map((k) => label[k]).join(', ')
-const REFUND = "they get all of it back if it's not the right person, or if the two don't meet"
+const REFUND = "they get all of it back if it's not the right person, or if the two don't meet (EarnKit checks that with the other person, for at most 3 days)"
 
 /** What an assistant is told about EarnKit when it connects, while intros are on. */
 export const INSTRUCTIONS = `EarnKit introduces founders to people who already want what they build. Asking is free. A meeting is $${INTRO_PRICE}, paid only after that person said yes, and ${REFUND}.

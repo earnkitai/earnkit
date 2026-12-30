@@ -55,8 +55,9 @@ const INTROS: DocSection[] = [
       {
         p: [
           `Not the right person? Tell us before we introduce you, and you get all ${PRICE} back.`,
-          `Introduced, but the two of you didn't meet? Tell us, and you get all ${PRICE} back.`,
-          'Your first refund is approved without asking. We have a look at any later one first.',
+          `Introduced, but the two of you didn't meet? Tell us, and you can have all ${PRICE} back. We check with the other person first, which takes at most 3 days.`,
+          "Your first refund goes out by itself: right away when it's not the right person, and when you didn't meet, as soon as they say the same or 3 days pass without an answer.",
+          "If they tell us you did meet, or we can't ask them, we have a look before we decide. We also have a look at any later refund first.",
           "If that person stops our emails before we could introduce you, you can have everything back too, and it doesn't count as your first.",
           `The money goes back to the card you paid with. ${BANKS}`,
           'Once you tell us that you two met, the payment is final.',
@@ -148,7 +149,7 @@ const INTRO_FAQ: Faq[] = [
   },
   {
     q: "What if we don't meet?",
-    a: `Tell us it didn't happen, and you get all ${PRICE} back. ${BANKS}`,
+    a: `Tell us it didn't happen. We check with the other person, which takes at most 3 days, and then you can have all ${PRICE} back. ${BANKS}`,
   },
   {
     q: 'Will they become a customer?',
