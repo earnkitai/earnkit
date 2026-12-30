@@ -153,7 +153,7 @@ test('an email that never went out is sent again', async ({ page }) => {
   await waits('bbbbbbbbbb');
   await db(async (sql) => {
     await sql`update kit.intros set state = 'asked', asked_at = now()`;
-    await sql`update kit.intro_people set approved = ${JSON.stringify({ name: FOUNDER.name, photoUrl: null, handle: null, site: `https://${FOUNDER.site}`, kind: 'founders', builds: 'security', words: null })} where name = ${FOUNDER.name!}`;
+    await sql`update kit.intro_people set approved = ${JSON.stringify({ name: FOUNDER.name, photoUrl: null, handle: null, site: `https://${FOUNDER.site}`, kind: 'founders', builds: 'security', words: null, makes: null })} where name = ${FOUNDER.name!}`;
     await sql`insert into kit.intro_emails (dedupe_key, kind, intro_id, gave_up_at, maybe_at, error) select 'ask:' || code, 'ask', id, now(), now(), 'timeout' from kit.intros`;
   });
   await admin(page);

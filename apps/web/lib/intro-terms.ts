@@ -53,6 +53,8 @@ export const MAX_SITE = 200
 export const MAX_OTHER = 60
 export type Other = { kind?: string; meets?: string; builds?: string; needs?: string }
 export const MAX_NAME = 60
+/** The line that completes "[Name] makes ...". */
+export const MAX_MAKES = 120
 /** What the person met says after their yes. The founder sees both before paying. */
 export const TEAM_LABEL = { solo: 'Just me', small: '2 to 10', medium: '11 to 50', large: 'More than 50' } as const
 export const TIMING_LABEL = { month: 'This month', soon: 'Soon', looking: 'Just looking' } as const

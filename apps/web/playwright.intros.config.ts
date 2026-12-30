@@ -11,6 +11,6 @@ export default defineConfig({
   webServer: server && {
     ...server,
     reuseExistingServer: false,
-    env: { ...server.env, KIT_INTROS: '1', KIT_FAKE_STRIPE: '1', KIT_FAKE_MAIL: '1', KIT_INTROS_PER_HOUR: '1000', KIT_SITE_URL: String(server.url) },
+    env: { ...server.env, KIT_INTROS: '1', KIT_FAKE_STRIPE: '1', KIT_FAKE_MAIL: '1', KIT_FAKE_AI: '1', KIT_INTROS_PER_HOUR: '1000', KIT_SITE_URL: String(server.url) },
   },
 });

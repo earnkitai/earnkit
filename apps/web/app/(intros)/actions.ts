@@ -12,6 +12,7 @@ import { askRefund, EMAILS_OFF, FOUNDER_EMAILS_OFF, introduce, NOT_FOUND, sayMet
 import { readLink } from '../../lib/intros/links'
 import { keepLogo } from '../../lib/intros/logo'
 import { sendNow } from '../../lib/intros/mail'
+import { setMakes } from '../../lib/intros/makes'
 import { confirmPayment, doRefund, passAndClose, settleReturn, startPayment } from '../../lib/intros/pay'
 import { ALREADY_HERE, confirmAgain, confirmPerson, mySettings, savePerson, setNeeds, setShown, stopEmails, type PersonInput, type Refused } from '../../lib/intros/people'
 import { arrived, asker, dropLinks, keepLink, keepWaiting, linkPath, lookAtLink, signedInAs, waiter } from '../../lib/intros/who'
@@ -80,10 +81,11 @@ export async function notMe(): Promise<void> {
 // ---- the form ----
 
 /** Who they are here now, for "You're in." */
-export type Me = { shown: boolean; photo: boolean }
+/** makes: what they confirmed. The draft comes later, from /intro/line, as it can take a while. */
+export type Me = { name: string; makes: string | null; shown: boolean; photo: boolean }
 const meOf = async (who: Asker): Promise<Me> => {
   const s = await mySettings(who)
-  return { shown: s?.shown === true, photo: s?.photo === true }
+  return { name: s?.name ?? '', makes: s?.makes ?? null, shown: s?.shown === true, photo: s?.photo === true }
 }
 
 /** withX: the page took them for signed in. If that ran out meanwhile, they sign in again and nothing is saved as someone else. */
@@ -146,6 +148,9 @@ const setting = (what: string, run: (who: Asker) => Promise<object>, then?: (who
   })
 export async function saveNeeds(input: { needs: Field[]; other?: string }): Promise<Answer> {
   return setting('needs', (who) => setNeeds(who, input))
+}
+export async function saveMakes(line: string): Promise<Answer> {
+  return setting('makes', (who) => setMakes(who, String(line)))
 }
 export async function showMe(on: boolean): Promise<Answer> {
   return setting('show', (who) => setShown(who, on === true), keepLogo)

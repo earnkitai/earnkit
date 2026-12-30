@@ -2,7 +2,7 @@ import Link from 'next/link';
 import type { IntroState } from '../../../../lib/intros/intro';
 import type { OwnerView } from '../../../../lib/intros/view';
 import { Links, PersonCard, Screen, Title } from '../../parts';
-import { buildsLine, dollars, kindOf, needLine, needsList, teamOf } from '../../says';
+import { dollars, kindOf, makesLine, needLine, needsList, teamOf } from '../../says';
 
 const NOW: Record<IntroState, string> = {
   found: 'Waits for your yes', asked: 'We asked, no answer yet', yes: 'They said yes, not paid yet', paid: 'Paid, not introduced yet', introduced: 'Introduced', met: 'They met',
@@ -13,7 +13,7 @@ const NOW: Record<IntroState, string> = {
 export function OwnerIntro({ v }: { v: OwnerView }) {
   const card = (p: OwnerView['founder'], needs: boolean) => (
     <PersonCard name={p.name} role={kindOf(p.kind)} photo={p.photoUrl} logo={p.logo ? `/admin/logo/${p.id}` : undefined}>
-      <p>{buildsLine(p.builds, p.other.builds ?? null)}{needs && <> Needs: {needsList(p.needs, p.other.needs ?? null)}.</>}</p>
+      <p>{makesLine(p, p.other.builds ?? null)}{needs && <> Needs: {needsList(p.needs, p.other.needs ?? null)}.</>}</p>
       <Links of={p} />
     </PersonCard>
   );

@@ -20,6 +20,11 @@ create table if not exists kit.intro_people (
     and needs <@ '{devtools,ai,security,finance,growth,hiring,design,other}'::text[]),
   other jsonb not null default '{}' check (jsonb_typeof(other) = 'object' and char_length(other::text) <= 2000), -- their own words where they picked other: kind, meets, builds, needs
   site text not null check (char_length(site) between 1 and 200),
+  -- One line that completes "[Name] makes ...". makes is what they confirmed. makes_draft is what we wrote from their website (lib/intros/makes.ts),
+  -- shown to them alone. makes_at: when we last tried this website. Another website clears all three.
+  makes text check (char_length(makes) between 1 and 120),
+  makes_draft text check (char_length(makes_draft) between 1 and 120),
+  makes_at timestamptz,
   email text check (char_length(email) between 3 and 254),
   pending_email text check (char_length(pending_email) between 3 and 254),
   code_nonce text check (char_length(code_nonce) <= 40),
@@ -50,6 +55,14 @@ create table if not exists kit.intro_addresses (
   stopped_at timestamptz,
   confirms timestamptz[] not null default '{}' check (cardinality(confirms) <= 3)
 );
+
+-- Every time we asked the model, for the limits of a day (lib/intros/ai.ts). Not whom or what about.
+create table if not exists kit.intro_ai (
+  id bigserial primary key,
+  what text not null check (what in ('makes')),
+  at timestamptz not null
+);
+create index if not exists intro_ai_idx on kit.intro_ai (what, at);
 
 -- One pair, once, whichever of the two is the founder. The states and who moves them are in lib/intros/intro.ts.
 create table if not exists kit.intros (

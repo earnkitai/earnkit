@@ -18,4 +18,6 @@ const WHEN: Record<Timing, string> = { month: 'Choosing this month.', soon: 'Cho
 /** Their own words are not shown to the founder, so "something else" is left out. */
 export const needLine = (need: Field | null, timing: Timing) => `${need && NEED_WORDS[need] ? `Needs ${NEED_WORDS[need]}. ` : ''}${WHEN[timing]}`;
 export const buildsLine = (builds: Field, words: string | null) => (builds === 'other' ? (words ? `Builds: ${words}` : '') : `Builds ${NEED_WORDS[builds]}.`);
+/** What someone makes in one line, once they confirmed it, and what they picked until then. */
+export const makesLine = (p: { makes: string | null; builds: Field }, words: string | null) => (p.makes ? `Makes ${p.makes}.` : buildsLine(p.builds, words));
 export const needsList = (needs: Field[], words: string | null) => needs.map((n) => (n === 'other' ? words ?? FIELD_LABEL.other : FIELD_LABEL[n])).join(', ') || 'Nothing right now';

@@ -10,6 +10,7 @@ import type { PersonInput } from '../../../lib/intros/people';
 import { newCode, saveAnswers, showMe, typeCode, type Me } from '../actions';
 import { BackButton, ContinueWithX, curly, Go, Quiet, Screen, ShowMe, Title, Trouble, useAct } from '../parts';
 import type { Filled } from '../../../lib/intro-link';
+import { Makes, useDraft } from '../Makes';
 import { needsList } from '../says';
 import { readDraft, writeDraft, type Draft } from './draft';
 
@@ -146,16 +147,7 @@ export function IntroSteps({ link, signedIn, signinFailed, mine, waiting, codeEl
       },
     );
 
-  if (step === 'in') {
-    const now = (me ?? known)!;
-    return (
-      <Screen id="in">
-        <Title hint="We’ll email you when we find someone who’d like to meet you. You only pay if you want to meet them.">You’re in.</Title>
-        <Link href="/intros" className="btn wgo inext">See your intros</Link>
-        {now.photo && <ShowMe on={now.shown} act={showMe} />}
-      </Screen>
-    );
-  }
+  if (step === 'in') return <In me={(me ?? known)!} />;
 
   const at = Math.min(ASKED.length, STEPS.indexOf(step) + 1);
   const top = (
@@ -242,6 +234,26 @@ export function IntroSteps({ link, signedIn, signinFailed, mine, waiting, codeEl
         </form>
       )}
       {step === 'code' && <Code email={codeElsewhere ? undefined : a.email} onDone={arrive} />}
+    </Screen>
+  );
+}
+
+/** They're in. One thing to look at first, which they can leave: the line about what they make. */
+function In({ me }: { me: Me }) {
+  const [asks, setAsks] = useState(!me.makes);
+  const draft = useDraft(asks);
+  return (
+    <Screen id="in">
+      <Title hint="We’ll email you when we find someone who’d like to meet you. You only pay if you want to meet them.">You’re in.</Title>
+      {asks && draft === undefined && (
+        <>
+          <p className="imakes" role="status">We’re reading your website.</p>
+          <span className="ispin" aria-hidden="true" />
+        </>
+      )}
+      {asks && draft !== undefined && <Makes name={me.name} was={draft ?? ''} yes="Looks right" done={() => setAsks(false)} skip={() => setAsks(false)} />}
+      <Link href="/intros" className={asks ? 'ilink' : 'btn wgo inext'}>See your intros</Link>
+      {!asks && me.photo && <ShowMe on={me.shown} act={showMe} />}
     </Screen>
   );
 }

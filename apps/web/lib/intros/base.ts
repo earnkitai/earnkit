@@ -60,7 +60,7 @@ export async function inTx<T>(run: (tx: Tx) => Promise<T>): Promise<T | { error:
  * is paired with whom (confirming, pairing, asking). refund: whose first refund it is. Taken before any row lock, but for refund,
  * whose holders wait for nothing else.
  */
-export const oneAtATime = (tx: Tx, what: 'people' | 'refund' | 'owner') => tx`select pg_advisory_xact_lock(hashtext(${`kit.intros:${what}`}))`
+export const oneAtATime = (tx: Tx, what: 'people' | 'refund' | 'owner' | 'ai') => tx`select pg_advisory_xact_lock(hashtext(${`kit.intros:${what}`}))`
 
 /** The emails about money that goes back. */
 export const MONEY_MAIL = ['refund', 'returned']

@@ -112,7 +112,7 @@ function move(code: string, now: Date, may: (i: IntroRow) => boolean, from: Intr
 export async function ask(code: string, who: Asker, seen: string, now: Date = clockNow()): Promise<Moved> {
   if (!isOwner(who.xUserId)) return { error: NOT_YOU }
   return move(code, now, () => true, ['found'], async (i, tx) => {
-    const rows = await tx`select id, kind, meets, builds, needs, other, email, name, photo_url, site, handle, turned_away_at from intro_people where id in ${tx([i.founderId, i.personId])} for update`
+    const rows = await tx`select id, kind, meets, builds, needs, other, email, name, photo_url, site, makes, handle, turned_away_at from intro_people where id in ${tx([i.founderId, i.personId])} for update`
     const [f, p] = [i.founderId, i.personId].map((id) => rows.find((r) => Number(r.id) === id)!)
     if (!stillGood(i, f, p, await stoppedOf([f.email, p.email], tx))) return { to: 'dropped', set: { ended_at: now }, says: NO_LONGER_FITS }
     if (!(await mayAsk(tx, i.personId, now))) return { error: 'We asked this person in the last two weeks.' }

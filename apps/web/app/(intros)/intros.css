@@ -9,7 +9,7 @@
 /* Names, websites and addresses can be one long word. */
 .icard{overflow-wrap:anywhere}
 .istep .btn{white-space:normal;max-width:100%}
-.ipage .icard :is(input[aria-invalid=true],input[aria-invalid=true]:focus){border-color:#D6303F;box-shadow:0 0 0 3px #FFB3A8}
+.ipage .icard :is(input,textarea)[aria-invalid=true]{border-color:#D6303F;box-shadow:0 0 0 3px #FFB3A8}
 .ifields .ierr{margin:0 0 6px}
 .istep .btn svg{vertical-align:-2px}
 .ierr a,.iset a:hover b{text-decoration:underline;text-underline-offset:4px}
@@ -24,6 +24,10 @@
 .itold dt{flex:0 0 84px;color:rgba(255,255,255,.86)}
 .itold dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .ipage .itold .ilink{margin:0 0 0 90px}
+
+/* "[Name] makes", over the box that goes on from it. */
+.imakes{font-size:18px;margin:34px auto 0;max-width:420px}
+.imakes+.ifields{margin-top:14px}
 
 /* The same glass inside the glass */
 .ipage .wgc{color:#fff;background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.08) 55%,rgba(255,255,255,.15));border-color:rgba(255,255,255,.36);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 14px 36px rgba(30,12,44,.14)}

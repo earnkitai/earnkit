@@ -6,7 +6,7 @@ import type { PersonView } from '../../../../lib/intros/view';
 import { TEAM_LABEL, TIMING_LABEL, type Team, type Timing } from '../../../../lib/intro-terms';
 import { no, yes } from '../../actions';
 import { BackButton, Go, Links, PersonCard, Quiet, Screen, Title, Trouble, useAct } from '../../parts';
-import { buildsLine, kindOf } from '../../says';
+import { kindOf, makesLine } from '../../says';
 
 function Pick<T extends string>({ ask, all, on, set }: { ask: string; all: Record<T, string>; on: T | null; set: (v: T) => void }) {
   return (
@@ -24,7 +24,7 @@ export function PersonIntro({ v }: { v: PersonView }) {
   const [timing, setTiming] = useState<Timing | null>(null);
   const { run, pending, bad, setBad } = useAct();
   const { name } = v.founder;
-  const builds = buildsLine(v.builds, v.buildsWords);
+  const builds = makesLine(v, v.buildsWords);
   const card = (
     <PersonCard name={name} role={kindOf(v.founderKind)} photo={v.founder.photoUrl} logo={v.founder.logo ? `/i/${v.code}/logo` : undefined}>
       {builds && <p>{builds}</p>}

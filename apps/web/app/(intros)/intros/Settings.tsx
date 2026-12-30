@@ -5,12 +5,13 @@ import { useRouter } from 'next/navigation';
 import { emailsOff, emailsOn, showMe } from '../actions';
 import { ShowMe, Switch, Trouble, useAct } from '../parts';
 
-/** What they need, whether they are shown, and our emails. */
-export function Settings({ needs, photo, shown, email, emailsOff: off }: { needs: string; photo: boolean; shown: boolean; email: string | null; emailsOff: boolean }) {
+/** What they make and need, whether they are shown, and our emails. */
+export function Settings({ makes, needs, photo, shown, email, emailsOff: off }: { makes: string | null; needs: string; photo: boolean; shown: boolean; email: string | null; emailsOff: boolean }) {
   const router = useRouter();
   const { run, pending, bad } = useAct();
   return (
     <section className="iset" aria-label="Your settings">
+      <Link href="/intros/makes"><span>You make</span><b>{makes ?? 'Add a line'}</b></Link>
       <Link href="/intros/needs"><span>You need</span><b>{needs}</b></Link>
       {photo && email && <ShowMe on={shown} act={showMe} />}
       {email && (

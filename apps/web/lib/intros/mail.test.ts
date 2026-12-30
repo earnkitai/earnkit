@@ -270,6 +270,19 @@ test('the switch is off in production until it is set, and the fake never works 
   try { assert.equal(fakeMailOn(), false) } finally { if (before === undefined) delete env.NODE_ENV; else env.NODE_ENV = before }
 })
 
+test('the question says what the founder makes in their own words, as the owner approved them', db, async () => {
+  for (const need of ['security', null] as const) {
+    await fresh('asked', { need, byHand: true })
+    await sql`update intro_people set makes = 'fire doors for hotels', makes_draft = 'not this' where id = ${f}`
+    await approveNow(f)
+    await due('ask')
+    await run()
+    const said = need ? 'You said you need a security tool. Founder Name makes fire doors for hotels.' : 'Founder Name makes fire doors for hotels. Have a look, and see if you’d like to meet.'
+    assert.ok(only().text.includes(said), only().text)
+    assert.doesNotMatch(only().html, /not this/)
+  }
+})
+
 // ---- its moment has passed ----
 
 const MOMENTS: [IntroEmailKind, string[], string[]][] = [

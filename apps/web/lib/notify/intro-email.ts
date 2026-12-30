@@ -45,8 +45,9 @@ export const confirmEmail = (o: { code: string; minutes: number }): IntroEmail =
 })
 
 /** To the person someone would love to meet. */
-export const askEmail = (o: { founder: EmailPerson; needs: string | null; href: string }): IntroEmail => {
-  const body = o.needs ? `You said you need ${o.needs}. ${o.founder.name} builds that.` : 'Have a look at what they build, and see if you’d like to meet.'
+export const askEmail = (o: { founder: EmailPerson; /** In their own words, once they confirmed them. */ makes?: string | null; needs: string | null; href: string }): IntroEmail => {
+  const theirs = o.makes ? `${o.founder.name} makes ${o.makes}.` : null
+  const body = o.needs ? `You said you need ${o.needs}. ${theirs ?? `${o.founder.name} builds that.`}` : theirs ? `${theirs} Have a look, and see if you’d like to meet.` : 'Have a look at what they build, and see if you’d like to meet.'
   return {
     subject: `${o.founder.name} would like to meet you`,
     preview: body,

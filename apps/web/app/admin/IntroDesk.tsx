@@ -45,6 +45,7 @@ function Who({ p, title, needs }: { p: Side; title?: string; needs?: boolean }) 
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {p.logo && <img src={`/admin/logo/${p.id}`} alt="" width={36} height={36} />}
       </div>
+      {p.makes && <p>Makes {p.makes}.</p>}
       {builds && <p>{builds}</p>}
       {needs && <p>Needs: {needsList(p.needs, p.other.needs ?? null)}</p>}
       <p className="dlinks">

@@ -116,7 +116,7 @@ async function prepare(e: Row, now: Date): Promise<Next> {
         if ('error' in (await askLater(i.code))) throw new Error('busy')
         return { gone: true }
       }
-      return toOne(i.personEmail, i.personId, at, askEmail({ founder: approvedFace(founder), needs, href: openUrl(link(i.personId, i.personEmail)) }))
+      return toOne(i.personEmail, i.personId, at, askEmail({ founder: approvedFace(founder), makes: approvedLook(founder)!.makes, needs, href: openUrl(link(i.personId, i.personEmail)) }))
     case 'yes':
       if (i.state !== 'yes' || overdue(i, now)) return { close: 'over' }
       // Nor when the person stopped: they can't be sold any more (mayPay).

@@ -90,6 +90,8 @@ test('two X people: the answers survive the way to X, and a yes, a payment, and 
   await reach(page, FOUNDER, false);
   await page.getByLabel('Your six digits').fill(await codeFor(page, FOUNDER.email));
   await title(page, 'You’re in.');
+  // One thing at a time: the line about what they make comes first.
+  await button(page, 'Skip').click();
   const show = page.getByRole('switch', { name: /Show me on EarnKit/ });
   await expect(show).not.toBeChecked();
   await show.click();

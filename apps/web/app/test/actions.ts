@@ -44,7 +44,7 @@ export async function match() {
   guard()
   await findMatches()
   const owner = { xUserId: process.env.KIT_OWNER_X_IDS?.split(',')[0]?.trim() }
-  const found = await sql`select i.code, f.name, f.photo_url, f.handle, f.site, f.kind, f.builds, f.other from intros i join intro_people f on f.id = i.founder_id where i.state = 'found' order by i.id`
+  const found = await sql`select i.code, f.name, f.photo_url, f.handle, f.site, f.makes, f.kind, f.builds, f.other from intros i join intro_people f on f.id = i.founder_id where i.state = 'found' order by i.id`
   for (const i of found) await ask(i.code, owner, lookOfRow(i))
   await sendNow()
   refresh()

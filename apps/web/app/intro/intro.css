@@ -16,9 +16,10 @@
 .inext{margin-top:36px;min-width:180px}
 .inext:disabled{opacity:.45;cursor:default}
 .ifields{display:flex;flex-direction:column;gap:12px;max-width:420px;margin:32px auto 0}
-.ifields input{height:58px;border-radius:999px;padding:0 26px;font:inherit;font-size:17px;color:var(--ink);border:1px solid #fff;background:linear-gradient(150deg,rgba(255,255,255,.94),rgba(255,250,247,.82))}
-.ifields input::placeholder{color:#6b5a66;opacity:1}
-.ifields input:focus{outline:2px solid #fff;outline-offset:3px}
+.ifields :is(input,textarea){height:58px;border-radius:999px;padding:0 26px;font:inherit;font-size:17px;color:var(--ink);border:1px solid #fff;background:linear-gradient(150deg,rgba(255,255,255,.94),rgba(255,250,247,.82))}
+.ifields :is(input,textarea)::placeholder{color:#6b5a66;opacity:1}
+.ifields :is(input,textarea):focus{outline:2px solid #fff;outline-offset:3px}
+.ifields textarea{height:auto;border-radius:29px;padding:16px 26px;line-height:1.45;resize:none;width:100%}
 .istep form .inext{width:100%;max-width:420px;margin-top:14px;min-height:58px}
 .iterms{font-size:14.5px;line-height:1.5;max-width:30em;margin:22px auto 0;color:rgba(255,255,255,.88);text-wrap:balance}
 .ierr{margin-top:16px;font-size:15.5px}

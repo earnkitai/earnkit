@@ -56,12 +56,14 @@ export type PersonView = {
   /** What the founder builds, and in their own words where they gave them. */
   builds: Field
   buildsWords: string | null
+  /** One line about what they make, which they confirmed. Says more than builds. */
+  makes: string | null
   founderKind: Meet
   founder: Face
   bookingLink: string | null
 }
 /** All of someone, which only the owner sees. */
-export type Side = Face & { id: number; kind: Meet; meets: Meet[]; builds: Field; needs: Field[]; other: Other; email: string }
+export type Side = Face & { id: number; kind: Meet; meets: Meet[]; builds: Field; needs: Field[]; other: Other; email: string; makes: string | null }
 export type OwnerView = {
   side: 'owner'
   code: string
@@ -87,7 +89,7 @@ const PERSON_STATE: Record<IntroState, PersonView['state'] | null> = {
 const REVEALED: IntroState[] = ['paid', 'introduced', 'met', 'refund_asked']
 
 const face = (p: Row): Face => ({ name: p.name, photoUrl: p.photo_url ?? null, handle: p.handle ?? null, site: p.site, logo: p.has_logo === true })
-export const side = (p: Row): Side => ({ ...face(p), id: p.id, kind: p.kind, meets: p.meets, builds: p.builds, needs: p.needs, other: p.other, email: p.email })
+export const side = (p: Row): Side => ({ ...face(p), id: p.id, kind: p.kind, meets: p.meets, builds: p.builds, needs: p.needs, other: p.other, email: p.email, makes: p.makes ?? null })
 
 function moneyBack(i: IntroRow): MoneyBack | null {
   if (i.state === 'refunding') return i.ownerWhy ? 'delayed' : 'on_its_way'
@@ -116,7 +118,7 @@ function personView(i: IntroRow, founder: Row): PersonView | null {
   const look = approvedLook(founder)
   if (!state || !look) return null
   return {
-    side: 'person', code: i.code, state, need: i.need, builds: look.builds, buildsWords: look.words, founderKind: look.kind,
+    side: 'person', code: i.code, state, need: i.need, builds: look.builds, buildsWords: look.words, makes: look.makes, founderKind: look.kind,
     // The logo we have is that of the website they have now.
     founder: { name: look.name, photoUrl: look.photoUrl, handle: look.handle, site: look.site, logo: founder.has_logo === true && look.site === founder.site },
     bookingLink: state === 'introduced' ? i.bookingLink : null,
@@ -128,7 +130,7 @@ const ownerView = (i: IntroRow, founder: Row, person: Row): OwnerView => ({
 })
 
 export const someone = (t: 'f' | 'p') =>
-  `jsonb_build_object(${['id', 'name', 'photo_url', 'handle', 'site', 'kind', 'meets', 'builds', 'needs', 'other', 'email', 'approved'].map((c) => `'${c}', ${t}.${c}`).join(', ')}, 'has_logo', ${t}.logo is not null)`
+  `jsonb_build_object(${['id', 'name', 'photo_url', 'handle', 'site', 'kind', 'meets', 'builds', 'needs', 'other', 'email', 'makes', 'approved'].map((c) => `'${c}', ${t}.${c}`).join(', ')}, 'has_logo', ${t}.logo is not null)`
 const PAIR = `select ${COLUMNS}, ${someone('f')} as founder, ${someone('p')} as person, exists (select 1 from intro_returns b where b.intro_id = i.id) as returned
   from intros i join intro_people f on f.id = i.founder_id join intro_people p on p.id = i.person_id`
 

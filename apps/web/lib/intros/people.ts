@@ -50,30 +50,30 @@ export type PersonInput = { kind: Meet | null; meets: Meet[]; builds: Field; nee
 export type Refused = { error: string; field?: keyof PersonInput }
 
 const clean = (v: unknown) => (typeof v === 'string' ? v.replace(/[\s\p{Cc}]+/gu, ' ').trim() : '')
-const hasWord = (s: string) => /[\p{L}\p{N}]/u.test(s)
+export const hasWord = (s: string) => /[\p{L}\p{N}]/u.test(s)
 /** A letter or sign of a script that may need a joiner to be spelled right, as Persian and Sinhala do. */
 const JOINS = '(?![\\p{Script=Latin}\\p{Script=Cyrillic}\\p{Script=Greek}])[\\p{L}\\p{M}]'
 const INVISIBLE = new RegExp(`(?!(?<=${JOINS})[\\u200C\\u200D](?=${JOINS}))[\\p{Cf}\\p{DI}]`, 'gu')
 /** A name goes into subject lines to people who don't know them: no invisible or direction-changing characters. */
-const cleanName = (v: unknown) => clean(typeof v === 'string' ? v.normalize('NFKC').replace(INVISIBLE, '') : '')
+export const cleanName = (v: unknown) => clean(typeof v === 'string' ? v.normalize('NFKC').replace(INVISIBLE, '') : '')
 const hasAddress = (s: string) => /[@/\\]|www\./i.test(s)
 /** What a mail program could turn into a link: "acme.com", but also "S.Ravi". "J.R. Smith" is fine. */
-const hasTightDot = (s: string) => /[\p{L}\p{N}-]\.\p{L}{2,}/u.test(s)
+export const hasTightDot = (s: string) => /[\p{L}\p{N}-]\.\p{L}{2,}/u.test(s)
 const EARNKIT = new RegExp(`(?<![\\p{L}\\p{N}])${[...'earnkit'].join('[^\\p{L}\\p{N}]*')}(?!\\p{L})|earnkit`, 'iu')
 /** Our own name, however it is spaced, accented or styled. Two names that only meet in it, as in "Ahearn Kitson" or "Earn Kittipong", are fine. */
 export const hasBrand = (s: string) => EARNKIT.test(s.normalize('NFKD').replace(/[\p{M}\p{Cf}\p{DI}]/gu, ''))
-const hasMoney = (s: string) => /\p{Sc}/u.test(s)
+export const hasMoney = (s: string) => /\p{Sc}/u.test(s)
 /** Letters that look the same: "Аna" with a Cyrillic A. */
-const mixed = (s: string) => /\p{Script=Latin}/u.test(s) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(s)
+export const mixed = (s: string) => /\p{Script=Latin}/u.test(s) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(s)
 type Shown = Omit<Face, 'logo'>
-/** All that the person asked can see of a founder, in our emails and on the page. The logo goes with the website. words: their own, for what they build. */
-export type Look = Shown & { kind: Meet; builds: Field; words: string | null }
+/** All that the person asked can see of a founder, in our emails and on the page. The logo goes with the website. words: their own, for what they build. makes: the line they confirmed, never a draft. */
+export type Look = Shown & { kind: Meet; builds: Field; words: string | null; makes: string | null }
 /**
  * A look as one string. The owner's page makes it from the founder it shows (OwnerView's, or the same fields), and sends it along
  * with their yes (ask, pairByHand). It is stored as it is: until the owner approves a change, the person sees what it says.
  */
-export const lookOf = (p: Shown & { kind: Meet; builds: Field; other: Other }): string =>
-  JSON.stringify({ name: p.name, photoUrl: p.photoUrl, handle: p.handle, site: p.site, kind: p.kind, builds: p.builds, words: p.other.builds ?? null } satisfies Look)
+export const lookOf = (p: Shown & { kind: Meet; builds: Field; other: Other; makes: string | null }): string =>
+  JSON.stringify({ name: p.name, photoUrl: p.photoUrl, handle: p.handle, site: p.site, kind: p.kind, builds: p.builds, words: p.other.builds ?? null, makes: p.makes } satisfies Look)
 type Row = Record<string, any>
 /** The same from a row of intro_people. */
 export const lookOfRow = (r: Row): string => lookOf({ ...r, photoUrl: r.photo_url } as Parameters<typeof lookOf>[0])
@@ -233,8 +233,8 @@ async function waitingRow(who: Asker, db: Tx | typeof sql = sql): Promise<number
 export const dropForms = async (now: Date = clockNow(), db: Tx | typeof sql = sql): Promise<number> =>
   (await db`delete from intro_people where x_user_id is null and email is null and created_at < ${new Date(now.getTime() - FORM_DAYS * DAY_MS)} returning 1`).length
 
-/** The logo belongs to the website: with another one it is fetched again (lib/intros/logo.ts). */
-const logoFor = (site: string) => sql`logo = case when site = ${site} then logo end, logo_type = case when site = ${site} then logo_type end`
+/** The logo, and the line about what they make, belong to the website: with another one we look again (lib/intros/logo.ts, makes.ts). */
+const ofSite = (site: string) => sql`${['logo', 'logo_type', 'makes', 'makes_draft', 'makes_at'].map((c, n) => sql`${n ? sql`, ` : sql``}${sql(c)} = case when site = ${site} then ${sql(c)} end`)}`
 
 /**
  * confirm: a code is asked for next. The same for an address that stopped our emails, which gets none. waiting: for an HttpOnly
@@ -276,7 +276,7 @@ export async function savePerson(input: PersonInput, who: Asker & { ip: string }
 
     let id: number
     if (me) {
-      await tx`update intro_people set ${tx(row)}, ${logoFor(p.site)} where id = ${me}`
+      await tx`update intro_people set ${tx(row)}, ${ofSite(p.site)} where id = ${me}`
       id = me
     } else {
       if (!xUserId) await dropForms(now, tx)
@@ -365,7 +365,9 @@ export async function confirmPerson(who: Asker, code: string, now: Date = clockN
       const changed = known.name !== w.name || known.photo_url !== w.photo_url || known.site !== w.site
       await tx`update intro_people set ${tx({
         x_user_id: w.x_user_id, name: w.name, photo_url: w.photo_url, handle: w.handle, kind: w.kind, meets: w.meets, builds: w.builds, needs: w.needs, other: tx.json(w.other), site: w.site,
-      })}, shown = shown and ${!changed}, turned_away_at = coalesce(turned_away_at, ${w.turned_away_at}), ${logoFor(w.site)} where id = ${id}`
+      })}, shown = shown and ${!changed}, turned_away_at = coalesce(turned_away_at, ${w.turned_away_at}), ${ofSite(w.site)} where id = ${id}`
+      // An X account's own row may have the line already, for the website it brings along.
+      if (w.makes) await tx`update intro_people set makes = ${w.makes} where id = ${id}`
     }
     await tx`update intro_people set email = ${email}, pending_email = null, code_nonce = null, updated_at = ${now} where id = ${id}`
     // The other forms for this address would put older answers back.
@@ -434,11 +436,11 @@ export async function myAnswers(who: Asker): Promise<(PersonInput & { waits: boo
   return { name: r.name, kind: r.kind, meets: r.meets, builds: r.builds, needs: r.needs, other: r.other, site: r.site, email: (mine && r.pending_email) || r.email, waits: !!mine && !!r.pending_email }
 }
 
-export type MySettings = { name: string; /** Without one nobody can be shown. */ photo: boolean; builds: Field; needs: Field[]; otherNeeds: string | null; shown: boolean; email: string | null; pendingEmail: string | null; emailsOff: boolean }
+export type MySettings = { name: string; /** What they confirmed, and what we wrote for them to look at. */ makes: string | null; makesDraft: string | null; /** Without one nobody can be shown. */ photo: boolean; builds: Field; needs: Field[]; otherNeeds: string | null; shown: boolean; email: string | null; pendingEmail: string | null; emailsOff: boolean }
 /** Their own settings, for them alone. name: whose they are, as an opened link may be somebody else's. pendingEmail: only for the X session that typed it. emailsOff is about their confirmed address only: one they just typed says nothing. */
 export async function mySettings(who: Asker): Promise<MySettings | null> {
   const id = await personIdOf(who)
   if (!id) return null
-  const [r] = await sql`select x_user_id, name, photo_url, builds, needs, other, shown, email, pending_email from intro_people where id = ${id}`
-  return { name: r.name, photo: !!r.photo_url, builds: r.builds, needs: r.needs, otherNeeds: r.other.needs ?? null, shown: r.shown, email: r.email, pendingEmail: r.x_user_id && r.x_user_id === who.xUserId ? r.pending_email : null, emailsOff: r.email ? await hasStopped(r.email) : false }
+  const [r] = await sql`select x_user_id, name, photo_url, makes, makes_draft, builds, needs, other, shown, email, pending_email from intro_people where id = ${id}`
+  return { name: r.name, makes: r.makes, makesDraft: r.makes_draft, photo: !!r.photo_url, builds: r.builds, needs: r.needs, otherNeeds: r.other.needs ?? null, shown: r.shown, email: r.email, pendingEmail: r.x_user_id && r.x_user_id === who.xUserId ? r.pending_email : null, emailsOff: r.email ? await hasStopped(r.email) : false }
 }

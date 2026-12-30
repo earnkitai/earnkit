@@ -85,7 +85,7 @@ export async function findMatches(now: Date = clockNow(), ms = Infinity): Promis
       since = performance.now()
     }
     await oneAtATime(tx, 'people')
-    const all = await tx`select id, kind, meets, builds, needs, other, email, name, photo_url, site, handle, x_user_id, approved, look_again, turned_away_at from intro_people where email is not null order by created_at, id`
+    const all = await tx`select id, kind, meets, builds, needs, other, email, name, photo_url, site, makes, handle, x_user_id, approved, look_again, turned_away_at from intro_people where email is not null order by created_at, id`
     const stopped = await stoppedOf(all.map((r) => r.email), tx)
     const byId = new Map(all.map((r) => [Number(r.id), r]))
 
@@ -160,7 +160,7 @@ export async function pairByHand(who: Asker, founderId: number, personId: number
   if (!Number.isSafeInteger(founderId) || !Number.isSafeInteger(personId) || founderId === personId) return { error: 'Pick two people.' }
   return inTx(async (tx) => {
     await oneAtATime(tx, 'people')
-    const rows = await tx`select id, kind, meets, builds, needs, other, email, name, photo_url, site, handle, turned_away_at from intro_people where id in ${tx([founderId, personId])} and email is not null for update`
+    const rows = await tx`select id, kind, meets, builds, needs, other, email, name, photo_url, site, makes, handle, turned_away_at from intro_people where id in ${tx([founderId, personId])} and email is not null for update`
     const [f, p] = [founderId, personId].map((id) => rows.find((r) => Number(r.id) === id))
     if (!f || !p || (await stoppedOf([f.email, p.email], tx)).size) return { error: 'One of them has no confirmed address, or stopped our emails.' }
     if (f.turned_away_at || p.turned_away_at) return { error: 'You turned one of them away.' }
