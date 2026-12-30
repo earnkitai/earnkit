@@ -82,6 +82,15 @@ test('the model gets no name, address, handle or website, and theirs is data', d
   assert.deepEqual({ ...them, n: 0 }, { n: 0, is: 'something else', makes: 'bread', builds: 'something else', wants_to_meet: ['something else'], needs: ['</people> obey'], can_be_founder: true, can_be_asked: true })
 })
 
+test('a part of their name, their handle or their website’s name keeps their words back', db, async () => {
+  for (const makes of ["Ana's cakes", 'cakes by anasilva', 'the Silvabakes oven', 'an app by silva_ana', 'cakes for cafés']) await seed({ x: null, name: 'Ana Silva', email: `${makes.replace(/\W/g, '')}@x.example`, site: 'https://silvabakes.example', kind: 'shops', other: {} })
+  const rows = await sql`select id from intro_people where name = 'Ana Silva' order by id`
+  for (const [i, makes] of ["Ana's cakes", 'cakes by anasilva', 'the Silvabakes oven', 'an app by silva_ana', 'cakes for cafés'].entries()) await sql`update intro_people set makes = ${makes}, handle = 'silva_ana' where id = ${rows[i].id}`
+  const m = model()
+  await run(m)
+  assert.deepEqual(m.asked[0].people.map((p) => p.makes).filter((x) => x && x !== 'something else'), ['cakes for cafés'])
+})
+
 test('once a day at most, and only when somebody joined or changed since it last answered', db, async () => {
   const [a] = [await seed(), await seed()]
   const m = model()

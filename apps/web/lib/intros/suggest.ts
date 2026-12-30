@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { isOwner, NOT_YOU } from '../booking/admin'
 import { now as clockNow } from '../clock'
 import { sql } from '../db'
-import { FIELD_LABEL, KIND_LABEL, MEET_LABEL, type Field, type Meet, type Other } from '../intro-terms'
+import { FIELD_LABEL, hostOf, KIND_LABEL, MEET_LABEL, type Field, type Meet, type Other } from '../intro-terms'
 import { aiOn, askModel, takeTry, type Model } from './ai'
 import { inTx, oneAtATime, type Asker, type Tx } from './base'
 import { askedSince, FOUNDER_OPEN, OPEN, pairTwo } from './match'
@@ -48,15 +48,23 @@ const Reply = z.object({ pairs: z.array(z.object({ founder: z.number().int(), pe
 
 const key = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`)
 const tidy = (s: string) => cleanName(s).slice(0, 200).trim()
-/** Their own words, but not where they hold an address of any kind, or their name. */
-const words = (s: string | undefined, name: string) => (s && !/@|:\/\/|www\.|[\p{L}\p{N}-]\.\p{L}{2,}/iu.test(s) && !s.toLowerCase().includes(name.toLowerCase()) ? s : 'something else')
+/** Their own words, but not where they hold an address of any kind, or say who it is: a part of their name, their handle, or what their website is called. */
+function words(s: string | undefined, r: Record<string, any>): string {
+  if (!s || /@|:\/\/|www\.|[\p{L}\p{N}-]\.\p{L}{2,}/iu.test(s)) return 'something else'
+  const plain = (v: string) => v.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+  const said = plain(s).split(/[^\p{L}\p{N}_]+/u)
+  const parts = [...plain(r.name).split(/[^\p{L}\p{N}]+/u), plain(r.handle ?? ''), ...plain(hostOf(r.site)).split('.').slice(0, -1)].filter((p) => p.length > 2)
+  // Also written as one word, "anasilva", or as several.
+  const [all, joined] = [said.join(''), plain(r.name).replace(/[^\p{L}\p{N}]+/gu, '')]
+  return parts.some((p) => said.includes(p)) || (joined.length > 2 && all.includes(joined)) ? 'something else' : s
+}
 
 type Row = Record<string, any>
 type Free = { row: Row; founder: boolean; person: boolean }
 
 /** Who could be in a new pair now, newest change first, and which two were paired or suggested before. */
 async function free(now: Date): Promise<{ people: Free[]; before: Set<string> }> {
-  const rows = await sql`select id, name, kind, meets, builds, needs, other, makes, email from intro_people where email is not null and turned_away_at is null order by updated_at desc, id desc`
+  const rows = await sql`select id, name, handle, site, kind, meets, builds, needs, other, makes, email from intro_people where email is not null and turned_away_at is null order by updated_at desc, id desc`
   const stopped = await stoppedOf(rows.map((r) => r.email))
   const before = new Set((await sql`select founder_id, person_id from intro_suggestions`).map((s) => key(Number(s.founder_id), Number(s.person_id))))
   const open = new Map<number, number>()
@@ -76,10 +84,10 @@ async function free(now: Date): Promise<{ people: Free[]; before: Set<string> }>
 
 const said = (r: Row, n: number, p: Free) => {
   const other: Other = r.other
-  const fields = (all: Field[], own?: string) => all.map((f) => (f === 'other' ? words(own, r.name) : FIELD_LABEL[f]))
+  const fields = (all: Field[], own?: string) => all.map((f) => (f === 'other' ? words(own, r) : FIELD_LABEL[f]))
   return {
-    n, is: r.kind === 'other' ? words(other.kind, r.name) : KIND_LABEL[r.kind as Meet], ...(r.makes ? { makes: words(r.makes, r.name) } : {}), builds: fields([r.builds], other.builds)[0],
-    wants_to_meet: r.meets.map((m: Meet) => (m === 'other' ? words(other.meets, r.name) : MEET_LABEL[m])), needs: fields(r.needs, other.needs), can_be_founder: p.founder, can_be_asked: p.person,
+    n, is: r.kind === 'other' ? words(other.kind, r) : KIND_LABEL[r.kind as Meet], ...(r.makes ? { makes: words(r.makes, r) } : {}), builds: fields([r.builds], other.builds)[0],
+    wants_to_meet: r.meets.map((m: Meet) => (m === 'other' ? words(other.meets, r) : MEET_LABEL[m])), needs: fields(r.needs, other.needs), can_be_founder: p.founder, can_be_asked: p.person,
   }
 }
 

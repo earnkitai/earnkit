@@ -253,13 +253,15 @@ export async function saidTheyMet(code: string, who: Asker, says: Met, now: Date
     return save(tx, i, says === 'met' ? { to: 'refund_asked', set: { ...said, refund_by: 'owner' } } : await firstOrOwner(tx, i, said, now), now)
   })
 }
-/** The sweep: whoever didn't answer in 3 days doesn't hold up the money. Returns how many. */
+/** The sweep: whoever didn't answer in 3 days doesn't hold up the money. When the question never went out nobody was asked, so the owner decides. Returns how many. */
 export async function endMetQuestions(now: Date = clockNow()): Promise<number> {
   let n = 0
   for (const { code } of await sql`select code from intros where refund_by = 'person' and person_asked_at <= ${new Date(now.getTime() - MEET_ANSWER_DAYS * DAY_MS)} order by person_asked_at, id`) {
     const r = await inTx(async (tx): Promise<Moved | null> => {
       const i = await lockIntro(tx, code)
-      return i?.refundBy === 'person' && !maySayMet(i, now) ? save(tx, i, await firstOrOwner(tx, i, {}, now), now) : null
+      if (i?.refundBy !== 'person' || maySayMet(i, now)) return null
+      const [went] = await tx`select 1 from intro_emails where dedupe_key = ${`did_you_too:${code}`} and (sent_at is not null or maybe_at is not null)`
+      return save(tx, i, went ? await firstOrOwner(tx, i, {}, now) : { to: 'refund_asked', set: { refund_by: 'owner', person_asked_at: null } }, now)
     })
     if (r && 'state' in r) n++
   }
@@ -272,7 +274,11 @@ export const cantAsk = (code: string) =>
 /** The owner's tap: on a refund that waits for them, or for the person's answer. */
 export async function approveRefund(code: string, who: Asker, now: Date = clockNow()): Promise<Moved> {
   if (!isOwner(who.xUserId)) return { error: NOT_YOU }
-  return move(code, now, () => true, ['refund_asked'], () => ({ to: 'refunding', set: { refund_by: null, refunding_at: now } }))
+  return move(code, now, () => true, ['refund_asked'], async (_, tx) => {
+    // With firstOrOwner: another one of this founder judged at this moment must see that this one goes.
+    await oneAtATime(tx, 'refund')
+    return { to: 'refunding', set: { refund_by: null, refunding_at: now } }
+  })
 }
 
 // ---- the mailer ----

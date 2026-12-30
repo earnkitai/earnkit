@@ -191,7 +191,7 @@ function Introduced({ v, say }: { v: Known; say: Say }) {
       <Trouble bad={bad} />
       {say === 'met' ? <Go busy={pending} onClick={met}>We met</Go> : <Go busy={pending} onClick={not}>It didn’t happen</Go>}
       {say === 'met' ? <Quiet busy={pending} onClick={not}>It didn’t happen</Quiet> : <Quiet busy={pending} onClick={met}>We met</Quiet>}
-      <p className="iterms">If it didn’t happen, you can have your {dollars(v.priceCents)} back. We check with {name} first, which takes at most 3 days. Your answer is final, so take your time.</p>
+      <p className="iterms">If it didn’t happen, you can have your {dollars(v.priceCents)} back. We check with {name} first, which takes at most 3 days. If they say you met, we have a look ourselves. Your answer is final, so take your time.</p>
     </Screen>
   );
 }

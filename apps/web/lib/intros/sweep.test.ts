@@ -507,7 +507,7 @@ test('a refund nobody answered about goes out after three days, also while intro
   for (const off of [false, true]) {
     await resetKitForTests()
     await fresh('introduced')
-    await sql`insert into intro_emails (dedupe_key, kind, intro_id, sent_at) select 'meet:' || code, 'meet', id, ${NOW} from intros`
+    await sql`insert into intro_emails (dedupe_key, kind, intro_id, sent_at) select k || ':' || code, k, id, ${NOW} from intros, unnest(array['meet', 'did_you_too']) k`
     await sql`update intros set state = 'refund_asked', refund_why = 'not_met', refund_by = 'person', person_asked_at = ${NOW}, refund_asked_at = ${NOW}`
     const go = (at: Date) => (off ? switchedOff(() => sweepIntros(at)) : sweepIntros(at))
     await go(later(NOW, 2))

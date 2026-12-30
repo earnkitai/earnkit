@@ -150,7 +150,7 @@ const INTRO_FAQ: Faq[] = [
   },
   {
     q: "What if we don't meet?",
-    a: `Tell us it didn't happen. We check with the other person, which takes at most 3 days, and then you can have all ${PRICE} back. ${BANKS}`,
+    a: `Tell us it didn't happen. We check with the other person, which takes at most 3 days, and then you can have all ${PRICE} back. If they say you met, we have a look ourselves. ${BANKS}`,
   },
   {
     q: 'Will they become a customer?',

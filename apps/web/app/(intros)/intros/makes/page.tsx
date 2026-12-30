@@ -18,7 +18,7 @@ export default async function MakesPage() {
   if (!me.own)
     return (
       <Screen id="makes" top={<Back />}>
-        <Title hint={`People read this about you, so ${me.viaX ? 'continue with X' : 'type a code from your email'} to change it.`}>{me.makes ? `${me.name} makes ${me.makes}.` : 'What do you make?'}</Title>
+        <Title hint={`People read this about you, so ${me.viaX ? 'continue with X' : 'type a code from your email'} to change it.${me.emailsOff && !me.viaX ? ' That turns our emails on again too.' : ''}`}>{me.makes ? `${me.name} makes ${me.makes}.` : 'What do you make?'}</Title>
         {me.viaX ? <ContinueWithX next="/intros/makes" /> : <Prove />}
       </Screen>
     );

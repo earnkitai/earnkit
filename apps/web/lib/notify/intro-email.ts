@@ -109,7 +109,7 @@ export const didYouMeetEmail = (o: { person: string; met: string; not: string; p
   subject: `Did you and ${o.person} meet?`,
   preview: `If it didn’t happen, you can have your ${o.price ?? PRICE} back.`,
   title: `Did you and ${o.person} meet?`,
-  body: `If it didn’t happen, you can have your ${o.price ?? PRICE} back. We check with ${o.person} first, which takes at most 3 days.`,
+  body: `If it didn’t happen, you can have your ${o.price ?? PRICE} back. We check with ${o.person} first, which takes at most 3 days. If they say you met, we have a look ourselves.`,
   buttons: [{ label: 'We met', href: o.met }, { label: 'It didn’t happen', href: o.not }],
   why: WHY_ASKED,
 })

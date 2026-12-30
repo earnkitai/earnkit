@@ -372,9 +372,24 @@ test('the person says they met: the owner decides, and that takes nobody’s fir
   assert.equal(error(await askRefund(await seedIntro(f, await seedPerson(), 'paid', NOW), FOUNDER, 'not_right', NOW)), 'moved to refunding')
   assert.equal(error(await approveRefund(code, BOSS, NOW)), 'moved to refunding')
 })
+const wentOut = () => sql`update intro_emails set sent_at = ${NOW} where kind = 'did_you_too'`
+test('the question never went out: nobody was asked, so the owner decides', db, async () => {
+  const code = await met()
+  await askRefund(code, FOUNDER, 'not_met', NOW)
+  await endMetQuestions(later(NOW, 3))
+  assert.deepEqual([await waits(code), (await row(code)).person_asked_at], [['refund_asked', 'owner', null], null])
+})
+test('one the owner sent back is their first: the next waits, also when the person agrees', db, async () => {
+  const [one, two] = [await met(), await met(await seedNeeder({ x: 'x-p2' }))]
+  for (const c of [one, two]) await askRefund(c, FOUNDER, 'not_met', NOW)
+  await saidTheyMet(one, PERSON, 'met', NOW)
+  await approveRefund(one, BOSS, NOW)
+  assert.equal(error(await saidTheyMet(two, { xUserId: 'x-p2' }, 'not_met', NOW)), 'moved to refund_asked')
+})
 test('no answer in three days: the first goes by itself, not a moment before', db, async () => {
   const [one, two] = [await met(), await met(await seedPerson())]
   for (const c of [one, two]) await askRefund(c, FOUNDER, 'not_met', NOW)
+  await wentOut()
   assert.equal(await endMetQuestions(later(NOW, 3, -1)), 0)
   // Two sweeps at once, and two that waited side by side: one is the first.
   await Promise.all([1, 2, 3].map(() => endMetQuestions(later(NOW, 3))))
@@ -392,7 +407,7 @@ test('two who agree at once: one refund goes by itself', db, async () => {
 test('an answer that is late, second, or after the owner acted changes nothing', db, async () => {
   const cases: Record<string, (c: string) => Promise<unknown>> = {
     'three days over, before the sweep': async (c) => { await sql`update intros set person_asked_at = ${later(NOW, -3)} where code = ${c}` },
-    'three days over, swept': async (c) => { await sql`update intros set person_asked_at = ${later(NOW, -3)} where code = ${c}`; await endMetQuestions(NOW) },
+    'three days over, swept': async (c) => { await wentOut(); await sql`update intros set person_asked_at = ${later(NOW, -3)} where code = ${c}`; await endMetQuestions(NOW) },
     'the owner sent it back': (c) => approveRefund(c, BOSS, NOW),
     'answered already': (c) => saidTheyMet(c, PERSON, 'met', NOW),
   }
