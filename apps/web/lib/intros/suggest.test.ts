@@ -91,6 +91,18 @@ test('a part of their name, their handle or their website’s name keeps their w
   assert.deepEqual(m.asked[0].people.map((p) => p.makes).filter((x) => x && x !== 'something else'), ['cakes for cafés'])
 })
 
+test('short names, names without spaces and hyphens are found too, and other words stay', db, async () => {
+  const who = [
+    ['Bo', 'bo_x', 'https://site.example', 'tools by Bo', false], ['Bo Li', null, 'https://site.example', 'robots for bold lifting', true], ['王伟', null, 'https://site.example', '王伟的工具', false],
+    ['Ana Silva', null, 'https://silva-bakes.co.uk', 'the Silva-Bakes oven', false], ['Ana Silva', null, 'https://acme-labs.example', 'acmelabs ovens', false], ['Ana Silva', 'the_oven_co', 'https://site.example', 'The Oven Co bread', false],
+    ['Ana Silva', null, 'https://app.site.example', 'an app for bakers', true],
+  ] as const
+  for (const [i, [name, handle, site, makes]] of who.entries()) await sql`update intro_people set makes = ${makes}, handle = ${handle} where id = ${await seed({ x: null, name, email: `w${i}@x.example`, site, kind: 'shops', other: {} })}`
+  const m = model()
+  await run(m)
+  assert.deepEqual(m.asked[0].people.map((p) => p.makes).filter((x) => x !== 'something else').sort(), who.filter((w) => w[4]).map((w) => w[3]).sort())
+})
+
 test('once a day at most, and only when somebody joined or changed since it last answered', db, async () => {
   const [a] = [await seed(), await seed()]
   const m = model()

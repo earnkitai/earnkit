@@ -48,15 +48,19 @@ const Reply = z.object({ pairs: z.array(z.object({ founder: z.number().int(), pe
 
 const key = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`)
 const tidy = (s: string) => cleanName(s).slice(0, 200).trim()
-/** Their own words, but not where they hold an address of any kind, or say who it is: a part of their name, their handle, or what their website is called. */
+const plain = (v: string) => v.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+const parts = (v: string) => plain(v).split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+/** Parts of a web address that say nothing about whose it is. */
+const COMMON = new Set(['www', 'app', 'get', 'try', 'use', 'the', 'com', 'co'])
+/** Their own words, but not where they hold an address of any kind, or say who it is: their name or a part of it, their handle, or what their website is called, however it is spaced. */
 function words(s: string | undefined, r: Record<string, any>): string {
   if (!s || /@|:\/\/|www\.|[\p{L}\p{N}-]\.\p{L}{2,}/iu.test(s)) return 'something else'
-  const plain = (v: string) => v.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
-  const said = plain(s).split(/[^\p{L}\p{N}_]+/u)
-  const parts = [...plain(r.name).split(/[^\p{L}\p{N}]+/u), plain(r.handle ?? ''), ...plain(hostOf(r.site)).split('.').slice(0, -1)].filter((p) => p.length > 2)
-  // Also written as one word, "anasilva", or as several.
-  const [all, joined] = [said.join(''), plain(r.name).replace(/[^\p{L}\p{N}]+/gu, '')]
-  return parts.some((p) => said.includes(p)) || (joined.length > 2 && all.includes(joined)) ? 'something else' : s
+  const said = parts(s)
+  const all = said.join('')
+  const whole = [r.name, r.handle ?? '', ...hostOf(r.site).split('.').slice(0, -1)].map((v) => parts(v).join('')).filter((v) => v && !COMMON.has(v))
+  // A short one is only found as a word of its own ("Bo", not "robots"), but where words are not spaced ("王伟") anywhere.
+  const holds = (v: string) => said.includes(v) || ((v.length > 4 || !/^[\p{Script=Latin}\p{N}]+$/u.test(v)) && all.includes(v))
+  return whole.some(holds) || parts(r.name).some((v) => v.length > 2 && said.includes(v)) ? 'something else' : s
 }
 
 type Row = Record<string, any>
