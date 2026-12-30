@@ -29,7 +29,7 @@ import { CODE_MINUTES, approvedLook, confirmToSend, isApproved, stoppedOf } from
  */
 
 const FROM = 'intros@earnkit.com'
-/** KIT_MAIL_NAME, "Jenil at EarnKit": only what a header reads as a name. Anything else, or none, is EarnKit. */
+/** KIT_MAIL_NAME, "Ana at EarnKit": only what a header reads as a name. Anything else, or none, is EarnKit. */
 export function introFrom(env: Record<string, string | undefined> = process.env): string {
   const name = env.KIT_MAIL_NAME?.trim() ?? ''
   return `${/^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'-]{0,59}$/u.test(name) ? name : 'EarnKit'} <${FROM}>`
