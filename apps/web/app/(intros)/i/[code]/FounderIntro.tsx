@@ -68,7 +68,7 @@ function Match({ v }: { v: Known }) {
   return (
     <Screen id="yes">
       <Title>They’d like to meet you.</Title>
-      <PersonCard name={oneOf(v.kind)} role={teamOf(v.kind, v.team)} face={false}><p>{needLine(v.need, v.timing)}</p></PersonCard>
+      <PersonCard name={oneOf(v.kind)} role={teamOf(v.kind, v.team)} face={false}>{v.need && <p>{needLine(v.need, v.timing)}</p>}</PersonCard>
       {v.paymentReturned && <p className="inote">A payment you made before is on its way back to you. You can pay again here.</p>}
       <Trouble bad={bad} />
       <Go busy={busy} onClick={() => run(() => pay(v.code), (r) => { if ('url' in r) { setLeaving(true); location.assign(r.url); } })}>{busy ? 'One moment' : `Meet them for ${price}`}</Go>
@@ -128,7 +128,7 @@ export function Returned({ code }: { code: string }) {
 
 const Them = ({ v, line = true }: { v: Known; line?: boolean }) => (
   <PersonCard name={v.person!.name} role={kindOf(v.kind)} photo={v.person!.photoUrl} logo={v.person!.logo ? `/i/${v.code}/logo` : undefined}>
-    {line && <p>{needLine(v.need, v.timing)}</p>}
+    {line && v.need && <p>{needLine(v.need, v.timing)}</p>}
     <Links of={v.person!} />
   </PersonCard>
 );

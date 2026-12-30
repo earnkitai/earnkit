@@ -8,7 +8,7 @@ import type { Side } from '../../lib/intros/view';
 import { buildsLine, dollars, needsList, oneOf } from '../(intros)/says';
 import { Avatar } from '../ui/Avatar';
 import { day } from '../ui/booking/format';
-import { askThem, closeByHand, emailsBackOn, giveBack, notAFit, pairThem, sendOnceMore, showThem, turnThemAway, type Done } from './intro-actions';
+import { askSuggestion, askThem, closeByHand, emailsBackOn, giveBack, notAFit, pairThem, sendOnceMore, showThem, skipSuggestion, turnThemAway, type Done } from './intro-actions';
 
 /** Intros on the owner's page: what waits for a yes first, then everyone. Every button takes a second tap, as an email or money can't be taken back. */
 
@@ -56,6 +56,7 @@ function Who({ p, title, needs }: { p: Side; title?: string; needs?: boolean }) 
     </div>
   );
 }
+const OnHome = ({ person, founder }: { person: Side; founder: Side }) => <p className="dnote">{person.name} is on the home page right now, so {founder.name} could guess who it is.</p>;
 const At = ({ code }: { code: string }) => <Link href={`/i/${code}`}>{code}</Link>;
 const Away = ({ p, label = 'Turn away' }: { p: Side; label?: string }) => (
   <Tap quiet label={label} sure={`No new intros for ${p.name}, and what nobody was asked about yet is dropped for good. They aren’t told.`} yes="Turn away" run={() => turnThemAway(p.id, true)} />
@@ -78,11 +79,29 @@ export function IntroDeskView({ desk: d, looks }: { desk: IntroDesk; looks: Reco
   const here = d.people.filter((p) => !p.away && !p.stopped);
   const free = here.filter((p) => !p.open.length);
   const matched = here.filter((p) => p.open.length);
-  const waits = d.matches.length + d.faces.length + d.refunds.length + d.stuck.length + d.unsent.length + d.unused.length;
+  const waits = d.ideas.length + d.matches.length + d.faces.length + d.refunds.length + d.stuck.length + d.unsent.length + d.unused.length;
   return (
     <Tell value={tell}>
       <div className="desk">
         {!waits && <p className="mut">No intro needs you right now.</p>}
+
+        <Part title={d.ideas.length === 1 ? 'A suggestion' : 'Suggestions'} note="Our AI thinks these two may like to meet. Nobody is asked until you say so." all={d.ideas}>
+          {d.ideas.map((s) => (
+            <li key={s.id} className="drow">
+              <div className="dtwo">
+                <Who p={s.founder} title="Would pay to meet" />
+                <Who p={s.person} title="We’d ask" needs />
+              </div>
+              <Meets p={s.founder} />
+              <p>Why: {s.why}</p>
+              {d.front.includes(s.person.id) && <OnHome person={s.person} founder={s.founder} />}
+              <div className="adbtns">
+                <Tap label="Ask them" sure={`We email ${s.person.name} and ask if they’d like to meet ${s.founder.name}.`} yes="Ask them" run={() => askSuggestion(s.id, looks[s.founder.id])} />
+                <Tap quiet label="Skip" sure="These two are never suggested again. You can still pair them yourself." yes="Skip" run={() => skipSuggestion(s.id)} />
+              </div>
+            </li>
+          ))}
+        </Part>
 
         <Part title={d.matches.length === 1 ? 'A match to check' : 'Matches to check'} note="Nobody is asked until you say so." all={d.matches}>
           {d.matches.map((m) => (
@@ -91,7 +110,7 @@ export function IntroDeskView({ desk: d, looks }: { desk: IntroDesk; looks: Reco
                 <Who p={m.founder} title="Wants to meet" />
                 <Who p={m.person} title={m.need ? 'Needs it' : 'You picked them'} needs />
               </div>
-              {d.front.includes(m.person.id) && <p className="dnote">{m.person.name} is on the home page right now, so {m.founder.name} could guess who it is.</p>}
+              {d.front.includes(m.person.id) && <OnHome person={m.person} founder={m.founder} />}
               <div className="adbtns">
                 <Tap label="Ask them" sure={`We email ${m.person.name} and ask if they’d like to meet ${m.founder.name}.`} yes="Ask them" run={() => askThem(m.code, looks[m.founder.id])} />
                 <Tap quiet label="Not a fit" sure="These two are never paired again." yes="Drop it" run={() => notAFit(m.code)} />

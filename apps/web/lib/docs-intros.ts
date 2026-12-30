@@ -18,7 +18,7 @@ const INTROS: DocSection[] = [
         h: 'For founders',
         p: [
           "[Tell us who you'd love to meet](/intro), which one you are, what you build and what you need. It takes a minute, and it's free.",
-          "When we find someone, we ask them first. If they'd like to meet you, we email you. You see what they do, the size of their team, when they're choosing, and what they need if they picked it from our list. Then you decide.",
+          "When we find someone, we ask them first. If they'd like to meet you, we email you. You see what they do and the size of their team. If they need what you build, you also see that, and when they're choosing. Then you decide.",
           `If you'd like to meet them, you pay ${PRICE} and see who it is. Tell us when you're ready, and we introduce you both by email. You can add your booking link, so they can pick a time.`,
           'You can have three intros open at a time.',
         ],
@@ -71,7 +71,7 @@ const INTROS: DocSection[] = [
       {
         p: [
           'The person we ask sees your name, photo, website and X handle, which one you are and what you build.',
-          "Before you pay, you see what they do, the size of their team and when they're choosing, and what they need if they picked it from our list. Once you've paid, you see their name, photo, website and X handle.",
+          "Before you pay, you see what they do and the size of their team. If they told us they need what you build, you also see that, and when they're choosing. Once you've paid, you see their name, photo, website and X handle.",
           'The introduction is one email to you both, so from then on you have each other\'s email address.',
           '"Show me on EarnKit" is off until you turn it on. Once we’ve had a look, your name, photo, which one you are and your company can be on our home page. What you need or look for is never shown there.',
         ],
@@ -156,7 +156,7 @@ const INTRO_FAQ: Faq[] = [
   },
   {
     q: 'Can I see who it is before I pay?',
-    a: "You see what they do, the size of their team and when they're choosing. Their name and links show once you've paid, and if they're not the right person, you get your money back.",
+    a: "You see what they do and the size of their team, and when they're choosing if they need what you build. Their name and links show once you've paid, and if they're not the right person, you get your money back.",
   },
   {
     q: 'Do I need an X account?',

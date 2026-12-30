@@ -59,8 +59,9 @@ create table if not exists kit.intro_addresses (
 -- Every time we asked the model, for the limits of a day (lib/intros/ai.ts). Not whom or what about.
 create table if not exists kit.intro_ai (
   id bigserial primary key,
-  what text not null check (what in ('makes')),
-  at timestamptz not null
+  what text not null check (what in ('makes', 'suggest')),
+  at timestamptz not null,
+  done boolean not null default false -- suggest: it answered, so who joined or changed until then has been looked at
 );
 create index if not exists intro_ai_idx on kit.intro_ai (what, at);
 
@@ -124,6 +125,21 @@ create index if not exists intros_person_idx on kit.intros (person_id, asked_at)
 create index if not exists intros_state_idx on kit.intros (state);
 create index if not exists intros_founder_address_idx on kit.intros (founder_address) where refund_why is not null;
 create index if not exists intros_card_idx on kit.intros (card_fingerprint) where refund_why is not null;
+
+-- Two people the model thinks should meet (lib/intros/suggest.ts), for the owner alone: nobody is asked, and there is no intro, before
+-- they say so. why: the reason it gave. One for each pair, ever, whichever of the two is the founder. It is over once the two are paired, or skipped.
+create table if not exists kit.intro_suggestions (
+  id bigserial primary key,
+  founder_id bigint not null references kit.intro_people (id) on delete cascade,
+  person_id bigint not null references kit.intro_people (id) on delete cascade,
+  why text not null check (char_length(why) between 1 and 200),
+  created_at timestamptz not null default now(),
+  skipped_at timestamptz,
+  check (founder_id <> person_id)
+);
+create unique index if not exists intro_suggestions_pair_idx on kit.intro_suggestions (least(founder_id, person_id), greatest(founder_id, person_id));
+create index if not exists intro_suggestions_founder_idx on kit.intro_suggestions (founder_id);
+create index if not exists intro_suggestions_person_idx on kit.intro_suggestions (person_id);
 
 -- Payments we never counted, so all of it goes back (lib/intros/pay.ts): amount, not the price of the intro; second, it was paid
 -- already; undone, refunded or disputed before we counted it. Written before Stripe is asked; refund_id once Stripe accepted the

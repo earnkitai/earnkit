@@ -22,7 +22,7 @@ export function OwnerIntro({ v }: { v: OwnerView }) {
       <Title hint={`${v.founder.name} wants to meet ${v.person.name}, for ${dollars(v.priceCents)}.${v.byHand ? ' You paired them.' : ''}`}>{NOW[v.state]}</Title>
       {card(v.founder, false)}
       {card(v.person, true)}
-      {v.team && v.timing && <p className="inote">What {v.person.name} told us: {teamOf(v.person.kind, v.team)}. {needLine(v.need, v.timing)}</p>}
+      {v.team && <p className="inote">What {v.person.name} told us: {teamOf(v.person.kind, v.team)}. {needLine(v.need, v.timing)}</p>}
       {v.refundWhy && <p className="inote">{{ not_right: 'The founder said it isn’t the right person.', not_met: 'The founder said they didn’t meet.', stopped: 'The person stopped our emails before we could introduce them.', late: 'The payment came after the intro had ended.' }[v.refundWhy]}</p>}
       <Link href="/admin" className="btn wgo inext iowner">Back to your page</Link>
     </Screen>

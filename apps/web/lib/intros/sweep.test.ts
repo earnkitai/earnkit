@@ -337,7 +337,7 @@ test('when the time is used up the rest waits for the next hour', db, async () =
   await introduced()
   const r = (await sweepIntros(NOW, 0))!
   const { ok, owner, ...rest } = r
-  assert.ok(ok && Object.values(rest).length === 7 && Object.values(rest).every((x) => x === 'no time'))
+  assert.ok(ok && Object.values(rest).length === 8 && Object.values(rest).every((x) => x === 'no time'))
   // The owner's turn comes all the same, and takes one waiting email along.
   assert.equal((owner as { sent: number }).sent, 1)
 })

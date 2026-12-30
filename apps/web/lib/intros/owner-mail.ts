@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto'
 import { now as clockNow } from '../clock'
 import { sql } from '../db'
+import { hostOf } from '../intro-terms'
 import { siteUrl } from '../site'
 import { DAY_MS, introsOn, MONEY_MAIL, oneAtATime, OWNER_SAYS, type OwnerWhy, type Tx } from './base'
 import { isApproved } from './people'
 import { askToBeShown } from './shown'
+import { openSuggestions } from './suggest'
 
 /**
  * What the owner has to hear about intros (v8.1): plain emails to KIT_OWNER_EMAIL, through the same outbox (mail.ts). Each thing is
@@ -25,7 +27,7 @@ export const MAIL: Record<string, string> = {
 /** what: its name for good. The same trouble starting again later is a new one, as it carries the time it began. */
 type Item = { what: string; line: string; /** Told before for another reason, and wrong since. */ urgent?: string }
 
-/** Everything of one kind that waits for the owner now, oldest first. Who asks to be shown goes with the matches: with the problems it could hold up one about money for a day. While intros are off, only what is about money. */
+/** Everything of one kind that waits for the owner now, oldest first. Suggestions and who asks to be shown go with the matches: with the problems it could hold up one about money for a day. While intros are off, only what is about money. */
 async function open(kind: OwnerNews, now: Date, db: Tx | typeof sql = sql): Promise<Item[]> {
   const pair = db`from intros i join intro_people f on f.id = i.founder_id join intro_people p on p.id = i.person_id`
   const on = introsOn()
@@ -33,8 +35,9 @@ async function open(kind: OwnerNews, now: Date, db: Tx | typeof sql = sql): Prom
     if (!on) return []
     const rows = await db`select i.code, i.by_hand, to_jsonb(f) - 'logo' as f, p.name as p ${pair} where i.state = 'found' order by i.id`
     const faces = (await askToBeShown(db)).map((p) => ({ what: `front:${p.id}:${createHash('sha256').update(p.look).digest('hex').slice(0, 16)}`, line: `${p.name} (${p.company}) would like to be on the home page.` }))
+    const ideas = (await openSuggestions(db)).map((s) => ({ what: `idea:${s.id}`, line: `A suggestion: ${s.founder.name} (${hostOf(s.founder.site)}) and ${s.person.name}.` }))
     // One they paired by hand is no news to them, unless the founder looks different since.
-    return [...rows.filter((r) => !r.by_hand || !isApproved(r.f)).map((r) => ({ what: `match:${r.code}`, line: `${r.f.name} (${r.f.site.replace(/^https?:\/\//, '')}) would meet ${r.p}. Intro ${r.code}.` })), ...faces]
+    return [...rows.filter((r) => !r.by_hand || !isApproved(r.f)).map((r) => ({ what: `match:${r.code}`, line: `${r.f.name} (${r.f.site.replace(/^https?:\/\//, '')}) would meet ${r.p}. Intro ${r.code}.` })), ...ideas, ...faces]
   }
   if (kind === 'refund') {
     return (await db`select i.code, i.refund_why, f.name as f ${pair} where i.state = 'refund_asked' order by i.refund_asked_at, i.id`).map((r) => ({
@@ -103,8 +106,11 @@ export async function ownerEmail(key: string, now: Date): Promise<{ to: string; 
   const lines = still.map((i) => i.line.replace(/[\p{Cc}\s]+/gu, ' '))
   const address = to()
   if (!lines.length || !address) return null
-  const faces = still.some((i) => i.what.startsWith('front:'))
-  const subject = !faces ? TITLE[kind](lines.length) : lines.length === 1 ? 'Someone would like to be on the home page' : `${lines.length} things wait for your yes`
+  const all = (what: string) => still.every((i) => i.what.startsWith(what))
+  const n = lines.length
+  const subject = kind !== 'match' || all('match:') ? TITLE[kind](n)
+    : all('idea:') ? (n === 1 ? 'A suggestion waits for your yes' : `${n} suggestions wait for your yes`)
+      : n === 1 ? 'Someone would like to be on the home page' : `${n} things wait for your yes`
   const admin = `${siteUrl()}/admin`
   return {
     to: address, subject, text: [`${subject}.`, '', ...lines, '', admin, ''].join('\n'),

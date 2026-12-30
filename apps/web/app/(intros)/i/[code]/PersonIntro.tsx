@@ -47,11 +47,11 @@ export function PersonIntro({ v }: { v: PersonView }) {
         );
       return (
         <Screen id="more" top={<div className="itop"><BackButton onClick={() => { setBad(null); setMore(false); }} /></div>}>
-          <Title hint={`${name} sees this before your name.`}>Two quick things</Title>
+          <Title hint={`${name} sees this before your name.`}>{v.need ? 'Two quick things' : 'One quick thing'}</Title>
           <Pick ask="How big is your team?" all={{ ...TEAM_LABEL, large: 'More' }} on={team} set={setTeam} />
-          <Pick ask="When are you choosing?" all={TIMING_LABEL} on={timing} set={setTiming} />
+          {v.need && <Pick ask="When are you choosing?" all={TIMING_LABEL} on={timing} set={setTiming} />}
           <Trouble bad={bad} />
-          <Go busy={pending} off={!team || !timing} onClick={() => run(() => yes(v.code, { team: team!, timing: timing! }))}>Done</Go>
+          <Go busy={pending} off={!team || (!!v.need && !timing)} onClick={() => run(() => yes(v.code, { team: team!, timing }))}>Done</Go>
         </Screen>
       );
     case 'yes':

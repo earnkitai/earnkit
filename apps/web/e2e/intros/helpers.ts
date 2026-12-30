@@ -31,7 +31,7 @@ let n = 0;
 /** Nobody here, and addresses the server's mail service has not seen yet. */
 export async function clean() {
   await seed(false);
-  await db((sql) => sql`truncate kit.intro_people, kit.intro_addresses, kit.intros, kit.intro_emails, kit.intro_returns, kit.intro_told restart identity cascade`);
+  await db((sql) => sql`truncate kit.intro_people, kit.intro_addresses, kit.intros, kit.intro_emails, kit.intro_returns, kit.intro_told, kit.intro_ai, kit.intro_suggestions restart identity cascade`);
   n++;
   FOUNDER.email = `founder${n}-${process.pid}@one.example`;
   PERSON.email = `person${n}-${process.pid}@two.example`;

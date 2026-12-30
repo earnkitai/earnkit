@@ -43,7 +43,7 @@ export default async function AdminPage() {
   if (!session || !isOwner(session.xUserId)) notFound();
   const me = session.xUserId;
   const [signedIn, items, offers, unsent, wants, desk] = await Promise.all([getSignedInNav(), bookingsNeedingOwner(), openOffersToUnclaimed(), unsentCallNotices(me), savedWants(me), introsOn() ? introDesk({ xUserId: me }) : null]);
-  const looks = desk && Object.fromEntries([...desk.matches.map((m) => m.founder), ...desk.people].map((p) => [p.id, lookOf(p)]));
+  const looks = desk && Object.fromEntries([...[...desk.ideas, ...desk.matches].map((m) => m.founder), ...desk.people].map((p) => [p.id, lookOf(p)]));
   const site = siteUrl();
 
   return (

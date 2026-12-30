@@ -149,7 +149,7 @@ test('a day has so many drafts, over everyone', db, async () => {
   const m = model()
   assert.equal(await draftMakes({ xUserId: 'x-f' }, { via: web(), model: m, now: NOW }), null)
   assert.equal(m.asked.length, 0)
-  assert.equal(await takeTry('makes', DRAFTS_A_DAY, later(NOW, 1)), true)
+  assert.ok(await takeTry('makes', DRAFTS_A_DAY, later(NOW, 1)))
 })
 
 test('what they confirm is shown once the owner said yes to it, and a change waits like any other', db, async () => {

@@ -5,6 +5,7 @@ import { DAY_MS, isStuck, OWNER_SAYS, type Asker, type OwnerWhy } from './base'
 import { OPEN } from './match'
 import { MAIL, UNUSED_DAYS } from './owner-mail'
 import { stoppedOf } from './people'
+import { openSuggestions, type Suggestion } from './suggest'
 import { askToBeShown, shownNow, type Asks } from './shown'
 import { introsForOwner, side, someone, type OwnerView, type Side } from './view'
 
@@ -18,7 +19,7 @@ export type StuckMoney = { what: { code: string } | { paymentId: string }; code:
 export type UnsentEmail = { key: string; code: string | null; what: string; to: string; why: string; since: Date; /** A code is of no use any more: they ask for a new one. */ again: boolean; /** An earlier try may have arrived. */ maybe: boolean }
 /** open: their intros that have not ended. */
 export type DeskPerson = Side & { stopped: boolean; away: boolean; open: string[] }
-export type IntroDesk = { matches: OwnerView[]; /** Who asked to be on the home page. */ faces: Asks[]; /** Ids of who is there now. */ front: number[]; refunds: OwnerView[]; stuck: StuckMoney[]; unsent: UnsentEmail[]; unused: OwnerView[]; people: DeskPerson[]; /** Newer people who are not in the list. */ more: number }
+export type IntroDesk = { /** Pairs the model thinks of. */ ideas: Suggestion[]; matches: OwnerView[]; /** Who asked to be on the home page. */ faces: Asks[]; /** Ids of who is there now. */ front: number[]; refunds: OwnerView[]; stuck: StuckMoney[]; unsent: UnsentEmail[]; unused: OwnerView[]; people: DeskPerson[]; /** Newer people who are not in the list. */ more: number }
 
 /** More than this many people at once make the page slow on a phone. */
 const PEOPLE = 500
@@ -26,7 +27,8 @@ const PEOPLE = 500
 /** Null for anyone but the owner. */
 export async function introDesk(who: Asker, now: Date = clockNow()): Promise<IntroDesk | null> {
   if (!isOwner(who.xUserId)) return null
-  const [faces, front, matches, refunds, paid, money, mail, rows, [{ n }]] = await Promise.all([
+  const [ideas, faces, front, matches, refunds, paid, money, mail, rows, [{ n }]] = await Promise.all([
+    openSuggestions(),
     askToBeShown(),
     shownNow(),
     introsForOwner(who, 'found'),
@@ -49,7 +51,7 @@ export async function introDesk(who: Asker, now: Date = clockNow()): Promise<Int
   const stopped = await stoppedOf(rows.map((r) => r.p.email))
   const waiting = new Set(paid.map((r) => r.code))
   return {
-    faces, front, matches, refunds,
+    ideas, faces, front, matches, refunds,
     unused: waiting.size ? (await introsForOwner(who, 'paid')).filter((i) => waiting.has(i.code)) : [],
     stuck: money.map((r) => ({
       what: r.back ? { paymentId: r.back } : { code: r.code }, code: r.code, founder: r.founder, cents: r.cents, payment: r.payment, says: OWNER_SAYS[r.why as OwnerWhy], since: r.since,

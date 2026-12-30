@@ -3,12 +3,11 @@ import { newCode } from '../booking/code'
 import { now as clockNow } from '../clock'
 import { INTRO_PRICE, type Field, type Meet } from '../intro-terms'
 import { DAY_MS, inTx, oneAtATime, queue, type Asker, type Tx } from './base'
-import { shownNow } from './shown'
-import { hasBrand, isApproved, lookOfRow, stoppedOf } from './people'
+import { lookOfRow, stoppedOf } from './people'
 
 /**
  * Who should meet whom (v8.1). fits is the rule, findMatches applies it to everyone within the limits, and the owner can pair
- * any two by hand. A pair is made once, ever, whichever of the two is the founder (a unique index holds it).
+ * any two by hand, or take a pair the model suggested (suggest.ts). Nobody is ever asked before the owner said yes to that pair. A pair is made once, ever, whichever of the two is the founder (a unique index holds it).
  */
 
 /** A founder has at most this many intros open: OPEN. */
@@ -17,11 +16,8 @@ export const FOUNDER_OPEN = 3
 export const OPEN = ['found', 'asked', 'yes', 'paid']
 /** A person hears of at most one new founder in this many days. */
 export const ASK_EVERY_DAYS = 14
-/** Until this many people have been asked, the owner looks at each pair first. After that only at those of a founder they have not approved as they look now (known). */
-export const OWNER_CHECKS = 10
 
-/** Whether a match of this founder needs no look of the owner. With our name in the handle it always does. */
-const known = (f: Row): boolean => isApproved(f) && (!hasBrand(f.handle ?? '') || isOwner(f.x_user_id))
+export const ASKED_LATELY = 'We asked this person in the last two weeks.'
 export const LOOKS_DIFFERENT = 'They changed their profile. Have a look again.'
 /** The owner lets this founder go out as they saw them (seen: lookOf), if that is how they are now. Run with their row locked. */
 export async function approve(tx: Tx, f: Row, seen: string): Promise<boolean> {
@@ -47,7 +43,7 @@ export const stillGood = (i: { byHand: boolean; need: Field | null }, f: Row, p:
   !f.turned_away_at && !p.turned_away_at && !stopped.has(f.email.toLowerCase()) && !stopped.has(p.email.toLowerCase()) && (i.byHand || (i.need === f.builds && fits(toFitting(f), toFitting(p))))
 
 /** When a person last heard of someone, for the 14 days. */
-const askedSince = (now: Date) => new Date(now.getTime() - ASK_EVERY_DAYS * DAY_MS)
+export const askedSince = (now: Date) => new Date(now.getTime() - ASK_EVERY_DAYS * DAY_MS)
 /** Whether this person may hear of a new founder now. Run under the people lock. */
 export async function mayAsk(tx: Tx, personId: number, now: Date): Promise<boolean> {
   return (await tx`select 1 from intros where person_id = ${personId} and (state = 'asked' or asked_at > ${askedSince(now)}) limit 1`).length === 0
@@ -55,7 +51,7 @@ export async function mayAsk(tx: Tx, personId: number, now: Date): Promise<boole
 
 type Pair = { code: string; f: Fitting; p: Fitting }
 /** asked: the person is asked at once, and that email is due. */
-async function insertPairs(tx: Tx, pairs: Pair[], now: Date, how: { asked?: boolean; byHand?: boolean }): Promise<void> {
+async function insertPairs(tx: Tx, pairs: Pair[], now: Date, how: { asked?: boolean; byHand?: boolean } = {}): Promise<void> {
   for (let i = 0; i < pairs.length; i += 1000) {
     const some = pairs.slice(i, i + 1000)
     const rows = await tx`insert into intros ${tx(some.map(({ code, f, p }) => ({
@@ -70,8 +66,7 @@ const WORK_MS = 40
 
 /**
  * Drops what the owner no longer has to look at, then makes every pair the limits allow now, among confirmed addresses that take
- * our emails. The first ten wait for the owner (found, then ask in intro.ts), and so do those of a founder the owner has not approved, and of a person who is
- * on the home page right now, as the founder could guess who it is (/admin says so); otherwise the person is asked at once. Whoever
+ * our emails. Each waits for the owner (found, then ask in intro.ts). Whoever
  * waited longest is matched first, and founders take turns: the next person goes to the one with the fewest open intros, and of
  * those to the one matched longest ago, or never. ms: when they are up, the people not looked at yet wait for the next run.
  */
@@ -85,7 +80,7 @@ export async function findMatches(now: Date = clockNow(), ms = Infinity): Promis
       since = performance.now()
     }
     await oneAtATime(tx, 'people')
-    const all = await tx`select id, kind, meets, builds, needs, other, email, name, photo_url, site, makes, handle, x_user_id, approved, look_again, turned_away_at from intro_people where email is not null order by created_at, id`
+    const all = await tx`select id, kind, meets, builds, needs, email, turned_away_at from intro_people where email is not null order by created_at, id`
     const stopped = await stoppedOf(all.map((r) => r.email), tx)
     const byId = new Map(all.map((r) => [Number(r.id), r]))
 
@@ -100,7 +95,6 @@ export async function findMatches(now: Date = clockNow(), ms = Infinity): Promis
     const open = new Map<number, number>()
     const last = new Map<number, number>()
     const taken = new Set<number>()
-    let asked = 0
     for (const i of await tx`select founder_id, person_id, state, asked_at, found_at from intros`) {
       const [f, p] = [Number(i.founder_id), Number(i.person_id)]
       pairs.add(key(f, p))
@@ -108,7 +102,6 @@ export async function findMatches(now: Date = clockNow(), ms = Infinity): Promis
       last.set(f, Math.max(last.get(f) ?? 0, i.found_at.getTime()))
       // Someone with a pair waiting for the owner is taken too: that is their next question.
       if (i.state === 'found' || i.state === 'asked' || i.asked_at > askedSince(now)) taken.add(p)
-      if (i.asked_at) asked++
     }
     await breathe()
 
@@ -146,10 +139,7 @@ export async function findMatches(now: Date = clockNow(), ms = Infinity): Promis
       }
       await breathe()
     }
-    const front = new Set(await shownNow(tx))
-    const atOnce = (m: Pair) => asked >= OWNER_CHECKS && known(byId.get(m.f.id)!) && !front.has(m.p.id)
-    await insertPairs(tx, made.filter(atOnce), now, { asked: true })
-    await insertPairs(tx, made.filter((m) => !atOnce(m)), now, {})
+    await insertPairs(tx, made, now)
     return { made: made.map((m) => m.code), dropped: gone.length }
   })
 }
@@ -160,19 +150,24 @@ export async function pairByHand(who: Asker, founderId: number, personId: number
   if (!Number.isSafeInteger(founderId) || !Number.isSafeInteger(personId) || founderId === personId) return { error: 'Pick two people.' }
   return inTx(async (tx) => {
     await oneAtATime(tx, 'people')
-    const rows = await tx`select id, kind, meets, builds, needs, other, email, name, photo_url, site, makes, handle, turned_away_at from intro_people where id in ${tx([founderId, personId])} and email is not null for update`
-    const [f, p] = [founderId, personId].map((id) => rows.find((r) => Number(r.id) === id))
-    if (!f || !p || (await stoppedOf([f.email, p.email], tx)).size) return { error: 'One of them has no confirmed address, or stopped our emails.' }
-    if (f.turned_away_at || p.turned_away_at) return { error: 'You turned one of them away.' }
-    const [had] = await tx`select 1 from intros where least(founder_id, person_id) = ${Math.min(founderId, personId)} and greatest(founder_id, person_id) = ${Math.max(founderId, personId)}`
-    if (had) return { error: 'These two were paired before.' }
-    const [{ open }] = await tx`select count(*)::int as open from intros where founder_id = ${founderId} and state in ${tx(OPEN)}`
-    if (open >= FOUNDER_OPEN) return { error: `They have ${FOUNDER_OPEN} intros open already.` }
-    if (!(await approve(tx, f, seen))) return { error: LOOKS_DIFFERENT }
-    const code = newCode()
-    await insertPairs(tx, [{ code, f: toFitting(f), p: toFitting(p) }], now, { byHand: true })
-    return { code }
+    return pairTwo(tx, founderId, personId, seen, now)
   })
+}
+/** The owner's yes to these two, with every check there is. Run under the people lock. askNow: the person is asked with it, so their 14 days count too. */
+export async function pairTwo(tx: Tx, founderId: number, personId: number, seen: string, now: Date, askNow = false): Promise<{ code: string } | { error: string }> {
+  const rows = await tx`select id, kind, meets, builds, needs, other, email, name, photo_url, site, makes, handle, turned_away_at from intro_people where id in ${tx([founderId, personId])} and email is not null for update`
+  const [f, p] = [founderId, personId].map((id) => rows.find((r) => Number(r.id) === id))
+  if (!f || !p || (await stoppedOf([f.email, p.email], tx)).size) return { error: 'One of them has no confirmed address, or stopped our emails.' }
+  if (f.turned_away_at || p.turned_away_at) return { error: 'You turned one of them away.' }
+  const [had] = await tx`select 1 from intros where least(founder_id, person_id) = ${Math.min(founderId, personId)} and greatest(founder_id, person_id) = ${Math.max(founderId, personId)}`
+  if (had) return { error: 'These two were paired before.' }
+  const [{ open }] = await tx`select count(*)::int as open from intros where founder_id = ${founderId} and state in ${tx(OPEN)}`
+  if (open >= FOUNDER_OPEN) return { error: `They have ${FOUNDER_OPEN} intros open already.` }
+  if (askNow && !(await mayAsk(tx, personId, now))) return { error: ASKED_LATELY }
+  if (!(await approve(tx, f, seen))) return { error: LOOKS_DIFFERENT }
+  const code = newCode()
+  await insertPairs(tx, [{ code, f: toFitting(f), p: toFitting(p) }], now, { byHand: true, asked: askNow })
+  return { code }
 }
 
 /**

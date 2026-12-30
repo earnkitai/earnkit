@@ -32,7 +32,8 @@ export type FounderView =
       /** Null when the person never said it (paired by hand): then nothing may say they need it. */
       need: Field | null
       team: Team
-      timing: Timing
+      /** Null with need: nobody asked them. */
+      timing: Timing | null
       priceCents: number
       refundWhy: RefundWhy | null
       moneyBack: MoneyBack | null
@@ -108,7 +109,7 @@ function founderView(i: IntroRow, { person, returned }: Row, stopped: Set<string
   }
   if ((i.state === 'refunding' || i.state === 'refunded') && i.refundWhy === 'late') return { ...it, state: i.state, refundWhy: 'late', moneyBack: moneyBack(i), priceCents: i.priceCents }
   return {
-    ...it, state: i.state, kind: i.kind!, need: i.need, team: i.team!, timing: i.timing!, priceCents: i.priceCents, refundWhy: i.refundWhy, moneyBack: moneyBack(i), bookingLink: i.bookingLink,
+    ...it, state: i.state, kind: i.kind!, need: i.need, team: i.team!, timing: i.need ? i.timing : null, priceCents: i.priceCents, refundWhy: i.refundWhy, moneyBack: moneyBack(i), bookingLink: i.bookingLink,
     unreachable: i.state === 'paid' && stopped.has(i.personEmail.toLowerCase()), paymentReturned: i.state === 'yes' && returned, person: REVEALED.includes(i.state) ? face(person) : null,
   }
 }

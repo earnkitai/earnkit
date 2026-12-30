@@ -161,7 +161,7 @@ export async function emailsOff(): Promise<Answer> {
 
 // ---- the person ----
 
-export async function yes(code: string, says: { team: Team; timing: Timing }): Promise<Answer> {
+export async function yes(code: string, says: { team: Team; timing: Timing | null }): Promise<Answer> {
   return move('yes', code, (who) => sayYes(code, who, says))
 }
 export async function no(code: string): Promise<Answer> {

@@ -16,7 +16,7 @@ export function teamOf(kind: Meet, team: Team): string {
 }
 const WHEN: Record<Timing, string> = { month: 'Choosing this month.', soon: 'Choosing soon.', looking: 'Just looking for now.' };
 /** Their own words are not shown to the founder, so "something else" is left out. */
-export const needLine = (need: Field | null, timing: Timing) => `${need && NEED_WORDS[need] ? `Needs ${NEED_WORDS[need]}. ` : ''}${WHEN[timing]}`;
+export const needLine = (need: Field | null, timing: Timing | null) => !need || !timing ? '' : `${NEED_WORDS[need] ? `Needs ${NEED_WORDS[need]}. ` : ''}${WHEN[timing]}`;
 export const buildsLine = (builds: Field, words: string | null) => (builds === 'other' ? (words ? `Builds: ${words}` : '') : `Builds ${NEED_WORDS[builds]}.`);
 /** What someone makes in one line, once they confirmed it, and what they picked until then. */
 export const makesLine = (p: { makes: string | null; builds: Field }, words: string | null) => (p.makes ? `Makes ${p.makes}.` : buildsLine(p.builds, words));

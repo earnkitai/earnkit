@@ -43,7 +43,7 @@ export const TERMS: Section[] = [
     title: 'What each side sees, and when',
     p: [
       "Before they answer, the person we ask sees the founder's name, photo, website and X handle, which one they are and what they build.",
-      "Before paying, the founder sees what that person does, the size of their team and when they're choosing, and what they need if they picked it from our list. The name, photo, website and X handle show once the founder has paid, and stop showing when the money goes back.",
+      "Before paying, the founder sees what that person does and the size of their team. If they told us they need what the founder builds, the founder also sees that, and when they're choosing. The name, photo, website and X handle show once the founder has paid, and stop showing when the money goes back.",
       "If someone says no or doesn't answer, the founder doesn't learn who it was.",
       'When the founder asks us to introduce them, one email goes to both, so each has the other\'s email address.',
     ],
@@ -88,7 +88,7 @@ export const PRIVACY: Section[] = [
       "What you tell us: who you'd love to meet, which one you are, what you build, what you need, your website and your email address. If you continue with X, also your name, X handle and photo from there. If not, the name you type.",
       "Your company's logo: our server opens your website when you add or change it, and keeps a copy of its icon, if it finds one.",
       "The last version we looked at of your name, photo, X handle, website, which one you are and what you build. If we ask someone whether they'd like to meet you, that version is what they see.",
-      "Your intros: who was asked, what they answered, the size of their team and when they're choosing, the booking link a founder adds, and when each step happened.",
+      "Your intros: who was asked, what they answered, the size of their team, when they're choosing if we asked that, the booking link a founder adds, and when each step happened.",
       'If you never type the code we email you, and you came without an X account, your form is deleted after about a day.',
     ],
   },
@@ -97,7 +97,7 @@ export const PRIVACY: Section[] = [
     p: [
       'We look at what people tell us to decide who to introduce.',
       "The person we ask sees the founder's name, photo, website, company logo and X handle, which one they are and what they build.",
-      "Before paying, the founder sees only what the other person does, the size of their team, when they're choosing, and what they need if they picked it from our list. Name, photo, website, company logo and X handle show after the payment, and stop showing when the money goes back.",
+      "Before paying, the founder sees only what the other person does and the size of their team, and, if they told us they need what the founder builds, that and when they're choosing. Name, photo, website, company logo and X handle show after the payment, and stop showing when the money goes back.",
       'The introduction is one email to both, so each then has the other\'s email address. Before that, neither of you sees it.',
       "If you say no or don't answer, we don't tell the founder who you are.",
       "\"Show me on EarnKit\" is off until you turn it on, and we have a look before anyone is shown. After that, anyone can see your name, photo, which one you are, your company's website and its logo on our home page. What you need, build or look for is never shown there. You can turn it off any time in [Your intros](/intros).",

@@ -5,7 +5,7 @@ import { sql } from '../db'
 import { isTeam, isTiming, type Field, type Meet, type Team, type Timing } from '../intro-terms'
 import { DAY_MS, inTx, oneAtATime, queue, type Asker, type IntroEmailKind, type OwnerWhy, type RefundWhy, type Tx } from './base'
 import { addressKey } from './links'
-import { approve, LOOKS_DIFFERENT, mayAsk, statedNeed, stillGood, toFitting } from './match'
+import { approve, ASKED_LATELY, LOOKS_DIFFERENT, mayAsk, statedNeed, stillGood, toFitting } from './match'
 import { hasStopped, opens, stoppedOf } from './people'
 
 /**
@@ -115,7 +115,7 @@ export async function ask(code: string, who: Asker, seen: string, now: Date = cl
     const rows = await tx`select id, kind, meets, builds, needs, other, email, name, photo_url, site, makes, handle, turned_away_at from intro_people where id in ${tx([i.founderId, i.personId])} for update`
     const [f, p] = [i.founderId, i.personId].map((id) => rows.find((r) => Number(r.id) === id)!)
     if (!stillGood(i, f, p, await stoppedOf([f.email, p.email], tx))) return { to: 'dropped', set: { ended_at: now }, says: NO_LONGER_FITS }
-    if (!(await mayAsk(tx, i.personId, now))) return { error: 'We asked this person in the last two weeks.' }
+    if (!(await mayAsk(tx, i.personId, now))) return { error: ASKED_LATELY }
     if (!(await approve(tx, f, seen))) return { error: LOOKS_DIFFERENT }
     return { to: 'asked', set: { asked_at: now, need: statedNeed(toFitting(f), toFitting(p)) }, email: 'ask' }
   }, 'people')
@@ -141,14 +141,16 @@ export async function drop(code: string, who: Asker, now: Date = clockNow()): Pr
 
 // ---- the person ----
 
-/** Yes, with the two things the founder sees before paying. */
-export async function sayYes(code: string, who: Asker, says: { team: Team; timing: Timing }, now: Date = clockNow()): Promise<Moved> {
+/** Yes, with the two things the founder sees before paying. timing: only asked, and kept, where they stated a need. */
+export async function sayYes(code: string, who: Asker, says: { team: Team; timing?: Timing | null }, now: Date = clockNow()): Promise<Moved> {
   return move(code, now, (i) => isPerson(who, i), ['asked'], async (i, tx) => {
     if (!isTeam(says?.team)) return { error: 'How big is your team?' }
-    if (!isTiming(says?.timing)) return { error: 'When are you choosing?' }
+    // They are choosing something only where they said they need it.
+    const timing = i.need ? says.timing : 'looking'
+    if (!isTiming(timing)) return { error: 'When are you choosing?' }
     if (await hasStopped(i.personEmail, tx)) return { error: EMAILS_OFF }
     const [p] = await tx`select kind from intro_people where id = ${i.personId}`
-    return { to: 'yes', set: { kind: p.kind, team: says.team, timing: says.timing, answered_at: now }, email: 'yes' }
+    return { to: 'yes', set: { kind: p.kind, team: says.team, timing, answered_at: now }, email: 'yes' }
   })
 }
 

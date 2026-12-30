@@ -12,6 +12,7 @@ import { pairByHand, turnAway } from '../../lib/intros/match'
 import { doRefund, settleByHand } from '../../lib/intros/pay'
 import { startEmails } from '../../lib/intros/people'
 import { decideShown } from '../../lib/intros/shown'
+import { askSuggested, skipSuggested } from '../../lib/intros/suggest'
 import { makeLimiter } from '../../lib/rate-limit'
 
 /**
@@ -57,6 +58,13 @@ export async function askThem(code: string, look: string): Promise<Done> {
     if ('state' in r && r.state !== 'asked') return { error: 'This no longer fits, so we dropped it. Nobody was asked.' }
     return say(r, 'Asked. We’re emailing them now.')
   })
+}
+/** A suggestion: paired and asked with one yes. look: as above. */
+export async function askSuggestion(id: number, look: string): Promise<Done> {
+  return owned('ask suggested', async (who) => say(await askSuggested(who, Number(id), String(look)), 'Asked. We’re emailing them now.'))
+}
+export async function skipSuggestion(id: number): Promise<Done> {
+  return owned('skip', async (who) => say(await skipSuggested(who, Number(id)), 'Skipped. We won’t suggest these two again.'))
 }
 export async function notAFit(code: string): Promise<Done> {
   return owned('drop', async (who) => say(await drop(String(code), who), 'Dropped. Neither of them hears of it.'))

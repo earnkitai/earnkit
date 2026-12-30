@@ -37,15 +37,15 @@ export async function askModel(q: Question, model: Model = fakeAiOn() ? fakeAi.a
   }
 }
 
-/** Takes one of the day's tries, over everyone. False when they are used up. Counted before asking, so that a try that fails counts too. */
-export const takeTry = (what: 'makes', aDay: number, now: Date): Promise<boolean> =>
+/** Takes one of the day's tries, over everyone: its id, or null when they are used up. Counted before asking, so that a try that fails counts too. */
+export const takeTry = (what: 'makes' | 'suggest', aDay: number, now: Date): Promise<number | null> =>
   sql.begin(async (t) => {
     const tx = t as unknown as Tx
     await oneAtATime(tx, 'ai')
     const dayAgo = new Date(now.getTime() - DAY_MS)
-    await tx`delete from intro_ai where at <= ${dayAgo}`
-    const [{ n }] = await tx`select count(*)::int as n from intro_ai where what = ${what}`
-    if (n >= aDay) return false
-    await tx`insert into intro_ai (what, at) values (${what}, ${now})`
-    return true
+    await tx`delete from intro_ai where at <= ${dayAgo} and what = 'makes'`
+    const [{ n }] = await tx`select count(*)::int as n from intro_ai where what = ${what} and at > ${dayAgo}`
+    if (n >= aDay) return null
+    const [r] = await tx`insert into intro_ai (what, at) values (${what}, ${now}) returning id`
+    return Number(r.id)
   })

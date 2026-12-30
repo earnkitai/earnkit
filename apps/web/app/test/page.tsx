@@ -1,6 +1,6 @@
 import { sql } from '../../lib/db';
 import { FIELD_LABEL, KIND_LABEL, MEET_LABEL, type Field, type Meet } from '../../lib/intro-terms';
-import { be, beNobody, daysLater, match } from './actions';
+import { be, beNobody, daysLater, match, suggest } from './actions';
 import { testOn } from './on';
 
 export const dynamic = 'force-dynamic';
@@ -23,6 +23,7 @@ export default async function TestPage() {
       <h2>The hour passes</h2>
       <nav aria-label="Time">
         <form action={match}><button className="tbtn dark">Find matches and ask them</button></form>
+        <form action={suggest}><button className="tbtn">Look for suggestions</button></form>
         <form action={daysLater}><button className="tbtn">Five days after the introduction</button></form>
       </nav>
       <h2>People</h2>

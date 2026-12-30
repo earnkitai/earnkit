@@ -6,6 +6,7 @@ import { sendDue } from './mail'
 import { findMatches } from './match'
 import { queueOwnerNews } from './owner-mail'
 import { dropForms } from './people'
+import { suggestPairs } from './suggest'
 import { CHECK_DAYS, checkRefunds, settleOpen } from './pay'
 
 /** Days after the introduction went out until we ask whether they met. */
@@ -64,6 +65,8 @@ export async function sweepIntros(now: Date = clockNow(), budgetMs = BUDGET_MS):
     ['matches', 30_000, async (ms) => { const m = await findMatches(now, ms); if ('error' in m) throw new Error('busy'); return { made: m.made.length, dropped: m.dropped } }],
     ['emails', 45_000, async (ms) => { const m = await sendDue({ ms, now: clock }); if (m.off) out.ok = false; return m }],
     ['refunds', 25_000, (ms) => checkRefunds(now, ms)],
+    // After everything about money and time, as it can take a while and can wait.
+    ['suggest', 45_000, (ms) => suggestPairs(now, ms)],
     ['owner', OWNER_MS, async (ms) => { await queueOwnerNews(now); return sendDue({ ms, now: clock }) }],
   ]
   for (const [name, most, run] of steps) {

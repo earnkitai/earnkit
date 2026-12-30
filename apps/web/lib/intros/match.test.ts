@@ -6,8 +6,7 @@ import { INTRO_PRICE } from '../intro-terms'
 import type { Tx } from './base'
 import { NOT_YOU } from '../booking/admin'
 import { ask, askLater, sayNo } from './intro'
-import { findMatches, fits, FOUNDER_OPEN, OWNER_CHECKS, pairByHand, turnAway, type Fitting } from './match'
-import { askToBeShown, decideShown } from './shown'
+import { findMatches, fits, FOUNDER_OPEN, pairByHand, turnAway, type Fitting } from './match'
 import { lookAndAsk, lookAndPair, lookNow, approveNow, dueEmails, later, OWNER, seedIntro, seedNeeder, seedPerson, stop, whileHeld } from './test-people'
 
 const db = { skip: isTestDb() ? false : 'needs a local earnkit_test database' }
@@ -30,11 +29,6 @@ const find = async (now = NOW) => {
   return r
 }
 const pairs = async () => (await sql`select founder_id, person_id from intros order by id`).map((r) => [Number(r.founder_id), Number(r.person_id)])
-/** Enough old questions, between other people, that the owner no longer looks first. */
-async function ownerIsDone(n = OWNER_CHECKS) {
-  for (let i = 0; i < n; i++) await seedIntro(await seedPerson({ off: true }), await seedPerson({ off: true }), 'no', later(NOW, -60))
-}
-
 test('who fits: the kind they want to meet, who needs what they build', () => {
   const f: Fitting = { id: 1, kind: 'founders', meets: ['developers', 'other'], builds: 'security', needs: [] }
   const p: Fitting = { id: 2, kind: 'developers', meets: ['shops'], builds: 'devtools', needs: ['ai', 'security'] }
@@ -114,83 +108,18 @@ test('a person has one question at a time, and a new one at most every 14 days',
   assert.equal((await find(later(NOW, 14))).made.length, 1)
 })
 
-test('after the first ten people are asked at once', db, async () => {
-  await ownerIsDone(OWNER_CHECKS - 1)
-  await seedPerson()
+test('nobody is asked before the owner said yes to that pair, however many went before and however well they know the founder', db, async () => {
+  for (let i = 0; i < 12; i++) await seedIntro(await seedPerson({ off: true }), await seedPerson({ off: true }), 'no', later(NOW, -60))
+  const f = await seedPerson({ x: OWNER })
+  await approveNow(f)
   await seedNeeder()
   const [first] = (await find()).made
-  assert.equal((await sql`select state from intros where code = ${first}`)[0].state, 'found')
   assert.ok('state' in (await lookAndAsk(first, owner, NOW)))
-  const p = await seedNeeder()
-  const r = await find()
-  assert.deepEqual(await dueEmails(), [`ask:${first}`, `ask:${r.made[0]}`].sort())
-  const [row] = await sql`select state, asked_at, person_id from intros where code = ${r.made[0]}`
-  assert.deepEqual([row.state, row.asked_at, Number(row.person_id)], ['asked', NOW, p])
-})
-
-test('nobody who is on the home page is asked before the owner looked, also after the first ten', db, async () => {
-  await ownerIsDone()
-  const f = await seedPerson()
-  await approveNow(f)
-  const [there, notNow, hidden] = [await seedNeeder(), await seedNeeder(), await seedNeeder()]
-  // The founder being there gives nobody away.
-  await sql`update intro_people set shown = true where id <> ${hidden}`
-  for (const p of await askToBeShown()) await decideShown(owner, p.id, p.look, p.id !== notNow)
-  await find()
-  const state = async (p: number) => (await sql`select state from intros where person_id = ${p}`)[0].state
-  assert.deepEqual([await state(there), await state(notNow), await state(hidden)], ['found', 'asked', 'asked'])
-  await find(later(NOW, 1))
-  assert.equal(await state(there), 'found', 'and it goes on waiting')
-  const [i] = await sql`select code from intros where person_id = ${there}`
-  assert.ok('state' in (await lookAndAsk(i.code, owner, NOW)))
-})
-
-test("a founder's first matches wait for the owner, also after the first ten, until one of them was asked", db, async () => {
-  await ownerIsDone()
-  const f = await seedPerson()
-  await seedIntro(f, await seedPerson({ off: true }), 'dropped', later(NOW, -60))
   await seedNeeder()
-  await seedNeeder()
-  const { made } = await find()
-  assert.equal(made.length, 2)
-  assert.deepEqual(await dueEmails(), [], 'not one the owner dropped, nor two at once')
-  await lookAndAsk(made[0], owner, NOW)
-  await seedNeeder()
-  const next = (await find()).made
-  assert.deepEqual(await dueEmails(), [`ask:${made[0]}`, `ask:${next[0]}`].sort())
-})
-test("the owner's yes holds for all of the founder the person can see", db, async () => {
-  await ownerIsDone()
-  const f = await seedPerson()
-  await approveNow(f)
-  const asks = async () => (await dueEmails()).length
-  for (const [what, set] of [['name', sql`name = 'Another Name'`], ['photo', sql`photo_url = 'https://img.example/new.jpg'`], ['website', sql`site = 'https://new.example'`], ['handle', sql`handle = 'new_handle'`], ['kind', sql`kind = 'ai'`], ['own words', sql`other = ${sql.json({ builds: 'New words' })}`]] as const) {
-    await sql`delete from intro_emails`
-    await sql`delete from intros where founder_id = ${f}`
-    await sql`delete from intro_people where needs <> '{}'`
-    await approveNow(f)
-    await seedNeeder()
-    await find()
-    const before = await asks()
-    assert.ok(before > 0, 'approved')
-    await sql`update intro_people set ${set} where id = ${f}`
-    await seedNeeder()
-    const [next] = (await find()).made
-    assert.equal(await asks(), before, `${what} changed`)
-    assert.ok('state' in (await lookAndAsk(next, owner, NOW)))
-    await sql`update intros set state = 'no', answered_at = ${NOW} where founder_id = ${f}`
-    await seedNeeder()
-    await find()
-    assert.equal(await asks(), before + 2, `${what} approved`)
-  }
-})
-test('pairing by hand is an approval too', db, async () => {
-  await ownerIsDone()
-  const f = await seedPerson()
-  assert.ok('code' in (await lookAndPair(owner, f, await seedPerson({ kind: 'other', builds: 'other' }), NOW)))
-  await seedNeeder()
-  const { made } = await find()
-  assert.deepEqual(await dueEmails(), [`ask:${made[0]}`])
+  const [next] = (await find(later(NOW, 1))).made
+  await find(later(NOW, 2))
+  assert.deepEqual(await dueEmails(), [`ask:${first}`])
+  assert.equal((await sql`select state from intros where code = ${next}`)[0].state, 'found')
 })
 test('a change between seeing and tapping: nothing is approved, asked or paired', db, async () => {
   const [f, p, other] = [await seedPerson(), await seedNeeder(), await seedPerson({ builds: 'other' })]
@@ -209,31 +138,11 @@ test('a change between seeing and tapping: nothing is approved, asked or paired'
   }
   assert.deepEqual(await ask(code, owner, await lookNow(f), NOW), { state: 'asked' })
 })
-test('with our name in the handle each match waits, but not for the owner', db, async () => {
-  await ownerIsDone()
-  const [fake, mine] = [await seedPerson({ builds: 'ai' }), await seedPerson({ x: OWNER })]
-  await sql`update intro_people set handle = 'the_Earn_Kit' where id in ${sql([fake, mine])}`
-  for (const id of [fake, mine]) await approveNow(id)
-  await seedNeeder({ needs: ['ai'] })
-  const p = await seedNeeder()
-  await find()
-  assert.deepEqual((await sql`select person_id from intros where state = 'asked'`).map((r) => Number(r.person_id)), [p])
-})
-
 test('matching stops when its time is up, and goes on in the next run', db, async () => {
   await seedPerson()
   await seedNeeder()
   assert.deepEqual(await findMatches(NOW, 0), { made: [], dropped: 0 })
   assert.equal((await find()).made.length, 1)
-})
-
-test('only people who were asked count towards the first ten', db, async () => {
-  await ownerIsDone(OWNER_CHECKS - 1)
-  for (const state of ['found', 'dropped'] as const) for (let i = 0; i < OWNER_CHECKS; i++) await seedIntro(await seedPerson({ builds: 'design' }), await seedPerson({ builds: 'design' }), state, later(NOW, -60), { byHand: true })
-  await seedPerson()
-  await seedNeeder()
-  await find()
-  assert.deepEqual(await dueEmails(), [])
 })
 
 test('two runs at once make each pair once and keep the limits', db, async () => {
