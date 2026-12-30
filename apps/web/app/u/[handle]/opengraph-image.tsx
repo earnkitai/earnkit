@@ -1,6 +1,7 @@
 import { ImageResponse } from 'next/og';
 import { liveCreatorByHandle } from '../../../lib/creator';
-import { pageKind } from '../../../lib/creator-page';
+import { offered, pageKind } from '../../../lib/creator-page';
+import { introsOn } from '../../../lib/intros/base';
 import { normaliseHandle } from '../../../lib/handle';
 import { OgWordmark, ogFonts } from '../../../lib/og/fonts';
 import { siteCard } from '../../../lib/og/site-card';
@@ -25,7 +26,7 @@ async function liveCreator(raw: string): Promise<Card | null> {
   const handle = normaliseHandle(decodeURIComponent(raw));
   if (!handle) return null;
   const c = await liveCreatorByHandle(handle);
-  return c && { handle: c.handle, avatar: c.avatarUrl, lines: LINES[pageKind(c)] };
+  return c && { handle: c.handle, avatar: c.avatarUrl, lines: LINES[pageKind(offered(c, !introsOn()))] };
 }
 
 export default async function Image({ params }: { params: Promise<{ handle: string }> }) {

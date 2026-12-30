@@ -725,3 +725,20 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `apps/web/lib/docs-copy.ts`, `lib/llms.ts`, `app/terms`, `app/privacy`: calls first, then posts
 - Tests: `lib/front/people.test.ts`, `lib/front/flight.test.ts`, `e2e/front.spec.ts`
 - `apps/web/scripts/sepolia-calls.mts`: three whole calls (person calls off, founder calls off, paid out) with real test money on Base Sepolia, or on a fork through `KIT_RPC_URL`
+
+### v8.1 intros: the screens (Task 4)
+
+- `apps/web/app/(intros)/`: `layout.tsx` (city, nav, the switch), `parts.tsx` (Screen, Title, Go, Quiet, Trouble, PersonCard, Switch, `useAct`), `says.ts` (small sentences about people), `actions.ts` (every server action), `on.ts` (the switch, first in each page), `intros.css`, `error.tsx`
+- `app/(intros)/intro/`: `page.tsx`, `IntroSteps.tsx` (questions and code), `draft.ts` (answers kept in the browser), `switch/` (a link for one person, opened where somebody else is)
+- `app/(intros)/i/[code]/`: `page.tsx`, `FounderIntro.tsx`, `PersonIntro.tsx`, `not-found.tsx`, `logo/route.ts`
+- `app/(intros)/intros/`: `page.tsx` (list), `Settings.tsx`, `needs/`
+- `app/intro/`: `open/route.ts` (every email's link), `off/route.ts`, `logo/[id]/route.ts`, `opengraph-image.tsx`, `intro.css`
+- `app/test/`: the local test pages (`on.ts` is their switch)
+- `lib/intros/who.ts` (cookies), `logo.ts`, `shown.ts` (towers, and the owner's yes to them), `money-back.ts` (its words, safe in the browser); `lib/safe-fetch.ts`
+- `lib/intros/ai.ts` (one question to the model, tries of a day), `fake-ai.ts`, `makes.ts` (the line about what they make), `suggest.ts` (pairs for the owner); `app/(intros)/Makes.tsx`, `intros/makes/`, `app/intro/line/route.ts`
+- `app/ui/CreatorsHome.tsx`: `/` for creators with intros off, `/creators/join` with them on; `app/ui/front/CallsHome.tsx`: the v8.0 calls home, off only
+- `lib/front/meta.ts` + `lib/og/city-card.tsx`: titles and cards of both home pages
+- `app/admin/`: `IntroDesk.tsx`, `intro-actions.ts`, `desk.css`, `logo/[id]/`; `lib/intros/desk.ts`; `app/(intros)/i/[code]/OwnerIntro.tsx` (read-only)
+- `lib/intro-link.ts` (answers in a link), `lib/mcp/tools.ts` (`get_intro`), `lib/docs-intros.ts`, `lib/docs-now.ts`, `lib/legal-intros.ts` (terms and privacy)
+- `app/ui/Forgets.tsx`: a form that also clears the answers of `/intro` saved in this browser
+- `e2e/intros/` + `playwright.intros.config.ts`; `e2e/intros-off.spec.ts`

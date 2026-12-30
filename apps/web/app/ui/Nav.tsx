@@ -1,11 +1,12 @@
-import type { ComponentProps } from 'react';
 import { connection } from 'next/server';
 import { callsHomeOn } from '../../lib/front/people';
-import { NavBar } from './NavBar';
+import { introsOn } from '../../lib/intros/base';
+import { knownHere } from '../../lib/intros/who';
+import { NavBar, type NavProps } from './NavBar';
 
-/** The bar on every page. Its main link follows the home page: people once that is about calls, creators until then. */
-export async function Nav(props: Omit<ComponentProps<typeof NavBar>, 'calls'>) {
+/** The bar on every page. Its main link follows the home page: intros once they are on, else people or creators. */
+export async function Nav(props: NavProps) {
   // Asked when the page is, never while building it.
   await connection();
-  return <NavBar {...props} calls={await callsHomeOn()} />;
+  return introsOn() ? <NavBar {...props} intros known={await knownHere()} /> : <NavBar {...props} calls={await callsHomeOn()} />;
 }

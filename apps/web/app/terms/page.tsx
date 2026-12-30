@@ -1,11 +1,16 @@
+import { connection } from 'next/server';
 import { LegalPage } from '../ui/LegalPage';
+import { introsOn } from '../../lib/intros/base';
+import { INTROS_UPDATED, TERMS } from '../../lib/legal-intros';
 import { pageMeta } from '../../lib/meta';
 import { ESCROW_ADDRESS, ESCROW_BASESCAN } from '../../lib/site';
 
 export const dynamic = 'force-dynamic';
 export const metadata = pageMeta('Terms', 'The short version of how EarnKit works and what each side agrees to.');
 
-export default function TermsPage() {
+export default async function TermsPage() {
+  await connection();
+  if (introsOn()) return <LegalPage title="Terms" lede="Plain words. By using EarnKit you agree to these." updated={INTROS_UPDATED} sections={TERMS} />;
   return (
     <LegalPage
       title="Terms"

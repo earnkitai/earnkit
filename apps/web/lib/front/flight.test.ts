@@ -57,7 +57,7 @@ test('on a still picture at most two people stand, far apart', () => {
 })
 
 test('someone stands on a tower on the first screen of a desktop, from the first person on', () => {
-  for (const n of [1, 2, 4]) assert.ok(spots(n).desktop.some((s) => shows(s, REST, 1) > 0.9), String(n))
+  for (const square of [false, true]) for (const n of [1, 2, 4]) assert.ok(spots(n, false, square).desktop.some((s) => shows(s, REST, 1) > 0.9), String(n))
 })
 
 test('a card comes and goes smoothly, and the first one waits for the page', () => {

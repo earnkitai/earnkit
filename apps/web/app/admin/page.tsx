@@ -8,11 +8,16 @@ import { siteUrl } from '../../lib/site';
 import { CopyButton } from '../ui/CopyButton';
 import { FORMAT, day, money } from '../ui/booking/format';
 import { savedWants } from '../../lib/calls/wants';
+import { introsOn } from '../../lib/intros/base';
+import { introDesk } from '../../lib/intros/desk';
+import { lookOf } from '../../lib/intros/people';
 import { unsentCallNotices, WHY_UNSENT } from '../../lib/notify';
+import { IntroDeskView } from './IntroDesk';
 import { ForgetEmail, OwnerButtons } from './OwnerButtons';
 import '../ui/activate.css';
 import '../ui/creator.css';
 import '../ui/booking/booking.css';
+import './desk.css';
 
 export const metadata: Metadata = { title: 'Admin', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
@@ -31,12 +36,14 @@ const WHY = {
  * hashes landed (outbox.ts dropEligible). Stuck writes and overdue clocks (a payout waiting on X, a missed
  * post the sweep has not closed) are listed too. Below: open offers to people not on EarnKit, each with its
  * link to copy and pass on. For calls (v8.0): emails that didn't reach someone, and who people looked for and didn't find.
+ * While intros are on (v8.1) they come first, and what is empty below them is left out.
  */
 export default async function AdminPage() {
   const session = await getSession();
   if (!session || !isOwner(session.xUserId)) notFound();
   const me = session.xUserId;
-  const [signedIn, items, offers, unsent, wants] = await Promise.all([getSignedInNav(), bookingsNeedingOwner(), openOffersToUnclaimed(), unsentCallNotices(me), savedWants(me)]);
+  const [signedIn, items, offers, unsent, wants, desk] = await Promise.all([getSignedInNav(), bookingsNeedingOwner(), openOffersToUnclaimed(), unsentCallNotices(me), savedWants(me), introsOn() ? introDesk({ xUserId: me }) : null]);
+  const looks = desk && Object.fromEntries([...[...desk.ideas, ...desk.matches].map((m) => m.founder), ...desk.people].map((p) => [p.id, lookOf(p)]));
   const site = siteUrl();
 
   return (
@@ -44,7 +51,9 @@ export default async function AdminPage() {
       <Nav signedIn={signedIn} />
       <main className="bkpage bkcol">
         <h1 className="ext bkhd">Needs you</h1>
-        {items.length === 0 ? (
+        {desk && looks && <IntroDeskView desk={desk} looks={looks} />}
+        {desk && items.length > 0 && <h2 className="ext bkhd">Bookings</h2>}
+        {desk && !items.length ? null : items.length === 0 ? (
           <div className="sheet bkd cb cbc">
             <p className="mut bkdn">Nothing needs you.</p>
           </div>
@@ -72,8 +81,8 @@ export default async function AdminPage() {
             ))}
           </ul>
         )}
-        <h2 className="ext bkhd">Emails that didn&apos;t arrive</h2>
-        {!unsent?.length ? (
+        {(!desk || !!unsent?.length) && <h2 className="ext bkhd">{desk ? 'Emails about calls that didn’t arrive' : "Emails that didn't arrive"}</h2>}
+        {desk && !unsent?.length ? null : !unsent?.length ? (
           <div className="sheet bkd cb cbc">
             <p className="mut bkdn">Every call email went out.</p>
           </div>
@@ -98,8 +107,8 @@ export default async function AdminPage() {
             ))}
           </ul>
         )}
-        <h2 className="ext bkhd">Who people looked for</h2>
-        {!wants?.length ? (
+        {(!desk || !!wants?.length) && <h2 className="ext bkhd">Who people looked for</h2>}
+        {desk && !wants?.length ? null : !wants?.length ? (
           <div className="sheet bkd cb cbc">
             <p className="mut bkdn">No saved searches yet.</p>
           </div>
@@ -122,8 +131,8 @@ export default async function AdminPage() {
             ))}
           </ul>
         )}
-        <h2 className="ext bkhd">Open offers</h2>
-        {offers.length === 0 ? (
+        {(!desk || offers.length > 0) && <h2 className="ext bkhd">Open offers</h2>}
+        {desk && !offers.length ? null : offers.length === 0 ? (
           <div className="sheet bkd cb cbc">
             <p className="mut bkdn">No open offers to people not on EarnKit.</p>
           </div>

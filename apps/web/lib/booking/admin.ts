@@ -23,7 +23,7 @@ const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'n
 
 
 type Done = { ok: true } | { error: string }
-const NOT_YOU = "You can't do that."
+export const NOT_YOU = "You can't do that."
 const done = (r: object): Done => ('error' in r ? { error: String((r as { error: string }).error) } : { ok: true })
 
 export function isOwner(xUserId: string | null | undefined): boolean {

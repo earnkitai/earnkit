@@ -81,7 +81,7 @@ const NEEDS_CHECK = 'This payment is waiting on a manual check. Nothing can chan
 const CONFIRMING = 'A payment is still confirming. Try again in a moment.'
 /** The founder's own payment, while they pay. */
 const STILL_CONFIRMING = 'Still confirming your payment.'
-const BUSY = 'Busy. Try again in a moment.'
+export const BUSY = 'Busy. Try again in a moment.'
 const NOT_FOUND = 'Booking not found.'
 const MISMATCH = "The payment doesn't match this booking."
 const MAX_CLOCK_STEPS = 3

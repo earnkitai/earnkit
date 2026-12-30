@@ -61,6 +61,12 @@ export function safeNext(next: string | null | undefined, fallback = '/claim'): 
   return next
 }
 
+/** Where a sign-in that didn't work leads: back to the page of an intro it began on, else to the home page. Both say so. */
+export function signinFailedPath(next: string | null | undefined): string {
+  const to = safeNext(next, '/')
+  return /^\/(intro|intros|i\/[a-z2-7]{10})(\?|$)/.test(to) ? `${to}${to.includes('?') ? '&' : '?'}signin=failed` : '/?signin=failed'
+}
+
 /**
  * Insert or update on x_user_id. Never touches live, prices or payout. Stores the followers and verified flag X
  * reported. A placeholder an offer made (v7.3) becomes a signed-in row (placeholder false).
@@ -85,17 +91,17 @@ export async function upsertCreatorFromX(u: XUserProfile): Promise<{ id: number 
 }
 
 /** For pages: what Nav needs when someone is signed in. */
-export async function getSignedInNav(): Promise<{ handle: string; avatarUrl: string | null; bookings?: boolean; unseen?: boolean } | undefined> {
+export async function getSignedInNav(): Promise<{ handle: string; avatarUrl: string | null; bookings?: boolean; unseen?: boolean; live?: boolean } | undefined> {
   const s = await getSession()
   if (!s) return undefined
   try {
     // bookings: they have any booking, as a founder or a creator (the nav then shows Bookings).
     // unseen: a notification they have not opened the bell for (Task 9).
     const [r] = await sql`
-      select c.avatar_url, exists (select 1 from kit.bookings b where b.chain_id = ${currentChainId()} and (b.founder_id = c.id or b.creator_id = c.id)) as bookings,
+      select c.avatar_url, c.live, exists (select 1 from kit.bookings b where b.chain_id = ${currentChainId()} and (b.founder_id = c.id or b.creator_id = c.id)) as bookings,
         exists (select 1 from kit.notifications n where n.user_x_id = ${s.xUserId} and n.seen_at is null) as unseen
       from kit.creators c where c.x_user_id = ${s.xUserId}`
-    return { handle: s.handle, avatarUrl: (r?.avatar_url as string | null) ?? null, bookings: r?.bookings === true, unseen: r?.unseen === true }
+    return { handle: s.handle, avatarUrl: (r?.avatar_url as string | null) ?? null, bookings: r?.bookings === true, unseen: r?.unseen === true, live: r?.live === true }
   } catch (e) {
     console.error(`x signin: nav lookup ${e instanceof Error ? e.name + ': ' + e.message : 'failed'}`)
     return { handle: s.handle, avatarUrl: null }

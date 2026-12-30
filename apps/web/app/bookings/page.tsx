@@ -9,6 +9,7 @@ import { statusOf } from '../../lib/booking/status';
 import { bookAgainHref } from '../ui/booking/FounderView';
 import { Day, Says, When } from '../ui/calls/bits';
 import { askPath, TOPIC_LABEL } from '../../lib/calls/choices';
+import { introsOn } from '../../lib/intros/base';
 import { turnLine, type Turn } from '../../lib/calls/says';
 import { FORMAT, day, money } from '../ui/booking/format';
 import '../ui/activate.css';
@@ -66,7 +67,7 @@ function Rows({ list, label, again }: { list: ListedBooking[]; label: string; ag
               )}
             </div>
           </Link>
-          {again && b.state === 'released' && (
+          {again && b.state === 'released' && (b.format !== 'call' || !introsOn()) && (
             <Link className="btn ghost sm bkagain" href={b.format === 'call' ? askPath(b.person.handle) : bookAgainHref(b.person.handle, b.format, b.code)}>
               {b.format === 'call' ? 'Ask again' : 'Request again'}
             </Link>

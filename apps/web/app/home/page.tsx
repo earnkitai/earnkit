@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { redirect } from 'next/navigation';
+import { Forgets } from '../ui/Forgets';
 import { Nav } from '../ui/Nav';
 import { getSession, getSignedInNav } from '../../lib/auth/session';
 import Link from 'next/link';
@@ -7,6 +8,7 @@ import { creatorEarnings, creatorHome, creatorNeedsYou } from '../../lib/home';
 import { callsNeedingYou, byDeadline } from '../../lib/booking/list';
 import { priceNow, turnLine } from '../../lib/calls/says';
 import { Says } from '../ui/calls/bits';
+import { introsOn } from '../../lib/intros/base';
 import { hasUnseen } from '../../lib/notify';
 import { now as clockNow } from '../../lib/clock';
 import { FORMAT, day, money } from '../ui/booking/format';
@@ -43,7 +45,7 @@ export default async function CreatorHomePage() {
 
   return (
     <div className="sky page">
-      <Nav active="home" signedIn={{ handle: me.handle, avatarUrl: me.avatarUrl, unseen, bookings: nav?.bookings === true }} />
+      <Nav active="home" signedIn={{ handle: me.handle, avatarUrl: me.avatarUrl, unseen, bookings: nav?.bookings === true, live: true }} />
       <main className="hm">
         <div className="hlab mut">Earned</div>
         <div className="htop">
@@ -86,7 +88,7 @@ export default async function CreatorHomePage() {
           </ul>
         )}
 
-        {me.call ? <CallsPanel call={me.call} /> : <CallCard />}
+        {me.call ? <CallsPanel call={me.call} /> : !introsOn() && <CallCard />}
 
         <BioPanel url={url} shown={shown} />
         {posts && (
@@ -112,11 +114,11 @@ export default async function CreatorHomePage() {
 
         <div className="hacts">
           {posts && <RefreshButton />}
-          <form action="/x/signout" method="post">
+          <Forgets action="/x/signout" method="post">
             <button type="submit" className="hsignout mut">
               Sign out
             </button>
-          </form>
+          </Forgets>
         </div>
 
         <PageLink url={url} label="Copy my page link" className="hlinkm" />

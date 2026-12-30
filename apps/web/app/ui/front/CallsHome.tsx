@@ -24,8 +24,8 @@ export async function CallsHome({ signedIn, signinFailed }: { signedIn?: SignedI
   const { star, list, towers } = pickFront(people);
   const still = head.get('save-data')?.toLowerCase() === 'on';
   return (
-    <div className={still ? 'page wpage wstill' : 'page wpage'} style={{ '--par': `${hero.phone.w}/${hero.phone.h}` } as CSSProperties}>
-      <Flight people={towers} still={still} />
+    <div className={still ? 'page wpage wcalls wstill' : 'page wpage wcalls'} style={{ '--par': `${hero.phone.w}/${hero.phone.h}` } as CSSProperties}>
+      <Flight calls people={towers.map((p) => ({ name: p.name, photo: p.avatarUrl, role: p.roles }))} still={still} />
       <NavBar calls signedIn={signedIn} />
       <main className="wmain">
         <section className="whero">

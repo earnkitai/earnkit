@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { authSecret, safeNext } from '../../../lib/auth/session'
+import { authSecret, safeNext, signinFailedPath } from '../../../lib/auth/session'
 import { OAUTH_COOKIE, XAuthError, logSigninFailure, OAUTH_MAX_AGE, authorizeUrl, newOauthParts, origin } from '../../../lib/auth/x-oauth'
 
 export const dynamic = 'force-dynamic'
@@ -9,7 +9,7 @@ export async function GET(request: Request) {
   const next = safeNext(url.searchParams.get('next'))
   if (!process.env.X_CLIENT_ID || !process.env.X_CLIENT_SECRET) {
     logSigninFailure(new XAuthError('X app not configured', 'start', 'not-configured'))
-    return NextResponse.redirect(new URL('/?signin=failed', origin(request)))
+    return NextResponse.redirect(new URL(signinFailedPath(next), origin(request)))
   }
   const { state, nonce } = newOauthParts()
   const res = NextResponse.redirect(authorizeUrl(state, nonce, authSecret(), origin(request)))

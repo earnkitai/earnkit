@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { Nav } from '../../../ui/Nav';
 import { CopyButton } from '../../../ui/CopyButton';
 import { CreatorAvatar } from '../../../ui/CreatorAvatar';
@@ -11,6 +11,7 @@ import { notForLine } from '../../../../lib/calls/choices';
 import { liveCreatorByHandle } from '../../../../lib/creator';
 import { sql } from '../../../../lib/db';
 import { normaliseHandle } from '../../../../lib/handle';
+import { introsOn } from '../../../../lib/intros/base';
 import { canRequest } from '../../../../lib/request-rules';
 import { siteUrl } from '../../../../lib/site';
 import { AskForm } from './AskForm';
@@ -21,7 +22,7 @@ export const dynamic = 'force-dynamic';
 
 /**
  * /@handle/ask: the short request. Nothing is saved or read from X by opening it. What stops someone (their own page,
- * calls off, who may ask) is said here; askForCall checks it all again, with the daily limits.
+ * calls off, who may ask) is said here; askForCall checks it all again, with the daily limits. While intros are on nobody asks for a new call.
  */
 export default async function AskPage({ params }: { params: Promise<{ handle: string }> }) {
   let raw = (await params).handle;
@@ -33,6 +34,7 @@ export default async function AskPage({ params }: { params: Promise<{ handle: st
   const handle = normaliseHandle(raw);
   const c = handle ? await liveCreatorByHandle(handle) : null;
   if (!c) notFound();
+  if (introsOn()) redirect(`/@${c.handle}`);
   const [signedIn, session] = await Promise.all([getSignedInNav(), getSession()]);
   const first = firstName(c.name, c.handle);
   const [me] = session ? await sql`select handle_lc, x_followers, x_verified from creators where x_user_id = ${session.xUserId}` : [];

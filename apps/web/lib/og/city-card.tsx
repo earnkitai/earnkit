@@ -13,8 +13,8 @@ async function still(): Promise<string> {
   return `data:image/jpeg;base64,${(await readFile(join(/*turbopackIgnore: true*/ dir, hero.desktop.jpg))).toString('base64')}`;
 }
 
-/** The card of the calls home page: its headline over the city. */
-export async function callsCard() {
+/** A headline over the city: the card of a home page. */
+export async function cityCard(headline: string) {
   const [src, fonts] = await Promise.all([still(), ogFonts()]);
   return new ImageResponse(
     (
@@ -25,7 +25,7 @@ export async function callsCard() {
         <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', padding: '64px 76px' }}>
           <OgWordmark width={200} color="white" />
           <div style={{ fontFamily: 'Unbounded', fontWeight: 500, fontSize: 72, letterSpacing: '-0.045em', lineHeight: 1.12, marginTop: 58, width: 960 }}>
-            What you&apos;ve built deserves to be seen.
+            {headline}
           </div>
         </div>
       </div>
