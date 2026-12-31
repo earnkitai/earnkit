@@ -8,8 +8,9 @@ import { Footer } from '../../ui/Footer';
 import { JsonLd } from '../../ui/JsonLd';
 import { OfferRow } from '../../ui/OfferRow';
 import { BookSheet } from '../../ui/BookSheet';
-import { CallProfile, CallsOffProfile } from '../../ui/calls/CallProfile';
+import { CallFor, CallProfile, CallRow, CallsOffProfile, Head } from '../../ui/calls/CallProfile';
 import { AudienceLine } from '../../ui/AudienceLine';
+import { CopyButton } from '../../ui/CopyButton';
 import { CreatorAvatar } from '../../ui/CreatorAvatar';
 import { getSession, getSignedInNav } from '../../../lib/auth/session';
 import { sql } from '../../../lib/db';
@@ -277,16 +278,20 @@ function Member({
   return (
     <>
       <JsonLd data={creatorJsonLd(c, site)} />
-      <div className="cphead">
-        <CreatorAvatar name={c.name} handle={c.handle} url={c.avatarUrl} size={80} />
-        <div>
-          <h1>{c.name}</h1>
-          <div className="mut cpsub">
-            @{c.handle}
-            {bio && <span className="bio"> · {bio}</span>}
+      {c.call ? (
+        <Head c={c} />
+      ) : (
+        <div className="cphead">
+          <CreatorAvatar name={c.name} handle={c.handle} url={c.avatarUrl} size={80} />
+          <div>
+            <h1>{c.name}</h1>
+            <div className="mut cpsub">
+              @{c.handle}
+              {bio && <span className="bio"> · {bio}</span>}
+            </div>
           </div>
         </div>
-      </div>
+      )}
       {(c.reach != null || eng) && (
         <div className="cpstats">
           {c.reach != null && (
@@ -311,7 +316,9 @@ function Member({
         {FORMATS.filter((f) => c.formats.includes(f.key)).map((f) => (
           <OfferRow key={f.key} format={f.key} price={c.prices[f.key]!} href={`/@${c.handle}?book=${f.key}`} />
         ))}
+        {c.call && <CallRow handle={c.handle} price={c.call.price} />}
       </div>
+      {c.call && <CallFor call={c.call} />}
       {(c.wontDo || ruleLine(c.rule)) && (
         <p className="mut cpnote">
           {ruleLine(c.rule)}
@@ -320,6 +327,7 @@ function Member({
         </p>
       )}
       {c.callsOff && <p className="mut cpnote kcallsoff">Not taking calls right now.</p>}
+      {self && <CopyButton text={`${site}/@${c.handle}`} label="Copy my link" className="btn ghost cpcopy" />}
       {sheet}
     </>
   );

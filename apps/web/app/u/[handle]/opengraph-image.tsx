@@ -15,7 +15,7 @@ export const alt = 'A creator open for paid posts on EarnKit';
 
 type Card = { handle: string; avatar: string | null; lines: [string, string] };
 
-/** What the card says. Someone who takes calls has a card about calls only, whatever else they do. */
+/** What the card says. Someone who posts has a card about posts, whether or not they take calls. */
 const LINES: Record<ReturnType<typeof pageKind>, [string, string]> = {
   calls: ['Book a call', 'with me'],
   posts: ['Open for', 'paid posts'],

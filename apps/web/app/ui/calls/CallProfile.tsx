@@ -4,20 +4,18 @@ import type { CreatorPage } from '../../../lib/creator';
 import type { PublicCall } from '../../../lib/calls/profile';
 import type { CallTopic } from '../../../lib/formats';
 import { NOT_FOR_LABEL, ROLE_LABEL, TOPIC_LABEL, TOPIC_LINE, askPath } from '../../../lib/calls/choices';
-import { bioLine, FORMATS, formatEngagement } from '../../../lib/creator-page';
+import { bioLine } from '../../../lib/creator-page';
 import type { RequestRule } from '../../../lib/request-rules';
 import { formatReach } from '../../../lib/worth/worth';
-import { AudienceLine } from '../AudienceLine';
 import { CopyButton } from '../CopyButton';
 import { CreatorAvatar } from '../CreatorAvatar';
-import { OfferRow } from '../OfferRow';
-import { firstName } from '../booking/format';
+import { FORMAT, firstName } from '../booking/format';
 import './calls.css';
 
 const TOPIC_ICON: Record<CallTopic, typeof User> = { pitch: MonitorPlay, feedback: ChatText, advice: Lightbulb, hiring: User, partnerships: Intersect };
 
 /** Photo, name, handle and bio, and what they are. */
-function Head({ c }: { c: CreatorPage }) {
+export function Head({ c }: { c: CreatorPage }) {
   const bio = bioLine(c.bio);
   return (
     <div className="khead">
@@ -61,7 +59,7 @@ function openTo(rule: RequestRule): string | null {
   return rule.kind === 'min_followers' ? `Open to X accounts with ${rule.min.toLocaleString('en-US')}+ followers.` : null;
 }
 
-/** /@handle for someone who takes calls. self: their own page, with their link to copy instead of the ask. */
+/** /@handle for someone who only takes calls. self: their own page, with their link to copy instead of the ask. */
 export function CallProfile({ creator: c, call, site, self }: { creator: CreatorPage; call: PublicCall; site: string; self: boolean }) {
   const price = `$${call.price.toLocaleString('en-US')}`;
   const open = openTo(c.rule);
@@ -121,37 +119,47 @@ export function CallProfile({ creator: c, call, site, self }: { creator: Creator
             </div>
           </>
         )}
-        {c.formats.length > 0 && <AlsoPosts c={c} />}
       </div>
     </div>
   );
 }
 
-/** The one quiet row for their posts. Opened, it has all a founder booking a post saw before, Book included. */
-function AlsoPosts({ c }: { c: CreatorPage }) {
-  const eng = formatEngagement(c.engagement);
-  const from = Math.min(...c.formats.map((f) => c.prices[f]!));
+/** A call as the last row of what they offer, for someone who also posts. */
+export function CallRow({ handle, price }: { handle: string; price: number }) {
+  const { Icon } = FORMAT.call;
   return (
-    <details className="kalso">
-      <summary>
-        <span>
-          Also does <b>paid posts</b>
-        </span>
-        <b>from ${from.toLocaleString('en-US')}</b>
-      </summary>
-      {c.reach != null && (
-        <p className="mut kseen">
-          {formatReach(c.reach)} people see a typical post{eng && `, and ${eng} engage with it`}.
-        </p>
-      )}
-      <AudienceLine input={{ followers: c.followers, typicalReach: c.reach, engagement: c.engagement, reachP90: c.reachP90 }} topics={c.topics} />
-      <div className="offers kglass">
-        {FORMATS.filter((f) => c.formats.includes(f.key)).map((f) => (
-          <OfferRow key={f.key} format={f.key} price={c.prices[f.key]!} href={`/@${c.handle}?book=${f.key}`} />
-        ))}
+    <div className="of">
+      <div className="ofl">
+        <div className="ic" aria-hidden="true">
+          <Icon size={20} />
+        </div>
+        <div>
+          <div className="oft">
+            <span className="long">15 minute video call</span>
+            <span className="short" aria-hidden="true">Call</span>
+          </div>
+          <div className="mut ofd">Free to ask. You pay if they say yes.</div>
+        </div>
       </div>
-      {c.wontDo && <p className="mut cpnote">I don&apos;t do: {c.wontDo}</p>}
-    </details>
+      <div className="ofr">
+        <div className="ext ofp">${price.toLocaleString('en-US')}</div>
+        <Link href={askPath(handle)} prefetch={false} className="btn sm ofb" aria-label="Ask for a call">
+          Ask
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+const inWords = (labels: string[]) => labels.map((l) => l.charAt(0).toLowerCase() + l.slice(1)).join(', ');
+
+/** What a call is for and not for, in two quiet lines. */
+export function CallFor({ call }: { call: PublicCall }) {
+  return (
+    <>
+      {call.for.length > 0 && <p className="mut cpnote">Calls are for: {inWords(call.for.map((t) => TOPIC_LABEL[t]))}</p>}
+      {call.notFor.length > 0 && <p className="mut cpnote cpnext">Not for: {inWords(call.notFor.map((n) => NOT_FOR_LABEL[n]))}</p>}
+    </>
   );
 }
 

@@ -78,10 +78,10 @@ test('formats on sale: one list, in page order, and no podcast for someone not o
   assert.equal(SOLD_WORDS, 'post, video, quote post or podcast mention')
 })
 
-test('pageKind: calls lead when they are on; the calls page stays up when they are off, unless posts are there', () => {
+test('pageKind: posts lead whenever there are any; someone who only takes calls keeps the calls page, also when they are off', () => {
   const call = { price: 200, roles: ['founder' as const], for: ['pitch' as const], notFor: [], followers: null }
   assert.equal(pageKind({ call, callsOff: false, formats: [] }), 'calls')
-  assert.equal(pageKind({ call, callsOff: false, formats: ['post'] }), 'calls')
+  assert.equal(pageKind({ call, callsOff: false, formats: ['post'] }), 'posts')
   assert.equal(pageKind({ call: null, callsOff: true, formats: [] }), 'calls_off')
   assert.equal(pageKind({ call: null, callsOff: true, formats: ['post'] }), 'posts')
   assert.equal(pageKind({ call: null, callsOff: false, formats: ['post'] }), 'posts')
