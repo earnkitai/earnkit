@@ -385,21 +385,22 @@ test('/@handle with calls on: the price, what for, the ask, and a preview with n
   expect(lds.find((l) => l['@type'] === 'ProfilePage').mainEntity.makesOffer).toMatchObject([{ name: 'Call', price: 200 }]);
 });
 
-test('/@handle with calls and posts: posts wait in one quiet row, and can still be booked', async ({ page, context }) => {
+test('/@handle with posts and calls: posts lead, and a call is the last row of the same list', async ({ page, context }) => {
   await withCalls(page, { posts: true });
+  await page.goto('/@maya_builds');
+  await expect(page.getByRole('button', { name: 'Copy my link' })).toBeVisible();
   await context.clearCookies();
   await page.goto('/@maya_builds');
-  await expect(page.locator('.kbook')).toContainText('$200');
-  const row = page.locator('details.kalso');
-  await expect(row.locator('summary').first()).toContainText('Also does paid posts');
-  await expect(row.locator('summary').first()).toContainText('from $60');
-  await expect(page.getByRole('link', { name: 'Book', exact: true })).toHaveCount(0);
-  await look(page, '21-page-calls-and-posts');
-  expect(await page.locator('meta[name="description"]').getAttribute('content')).not.toMatch(/post/i);
-  expect(await page.locator('meta[property="og:image:alt"]').first().getAttribute('content')).not.toMatch(/post/i);
-  await row.locator('summary').first().click();
-  await expect(page.getByText('38.2k people see a typical post, and 3.1% engage with it.')).toBeVisible();
-  await look(page, '22-page-calls-and-posts-open');
+  await expect(page.getByRole('button', { name: 'Copy my link' })).toHaveCount(0);
+  await expect(page.locator('.cpstats')).toContainText('38.2k');
+  await expect(page.locator('.offers .ofp').first()).toHaveText('$60');
+  await expect(page.locator('.offers .ofp').last()).toHaveText('$200');
+  await expect(page.getByRole('link', { name: 'Ask for a call' })).toHaveAttribute('href', '/@maya_builds/ask');
+  await expect(page.locator('.kbook')).toHaveCount(0);
+  await expect(page.getByText('Calls are for: pitch me your product, get feedback')).toBeVisible();
+  await look(page, '21-page-posts-and-calls');
+  expect(await page.locator('meta[name="description"]').getAttribute('content')).toMatch(/post/i);
+  expect(await page.locator('meta[property="og:image:alt"]').first().getAttribute('content')).toMatch(/paid posts/i);
   await page.getByRole('link', { name: 'Book', exact: true }).first().click();
   await expect(page.getByRole('dialog')).toBeVisible();
 });

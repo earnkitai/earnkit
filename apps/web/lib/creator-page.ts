@@ -48,12 +48,12 @@ export function bookFormat(v: unknown): SaleFormat | null {
 }
 
 /**
- * What /@handle is: their calls first when they take them (posts sit in one quiet row), their posts, or the page of someone
- * who turned calls off and does no posts.
+ * What /@handle is: their posts, with a call as one more row when they take them (v8.3.1); only calls, for someone who does
+ * no posts; or the page of someone who turned calls off and does no posts.
  */
 export function pageKind(c: { call: PublicCall | null; callsOff: boolean; formats: SaleFormat[] }): 'calls' | 'posts' | 'calls_off' {
-  if (c.call) return 'calls'
-  return c.callsOff && c.formats.length === 0 ? 'calls_off' : 'posts'
+  if (c.formats.length > 0) return 'posts'
+  return c.call ? 'calls' : c.callsOff ? 'calls_off' : 'posts'
 }
 
 /** What their page offers today: while intros are on (open false) nobody asks for a new call, so to a visitor they are not taking any. */

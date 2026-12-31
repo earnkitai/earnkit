@@ -139,3 +139,8 @@
 @media (max-width:760px){
   .sheet.bk.bkinl{width:100%;border-radius:26px;padding:18px 16px 20px;animation:none}
 }
+/* v8.3.1: a creator's own page has their link; what a call is for sits under the list */
+.cp .cpcopy{margin-top:20px}
+.cpnote.cpnext{margin-top:6px}
+.cp .of .ofb{min-width:72px}
+@media (max-width:760px){.cp .of .ofb{min-width:63px}}
