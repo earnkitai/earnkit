@@ -126,3 +126,5 @@ button{font:inherit;border:0;cursor:pointer}
   .fnum{font-size:17px}
   .fempty{margin-top:32px}
 }
+/* The space before the X logo: the button is a flex row, which drops the one in the words. */
+.nav .signin .xg{margin-left:6px}
