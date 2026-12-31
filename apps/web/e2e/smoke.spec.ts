@@ -6,7 +6,7 @@ test('home renders the nav on desktop', async ({ page }) => {
   const nav = page.getByRole('navigation').first();
   await expect(nav.getByRole('link', { name: 'Find creators' })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Docs' })).toBeVisible();
-  await expect(nav.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Sign in with X' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Get your launch seen on X.' })).toBeVisible();
 });
 

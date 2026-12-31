@@ -6,6 +6,7 @@ import { PencilSimple } from '@phosphor-icons/react';
 import { lockAction, prepareLockAction, requestAction } from '../b/[code]/actions';
 import type { Prefill } from '../../lib/booking/request';
 import { TARGET, type Format } from '../../lib/formats';
+import { NEED_EMAIL } from '../../lib/need-email';
 import { useReady } from './use-ready';
 import { getSigner, typedDataJson, type Provider } from './base-signer';
 
@@ -106,6 +107,11 @@ export function RequestForm({
     if (!brief.trim()) {
       setError('Add a brief.');
       briefRef.current?.focus();
+      return;
+    }
+    if (!email.trim()) {
+      setError(NEED_EMAIL);
+      form.current?.querySelector<HTMLInputElement>('[data-f="email"]')?.focus();
       return;
     }
     sending.current = true;
@@ -259,12 +265,12 @@ export function RequestForm({
         </label>
       </fieldset>
       <label className="bkfield">
-        <span className="fnt bklab">Email (optional)</span>
+        <span className="fnt bklab">Your email</span>
         <input
           data-f="email"
           type="email"
           className="bkin"
-          placeholder="For the answer"
+          placeholder="For their answer"
           autoComplete="email"
           maxLength={254}
           value={email}

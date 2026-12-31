@@ -16,8 +16,8 @@ test('the home page is for founders: what they get, how, and one way to creators
   await expect(page.getByRole('heading', { level: 3 })).toHaveText(['Pick a creator', 'They say yes', 'It goes live']);
   await expect(page.locator('.wk')).toHaveCount(0);
   await expect(page.locator('nav .links a')).toHaveText(['Find creators', 'For creators', 'Docs']);
-  await expect(page.locator('nav').getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/x/start?next=/home');
-  await link(page, 'Get paid').click();
+  await expect(page.locator('nav').getByRole('link', { name: 'Sign in with X' })).toHaveAttribute('href', '/x/start?next=/home');
+  await link(page, 'Get paid for it').click();
   await expect(page).toHaveURL(/\/creators\/join$/);
 });
 
@@ -42,7 +42,7 @@ test('on a phone both fit, and the menu has every link', async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(390);
     await expect(page.locator('main a').first()).toBeInViewport();
     await page.getByRole('button', { name: 'Menu' }).click();
-    await expect(page.locator('.menusheet a')).toHaveText(['Find creators', 'For creators', 'Docs', 'Sign in']);
+    await expect(page.locator('.menusheet a')).toHaveText(['Find creators', 'For creators', 'Docs', 'Sign in with X']);
   }
 });
 

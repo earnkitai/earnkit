@@ -56,6 +56,7 @@ for (const [label, size] of [['desktop', { width: 1280, height: 800 }], ['phone 
     await sheet.getByLabel('Includes my link').check();
     await sheet.getByLabel('Your link').fill('https://draftbase.dev');
     await sheet.getByLabel('Tags @handle').check();
+    await sheet.getByLabel('Your email').fill('founder@example.com');
     await sheet.getByRole('button', { name: 'Send request' }).click();
     await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/);
     await expect(page.getByRole('heading', { name: 'Request sent' })).toBeVisible();
@@ -175,6 +176,7 @@ test('offer to someone not on EarnKit: offer, sign in, accept with a wallet, pay
   await expect(page).toHaveURL('/@new_voice');
   await page.getByRole('spinbutton', { name: 'Your offer' }).fill('150');
   await page.getByRole('textbox', { name: 'Brief' }).fill(BRIEF);
+  await page.getByLabel('Your email').fill('founder@example.com');
   await page.getByRole('button', { name: 'Send request' }).click();
   await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/, { timeout: 20_000 });
   await expect(page.getByRole('heading', { name: 'Request sent' })).toBeVisible();

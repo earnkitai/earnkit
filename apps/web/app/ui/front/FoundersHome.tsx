@@ -31,17 +31,13 @@ export function FoundersHome({ signedIn, signinFailed }: { signedIn?: SignedIn; 
           text: 'If the post never goes up, you get everything back.',
         },
       ]}
-      more={
-        <section className="wst wend wside">
-          <div>
-            <h2 className="ext">You post on X?</h2>
-            <p>Get paid by founders for posts, videos and calls.</p>
-          </div>
-          <Link href="/creators/join" className="btn wglass">Get paid</Link>
-        </section>
-      }
       end="So, what are you launching?"
-      endGo={<Find />}
+      endGo={
+        <>
+          <Find />
+          <p className="walso">Post on X yourself? <Link href="/creators/join">Get paid for it</Link></p>
+        </>
+      }
     />
   );
 }

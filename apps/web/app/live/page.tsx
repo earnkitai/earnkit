@@ -34,10 +34,10 @@ export default async function LivePage() {
         </div>
         <div className="cgrow" />
         <a className="btn lshare" href="/home">
-          Go to home
+          Go to your page
         </a>
         <a className="llater mut" href={`/@${creator.handle}`}>
-          See your page
+          See what founders see
         </a>
       </main>
     </div>

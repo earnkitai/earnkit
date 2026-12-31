@@ -42,14 +42,14 @@ export default async function PrivacyPage() {
         {
           title: 'Who sees what',
           p: [
-            'Your page shows your name, handle, photo, bio and prices once you go live, with your typical reach if you sell posts. If you take calls, it also shows your topics and, from 1,000 up, your followers. While your calls are on, all of this can be shown on Find people and on the home page. Turning calls off in Home takes you off both, within a few minutes.',
+            'Your page shows your name, handle, photo, bio and prices once you go live, with your typical reach if you sell posts. If you take calls, it also shows your topics and, from 1,000 up, your followers. While your calls are on, all of this can be shown on Find people and on the home page. Turning calls off on your page takes you off both, within a few minutes.',
             "Your booking link is never public. A founder sees it on their booking page after paying you, and no longer once the call is paid out, called off or being looked at.",
             "What a founder writes to you is seen only by you two, and by EarnKit when we look into a problem. If you tell us a call went wrong, or answer when they do, the other side sees what you wrote. A note you add while EarnKit decides is seen only by us. We don't sell your data.",
           ],
         },
         {
           title: 'Messages',
-          p: ['Updates on your bookings come by email if you add one, and in the bell on EarnKit. Every booking email has a link at the bottom to turn them off, and you can do it in Home too. The bell keeps working either way.',
+          p: ['Updates on your bookings come by email if you add one, and in the bell on EarnKit. Every booking email has a link at the bottom to turn them off, and you can do it on your page too. The bell keeps working either way.',
             'If you leave an email with a search on Find people, we use it to write to you when someone fits. To have it removed, DM [@EarnKitAI](https://x.com/EarnKitAI) on X.',],
         },
         {

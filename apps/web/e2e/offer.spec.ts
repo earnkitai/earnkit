@@ -96,6 +96,7 @@ for (const [name, size] of SIZES) {
     await expect(page.getByText('You pay $150 only if @new_voice says yes.')).toBeVisible();
     await page.getByRole('textbox', { name: 'Brief' }).fill('Try Draftbase and post what you think');
     await page.screenshot({ path: join(SHOTS, `v73-task3-offer-${name}.png`) });
+    await page.getByLabel('Your email').fill('founder@example.com');
     await page.getByRole('button', { name: 'Send request' }).click();
     // The first send compiles /b/[code] in a fresh dev server.
     await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/, { timeout: 20_000 });

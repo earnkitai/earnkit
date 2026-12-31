@@ -238,7 +238,7 @@ export function EmailPanel({ initial, emailBookings }: { initial: string; emailB
   return (
     <section aria-labelledby="h-email">
       <h2 id="h-email" className="hh">
-        <label htmlFor="hemail">Email for bookings (optional)</label>
+        <label htmlFor="hemail">{initial ? 'Email for bookings' : 'Add your email to hear when a founder books you'}</label>
       </h2>
       {editing ? (
         /* Format is checked on the server, with one message for every case. */

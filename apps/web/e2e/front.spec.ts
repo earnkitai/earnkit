@@ -42,6 +42,9 @@ function troubles(page: Page): string[] {
 const TITLE = "What you've built deserves to be seen.";
 const flight = (page: Page) => page.locator('.wpage').getAttribute('data-flight');
 
+// Each test starts with the same people, whichever ran before it.
+test.beforeEach(() => withCallsOn(6));
+
 test('with nobody: / is as it was, and the page at /people/welcome is whole, with no one on it', async ({ page }) => {
   await withCallsOn(0);
   const seen = troubles(page);
@@ -113,13 +116,19 @@ test('a failed sign-in says so there too', async ({ page }) => {
   await expect(page.getByRole('alert').filter({ hasText: 'Sign-in' })).toHaveText("Sign-in didn't work. Try again.");
 });
 
-test('signed in: Home and Bookings stay, on a phone in the menu', async ({ page }) => {
+test('signed in: their picture opens what is theirs, and nothing says Home', async ({ page }) => {
+  await seed(false);
+  const sql = postgres(process.env.DATABASE_URL!, { max: 1, onnotice: () => {} });
   await signIn(page, 'maya_builds', '/');
-  await expect(page.locator('nav .links').getByRole('link', { name: 'Home' })).toBeVisible();
-  await expect(page.locator('nav').getByRole('link', { name: '@maya_builds' })).toBeVisible();
+  await expect(page.locator('nav').getByRole('link', { name: 'Home', exact: true })).toHaveCount(0);
+  await expect(page.locator('nav').getByRole('link', { name: '@maya_builds' })).toHaveAttribute('href', '/bookings');
+  await sql`update kit.creators set live = true, price_post = 100 where handle_lc = 'maya_builds'`;
+  await sql.end();
+  await page.reload();
+  await expect(page.locator('nav').getByRole('link', { name: '@maya_builds' })).toHaveAttribute('href', '/home');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Menu' }).click();
-  await expect(page.locator('.menusheet a')).toHaveText(['Home', 'Find people', 'Creators', 'Docs']);
+  await expect(page.locator('.menusheet a')).toHaveText(['Your page', 'Find creators', 'Docs']);
 });
 
 test('the video comes after the page and flies with the scroll; where it cannot play, the still stays', async ({ page }) => {

@@ -22,7 +22,7 @@ import '../ui/activate.css';
 import './home.css';
 import '../ui/calls/calls.css';
 
-export const metadata: Metadata = { title: 'Home', robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: 'Your page', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
 
 export default async function CreatorHomePage() {
@@ -30,7 +30,8 @@ export default async function CreatorHomePage() {
   if (!session) redirect('/x/start?next=/home');
   const me = await creatorHome(session.xUserId);
   if (!me) redirect('/x/start?next=/home');
-  if (!me.live) redirect('/claim');
+  // A founder who signed in has no page of their own: what they booked is what they came for.
+  if (!me.live) redirect('/bookings');
   const now = clockNow();
   const [earned, postNeeds, calls, unseen, nav] = await Promise.all([creatorEarnings(session.xUserId), creatorNeedsYou(session.xUserId, now), callsNeedingYou(session.xUserId, now), hasUnseen(session.xUserId), getSignedInNav()]);
 
@@ -52,6 +53,8 @@ export default async function CreatorHomePage() {
           <div className="ext hearn">{money(earned)}</div>
           <PageLink url={url} label={shown} className="hlinkd" />
         </div>
+
+        {!me.email && <EmailPanel initial="" emailBookings={me.emailBookings} />}
 
         <h2 className="hh">Needs you</h2>
         {needs.length === 0 ? (
@@ -101,7 +104,7 @@ export default async function CreatorHomePage() {
         <RulePanel initial={me.rule} />
         {posts && <WontDoPanel initial={me.wontDo ?? ''} />}
         <PayoutPanel current={payout} askEmail={!me.email} />
-        <EmailPanel initial={me.email ?? ''} emailBookings={me.emailBookings} />
+        {me.email && <EmailPanel initial={me.email} emailBookings={me.emailBookings} />}
 
         {!posts && (
           <Link href="/claim" className="kalso">

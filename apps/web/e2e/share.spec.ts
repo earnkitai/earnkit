@@ -37,6 +37,7 @@ test('devtom sends a request and gets "Post the offer on X"; the OG of a request
   await signIn(page, 'devtom', '/@maya_builds?book=video');
   const sheet = page.getByRole('dialog');
   await sheet.getByRole('textbox', { name: 'Brief' }).fill('Show the new Draftbase dashboard');
+  await sheet.getByLabel('Your email').fill('founder@example.com');
   await sheet.getByRole('button', { name: 'Send request' }).click();
   await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/, { timeout: 20_000 });
   await expect(page.getByText(/@maya_builds answers by /)).toBeVisible();

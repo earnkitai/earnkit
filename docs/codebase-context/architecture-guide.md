@@ -3918,3 +3918,9 @@ EarnKit introduces founders to people who already need what they build, for $400
 ## v8.2: founders first (2026-12-31)
 
 `/` is for founders who want creators to post about their launch (`FoundersHome`), `/creators/join` for creators (`CreatorsHome`). Both are `City`: the flight and the glass of v8.1 with other words. Production runs `KIT_INTROS=0` and `KIT_CALLS_HOME=off`; intros and the calls home page stay in the code behind those. Calls are still offered on a creator's own page. Design: `v8.2-founders-home-design.md`.
+
+### v8.3: ready for the launch (2026-12-31)
+
+- **An email is needed** to go live (`/claim`, `goLive`) and to send a request (`requestAction`), unless one is saved: `lib/need-email.ts` holds the words. Someone live without one sees the box first on `/home`. This replaces the optional ask of v7.1.
+- **Nav**: no Home. The picture opens `/home` for someone live, else `/bookings` (`/intros` with intros on); on a phone the menu says "Your page". Signed out it says "Sign in with X".
+- `/home` for someone not live goes to `/bookings`, which offers both ways on: find creators, or get paid to post.

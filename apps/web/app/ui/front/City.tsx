@@ -9,13 +9,13 @@ import './front.css';
 
 export type Step = { art: ReactNode; title: string; text: string };
 type Props = {
-  title: string; text: string; /** The buttons, here and at the end. */ go: ReactNode;
-  steps: [Step, Step, Step]; /** A card of its own between the steps and the end. */ more?: ReactNode; end: string; endGo: ReactNode;
+  title: string; text: string; /** The button. */ go: ReactNode;
+  steps: [Step, Step, Step]; end: string; endGo: ReactNode;
   active?: NavActive; signedIn?: SignedIn; signinFailed?: boolean;
 };
 
 /** A page over the city (v8.2): one flight behind everything, and glass cards that come forward over it. It shows nobody. */
-export async function City({ title, text, go, steps, more, end, endGo, active, signedIn, signinFailed = false }: Props) {
+export async function City({ title, text, go, steps, end, endGo, active, signedIn, signinFailed = false }: Props) {
   const still = (await headers()).get('save-data')?.toLowerCase() === 'on';
   return (
     <div className={still ? 'page wpage wstill' : 'page wpage'} style={{ '--par': `${hero.phone.w}/${hero.phone.h}` } as CSSProperties}>
@@ -42,7 +42,6 @@ export async function City({ title, text, go, steps, more, end, endGo, active, s
             ))}
           </ol>
         </section>
-        {more}
         <section className="wst wend walone">
           <div className="whello">
             <h2 className="ext">{end}</h2>

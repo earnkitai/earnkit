@@ -37,6 +37,7 @@ for (const [name, size] of [['1280', { width: 1280, height: 900 }], ['390', { wi
     await expect(sheet.getByLabel('Handle to tag')).toHaveValue('@devtom');
     await expect(sheet.getByLabel('Stays up')).toBeDisabled();
     await page.screenshot({ path: join(SHOTS, `v72-task3-sheet-${name}.png`) });
+    await sheet.getByLabel('Your email').fill('founder@example.com');
     await sheet.getByRole('button', { name: 'Send request' }).click();
     await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/);
     await expect(page.getByRole('heading', { name: 'Request sent' })).toBeVisible();
@@ -91,6 +92,7 @@ test('lock it on yes: devtom locks his request to maya_builds; her yes funds it 
   await expect(sheet.locator('.bkmoney')).toContainText('You pay $594 only if @maya_builds says yes.');
   await sheet.getByLabel('Lock it the moment they say yes. No money moves until then.').check();
   await page.screenshot({ path: join(SHOTS, 'v73-task6-lock-sheet-1280.png') });
+  await sheet.getByLabel('Your email').fill('founder@example.com');
   await sheet.getByRole('button', { name: 'Send request' }).click();
   await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/);
   await expect(page.getByRole('heading', { name: 'Request sent' })).toBeVisible();
@@ -131,6 +133,7 @@ test('lock it on yes: a cancelled sign still sends the request, not locked', asy
   const sheet = page.getByRole('dialog');
   await sheet.getByRole('textbox', { name: 'Brief' }).fill('Show the new Draftbase dashboard');
   await sheet.getByLabel('Lock it the moment they say yes. No money moves until then.').check();
+  await sheet.getByLabel('Your email').fill('founder@example.com');
   await sheet.getByRole('button', { name: 'Send request' }).click();
   await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}\?lock=no$/);
   await expect(page.getByRole('heading', { name: 'Request sent' })).toBeVisible();

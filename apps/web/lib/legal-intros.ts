@@ -120,7 +120,7 @@ export const PRIVACY: Section[] = [
       'We write to you about your intros: the code to confirm your address, someone who would like to meet you, the introduction itself, a question or a reminder about it, whether you two met, and your money.',
       "Every email about intros that goes to you alone has a \"Stop these emails\" link, and there is a switch in [Your intros](/intros). After that we won't introduce you to anyone. If you've paid us, we still write about your money.",
       "We keep a scrambled form of your address, so we remember that you stopped our emails, how many codes we sent you, and which refunds you had. It only tells us whether an address somebody types is yours. We keep it when the rest is deleted, so we don't write to you again by mistake.",
-      'Emails about a booked post or call have their own link at the bottom to turn them off, and you can do it in Home too.',
+      'Emails about a booked post or call have their own link at the bottom to turn them off, and you can do it on your page too.',
     ],
   },
   {

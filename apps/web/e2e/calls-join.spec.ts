@@ -323,6 +323,7 @@ test('someone who only takes calls adds posts from /home, and keeps the calls', 
   await page.getByRole('link', { name: /Get paid for posts too/ }).click();
   await expect(page.getByRole('heading', { name: 'Set your prices' })).toBeVisible();
   await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('60');
+  await page.getByLabel('Where should we tell you about bookings?').fill('maya@example.com');
   await pill(page, 'Add to my page').click();
   await expect(page).toHaveURL(/\/home$/);
   await expect(page.getByRole('heading', { name: 'Your post prices' })).toBeVisible();
@@ -406,7 +407,7 @@ test('/@handle with calls and posts: posts wait in one quiet row, and can still 
 test('/@handle with calls off: the page stays up and says so; with posts it is the posts page', async ({ page, context }) => {
   await withCalls(page, { on: false });
   await page.goto('/@maya_builds');
-  await expect(page.getByRole('link', { name: 'Change it on Home' })).toHaveAttribute('href', '/home#calls');
+  await expect(page.getByRole('link', { name: 'Change it' })).toHaveAttribute('href', '/home#calls');
   await context.clearCookies();
   expect((await page.goto('/@maya_builds'))?.status()).toBe(200);
   await expect(page.getByText('Not taking calls right now')).toBeVisible();
@@ -484,6 +485,7 @@ test('someone live for calls only cannot start posts by sending the /home action
   await signIn(page, 'devtom', '/claim');
   await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('180');
   await page.getByRole('textbox', { name: 'Video price' }).fill('540');
+  await page.getByLabel('Where should we tell you about bookings?').fill('maya@example.com');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
   await page.goto('/home');
@@ -503,7 +505,7 @@ test('someone live for calls only cannot start posts by sending the /home action
     const res = await page.request.post('/home', { headers: { ...headers, origin: new URL(page.url()).origin }, data: body });
     expect(res.status()).toBe(200);
     // Refused by the rule, not by the session or a request that never reached the action.
-    expect(await res.text()).toContain('Add posts from Home first.');
+    expect(await res.text()).toContain('Add posts from your page first.');
   }
   const row = await db(async (sql) => (await sql`select formats_on, price_post from kit.creators where handle_lc = 'maya_builds'`)[0]);
   expect({ ...row }).toEqual({ formats_on: [], price_post: 90 });

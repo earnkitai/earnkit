@@ -34,10 +34,12 @@ test('signed out, /home goes to X sign-in', async ({ page }) => {
   expect(res.headers()['location']).toContain('/x/start?next=/home');
 });
 
-test('signed in but not live, /home goes to /claim', async ({ page }) => {
+test('signed in without a page of their own, /home goes to their bookings, with both ways on', async ({ page }) => {
   await seed(false);
   await page.goto('/x/test-signin?handle=maya_builds&next=/home');
-  await expect(page).toHaveURL(/\/claim$/);
+  await expect(page).toHaveURL(/\/bookings$/);
+  await expect(page.locator('main').getByRole('link', { name: 'Find creators' })).toHaveAttribute('href', '/creators');
+  await expect(page.locator('main').getByRole('link', { name: 'Get paid to post' })).toHaveAttribute('href', '/creators/join');
 });
 
 test('home shows earned, the page link, prices, topics', async ({ page }) => {
@@ -90,7 +92,7 @@ test('refresh once, then "Updated today already"', async ({ page }) => {
 
 test('email: bad format is refused, a good one saves, blank clears', async ({ page }) => {
   await liveMaya(page);
-  const field = page.getByRole('textbox', { name: 'Email for bookings (optional)' });
+  const field = page.getByRole('textbox', { name: /Email for bookings|Add your email/ });
   await field.fill('maya@');
   await page.getByRole('button', { name: 'Save email' }).click();
   await expect(page.getByText("That isn't an email address.")).toBeVisible();
@@ -101,8 +103,8 @@ test('email: bad format is refused, a good one saves, blank clears', async ({ pa
   // Task 9: a saved email shows as text with Edit.
   await expect(page.locator('.hemailv')).toHaveText('maya@example.com');
   await page.getByRole('button', { name: 'Edit email' }).click();
-  await expect(page.getByRole('textbox', { name: 'Email for bookings (optional)' })).toHaveValue('maya@example.com');
-  await page.getByRole('textbox', { name: 'Email for bookings (optional)' }).fill('');
+  await expect(page.getByRole('textbox', { name: /Email for bookings|Add your email/ })).toHaveValue('maya@example.com');
+  await page.getByRole('textbox', { name: /Email for bookings|Add your email/ }).fill('');
   await page.getByRole('button', { name: 'Save email' }).click();
   await expect(page.getByText('Saved')).toBeVisible();
   const email = await db(async (sql) => (await sql`select email from kit.creators where handle_lc = 'maya_builds'`)[0].email);

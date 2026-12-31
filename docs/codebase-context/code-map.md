@@ -444,7 +444,7 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 ## v7 web app (apps/web), Creator home /home
 
 - `apps/web/lib/home.ts`: `creatorHome`, `savePricesFor` (clamped, live only), `setTopicsFor` (known topics, no repeats, max 3), `setEmailFor` (optional, server-validated, blank clears; no email is sent in v7.0), `setPayoutFor`, `refreshFor` (once per 24h keyed on `x_profiles.fetched_at`, "Updated today already"; goes through `lookupSelf({refresh:true})` so name, handle and photo update)
-- `apps/web/app/home/page.tsx` (signed out to `/x/start?next=/home`, not live to `/claim`), `HomePanels.tsx` (page link copy, prices chips + Edit steppers, topics, payout row + sheet, email, refresh), `actions.ts`, `home.css`. Sign out is a POST form to `/x/signout`. Nav shows a Home link when signed in
+- `apps/web/app/home/page.tsx` (signed out to `/x/start?next=/home`, not live to `/bookings`), `HomePanels.tsx` (page link copy, prices chips + Edit steppers, topics, payout row + sheet, email, refresh), `actions.ts`, `home.css`. Sign out is a POST form to `/x/signout`. The nav has no Home link (v8.3): the picture opens it
 - `apps/web/e2e/creator-home.spec.ts`
 
 ## v7 web app (apps/web), Legacy passthrough and deploy

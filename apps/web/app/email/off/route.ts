@@ -41,9 +41,9 @@ function tokenOk(u: string, t: string): boolean {
 
 export async function GET(request: Request) {
   const { u, t } = params(request)
-  if (!tokenOk(u, t)) return page("This link doesn't work", 'Turn booking emails off in Home instead.', 400)
+  if (!tokenOk(u, t)) return page("This link doesn't work", 'Sign in and turn booking emails off on your page instead.', 400)
   const action = `/email/off?u=${encodeURIComponent(u)}&t=${encodeURIComponent(t)}`
-  return page('Turn off booking emails?', "You'll still see every booking in the bell on EarnKit. You can turn emails back on in Home.", 200, action)
+  return page('Turn off booking emails?', "You'll still see every booking in the bell on EarnKit. You can turn emails back on, on your page.", 200, action)
 }
 
 export async function POST(request: Request) {
@@ -54,6 +54,6 @@ export async function POST(request: Request) {
   } catch (e) {
     console.error(`email off: failed ${e instanceof Error ? e.name : 'unknown'}`)
   }
-  if (!ok) return page("This link doesn't work", 'Turn booking emails off in Home instead.', 400)
-  return page('Booking emails are off', "You'll still see every booking in the bell on EarnKit. Turn emails back on in Home.", 200)
+  if (!ok) return page("This link doesn't work", 'Sign in and turn booking emails off on your page instead.', 400)
+  return page('Booking emails are off', "You'll still see every booking in the bell on EarnKit. Turn emails back on, on your page.", 200)
 }

@@ -60,6 +60,7 @@ test('the prices start empty, with the views but no price of ours; the steppers 
 test('Go live needs the post price', async ({ page }) => {
   await signIn(page);
   await page.getByRole('textbox', { name: 'Video price' }).fill('400');
+  await page.getByLabel('Where should we tell you about bookings?').fill('maya@example.com');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page.locator('main').getByRole('alert')).toHaveText('Set your price for a post first.');
   // Setting it clears the message.
@@ -74,6 +75,7 @@ test('a format left blank is off: not on the page, "not set" at home, and needs 
   await signIn(page);
   await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('275');
   await page.getByRole('textbox', { name: 'Podcast or Space price' }).fill('400');
+  await page.getByLabel('Where should we tell you about bookings?').fill('maya@example.com');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
   await page.goto('/@maya_builds');
@@ -104,6 +106,7 @@ test('go live needs no wallet: prices then Go live lands on You\'re live, with n
   await signIn(page);
   await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('190');
   await page.getByRole('textbox', { name: 'Video price' }).fill('500');
+  await page.getByLabel('Where should we tell you about bookings?').fill('maya@example.com');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page).toHaveURL(/\/live$/);
@@ -113,8 +116,8 @@ test('go live needs no wallet: prices then Go live lands on You\'re live, with n
   await expect(page.locator('img.livecard')).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Share on' })).toHaveCount(0);
   await expect(page.locator('main')).not.toContainText('$');
-  await expect(page.getByRole('link', { name: 'Go to home' })).toHaveAttribute('href', '/home');
-  await expect(page.getByRole('link', { name: 'See your page' })).toHaveAttribute('href', '/@maya_builds');
+  await expect(page.getByRole('link', { name: 'Go to your page' })).toHaveAttribute('href', '/home');
+  await expect(page.getByRole('link', { name: 'See what founders see' })).toHaveAttribute('href', '/@maya_builds');
 
   const row = await db(async (sql) => (await sql`select live, payout_address, price_post, formats_on, request_rule from kit.creators where handle_lc = 'maya_builds'`)[0]);
   expect(row).toEqual({ live: true, payout_address: null, price_post: 190, formats_on: ['post', 'video'], request_rule: 'anyone' });
@@ -135,6 +138,7 @@ test('too few posts: the prices are empty and going live is allowed', async ({ p
   const post = page.getByRole('textbox', { name: 'Post price', exact: true });
   await expect(post).toHaveValue('');
   await post.fill('250');
+  await page.getByLabel('Where should we tell you about bookings?').fill('maya@example.com');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
   await page.goto('/@few_posts');
@@ -150,6 +154,7 @@ test('a private account is told to go public, with no Go live', async ({ page })
 test('the share card is a 1200x630 PNG for a live creator and for anyone else', async ({ page }) => {
   await signIn(page);
   await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('180');
+  await page.getByLabel('Where should we tell you about bookings?').fill('maya@example.com');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
 
@@ -187,6 +192,7 @@ test('typed on a slow phone before the page is interactive: every price survives
   await expect(video).toHaveValue('400');
   await raise.click();
   await expect(video).toHaveValue('410');
+  await page.getByLabel('Where should we tell you about bookings?').fill('maya@example.com');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
   const row = await db(async (sql) => (await sql`select price_post, price_video, formats_on from kit.creators where handle_lc = 'maya_builds'`)[0]);
