@@ -1,5 +1,7 @@
 'use server'
 
+import { creatorByXUserId } from '../../../lib/creator'
+import { NEED_EMAIL } from '../../../lib/need-email'
 import { headers } from 'next/headers'
 import { isAddress, type Address, type Hex } from 'viem'
 import { getSession } from '../../../lib/auth/session'
@@ -183,6 +185,7 @@ export async function requestAction(input: RequestInput): Promise<{ code: string
   if (!s) return { error: SIGN_IN }
   if (!requestLimit(s.xUserId)) return { error: TOO_MANY }
   try {
+    if (!String(input?.email ?? '').trim() && !(await creatorByXUserId(s.xUserId))?.email) return { error: NEED_EMAIL }
     const ip = clientIp(await headers())
     return await createRequest(s.xUserId, input, undefined, { allowCold: () => allowColdLookup(ip) })
   } catch (e) {

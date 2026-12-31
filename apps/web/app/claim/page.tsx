@@ -28,7 +28,7 @@ export default async function ClaimPage() {
       <>
         <h1 className="ext ctitle">Set your prices</h1>
         <p className="mut creach">{r.reach.toLocaleString('en-US')} people see a typical post of yours</p>
-        <ClaimForm adding={creator.live} />
+        <ClaimForm adding={creator.live} askEmail={!creator.email} />
       </>
     );
   } else if (r.kind === 'too_few_posts') {
@@ -36,7 +36,7 @@ export default async function ClaimPage() {
       <>
         <h1 className="ext ctitle">Set your prices</h1>
         <p className="mut creach">Your views show on your page once you have 5 recent posts.</p>
-        <ClaimForm adding={creator.live} />
+        <ClaimForm adding={creator.live} askEmail={!creator.email} />
       </>
     );
   } else if (r.kind === 'protected') {

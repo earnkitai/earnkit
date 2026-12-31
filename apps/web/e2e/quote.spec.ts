@@ -37,14 +37,17 @@ test('quote post: book with a target, accept, pay, paste the quote, live', async
   await target.fill(TARGET);
   await shot('request-quote');
   await target.fill('');
+  await sheet.getByLabel('Your email').fill('founder@example.com');
   await sheet.getByRole('button', { name: 'Send request' }).click();
   await expect(sheet.getByRole('alert')).toHaveText(MISSING);
   await expect(target).toBeFocused();
   // A link that is not a post is refused by the server with the same line.
   await target.fill('https://x.com/devtom');
+  await sheet.getByLabel('Your email').fill('founder@example.com');
   await sheet.getByRole('button', { name: 'Send request' }).click();
   await expect(sheet.getByRole('alert')).toHaveText(MISSING);
   await target.fill(TARGET);
+  await sheet.getByLabel('Your email').fill('founder@example.com');
   await sheet.getByRole('button', { name: 'Send request' }).click();
   await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/, { timeout: 20_000 });
   const code = new URL(page.url()).pathname.split('/').pop()!;
@@ -116,6 +119,7 @@ test('home: the quote price goes down to $10 and refuses $9; the formats are on 
   await signIn(page, 'maya_builds', '/claim');
   await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('180');
   await page.getByRole('textbox', { name: 'Quote post price' }).fill('90');
+  await page.getByLabel('Where should we tell you about bookings?').fill('maya@example.com');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
   await page.goto('/home');
@@ -155,6 +159,7 @@ test('no quote price set: half the post price on the page, at home and in the sh
   await expect(sheet.getByRole('spinbutton', { name: 'Offer' })).toHaveValue('50');
   await sheet.getByRole('textbox', { name: 'Brief' }).fill(BRIEF);
   await sheet.getByLabel('Post to quote').fill(TARGET);
+  await sheet.getByLabel('Your email').fill('founder@example.com');
   await sheet.getByRole('button', { name: 'Send request' }).click();
   await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/, { timeout: 20_000 });
   const code = new URL(page.url()).pathname.split('/').pop()!;

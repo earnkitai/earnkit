@@ -164,7 +164,7 @@ export function CallsOffProfile({ creator: c, self }: { creator: CreatorPage; se
         <b>Not taking calls right now</b>
         {self ? (
           <Link href="/home#calls" className="btn">
-            Change it on Home
+            Change it
           </Link>
         ) : (
           <a href={`https://x.com/${c.handle}`} className="btn ghost" target="_blank" rel="noopener noreferrer">

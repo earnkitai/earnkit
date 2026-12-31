@@ -17,7 +17,7 @@ export const BAD_EMAIL = "That isn't an email address."
 export const MAX_TOPICS = 3
 export const SIGN_IN = 'Sign in again.'
 /** Live for calls only: the first post format goes on through goLiveChecked (/claim), which checks the X account. */
-export const POSTS_FIRST = 'Add posts from Home first.'
+export const POSTS_FIRST = 'Add posts from your page first.'
 
 type Result = { ok: true } | { error: string }
 

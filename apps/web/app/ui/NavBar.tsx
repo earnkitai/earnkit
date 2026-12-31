@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { Wordmark } from './Logo';
+import { XGlyph } from './XGlyph';
 import { NavMenu } from './NavMenu';
 import { Avatar } from './Avatar';
 import { Bell } from './Bell';
@@ -31,8 +32,7 @@ export function NavBar({ active, signedIn: account, bare, quiet, intros = false,
         </Link>
         {!bare && (
           <div className="links">
-            {/* With intros on, their picture opens the same page, and Home next to Intros reads as the same thing twice. */}
-            {signedIn && !intros && <Link href="/home" className={active === 'home' ? 'on' : undefined}>Home</Link>}
+            {/* No Home: next to the logo it reads as the same thing twice. Their picture opens their page. */}
             {main.map(([key, href, label]) => <Link key={key} href={href} className={active === key ? 'on' : undefined}>{label}</Link>)}
             {signedIn?.bookings && <Link href="/bookings" className={active === 'bookings' ? 'on' : undefined}>Bookings</Link>}
             <Link href="/docs" className={active === 'docs' ? 'on' : undefined}>Docs</Link>
@@ -43,12 +43,12 @@ export function NavBar({ active, signedIn: account, bare, quiet, intros = false,
         {signedIn && !bare && <Bell unseen={signedIn.unseen === true} />}
         {intros && (!bare || !account) && <Link href="/intros" className="signin">{known ? 'Your intros' : 'Sign in'}</Link>}
         {signedIn ? (
-          <Link href={intros && !signedIn.live ? '/intros' : '/home'} className="avlink" aria-label={`@${signedIn.handle}`}>
+          <Link href={signedIn.live ? '/home' : intros ? '/intros' : '/bookings'} className="avlink" aria-label={`@${signedIn.handle}`}>
             <Avatar url={signedIn.avatarUrl} label={signedIn.handle} size={44} />
           </Link>
         ) : (
           !intros && (
-            <a href="/x/start?next=/home" className="signin">Sign in</a>
+            <a href="/x/start?next=/home" className="signin" aria-label="Sign in with X">Sign in with <XGlyph /></a>
           )
         )}
         {!bare && <NavMenu intros={intros} calls={calls} signedIn={!!signedIn} creator={signedIn?.live === true} bookings={signedIn?.bookings === true} known={known} />}

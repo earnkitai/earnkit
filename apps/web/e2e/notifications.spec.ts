@@ -28,6 +28,7 @@ async function draftbaseRequestsMaya(page: Page): Promise<string> {
   await page.goto('/@maya_builds?book=video');
   const sheet = page.getByRole('dialog');
   await sheet.getByRole('textbox', { name: 'Brief' }).fill('Show how Draftbase turns a messy idea into a launch post in one minute.');
+  await sheet.getByLabel('Your email').fill('founder@example.com');
   await sheet.getByRole('button', { name: 'Send request' }).click();
   await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/);
   return page.url().split('/b/')[1];
@@ -101,24 +102,32 @@ test("a stranger's call to the notifications API gets 401", async ({ request }) 
   expect((await request.post('/api/notifications')).status()).toBe(401);
 });
 
-test('signup has no email ask: go live leaves the email empty', async ({ page }) => {
+test('nobody goes live without an email, as they would not hear that they were booked', async ({ page }) => {
   await seed(false);
   await page.goto('/x/test-signin?handle=maya_builds&next=/claim');
   await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('180');
   await page.getByRole('button', { name: 'Go live' }).click();
+  await expect(page.locator('main').getByRole('alert')).toHaveText('Add your email, so we can tell you what happens next.');
+  await page.getByLabel('Where should we tell you about bookings?').fill('maya@');
+  await page.getByRole('button', { name: 'Go live' }).click();
+  await expect(page.locator('main').getByRole('alert')).toHaveText("That isn't an email address.");
+  await page.getByLabel('Where should we tell you about bookings?').fill('maya@example.com');
+  await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
   const email = await db(async (sql) => (await sql`select email from kit.creators where handle_lc = 'maya_builds'`)[0].email);
-  expect(email).toBeNull();
+  expect(email).toBe('maya@example.com');
 });
 
 test('a saved email shows in creator home with Edit', async ({ page }) => {
   await seed(false);
   await page.goto('/x/test-signin?handle=maya_builds&next=/claim');
   await page.getByRole('textbox', { name: 'Post price', exact: true }).fill('180');
+  await page.getByLabel('Where should we tell you about bookings?').fill('maya@example.com');
   await page.getByRole('button', { name: 'Go live' }).click();
   await expect(page).toHaveURL(/\/live$/);
+  await db((sql) => sql`update kit.creators set email = null where handle_lc = 'maya_builds'`);
   await page.goto('/home');
-  const field = page.getByRole('textbox', { name: 'Email for bookings (optional)' });
+  const field = page.getByRole('textbox', { name: /Email for bookings|Add your email/ });
   await field.fill('maya@');
   await page.getByRole('button', { name: 'Save email' }).click();
   await expect(page.getByText("That isn't an email address.")).toBeVisible();

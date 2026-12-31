@@ -21,6 +21,7 @@ async function sendOffer(page: Page): Promise<string> {
   await signIn(page, 'devtom', '/@new_voice?book=post');
   await page.getByRole('spinbutton', { name: 'Your offer' }).fill('150');
   await page.getByRole('textbox', { name: 'Brief' }).fill(BRIEF);
+  await page.getByLabel('Your email').fill('founder@example.com');
   await page.getByRole('button', { name: 'Send request' }).click();
   // The first send compiles /b/[code] in a fresh dev server.
   await expect(page).toHaveURL(/\/b\/[a-z2-7]{10}$/, { timeout: 20_000 });

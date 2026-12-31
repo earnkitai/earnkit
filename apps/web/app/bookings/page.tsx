@@ -121,6 +121,11 @@ export default async function BookingsPage() {
               <Link className="btn sm" href="/creators">
                 Find creators
               </Link>
+              {!signedIn?.live && (
+                <Link className="btn ghost sm" href="/creators/join">
+                  Get paid to post
+                </Link>
+              )}
             </div>
           </div>
         )}

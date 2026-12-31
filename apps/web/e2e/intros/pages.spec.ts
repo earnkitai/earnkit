@@ -313,7 +313,7 @@ test('the rest of the site knows: nav, sitemap, robots, the creators’ page, an
   await expect(page.locator('nav .avlink')).toHaveAttribute('href', '/home');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Menu' }).click();
-  await expect(page.locator('.menusheet a')).toHaveText(['Intros', 'Your intros', 'Creators', 'Your creator page', 'Docs']);
+  await expect(page.locator('.menusheet a')).toHaveText(['Intros', 'Your intros', 'Creators', 'Your page', 'Docs']);
   // Someone without a creator page is never sent to set prices.
   await db((sql) => sql`update kit.creators set live = false where handle_lc = 'maya_builds'`);
   await page.goto('/');

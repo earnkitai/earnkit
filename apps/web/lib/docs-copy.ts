@@ -32,7 +32,7 @@ const CALLS: DocSection[] = [
       {
         h: 'For people who take calls',
         p: [
-          "[Set up your calls](/calls/start) with your X account: who you are, what people can book you for, what you'd rather not get, and your price for 15 minutes, from $50 to $100,000. You can change it or turn calls off any time in Home.",
+          "[Set up your calls](/calls/start) with your X account: who you are, what people can book you for, what you'd rather not get, and your price for 15 minutes, from $50 to $100,000. You can change it or turn calls off any time on your page.",
           'You answer each request yourself: yes, no, or one other price. The first time you say yes or name another price, we ask for two things: your booking link (Calendly, Cal.com, Google Calendar, SavvyCal or TidyCal) and the wallet you want to be paid in.',
           'While your calls are on, your name, photo, bio, price and topics can be shown on EarnKit, the home page included.',
         ],
