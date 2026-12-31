@@ -7,7 +7,7 @@ import { signLink } from './intros/helpers';
 
 test('intros are off: no page, no picture, no test page, no word of them', async ({ page }) => {
   await seed(false);
-  for (const path of ['/intro', '/intro?q=code', '/intro/open?l=x', '/intro/opengraph-image', '/intro/logo/1', '/intros', '/intros/needs', '/i/aaaaaaaaaa', '/i/aaaaaaaaaa/logo', '/creators/join', '/test', '/test/mail', '/test/pay/cs_1', '/test/open'])
+  for (const path of ['/intro', '/intro?q=code', '/intro/open?l=x', '/intro/opengraph-image', '/intro/logo/1', '/intros', '/intros/needs', '/i/aaaaaaaaaa', '/i/aaaaaaaaaa/logo', '/test', '/test/mail', '/test/pay/cs_1', '/test/open'])
     expect((await page.request.get(path)).status(), path).toBe(404);
   // Its link is not one of ours, so it says so; but it is there.
   expect((await page.request.get('/intro/off?l=x')).status()).toBe(400);

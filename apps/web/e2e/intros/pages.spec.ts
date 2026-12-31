@@ -296,7 +296,7 @@ test('the rest of the site knows: nav, sitemap, robots, the creators’ page, an
   expect(map).not.toContain('/people<');
   expect(await (await page.request.get('/robots.txt')).text()).toContain('Disallow: /intros');
   await page.goto('/creators/join');
-  await title(page, 'You set your price.');
+  await title(page, 'Get paid to post on X.');
   await page.goto('/people/welcome');
   expect(new URL(page.url()).pathname).toBe('/');
   await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', /\/intro\/opengraph-image/);

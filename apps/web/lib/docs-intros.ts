@@ -167,7 +167,7 @@ const INTRO_FAQ: Faq[] = [
 ];
 /** The questions about posts, each saying that it is about posts. */
 const SAID: Record<string, string> = { 'Can I use EarnKit outside the US?': 'Can I book creators outside the US?', 'Why Base?': 'Why are posts paid on Base?' };
-const POST_FAQ = FAQ.slice(FAQ.findIndex((f) => f.q.startsWith('How much should I charge'))).map((f) => ({ ...f, q: SAID[f.q] ?? f.q }));
+const POST_FAQ = FAQ.slice(0, FAQ.findIndex((f) => f.q === 'What does a call cost?')).map((f) => ({ ...f, q: SAID[f.q] ?? f.q }));
 
 export const INTROS_DOCS: Docs = {
   title: 'Docs',

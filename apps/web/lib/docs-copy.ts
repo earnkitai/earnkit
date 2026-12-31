@@ -13,9 +13,9 @@ export type Docs = { title: string; description: string; lede: string; intro: st
 
 
 export const DOCS_INTRO =
-  'Founders book 15 minute video calls with founders, operators, investors and others, at the price each person sets. Creators on X set their price for posts too.';
+  'Founders pay creators on X to post about what they are launching. Some creators take 15 minute video calls too. Each sets their own price, and the founder pays only after a yes, in USDC on Base.';
 
-/** Calls first: they are what EarnKit sells. Every line about money follows lib/booking/call-rules.ts. */
+/** After the posts: one more thing some creators offer. Every line about money follows lib/booking/call-rules.ts. */
 const CALLS: DocSection[] = [
   {
     id: 'calls',
@@ -105,7 +105,7 @@ const POSTS: DocSection[] = [
     title: 'Paid posts on X',
     blocks: [
       {
-        p: ['Creators can also sell posts on X. The rest of this page is about posts, apart from where the money sits.'],
+        p: ["Founders pay creators to post about what they've built."],
       },
       {
         h: 'For creators',
@@ -220,25 +220,10 @@ const POSTS: DocSection[] = [
   },
 ];
 
-export const DOCS_SECTIONS: DocSection[] = [...CALLS, ...POSTS];
+/** Posts, then calls, and the part for agents last. */
+export const DOCS_SECTIONS: DocSection[] = [...POSTS.slice(0, -1), ...CALLS, ...POSTS.slice(-1)];
 
 export const FAQ: Faq[] = [
-  {
-    q: 'What does a call cost?',
-    a: 'The price on the person\'s page, plus 25% for EarnKit. A $200 call costs $250. Asking is free, and you only pay after a yes.',
-  },
-  {
-    q: "What if they don't show up?",
-    a: "Tell us on the booking page within 24 hours of the end of the call. If they agree, or usually if we don't hear from them within 24 hours, you get everything back, fee included. If you two remember it differently, EarnKit decides within 7 days, or you get everything back.",
-  },
-  {
-    q: 'Does EarnKit record calls?',
-    a: "No. EarnKit doesn't host calls or record them. You meet on the video link your calendar booking gives you.",
-  },
-  {
-    q: 'Can we talk again after the call?',
-    a: "Of course. You don't need EarnKit for that. If you'd like to book through EarnKit again, you can.",
-  },
   {
     q: 'How much should I charge for a sponsored post on X?',
     a: "That is up to you. You set your own price for each format, and EarnKit never sets or suggests one. If you already do paid posts, start with what you charge now. You can change it any time.",
@@ -271,11 +256,27 @@ export const FAQ: Faq[] = [
     q: 'How do you count who sees my posts?',
     a: `From the views on your last ${WORTH.postsConsidered} original posts in the past ${WORTH.windowDays} days. We take the middle value, so one viral post doesn't change it. Founders see that number on your page, next to the prices you set.`,
   },
+  {
+    q: 'What does a call cost?',
+    a: 'The price on the person\'s page, plus 25% for EarnKit. A $200 call costs $250. Asking is free, and you only pay after a yes.',
+  },
+  {
+    q: "What if they don't show up?",
+    a: "Tell us on the booking page within 24 hours of the end of the call. If they agree, or usually if we don't hear from them within 24 hours, you get everything back, fee included. If you two remember it differently, EarnKit decides within 7 days, or you get everything back.",
+  },
+  {
+    q: 'Does EarnKit record calls?',
+    a: "No. EarnKit doesn't host calls or record them. You meet on the video link your calendar booking gives you.",
+  },
+  {
+    q: 'Can we talk again after the call?',
+    a: "Of course. You don't need EarnKit for that. If you'd like to book through EarnKit again, you can.",
+  },
 ];
 
 export const CALLS_DOCS: Docs = {
   title: 'Docs',
-  description: 'How calls on EarnKit work: what they cost, picking a time, calling off, refunds and when you are paid. Paid posts on X too.',
+  description: 'How paid posts on X work: what they cost, where the money sits, refunds and when creators are paid. Calls too.',
   lede: 'Everything you may want to check before you book or get booked.',
   intro: DOCS_INTRO,
   sections: DOCS_SECTIONS,

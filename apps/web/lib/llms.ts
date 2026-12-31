@@ -36,9 +36,9 @@ const POSTS = `## Posts: reach and prices
 export function llmsTxt(site: string): string {
   return `# EarnKit
 
-> Founders book 15 minute one to one video calls with founders, operators, investors and others who take them, at the price each person sets. Asking is free; the founder pays only after a yes, in USDC on Base, locked in an audited escrow contract until after the call. The person gets their whole price; the founder pays 25% on top. Creators on X set their price for sponsored posts too.
+> Founders pay creators on X to post about what they're launching, at the price each creator sets. Asking is free; the founder pays only after a yes, in USDC on Base, locked in an audited escrow contract. The creator is paid 24 hours after the post goes live and gets their whole price; the founder pays 10% on top. Some creators take 15 minute video calls too.
 
-## Calls
+${POSTS}## Calls
 
 - Who: people who set up calls with their X account. Each page shows what they can be booked for, what they don't take calls for, and their price for 15 minutes ($50 to $100,000).
 - Cost: the person's price plus 25%. A $200 call costs the founder $250 and the person gets $200. The fee is taken only when the person is paid, so every refund is the full amount.
@@ -50,11 +50,12 @@ export function llmsTxt(site: string): string {
 - No-show: either side can report it until 24h after the call ends, and the other has 24h to answer. EarnKit decides when they disagree, and in some cases when there is no answer. No decision within 7 days: the founder is refunded in full.
 - EarnKit does not host or record calls. The booking link is never public.
 
-${POSTS}## Pages
+## Pages
 
-- [Docs](${site}/docs): calls, prices, times, calling off, refunds, then paid posts and FAQ
-- [Find people](${site}/people): who takes calls, with what they talk about and their price
+- [Docs](${site}/docs): paid posts, prices, refunds, then calls and FAQ
 - [Find creators](${site}/creators): creators on EarnKit with their reach and prices
+- [For creators](${site}/creators/join): get paid to post on X
+- [Find people](${site}/people): who takes calls, with what they talk about and their price
 - [Brand kit](${site}/brand): logo, colours and the "Book me on EarnKit" badge
 - [Full docs as text](${site}/llms-full.txt)
 

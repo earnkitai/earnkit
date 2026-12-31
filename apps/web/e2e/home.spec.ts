@@ -1,44 +1,54 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { seed } from './helpers/seed';
 
 test.beforeAll(async () => {
   await seed(false);
 });
 
-test('the hero says you set your price, with one Continue with X and no lookup', async ({ page }) => {
+const link = (page: Page, name: string) => page.locator('main').getByRole('link', { name, exact: true });
+
+test('the home page is for founders: what they get, how, and one way to creators', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('h1')).toHaveText('You set your price.');
-  await expect(page.locator('.hsub')).toHaveText('Founders book you for posts on X, at your price.');
-  const cta = page.locator('.hhero').getByRole('link', { name: 'Continue with X' });
-  await expect(cta).toHaveCount(1);
-  await expect(cta).toHaveAttribute('href', '/x/start?next=/claim');
-  await expect(page.locator('.hclose').getByRole('link', { name: 'Continue with X' })).toHaveAttribute('href', '/x/start?next=/claim');
-  await expect(page.getByRole('textbox')).toHaveCount(0);
-  await expect(page.locator('body')).not.toContainText(/worth/i);
+  await expect(page.locator('h1')).toHaveText(['Get your launch seen on X.']);
+  await expect(page.locator('.wsay p')).toHaveText("Pay creators to post about what you've built.");
+  await expect(link(page, 'Find creators')).toHaveCount(2);
+  await expect(link(page, 'Find creators').first()).toHaveAttribute('href', '/creators');
+  await expect(page.getByRole('heading', { level: 3 })).toHaveText(['Pick a creator', 'They say yes', 'It goes live']);
+  await expect(page.locator('.wk')).toHaveCount(0);
+  await expect(page.locator('nav .links a')).toHaveText(['Find creators', 'For creators', 'Docs']);
+  await expect(page.locator('nav').getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/x/start?next=/home');
+  await link(page, 'Get paid').click();
+  await expect(page).toHaveURL(/\/creators\/join$/);
+});
+
+test('the page for creators: what they get, how, and one way in', async ({ page }) => {
+  await page.goto('/creators/join');
+  await expect(page.locator('h1')).toHaveText(['Get paid to post on X.']);
+  await expect(link(page, 'Continue with X')).toHaveCount(2);
+  await expect(link(page, 'Continue with X').first()).toHaveAttribute('href', '/x/start?next=/claim');
+  await expect(page.getByRole('heading', { level: 3 })).toHaveText(['Choose what you offer', 'Say yes to the ones you like', 'Get paid a day later']);
+  await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', /\/creators\/join\/opengraph-image/);
+  expect((await page.request.get('/creators/join/opengraph-image')).headers()['content-type']).toBe('image/png');
 });
 
 test('the lookup API is gone', async ({ request }) => {
   expect((await request.get('/api/worth?handle=maya_builds')).status()).toBe(404);
 });
 
-test('at 390x844 the title fits in 2 lines and the button is full width', async ({ page }) => {
+test('on a phone both fit, and the menu has every link', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/');
-  const lines = await page.locator('h1').evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
-  expect(lines).toBeLessThanOrEqual(2);
-  const btn = await page.locator('.hhero').getByRole('link', { name: 'Continue with X' }).boundingBox();
-  expect(btn!.width).toBeGreaterThan(330);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-});
-
-test('the page has exactly one h1', async ({ page }) => {
-  await page.goto('/');
-  await expect(page.locator('h1')).toHaveCount(1);
+  for (const path of ['/', '/creators/join']) {
+    await page.goto(path);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(390);
+    await expect(page.locator('main a').first()).toBeInViewport();
+    await page.getByRole('button', { name: 'Menu' }).click();
+    await expect(page.locator('.menusheet a')).toHaveText(['Find creators', 'For creators', 'Docs', 'Sign in']);
+  }
 });
 
 test('a failed sign-in says so on the home page', async ({ page }) => {
   await page.goto('/?signin=failed');
-  await expect(page.locator('.hfail')).toHaveText("Sign-in didn't work. Try again.");
+  await expect(page.locator('main').getByRole('alert')).toHaveText("Sign-in didn't work. Try again.");
   await page.goto('/');
   await expect(page.getByText("Sign-in didn't work")).toHaveCount(0);
 });

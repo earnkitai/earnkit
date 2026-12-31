@@ -13,7 +13,7 @@ const unbounded = Unbounded({ subsets: ['latin'], weight: ['400', '500'], variab
 
 type Site = { title: string; description: string; card: string; twitterCard: string; alt: string };
 /** What every page says of EarnKit when it says nothing else. */
-const CREATORS_SITE: Site = { title: 'EarnKit: You set your price', description: 'You set your price. Founders book you for posts on X.', card: '/opengraph-image', twitterCard: '/twitter-image', alt: SITE_CARD_ALT };
+const CREATORS_SITE: Site = { title: 'EarnKit: Get your launch seen on X', description: "Pay creators on X to post about what you've built. You pay only after they say yes.", card: '/opengraph-image', twitterCard: '/twitter-image', alt: SITE_CARD_ALT };
 const siteNow = (): Site => (introsOn() ? INTROS_SITE : CREATORS_SITE);
 const image = (url: string, alt: string) => ({ url, width: SITE_CARD_SIZE.width, height: SITE_CARD_SIZE.height, alt });
 

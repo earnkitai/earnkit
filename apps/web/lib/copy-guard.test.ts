@@ -34,14 +34,8 @@ test('no page says money is locked before the yes', () => {
   assert.deepEqual(hits, [])
 })
 
-test('HowItWorks shows Locked, not Funded', () => {
-  const src = readFileSync(join(root, 'app/ui/HowItWorks.tsx'), 'utf8')
-  assert.match(src, /Locked<\/span>/)
-  assert.doesNotMatch(src, />Funded/)
-})
-
 test('no em dash in the changed copy files', () => {
-  for (const f of ['app/ui/HowItWorks.tsx', 'app/ui/PayoutSheet.tsx']) {
+  for (const f of ['app/ui/front/FoundersHome.tsx', 'app/ui/front/CreatorsHome.tsx', 'app/ui/front/City.tsx', 'app/ui/PayoutSheet.tsx']) {
     assert.ok(!readFileSync(join(root, f), 'utf8').includes('\u2014'), f)
   }
 })
@@ -55,5 +49,5 @@ test('no page says the creator is paid on posting: it is 24 hours after', () => 
     })
   }
   assert.deepEqual(hits, [])
-  assert.match(readFileSync(join(root, 'app/ui/HowItWorks.tsx'), 'utf8'), /24 hours after it&apos;s live\. No fees for creators\./)
+  assert.match(readFileSync(join(root, 'app/ui/front/CreatorsHome.tsx'), 'utf8'), /Get paid a day later/)
 })

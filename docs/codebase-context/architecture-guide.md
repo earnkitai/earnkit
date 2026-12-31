@@ -3914,3 +3914,7 @@ EarnKit introduces founders to people who already need what they build, for $400
   request time. `get_intro` and the links it makes are `lib/mcp/tools.ts` and `lib/intro-link.ts`.
 - **Tests.** `lib/intros/*.test.ts`, `lib/safe-fetch.test.ts`. e2e runs twice: `playwright.config.ts` with intros off, `playwright.intros.config.ts`
   (`e2e/intros/`) with them on. Two `next dev` can't share this folder: stop yours first.
+
+## v8.2: founders first (2026-12-31)
+
+`/` is for founders who want creators to post about their launch (`FoundersHome`), `/creators/join` for creators (`CreatorsHome`). Both are `City`: the flight and the glass of v8.1 with other words. Production runs `KIT_INTROS=0` and `KIT_CALLS_HOME=off`; intros and the calls home page stay in the code behind those. Calls are still offered on a creator's own page. Design: `v8.2-founders-home-design.md`.

@@ -3,7 +3,7 @@ import { seed, SEED } from './helpers/seed';
 
 test.describe.configure({ mode: 'serial' });
 
-const PUBLIC = ['/', '/people', '/creators', '/docs', '/brand', '/terms', '/privacy'];
+const PUBLIC = ['/', '/people', '/creators', '/creators/join', '/docs', '/brand', '/terms', '/privacy'];
 
 test('sitemap lists the static pages and every live creator', async ({ request }) => {
   await seed(true);
@@ -12,7 +12,7 @@ test('sitemap lists the static pages and every live creator', async ({ request }
   const xml = await res.text();
   const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
   expect(locs).not.toContain('/people/welcome');
-  for (const p of ['/', '/people', '/creators', '/docs', '/brand']) expect(locs).toContain(p);
+  for (const p of ['/', '/people', '/creators', '/creators/join', '/docs', '/brand']) expect(locs).toContain(p);
   for (const c of SEED) {
     if (c.live === false) expect(locs).not.toContain(`/@${c.handle}`);
     else expect(locs).toContain(`/@${c.handle}`);
@@ -36,7 +36,7 @@ test('llms.txt and llms-full.txt are plain text', async ({ request }) => {
     expect(res.headers()['content-type']).toContain('text/plain');
     expect(res.headers()['cache-control']).toContain('max-age=3600');
     const txt = await res.text();
-    expect(txt).toContain('Creators on X set their price');
+    expect(txt).toContain('Founders pay creators on X to post');
     expect(txt).not.toMatch(/\bworth\b/i);
     expect(txt).not.toContain('\u2014');
   }

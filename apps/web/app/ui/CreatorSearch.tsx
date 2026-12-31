@@ -162,7 +162,7 @@ export function CreatorSearch({ initial }: { initial: CreatorCard[] }) {
             'No one matches that yet.'
           ) : (
             <>
-              The first creators are joining now. <Link href="/">Set your price</Link>
+              The first creators are joining now. <Link href="/creators/join">Get paid to post</Link>
             </>
           )}
         </p>

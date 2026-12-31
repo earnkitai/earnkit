@@ -6,8 +6,8 @@ test('home renders the nav on desktop', async ({ page }) => {
   const nav = page.getByRole('navigation').first();
   await expect(nav.getByRole('link', { name: 'Find creators' })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Docs' })).toBeVisible();
-  await expect(nav.getByRole('link', { name: /Continue with/ })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'You set your price.' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Get your launch seen on X.' })).toBeVisible();
 });
 
 test('nav collapses to logo plus menu icon at 390x844', async ({ page }) => {
@@ -17,5 +17,4 @@ test('nav collapses to logo plus menu icon at 390x844', async ({ page }) => {
   await expect(nav.getByRole('img', { name: 'EarnKit' })).toBeVisible();
   await expect(nav.getByRole('button', { name: 'Menu' })).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Find creators' })).toBeHidden();
-  await expect(nav.getByRole('link', { name: /Continue with/ })).toBeHidden();
 });

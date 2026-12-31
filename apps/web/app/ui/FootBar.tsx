@@ -12,7 +12,7 @@ export function FootBar({ intros = false, calls = false, front = false }: { intr
     <footer className={['foot', front && 'wfoot', intros && 'fintros'].filter(Boolean).join(' ')}>
       <Wordmark width={86} height={16} />
       <div className="footlinks">
-        {intros && <Link href="/creators/join">For creators</Link>}
+        {!calls && <Link href="/creators/join">For creators</Link>}
         {calls && <Link href="/calls/start">Take calls</Link>}
         {calls && <Link href="/creators">Creators</Link>}
         <Link href="/docs">Docs</Link>

@@ -46,7 +46,7 @@ test('with nobody: / is as it was, and the page at /people/welcome is whole, wit
   await withCallsOn(0);
   const seen = troubles(page);
   await page.goto('/');
-  await expect(page.locator('h1')).toHaveText('You set your price.');
+  await expect(page.locator('h1')).toHaveText('Get your launch seen on X.');
   await expect(page.locator('nav').getByRole('link', { name: 'Find creators' })).toBeVisible();
   await expect(page.locator('nav').getByRole('link', { name: 'Find people' })).toHaveCount(0);
   await expect(page.locator('footer').getByRole('link', { name: 'Take calls' })).toHaveCount(0);
@@ -65,7 +65,7 @@ test('with nobody: / is as it was, and the page at /people/welcome is whole, wit
 test('with one person: their card everywhere it fits, and nobody else', async ({ page }) => {
   await withCallsOn(1);
   await page.goto('/');
-  await expect(page.locator('h1')).toHaveText('You set your price.');
+  await expect(page.locator('h1')).toHaveText('Get your launch seen on X.');
   await page.goto('/people/welcome');
   await expect(page.locator('.wk')).toHaveCount(1);
   await expect(page.locator('.wrow')).toHaveCount(1);

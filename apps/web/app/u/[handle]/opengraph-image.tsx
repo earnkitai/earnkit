@@ -4,7 +4,7 @@ import { offered, pageKind } from '../../../lib/creator-page';
 import { introsOn } from '../../../lib/intros/base';
 import { normaliseHandle } from '../../../lib/handle';
 import { OgWordmark, ogFonts } from '../../../lib/og/fonts';
-import { siteCard } from '../../../lib/og/site-card';
+import { cityCard } from '../../../lib/og/city-card';
 import { GLOW, avatarData } from '../../../lib/og/avatar';
 
 export const runtime = 'nodejs';
@@ -38,7 +38,7 @@ export default async function Image({ params }: { params: Promise<{ handle: stri
     console.error(`og: creator card ${e instanceof Error ? e.message : 'failed'}`);
   }
   // Not a live creator: the site card. No price on a card: the price is on the page, for a buyer (v7.4.1).
-  if (!card) return siteCard();
+  if (!card) return cityCard('Get your launch seen on X.');
 
   const avatar = await avatarData(card.avatar);
 

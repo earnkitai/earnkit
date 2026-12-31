@@ -41,7 +41,7 @@ const LINK = `https://cal.com/${MARK}`
 const NOT_READERS = new Set([
   'creator.normalisePayout', 'creator.payoutVia', 'creator.goLiveFor', 'creator.orderedFormats', 'creator.syncCreatorFromX',
   'creatorPage.creatorRoute', 'creatorPage.formatEngagement', 'creatorPage.bioLine', 'creatorPage.bookFormat', 'creatorPage.pageKind', 'creatorPage.offered',
-  'search.escapeLike', 'offers.ensurePlaceholder', 'mcp.registerTools', 'mcp.getIntroTool', 'mcp.serverInfo', 'bookingList.byDate', 'bookingList.liveCreatorCount', 'bookingView.finishingLine',
+  'search.escapeLike', 'offers.ensurePlaceholder', 'mcp.registerTools', 'mcp.getIntroTool', 'mcp.serverInfo', 'bookingList.byDate', 'bookingView.finishingLine',
   'profile.goLiveWithCalls', 'profile.editCalls', 'profile.setCallsOn', 'profile.cleanCallLink', 'profile.callLinkHost', 'profile.setCallLink',
   'profile.hasCallLink',
   // Each answers with the booking row or an error, exactly as acceptCall does, which is called below.
