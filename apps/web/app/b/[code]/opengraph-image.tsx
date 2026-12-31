@@ -2,7 +2,7 @@ import { ImageResponse } from 'next/og';
 import { receiptFor, type Receipt } from '../../../lib/booking/public';
 import { money } from '../../../lib/money';
 import { OgWordmark, ogFonts } from '../../../lib/og/fonts';
-import { siteCard } from '../../../lib/og/site-card';
+import { cityCard } from '../../../lib/og/city-card';
 import { GLOW, avatarData } from '../../../lib/og/avatar';
 
 export const runtime = 'nodejs';
@@ -24,7 +24,7 @@ export default async function Image({ params }: { params: Promise<{ code: string
   } catch (e) {
     console.error(`og: receipt card ${e instanceof Error ? e.message : 'failed'}`);
   }
-  if (!r) return siteCard();
+  if (!r) return cityCard('Get your launch seen on X.');
 
   const avatar = await avatarData(r.creator.avatarUrl);
   const paid = `Paid ${money(r.paidCents)}`;

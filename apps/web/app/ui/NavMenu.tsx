@@ -14,7 +14,7 @@ export function NavMenu({ intros = false, calls = false, signedIn = false, creat
     ? [['/', 'Intros'], ['/intros', known ? 'Your intros' : 'Sign in'], ['/creators', 'Creators'], ...page, ...booked, ['/docs', 'Docs']]
     : calls
       ? [...home, ['/people', 'Find people'], ...booked, ['/creators', 'Creators'], ['/docs', 'Docs']]
-      : [['/creators', 'Find creators'], ['/docs', 'Docs']];
+      : [...home, ['/creators', 'Find creators'], ...booked, ...(creator ? [] : [['/creators/join', 'For creators'] as [string, string]]), ['/docs', 'Docs'], ...(signedIn ? [] : [['/x/start?next=/home', 'Sign in'] as [string, string]])];
   return (
     <div className="navmenu">
       <button type="button" className="burger" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -22,9 +22,7 @@ export function NavMenu({ intros = false, calls = false, signedIn = false, creat
       </button>
       {open && (
         <div className="menusheet g">
-          {links.map(([href, label]) => (
-            <Link key={href} href={href} onClick={() => setOpen(false)}>{label}</Link>
-          ))}
+          {links.map(([href, label]) => (href.startsWith('/x/') ? <a key={href} href={href}>{label}</a> : <Link key={href} href={href} onClick={() => setOpen(false)}>{label}</Link>))}
         </div>
       )}
     </div>

@@ -2,7 +2,7 @@ import { test, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { migrate, sql } from '../db'
 import { isTestDb, resetKitForTests } from '../test-db'
-import { liveCreatorCount, requestsToYou, yourRequests } from './list'
+import { requestsToYou, yourRequests } from './list'
 import { seedRequest } from './test-seed'
 import { act } from './store'
 
@@ -20,19 +20,6 @@ after(async () => {
   if (saved === undefined) delete process.env.KIT_OWNER_X_IDS
   else process.env.KIT_OWNER_X_IDS = saved
   if (run) await sql.end()
-})
-
-test('liveCreatorCount counts live creators, not owners and not hidden ones', db, async () => {
-  const add = (x: string, live: boolean) => sql`insert into creators (x_user_id, handle, handle_lc, name, live) values (${x}, ${x}, ${x}, ${x}, ${live})`
-  for (let i = 0; i < 9; i++) await add(`fx-c${i}`, true)
-  await add('fx-owner', true)
-  await add('fx-owner2', true)
-  await add('fx-hidden', false)
-  assert.equal(await liveCreatorCount(), 9)
-  await add('fx-c9', true)
-  assert.equal(await liveCreatorCount(), 10)
-  delete process.env.KIT_OWNER_X_IDS
-  assert.equal(await liveCreatorCount(), 12)
 })
 
 test('the two lists: requests to you and your requests, every state from the first request, newest first', db, async () => {

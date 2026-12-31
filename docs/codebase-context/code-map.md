@@ -400,7 +400,7 @@ One founder's company day: two tools (`day`, `report`) at their own MCP address,
 - `apps/web/lib/llms.ts`: `/llms.txt` in llmstxt.org format; `app/llms.txt/route.ts`, `app/llms-full.txt/route.ts` serve text/plain, cached 1h
 - `apps/web/lib/site.ts`: `siteUrl()` (KIT_SITE_URL, fallback localhost:3107), X/LinkedIn URLs, escrow address + Basescan link, site card size/alt
 - `apps/web/lib/meta.ts`: `pageMeta(title, description)`; pages must not set their own `openGraph`/`twitter` or they drop the site card. Root layout sets metadataBase, title template `%s · EarnKit`, `canonical: './'` (each page its own canonical), og/twitter images, Organization + WebSite JSON-LD (`app/ui/JsonLd.tsx`)
-- `apps/web/lib/og/fonts.tsx`: `ogFonts()` (Unbounded 500, Inter 400/600 TTFs in `assets/fonts`, OFL files alongside), `OgWordmark`, `OgMark` for next/og; `lib/og/site-card.tsx` renders `app/opengraph-image.tsx` and `app/twitter-image.tsx`
+- `apps/web/lib/og/fonts.tsx`: `ogFonts()` (Unbounded 500, Inter 400/600 TTFs in `assets/fonts`, OFL files alongside), `OgWordmark`, `OgMark` for next/og; `lib/og/city-card.tsx` renders `app/opengraph-image.tsx`, `app/twitter-image.tsx` and the card of `/creators/join`
 - `apps/web/app/sitemap.ts` (static pages + every live `/@handle`, lastModified = updated_at), `app/robots.ts` (disallows /x/, /api/, /claim, /live, /home, /admin, /b/)
 - `apps/web/app/docs/page.tsx`, `app/brand/page.tsx`, `app/terms/page.tsx`, `app/privacy/page.tsx` (`app/ui/LegalPage.tsx`), `app/not-found.tsx`, `app/error.tsx`; styles in `app/content.css`
 - `apps/web/scripts/brand-assets.mts` (`pnpm --filter web brand-assets`): writes `public/brand/*` (logo SVG/PNG ink and white, badge.svg with text as paths via satori, badge@2x.png, earnkit-brand.zip, deterministic) plus `app/icon.svg` and `app/apple-icon.png`. Commit the output
@@ -736,7 +736,7 @@ New and changed files per task. Migrations `db/migrations/014_offers.sql` and `0
 - `app/test/`: the local test pages (`on.ts` is their switch)
 - `lib/intros/who.ts` (cookies), `logo.ts`, `shown.ts` (towers, and the owner's yes to them), `money-back.ts` (its words, safe in the browser); `lib/safe-fetch.ts`
 - `lib/intros/ai.ts` (one question to the model, tries of a day), `fake-ai.ts`, `makes.ts` (the line about what they make), `suggest.ts` (pairs for the owner); `app/(intros)/Makes.tsx`, `intros/makes/`, `app/intro/line/route.ts`
-- `app/ui/CreatorsHome.tsx`: `/` for creators with intros off, `/creators/join` with them on; `app/ui/front/CallsHome.tsx`: the v8.0 calls home, off only
+- `app/ui/front/City.tsx`: a page over the city, for `FoundersHome.tsx` (`/`, v8.2) and `CreatorsHome.tsx` (`/creators/join`); `app/ui/front/CallsHome.tsx`: the v8.0 calls home, only with `KIT_CALLS_HOME=on`
 - `lib/front/meta.ts` + `lib/og/city-card.tsx`: titles and cards of both home pages
 - `app/admin/`: `IntroDesk.tsx`, `intro-actions.ts`, `desk.css`, `logo/[id]/`; `lib/intros/desk.ts`; `app/(intros)/i/[code]/OwnerIntro.tsx` (read-only)
 - `lib/intro-link.ts` (answers in a link), `lib/mcp/tools.ts` (`get_intro`), `lib/docs-intros.ts`, `lib/docs-now.ts`, `lib/legal-intros.ts` (terms and privacy)

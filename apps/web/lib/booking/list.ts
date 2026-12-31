@@ -109,13 +109,3 @@ export async function callsNeedingYou(xId: string, now: Date = clockNow()): Prom
 
 /** Soonest deadline first; one with none goes last. */
 export const byDeadline = (a: { by: Date | null }, b: { by: Date | null }): number => (a.by?.getTime() ?? Infinity) - (b.by?.getTime() ?? Infinity)
-
-/** Home shows "Launching something? Book creators on X." only from this many live creators (owner amendment). */
-export const FOUNDER_LINE_MIN = 10
-
-/** Live creators selling posts, not counting owner accounts (KIT_OWNER_X_IDS) or people who only take calls. */
-export async function liveCreatorCount(): Promise<number> {
-  const owners = ownerXIds()
-  const [r] = await sql`select count(*)::int as n from creators where live = true and cardinality(formats_on) > 0 and not (x_user_id = any(${owners}::text[]))`
-  return Number(r.n)
-}

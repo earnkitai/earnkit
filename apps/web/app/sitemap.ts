@@ -17,7 +17,7 @@ const pages = (): Page[] => [
 ];
 
 const INTROS: Page[] = [{ path: '/intro', priority: 0.9, changeFrequency: 'monthly' }, { path: '/creators/join', priority: 0.6, changeFrequency: 'monthly' }];
-const CALLS: Page[] = [{ path: '/people', priority: 0.9, changeFrequency: 'daily' }];
+const CALLS: Page[] = [{ path: '/creators/join', priority: 0.8, changeFrequency: 'monthly' }, { path: '/people', priority: 0.5, changeFrequency: 'daily' }];
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const site = siteUrl();

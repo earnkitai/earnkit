@@ -11,7 +11,7 @@ const all = () => JSON.stringify({ DOCS_SECTIONS, FAQ }) + llmsTxt('https://earn
 test('docs copy has the sections from the brief, in order', () => {
   assert.deepEqual(
     DOCS_SECTIONS.map((s) => s.title),
-    ['Calls', 'What a call costs', 'Picking and moving the time', 'Calling it off', 'After the call', 'Paid posts on X', 'Fees for posts', 'Where the money sits', 'Prices and reach', 'Posting on X', 'Changes and refunds for posts', 'For agents'],
+    ['Paid posts on X', 'Fees for posts', 'Where the money sits', 'Prices and reach', 'Posting on X', 'Changes and refunds for posts', 'Calls', 'What a call costs', 'Picking and moving the time', 'Calling it off', 'After the call', 'For agents'],
   );
 });
 
@@ -92,7 +92,7 @@ test('llms.txt follows llmstxt.org: H1, summary quote, link sections, what the M
   assert.match(t, /- \[Find creators\]\(https:\/\/earnkit\.com\/creators\)/);
   assert.match(t, /- \[Brand kit\]\(https:\/\/earnkit\.com\/brand\)/);
   assert.match(t, /Booking through agents is coming next/);
-  assert.ok(t.includes('Creators on X set their price'));
+  assert.ok(t.includes('Founders pay creators on X to post'));
 });
 
 test('v7.2 dates and the free booking: llms.txt and the docs say the agreed date and the first paid booking', () => {
